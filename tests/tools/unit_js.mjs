@@ -513,6 +513,30 @@ test("SettingsModel handles 2D monitor arrangement overlap, touching, gaps, stop
 	assert.ok(committed !== null && SettingsModel.layoutValid(committed));
 	assert.equal(Math.min(...committed.map(d => d.x)), 0);
 	assert.equal(Math.min(...committed.map(d => d.y)), 0);
+
+	// snapScale, logicalSize, reflowLayout, and applyPlaces keep scaled multi-monitor layouts flush.
+	assert.equal(SettingsModel.snapScale(1.33), 160 / 120);
+	assert.equal(SettingsModel.snapScale(0), 1);
+	same(SettingsModel.logicalSize({ width: 2560, height: 1440, scale: 1.33, transform: 0 }), { w: 1920, h: 1080 });
+	same(SettingsModel.logicalSize({ width: 1920, height: 1080, scale: 1, transform: 0 }, { transform: 1 }), { w: 1080, h: 1920 });
+	const mons = [
+		{ name: "DP-8", description: "Desk L", x: 0, y: 0, width: 1920, height: 1080, scale: 1, transform: 0 },
+		{ name: "DP-7", description: "Desk R", x: 1920, y: 0, width: 1920, height: 1080, scale: 1, transform: 0 },
+	];
+	const reflowed = SettingsModel.reflowLayout(mons, "desc:Desk L", { scale: 0.9 });
+	same(reflowed, { "desc:Desk L": "0x0", "desc:Desk R": "2133x0" });
+	const applied = SettingsModel.applyPlaces({ "desc:Desk L": { scale: 0.9, position: "0x0" } }, reflowed);
+	assert.equal(applied["desc:Desk L"].position, undefined);
+	same(applied["layout:desc:Desk L|desc:Desk R"], { "desc:Desk L": "0x0", "desc:Desk R": "2133x0" });
+
+	// 3-monitor L-layout (A above B, C right of A): widening B keeps C flush against A with valid layout.
+	const lMons = [
+		{ name: "DP-1", description: "Top L", x: 0, y: 0, width: 1920, height: 1080, scale: 1, transform: 0 },
+		{ name: "eDP-1", description: "Bot L", x: 0, y: 1080, width: 1920, height: 1080, scale: 1, transform: 0 },
+		{ name: "DP-2", description: "Top R", x: 1920, y: 0, width: 1920, height: 1080, scale: 1, transform: 0 },
+	];
+	const lPlaces = SettingsModel.reflowLayout(lMons, "desc:Bot L", { scale: 0.9 });
+	same(lPlaces, { "desc:Top L": "0x0", "desc:Bot L": "0x1080", "desc:Top R": "1920x0" });
 });
 
 // --- CommandQueue.js ---------------------------------------------------------

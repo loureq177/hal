@@ -1074,14 +1074,27 @@ Singleton {
 	function setDisplay(m: var, change: var): void {
 		var gen = root.displayGen;
 		var out = M.displayOutput(m);
-		Hypr.evalLua(M.monitorCall(m, root.savedDisplays, change), said => {
+		var places = (change.scale !== undefined || change.mode !== undefined || change.transform !== undefined)
+			? M.reflowLayout(root.monitors, out, change)
+			: null;
+		var lua = places
+			? root.monitors.filter(mon => places[M.displayOutput(mon)] !== undefined).map(mon => {
+				var o = M.displayOutput(mon);
+				var c = o === out ? Object.assign({}, change, { position: places[o] }) : { position: places[o] };
+				return M.monitorCall(mon, root.savedDisplays, c);
+			}).join(" ")
+			: M.monitorCall(m, root.savedDisplays, change);
+		Hypr.evalLua(lua, said => {
 			if (gen !== root.displayGen)
 				return;
 			if (said === "ok") {
 				var next = Object.assign({}, root.savedDisplays);
 				next[out] = Object.assign({}, next[out], change);
+				if (places)
+					next = M.applyPlaces(next, places);
 				root.savedDisplays = next;
 				root.writeDisplays();
+				Hyprland.refreshMonitors();
 			} else {
 				root.lastError = said.replace(/^error: .*?:1: /, "");
 			}
@@ -1094,13 +1107,8 @@ Singleton {
 		var targets = root.monitors.filter(m => places[M.displayOutput(m)] !== undefined);
 		var rects = targets.map(m => {
 			var parts = String(places[M.displayOutput(m)]).split("x").map(Number);
-			var turned = m.transform % 2 === 1;
-			return {
-				x: parts[0],
-				y: parts[1],
-				w: Math.round((turned ? m.height : m.width) / m.scale),
-				h: Math.round((turned ? m.width : m.height) / m.scale)
-			};
+			var sz = M.logicalSize(m);
+			return { x: parts[0], y: parts[1], w: sz.w, h: sz.h };
 		});
 		if (rects.length > 1 && !M.layoutValid(rects)) {
 			root.lastError = "Screens must touch without overlapping";
@@ -1111,23 +1119,9 @@ Singleton {
 			if (gen !== root.displayGen)
 				return;
 			if (said === "ok") {
-				var next = Object.assign({}, root.savedDisplays);
-				var keys = Object.keys(places).sort();
-				var layout = {};
-				for (const o of keys) {
-					layout[o] = places[o];
-					if (next[o] && next[o].position !== undefined) {
-						var d = Object.assign({}, next[o]);
-						delete d.position;
-						if (Object.keys(d).length === 0)
-							delete next[o];
-						else
-							next[o] = d;
-					}
-				}
-				next[M.layoutKey(keys)] = layout;
-				root.savedDisplays = next;
+				root.savedDisplays = M.applyPlaces(root.savedDisplays, places);
 				root.writeDisplays();
+				Hyprland.refreshMonitors();
 			} else {
 				root.lastError = said.replace(/^error: .*?:1: /, "");
 			}
