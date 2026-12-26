@@ -731,22 +731,10 @@ Singleton {
 	].concat(Battery.present ? [{
 		id: "pref:screensaverOnBattery", source: "pref", key: "screensaverOnBattery", name: "Screensaver on battery",
 		section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-		label: "Run on battery", desc: "Also start the idle screensaver while on battery (locked screens turn off after 15 s on battery)",
+		label: "Run on battery", desc: "Also start the idle screensaver while on battery (locked screens turn off after 15 s on battery, 5 min on AC)",
 		keywords: "screensaver battery unplugged idle power", kind: "bool", value: Prefs.values.screensaverOnBattery, icon: "battery-medium",
 		apply: v => Prefs.set("screensaverOnBattery", v), isChanged: () => Prefs.changed("screensaverOnBattery"), reset: () => Prefs.reset("screensaverOnBattery")
 	}] : [], [
-		{
-			id: "pref:screensaverStyle", source: "pref", key: "screensaverStyle", name: "Screensaver style",
-			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-			label: "Style", desc: "Generative scene rendered on the screensaver and lock screen",
-			keywords: "screensaver style lock theme topo constellation cascade ascii", kind: "enum", value: Prefs.values.screensaverStyle, icon: "sparkles",
-			choices: [
-				{ label: "Topographic", value: "topo" },
-				{ label: "Orbital braille", value: "constellation" },
-				{ label: "Telemetry cascade", value: "cascade" }
-			],
-			apply: v => Prefs.set("screensaverStyle", v), isChanged: () => Prefs.changed("screensaverStyle"), reset: () => Prefs.reset("screensaverStyle")
-		},
 		{
 			id: "pref:screensaverClock", source: "pref", key: "screensaverClock", name: "Screensaver clock",
 			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",

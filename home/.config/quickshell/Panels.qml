@@ -31,7 +31,7 @@ Singleton {
 	// Instant Wayland ext-session-lock-v1 screen (LockScreen.qml).
 	property bool locked: false
 	property bool instantLock: false
-	// True while LockScreen turned displays off to save battery (pauses shader vsync clock).
+	// True while LockScreen turned displays off while idle (pauses shader vsync clock).
 	property bool lockDisplayOff: false
 	signal lockRefocus()
 	signal relock(bool instant)
