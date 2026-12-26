@@ -7,6 +7,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 source home/.local/lib/dotfiles/common.sh
+source home/.local/lib/dotfiles/hal-update.sh
 PKGBUILDS_DIR=$PWD/home/.local/share/pkgbuilds
 source home/.local/lib/dotfiles/pkgbuilds.sh
 
@@ -75,59 +76,8 @@ if [ "$DOTFILES" -eq 1 ]; then
 fi
 
 _log_info "Linking home/ into ~..."
-mkdir -p ~/.config ~/.local/share ~/.local/state ~/.local/bin ~/.local/libexec/hal ~/.cache
-# The night light's slider writes its temperature here: a file of this machine, not a link
-# into the repo (an older install's link keeps its value).
-sunset="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprsunset.conf"
-if [ -L "$sunset" ] || [ ! -e "$sunset" ]; then
-    mkdir -p "$(dirname "$sunset")"
-    if [ -e "$sunset" ]; then
-        cp --remove-destination "$(readlink -f "$sunset")" "$sunset"
-    else
-        cp -f home/.config/hypr/hyprsunset.conf.example "$sunset"
-    fi
-fi
-# Theme state (ui.toml and everything apply-ui renders) stays machine-local so switching
-# themes never dirties the repo; migrate any legacy stow symlinks in place.
 cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
-# Default app associations (Settings › Default apps, xdg-mime) stay machine-local too.
-mimeapps="$cfg_dir/mimeapps.list"
-if [ -L "$mimeapps" ] || [ ! -e "$mimeapps" ]; then
-    mkdir -p "$(dirname "$mimeapps")"
-    if [ -e "$mimeapps" ]; then
-        cp --remove-destination "$(readlink -f "$mimeapps")" "$mimeapps"
-    else
-        cp -f home/.config/mimeapps.list "$mimeapps"
-    fi
-fi
-ui_toml="$cfg_dir/ui/ui.toml"
-if [ -L "$ui_toml" ] || [ ! -e "$ui_toml" ]; then
-    mkdir -p "$(dirname "$ui_toml")"
-    if [ -e "$ui_toml" ]; then
-        cp --remove-destination "$(readlink -f "$ui_toml")" "$ui_toml"
-    else
-        cp -f home/.config/ui/ui.toml "$ui_toml"
-    fi
-fi
-for rendered in \
-    ui/ui.sh hypr/ui.lua hypr/hyprtoolkit.conf \
-    nvim/after/plugin/ui.lua gtk-3.0/gtk.css gtk-4.0/gtk.css \
-    qt6ct/qt6ct.conf qt6ct/colors/ui.conf ghostty/ui.conf quickshell/ui.json \
-    git/delta-ui.conf; do
-    [ -L "$cfg_dir/$rendered" ] && rm -f "$cfg_dir/$rendered"
-done
-# Remove stale ~/.local/bin symlinks for scripts moved into ~/.local/libexec/hal.
-for moved in home/.local/libexec/hal/*; do
-    name="$(basename "$moved")"
-    [ -L "$HOME/.local/bin/$name" ] && [ ! -e "$HOME/.local/bin/$name" ] && rm -f "$HOME/.local/bin/$name"
-done
-if ! err="$(stow --simulate --restow --target ~ home 2>&1)"; then
-    _log_error "stow pre-flight failed (existing files in the way):"
-    printf '%s\n' "$err" >&2
-    _log_error "Move them aside or back them up, then re-run."
-    exit 1
-fi
-stow --verbose --restow --target ~ home
+hal_restow_home "$PWD" 1 || exit 1
 
 # With --no-dotfiles, ensure Ghostty still loads hal's arch.conf and theme (ui.conf).
 if [ ! -e "$cfg_dir/ghostty/config" ]; then

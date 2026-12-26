@@ -1035,3 +1035,107 @@ EOF
     )
     [[ ! -s "$log" ]] || fail "ocr ran slurp while slurp.lock was held:" "$(cat "$log")"
 }
+
+@test "hal update --self fast-forwards origin/main, rolls back on stow conflict, and guards dev state" {
+    need stow
+    local origin="$BATS_TEST_TMPDIR/origin.git"
+    local work="$BATS_TEST_TMPDIR/work"
+    local live="$BATS_TEST_TMPDIR/live"
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local calls="$BATS_TEST_TMPDIR/calls.log"
+    mkdir -p "$fakehome" "$fakebin"
+    : >"$calls"
+
+    run_self() {
+        (cd /tmp && env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" \
+            XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
+            HYPRLAND_INSTANCE_SIGNATURE="test-sig" "$fakehome/.local/bin/hal" update --self)
+    }
+
+    git init --bare --initial-branch=main "$origin" >/dev/null
+    git clone -q "$origin" "$work"
+    git -C "$work" config user.email "test@example.com"
+    git -C "$work" config user.name "Test"
+    git -C "$work" config core.hooksPath /dev/null
+    mkdir -p "$work/home/.local/bin" "$work/home/.local/lib/dotfiles" "$work/home/.local/libexec/hal" \
+        "$work/home/.config/hypr" "$work/home/.config/quickshell" "$work/install"
+    printf '0.3.0\n' >"$work/VERSION"
+    printf 'pkg-a\n' >"$work/packages.txt"
+    cp "$REPO/.stowrc" "$work/.stowrc"
+    cp "$REPO/home/.local/bin/hal" "$work/home/.local/bin/hal"
+    cp "$REPO/home/.local/lib/dotfiles/"{common,tasks,hal-update}.sh "$work/home/.local/lib/dotfiles/"
+    cp "$REPO/home/.local/libexec/hal/sysupdate" "$work/home/.local/libexec/hal/sysupdate"
+    printf '#!/usr/bin/env bash\nprintf "system.sh %%s\\n" "$*" >>"%s"\n' "$calls" >"$work/install/system.sh"
+    chmod +x "$work/install/system.sh" "$work/home/.local/bin/hal" "$work/home/.local/libexec/hal/sysupdate"
+    git -C "$work" add -A && git -C "$work" commit -q -m "hal: initial" && git -C "$work" push -q -u origin main
+
+    git clone -q "$origin" "$live"
+    git -C "$live" config user.email "test@example.com"
+    git -C "$live" config user.name "Test"
+    git -C "$live" config core.hooksPath /dev/null
+    stow --target "$fakehome" -d "$live" home
+
+    printf '#!/usr/bin/env bash\n[[ "$1" == "-n" ]] && shift\n[[ "$1" == "true" ]] && exit 0\n[[ "$1" == "env" ]] && shift\nwhile [[ "${1:-}" == *=* ]]; do export "$1"; shift; done\nexec "$@"\n' >"$fakebin/sudo"
+    printf '#!/usr/bin/env bash\n[[ "$1" == "reload" ]] && printf "hyprctl reload\\n" >>"%s"\nexit 0\n' "$calls" >"$fakebin/hyprctl"
+    printf '#!/usr/bin/env bash\n[[ "$*" == *"restart quickshell.service"* ]] && printf "restart quickshell\\n" >>"%s"\nexit 0\n' "$calls" >"$fakebin/systemctl"
+    chmod +x "$fakebin"/{sudo,hyprctl,systemctl}
+
+    # 1. Up to date.
+    run run_self
+    assert_status 0
+    [[ "$output" == *"Up to date (v0.3.0)"* ]] || fail "expected up to date:" "$output"
+
+    # 2. Fast-forwards, restows via repo .stowrc, syncs system.sh, reloads Hyprland & Quickshell.
+    printf '0.3.1\n' >"$work/VERSION"
+    printf 'pkg-b\n' >>"$work/packages.txt"
+    printf '# new\n' >"$work/home/.config/hypr/extra.conf"
+    printf '// new\n' >"$work/home/.config/quickshell/extra.qml"
+    printf '# ignored\n' >"$work/home/README.md"
+    git -C "$work" add -A && git -C "$work" commit -q -m "hal: bump to 0.3.1" && git -C "$work" push -q origin main
+
+    run run_self
+    assert_status 0
+    [[ "$output" == *"v0.3.0 → v0.3.1 (1 commit)"* ]] || fail "missing version summary:" "$output"
+    [[ -L "$fakehome/.config/hypr/extra.conf" ]] || fail "new file not restowed"
+    [[ ! -e "$fakehome/README.md" ]] || fail ".stowrc ignored"
+    grep -q "system.sh --user .* --no-upgrade --no-autologin" "$calls" || fail "system.sh skipped"
+    grep -q "hyprctl reload" "$calls" || fail "hyprctl reload skipped"
+    grep -q "restart quickshell" "$calls" || fail "quickshell restart skipped"
+
+    # 3. Stow conflict fails loudly AND rolls back HEAD so retry succeeds once conflict is cleared.
+    local before_conflict
+    before_conflict=$(git -C "$live" rev-parse HEAD)
+    printf '# conflict\n' >"$work/home/.config/hypr/conflict.conf"
+    git -C "$work" add -A && git -C "$work" commit -q -m "hal: add conflict target" && git -C "$work" push -q origin main
+    printf '# user file\n' >"$fakehome/.config/hypr/conflict.conf"
+
+    run run_self
+    assert_status 1
+    [[ "$output" == *"stow conflict"* ]] || fail "expected stow conflict:" "$output"
+    [[ "$(git -C "$live" rev-parse HEAD)" == "$before_conflict" ]] || fail "HEAD was not rolled back on stow conflict"
+
+    rm -f "$fakehome/.config/hypr/conflict.conf"
+    run run_self
+    assert_status 0
+    [[ -L "$fakehome/.config/hypr/conflict.conf" ]] || fail "retry after clearing conflict did not restow"
+
+    # 4. Dirty tree, feature branch, and diverged main skip cleanly.
+    printf 'dirty\n' >>"$live/packages.txt"
+    run run_self
+    assert_status 0
+    [[ "$output" == *"dirty working tree (skipped)"* ]] || fail "dirty tree not skipped:" "$output"
+    git -C "$live" checkout -- packages.txt
+
+    git -C "$live" checkout -q -b feat/dev-test
+    run run_self
+    assert_status 0
+    [[ "$output" == *"on feat/dev-test (skipped)"* ]] || fail "feature branch not skipped:" "$output"
+    git -C "$live" checkout -q main
+
+    printf 'local\n' >>"$live/packages.txt" && git -C "$live" commit -q -am "hal: local"
+    printf 'upstream\n' >>"$work/VERSION" && git -C "$work" commit -q -am "hal: upstream" && git -C "$work" push -q origin main
+    run run_self
+    assert_status 0
+    [[ "$output" == *"local main diverged (skipped)"* ]] || fail "diverged main not skipped:" "$output"
+}
