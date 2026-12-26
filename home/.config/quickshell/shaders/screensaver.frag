@@ -1,9 +1,9 @@
 #version 440
 
 // Topographic isolines screensaver shader.
-// Uses a 1-octave domain warp and 3-octave heightfield (5 noise evals, 20 vec2 hashes/px)
-// instead of the previous 3x 4-octave fbm (12 noise evals, 48 vec3 hashes/px), keeping
-// full native resolution and refresh rate with smooth FP32 contours.
+// Uses quintic C2 value noise, a 1-octave domain warp, and a 2-octave heightfield
+// (4 noise evals, 16 vec2 hashes/px vs 12 evals, 48 vec3 hashes/px previously) for
+// smooth rounded contours at full native resolution and refresh rate.
 // Rebuild after editing: /usr/lib/qt6/bin/qsb --qt6 -o screensaver.frag.qsb screensaver.frag
 
 layout(location = 0) in vec2 qt_TexCoord0;
@@ -28,24 +28,20 @@ float hash12(vec2 p) {
 	return fract((p.x + p.y) * p.x);
 }
 
+// Quintic C2 interpolation keeps contour curvature continuous across grid edges.
 float noise(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
+	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
 	vec2 a = vec2(hash12(i), hash12(i + vec2(0.0, 1.0)));
 	vec2 b = vec2(hash12(i + vec2(1.0, 0.0)), hash12(i + vec2(1.0, 1.0)));
 	vec2 r = mix(a, b, u.x);
 	return mix(r.x, r.y, u.y);
 }
 
-float fbm3(vec2 p) {
+float fbm2(vec2 p) {
 	const mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-	float v = 0.52 * noise(p);
-	p = rot * p * 2.02 + vec2(17.1, 31.7);
-	v += 0.30 * noise(p);
-	p = rot * p * 2.02 + vec2(17.1, 31.7);
-	v += 0.14 * noise(p);
-	return v;
+	return 0.68 * noise(p) + 0.32 * noise(rot * p * 1.72 + vec2(17.1, 31.7));
 }
 
 vec3 deepBg() {
@@ -65,25 +61,25 @@ void main() {
 	vec2 uv = qt_TexCoord0;
 	vec2 px = uv * uResolution;
 	float aspect = uResolution.x / max(uResolution.y, 1.0);
-	vec2 p = (uv - 0.5) * vec2(aspect, 1.0) * 2.6;
+	vec2 p = (uv - 0.5) * vec2(aspect, 1.0) * 2.15;
 	float t = uTime;
 
-	// Gentle domain warping creates organic, slowly breathing elevation ridges.
+	// Gentle low-frequency domain warp creates calm, rounded elevation ridges.
 	vec2 q = vec2(
-		noise(p + vec2(t * 0.032, -t * 0.021)),
-		noise(p + vec2(5.2 - t * 0.025, 1.3 + t * 0.029))
+		noise(p * 0.75 + vec2(t * 0.030, -t * 0.020)),
+		noise(p * 0.75 + vec2(5.2 - t * 0.024, 1.3 + t * 0.027))
 	);
-	float rawH = fbm3(p + 1.15 * q + vec2(t * 0.014, t * 0.011));
-	float h = clamp((rawH - 0.16) / 0.68, 0.0, 1.0);
+	float rawH = fbm2(p + 0.72 * q + vec2(t * 0.014, t * 0.011));
+	float h = clamp((rawH - 0.18) / 0.64, 0.0, 1.0);
 
 	// Analytic anti-aliased contour isolines at two scales (minor + major index contours).
 	// Use unclamped rawH so deep valleys/peaks stay smooth instead of flat-clamping on a contour.
 	float levels = 11.0;
-	float scaled = rawH * levels / 0.68;
+	float scaled = rawH * levels / 0.64;
 	float f = abs(fract(scaled - 0.5) - 0.5);
 	float minorLine = 1.0 - smoothstep(0.0, max(fwidth(scaled), 0.002) * 1.35, f);
 
-	float majorScaled = rawH * (levels / 3.0) / 0.68;
+	float majorScaled = rawH * (levels / 3.0) / 0.64;
 	float fm = abs(fract(majorScaled - 0.5) - 0.5);
 	float majorLine = 1.0 - smoothstep(0.0, max(fwidth(majorScaled), 0.002) * 1.8, fm);
 	float majorGlow = exp(-fm * 10.0) * 0.22;
