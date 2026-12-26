@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, SettingsModel.js, AudioModel.js, BatteryModel.js, Input.js, CommandQueue.js).
+// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, SettingsModel.js, AudioModel.js, BatteryModel.js, DebugLogModel.js, Input.js, CommandQueue.js).
 // Zero external dependencies: uses Node's built-in assert + vm to evaluate QML JS libraries.
 
 import assert from "node:assert/strict";
@@ -1120,6 +1120,67 @@ test("SettingsModel manages quick app press-to-bind conflict checks and optimist
 	const removed = SettingsModel.quickAppWithout(rebound, "mail");
 	same(removed.specials.map((s) => s.name), ["calendar"]);
 	same(removed.freeKeys, ["A", "C", "D", "E"]);
+});
+
+// --- DebugLogModel.js --------------------------------------------------------
+const DebugLog = loadQmlJs("DebugLogModel.js");
+
+test("DebugLogModel.parseTail orders newest-first, coalesces duplicates, skips corrupt lines, and respects bounds", () => {
+	const nowMs = new Date(2026, 11, 26, 22, 45, 0).getTime();
+	const tsSameDay1 = new Date(2026, 11, 26, 22, 30, 5).toISOString();
+	const tsSameDay2 = new Date(2026, 11, 26, 22, 34, 9).toISOString();
+	const tsPrevDay = new Date(2026, 11, 25, 9, 7, 0).toISOString();
+
+	const raw = [
+		'{"truncated": true', // simulated partial first line from byte-bounded tail
+		"",
+		"not json at all",
+		"null",
+		"[]",
+		JSON.stringify({ ts: tsPrevDay, source: "hyprland", severity: "error", location: "look.lua:42", message: "attempt to index nil", fingerprint: "fp-hypr" }),
+		JSON.stringify({ ts: tsSameDay1, source: "quickshell", severity: "warn", location: "Audio.qml:34", message: "Binding loop\ndetected", fingerprint: "fp-qs" }),
+		JSON.stringify({ ts: tsSameDay2, source: "quickshell", severity: "warn", location: "Audio.qml:34", message: "Binding loop detected", fingerprint: "fp-qs" }),
+		JSON.stringify({ ts: "bad-date", source: "", severity: "critical", location: "", raw: "fallback raw message" }),
+		JSON.stringify({ ts: tsSameDay2, source: "systemd", severity: "warn", location: "", message: "" }),
+	].join("\n");
+
+	const entries = DebugLog.parseTail(raw, 25, nowMs);
+	assert.equal(entries.length, 3);
+	// Newest first, with fallback source/message and empty timeLabel on invalid timestamp.
+	assert.equal(entries[0].source, "system");
+	assert.equal(entries[0].severity, "error");
+	assert.equal(entries[0].message, "fallback raw message");
+	assert.equal(entries[0].timeLabel, "");
+	assert.equal(entries[0].count, 1);
+
+	// Duplicate fingerprint coalesced with latest timestamp and count = 2.
+	assert.equal(entries[1].key, "fp-qs");
+	assert.equal(entries[1].count, 2);
+	assert.equal(entries[1].ts, tsSameDay2);
+	assert.equal(entries[1].timeLabel, "22:34:09");
+
+	// Previous day timestamp includes short month + day.
+	assert.equal(entries[2].key, "fp-hypr");
+	assert.equal(entries[2].timeLabel, "Dec 25 09:07");
+
+	// maxEntries caps distinct entries while still counting duplicates of kept entries.
+	const capped = DebugLog.parseTail(raw, 2, nowMs);
+	assert.equal(capped.length, 2);
+	assert.equal(capped[1].count, 2);
+});
+
+test("DebugLogModel summarizes entries and formats Error watcher status subtitles", () => {
+	same(DebugLog.summarizeEntries([
+		{ severity: "error", count: 2 },
+		{ severity: "warn", count: 3 },
+	]), { errors: 2, warnings: 3, total: 5 });
+	same(DebugLog.summarizeEntries([]), { errors: 0, warnings: 0, total: 0 });
+
+	assert.equal(DebugLog.formatSummary(true, 0, 0), "Watching · no errors");
+	assert.equal(DebugLog.formatSummary(false, 0, 0), "Off");
+	assert.equal(DebugLog.formatSummary(true, 1, 0), "Watching · 1 error");
+	assert.equal(DebugLog.formatSummary(true, 2, 1), "Watching · 2 errors, 1 warning");
+	assert.equal(DebugLog.formatSummary(false, 0, 4), "Off · 4 warnings");
 });
 
 console.log(`unit_js: ${passed} tests passed`);
