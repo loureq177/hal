@@ -396,6 +396,82 @@ function normalizePlaces(draft) {
 	return places;
 }
 
+// Recover Hyprland's exact N/120 Wayland fractional scale from 2-decimal IPC values (e.g. 1.33 -> 160/120).
+function snapScale(scale) {
+	var s = Number(scale) || 1;
+	var snapped = Math.round(s * 120) / 120;
+	return snapped > 0 && Math.abs(snapped - s) < 0.005 ? snapped : s;
+}
+
+function logicalSize(m, change) {
+	var mm = /^(\d+)x(\d+)/.exec(String(change?.mode || ""));
+	var pw = mm ? Number(mm[1]) : m.width;
+	var ph = mm ? Number(mm[2]) : m.height;
+	var scale = snapScale(change?.scale ?? m.scale);
+	var turned = ((change?.transform ?? m.transform) % 2) === 1;
+	return { w: Math.round((turned ? ph : pw) / scale), h: Math.round((turned ? pw : ph) / scale) };
+}
+
+// Keep monitors flush with zero overlaps or gaps after one monitor changes scale, mode, or rotation.
+function reflowLayout(monitors, targetOutput, change) {
+	var active = (monitors || []).filter(m => isActiveMonitor(m));
+	if (active.length < 2)
+		return null;
+	var rects = active.map(m => {
+		var out = displayOutput(m);
+		var sz = logicalSize(m, out === targetOutput ? change : null);
+		return { output: out, x: m.x, y: m.y, w: sz.w, h: sz.h };
+	});
+	var ti = rects.findIndex(r => r.output === targetOutput);
+	if (ti < 0)
+		return null;
+	var old = logicalSize(active[ti]);
+	var dw = rects[ti].w - old.w, dh = rects[ti].h - old.h;
+	if (dw === 0 && dh === 0 && layoutValid(rects))
+		return null;
+	for (var i = 0; i < rects.length; i++) {
+		if (i === ti)
+			continue;
+		if (rects[i].x >= rects[ti].x + old.w)
+			rects[i].x += dw;
+		if (rects[i].y >= rects[ti].y + old.h)
+			rects[i].y += dh;
+	}
+	if (!layoutValid(rects)) {
+		var reach = Math.max(Math.abs(dw), Math.abs(dh)) + 1;
+		var placed = [rects[ti]];
+		var rest = rects.filter((_, i) => i !== ti)
+			.sort((a, b) => (a.y - b.y) || (a.x - b.x));
+		for (const r of rest) {
+			placed.push(Object.assign({}, r));
+			var p = snapped(placed, placed.length - 1, r.x, r.y, reach);
+			placed[placed.length - 1].x = p.x;
+			placed[placed.length - 1].y = p.y;
+		}
+		rects = placed;
+	}
+	return layoutValid(rects) ? normalizePlaces(rects) : null;
+}
+
+function applyPlaces(savedDisplays, places) {
+	var next = Object.assign({}, savedDisplays);
+	var keys = Object.keys(places).sort();
+	var layout = {};
+	for (const o of keys) {
+		layout[o] = places[o];
+		if (next[o] && next[o].position !== undefined) {
+			var d = Object.assign({}, next[o]);
+			delete d.position;
+			if (Object.keys(d).length === 0)
+				delete next[o];
+			else
+				next[o] = d;
+		}
+	}
+	next[layoutKey(keys)] = layout;
+	return next;
+}
+
 // Power profiles eligible for switching right now: Performance is excluded on battery
 // (matching laptop EC/Fn+Q behavior) and whenever PPD reports thermal/lap degradation.
 function powerProfileOrder(hasPerformance, batteryPresent, plugged, degraded) {

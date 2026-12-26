@@ -33,15 +33,15 @@ Item {
 
 	function load(): void {
 		var list = Settings.monitors.filter(m => M.isActiveMonitor(m)).map(m => {
-			var turned = m.transform % 2 === 1;
+			var sz = M.logicalSize(m);
 			return {
 				name: m.name,
 				output: M.displayOutput(m),
 				label: M.displayName(m),
 				x: m.x,
 				y: m.y,
-				w: Math.round((turned ? m.height : m.width) / m.scale),
-				h: Math.round((turned ? m.width : m.height) / m.scale),
+				w: sz.w,
+				h: sz.h,
 				focused: m.focused
 			};
 		});
