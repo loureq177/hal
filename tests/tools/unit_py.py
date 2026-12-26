@@ -1897,6 +1897,50 @@ asyncio.run(run())
         self.assertEqual(seen_argv, [["/usr/bin/cliphist", "-preview-width", "500", "list"]])
         self.assertEqual(res["items"], [{"id": "7", "preview": long_text}])
 
+    def test_op_media_blocks_playback_starting_actions_while_shell_locked(self):
+        with tempfile.TemporaryDirectory(prefix="test-hal-media-lock-") as td:
+            rt = Path(td)
+            sentinel = rt / "quickshell-locked"
+            sentinel.write_text("1\n", encoding="utf-8")
+
+            with mock.patch.object(self.ipc, "runtime_dir", return_value=rt), \
+                 mock.patch.object(self.ipc, "qs_hal", return_value={"ok": True}) as qs_mock:
+                for act in ("play", "PLAY", "toggle", "play-pause", "next", "prev", "previous", "seek"):
+                    with self.assertRaises(self.hal_pkg.HalError) as ctx:
+                        self.shell.op_media(act, "10" if act == "seek" else "")
+                    self.assertIn("locked", str(ctx.exception))
+                    with self.assertRaises(self.hal_pkg.HalError):
+                        self.shell.op_audio("media", act, "10" if act == "seek" else "")
+                qs_mock.assert_not_called()
+
+                # Read-only status and pause still pass through while locked.
+                self.shell.op_media("status")
+                self.shell.op_media("pause")
+                self.shell.op_audio("media", "pause")
+                self.assertEqual(
+                    qs_mock.call_args_list,
+                    [
+                        mock.call("audio", "media", "status", ""),
+                        mock.call("audio", "media", "pause", ""),
+                        mock.call("audio", "media", "pause", ""),
+                    ],
+                )
+
+                # Once unlocked, playback actions reach Quickshell IPC normally.
+                sentinel.unlink()
+                qs_mock.reset_mock()
+                self.shell.op_media("play")
+                self.shell.op_media("toggle")
+                self.shell.op_audio("media", "next")
+                self.assertEqual(
+                    qs_mock.call_args_list,
+                    [
+                        mock.call("audio", "media", "play", ""),
+                        mock.call("audio", "media", "toggle", ""),
+                        mock.call("audio", "media", "next", ""),
+                    ],
+                )
+
 
 class TestClipboardRegressions(unittest.TestCase):
     @classmethod

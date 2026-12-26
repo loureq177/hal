@@ -226,6 +226,29 @@ for _, sig in ipairs(required_nav_sigs) do
 	end
 end
 
+-- Volume, brightness, and pause keys stay active on the lock screen; playback-starting keys must not.
+for _, sig in ipairs({
+	"||xf86audioraisevolume|locked,repeat",
+	"||xf86audiolowervolume|locked,repeat",
+	"||xf86audiomute|locked",
+	"||xf86monbrightnessup|locked,repeat",
+	"||xf86monbrightnessdown|locked,repeat",
+	"||xf86audiopause|locked",
+	"||pause|locked",
+}) do
+	if not seen_binds[sig] then
+		table.insert(findings, "missing locked media/control keybind: " .. sig)
+	end
+end
+for _, key in ipairs({ "xf86audionext", "code:172", "code:215", "xf86audioprev" }) do
+	if seen_binds["||" .. key .. "|locked"] or seen_binds["||" .. key .. "|locked,repeat"] then
+		table.insert(findings, "playback-starting keybind must not be locked: " .. key)
+	end
+	if not seen_binds["||" .. key .. "|"] then
+		table.insert(findings, "missing unlocked media keybind: " .. key)
+	end
+end
+
 -- Invariant 2: A catch-all window rule must not appear AFTER a specific rule setting the same property.
 local function is_catch_all(match)
 	if type(match) ~= "table" then return false end

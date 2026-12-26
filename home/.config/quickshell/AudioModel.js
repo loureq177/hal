@@ -248,12 +248,38 @@ function prunePausedAt(pausedAt, prevPlayingMpris, nextPlayingMpris, nowMs) {
 	return next;
 }
 
-// Enforces singleton media playback across MPRIS players and qualified non-MPRIS PipeWire streams.
-// On first call (or while seedOnly is true during startup discovery), records active playback
-// without pausing anything. Thereafter, when a newcomer starts playing, returns the other
+var MEDIA_ACTIONS = {
+	play: "play",
+	pause: "pause",
+	"play-pause": "play-pause",
+	toggle: "play-pause",
+	next: "next",
+	prev: "previous",
+	previous: "previous",
+	seek: "seek"
+};
+
+function normalizeMediaAction(action) {
+	var key = String(action || "").trim().toLowerCase();
+	return MEDIA_ACTIONS[key] || "";
+}
+
+// While the session is locked, only pausing is permitted; play/toggle/next/previous/seek are
+// blocked so nothing can start or resume playback behind the lock screen.
+function canRunMediaAction(action, locked) {
+	var norm = normalizeMediaAction(action);
+	if (norm === "")
+		return false;
+	return !locked || norm === "pause";
+}
+
+// Enforces singleton media playback across MPRIS players and qualified non-MPRIS PipeWire streams,
+// and pauses all playing real MPRIS players whenever the session is locked.
+// On first call (or while seedOnly is true during unlocked startup discovery), records active
+// playback without pausing anything. Thereafter, when a newcomer starts playing, returns the other
 // already-playing pausable MPRIS players to pause while suppressing duplicate pauses until a slow
 // player reports stopped.
-function reconcileSingletonPlayback(state, players, externalStreams, nowMs, seedOnly) {
+function reconcileSingletonPlayback(state, players, externalStreams, nowMs, seedOnly, locked) {
 	var prev = state || createSingletonState();
 	var prevPlayingMpris = prev.playingMpris || {};
 	var now = typeof nowMs === "number" && isFinite(nowMs) ? nowMs : 0;
@@ -285,6 +311,26 @@ function reconcileSingletonPlayback(state, players, externalStreams, nowMs, seed
 	}
 
 	var nextPausedAt = prunePausedAt(prev.pausedAt, prevPlayingMpris, nextPlayingMpris, now);
+	if (locked) {
+		var lockToPause = [];
+		for (var k = 0; k < playingPlayers.length; k++) {
+			var activeLocked = playingPlayers[k];
+			if (activeLocked.canPause && nextPausedAt[activeLocked.dbusName] === undefined) {
+				lockToPause.push(activeLocked);
+				nextPausedAt[activeLocked.dbusName] = now;
+			}
+		}
+		return {
+			toPause: lockToPause,
+			nextState: {
+				initialized: true,
+				playingMpris: nextPlayingMpris,
+				playingExternalStreams: nextPlayingExternal,
+				pausedAt: nextPausedAt
+			}
+		};
+	}
+
 	if (!prev.initialized || seedOnly) {
 		return {
 			toPause: [],

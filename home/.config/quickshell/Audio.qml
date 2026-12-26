@@ -292,13 +292,28 @@ Singleton {
 			root.mprisPlayers,
 			audibleExternal,
 			Date.now(),
-			!root.singletonReady
+			!root.singletonReady,
+			Panels.locked
 		);
 		root.singletonState = result.nextState;
 		for (var i = 0; i < result.toPause.length; i++) {
 			var p = result.toPause[i];
 			if (p && p.canPause && p.isPlaying)
 				p.pause();
+		}
+	}
+
+	Connections {
+		target: Panels
+		function onLockedChanged() {
+			if (Panels.locked) {
+				mediaOsdDelay.stop();
+				root.reconcileSingletonPlayback();
+			}
+		}
+		function onRelock() {
+			mediaOsdDelay.stop();
+			root.reconcileSingletonPlayback();
 		}
 	}
 
@@ -372,6 +387,8 @@ Singleton {
 	}
 
 	function togglePrimaryPlayback(): void {
+		if (Panels.locked)
+			return;
 		var live = mprisPlayers.find(p => p.isPlaying);
 		var p = live ?? null;
 		if (!p) {
@@ -747,32 +764,45 @@ Singleton {
 		return String(player.identity || "").trim();
 	}
 
+	function normalizeMediaAction(action: string): string {
+		return AudioModel.normalizeMediaAction(action);
+	}
+
+	function canRunMediaAction(action: string): bool {
+		return AudioModel.canRunMediaAction(action, Panels.locked);
+	}
+
 	function mediaControl(action: string): void {
+		var norm = AudioModel.normalizeMediaAction(action);
+		if (!AudioModel.canRunMediaAction(norm, Panels.locked)) {
+			mediaOsdDelay.stop();
+			return;
+		}
 		var players = mprisPlayers;
-		var p = action === "pause"
+		var p = norm === "pause"
 			? (players.find(x => x.isPlaying) ?? null)
 			: (players[0] ?? null);
 		if (!p)
 			return;
-		var shownAction = action;
-		if (action === "play-pause") {
+		var shownAction = norm;
+		if (norm === "play-pause") {
 			if (!p.canTogglePlaying)
 				return;
 			shownAction = p.isPlaying ? "pause" : "play";
 			p.togglePlaying();
-		} else if (action === "play") {
+		} else if (norm === "play") {
 			if (p.isPlaying || !p.canPlay)
 				return;
 			p.play();
-		} else if (action === "pause") {
+		} else if (norm === "pause") {
 			if (!p.isPlaying || !p.canPause)
 				return;
 			p.pause();
-		} else if (action === "next") {
+		} else if (norm === "next") {
 			if (!p.canGoNext)
 				return;
 			p.next();
-		} else if (action === "previous") {
+		} else if (norm === "previous") {
 			if (!p.canGoPrevious)
 				return;
 			p.previous();
@@ -780,7 +810,7 @@ Singleton {
 			return;
 		}
 		touchPlayer(p.dbusName);
-		if (action === "next" || action === "previous") {
+		if (norm === "next" || norm === "previous") {
 			mediaOsdDelay.action = shownAction;
 			mediaOsdDelay.dbusName = p.dbusName;
 			mediaOsdDelay.restart();
@@ -797,6 +827,8 @@ Singleton {
 		property string dbusName: ""
 		interval: 180
 		onTriggered: {
+			if (Panels.locked)
+				return;
 			var p = root.mprisPlayers.find(x => x.dbusName === dbusName) ?? root.mprisPlayers[0] ?? null;
 			root.mediaTriggered(action, root.mediaLabelFor(p));
 		}

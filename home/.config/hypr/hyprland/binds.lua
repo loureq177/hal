@@ -188,32 +188,33 @@ do
 end
 
 do
-	-- Locked: they work on the lock screen too. Volume, brightness, and media keys go straight
-	-- to Quickshell via GlobalShortcut (Audio.qml, Brightness.qml): zero forks per press.
+	-- Locked: volume, brightness, and pause still work on the lock screen; play/toggle/next/prev
+	-- stay disabled while locked so nothing can start playback. All go straight to Quickshell
+	-- via GlobalShortcut (Audio.qml, Brightness.qml): zero forks per press.
 	local bind = section("Media")
-	-- keys, description, shell shortcut, repeats while held
+	-- keys, description, shell shortcut, repeats while held, works while locked
 	for _, m in ipairs({
-		{ "XF86AudioRaiseVolume", "Volume up", panel("volume-up"), true },
-		{ "XF86AudioLowerVolume", "Volume down", panel("volume-down"), true },
+		{ "XF86AudioRaiseVolume", "Volume up", panel("volume-up"), true, true },
+		{ "XF86AudioLowerVolume", "Volume down", panel("volume-down"), true, true },
 		-- SHIFT: half the step, for fine control.
-		{ "SHIFT + XF86AudioRaiseVolume", "Volume up, fine", panel("volume-up-fine"), true },
-		{ "SHIFT + XF86AudioLowerVolume", "Volume down, fine", panel("volume-down-fine"), true },
-		{ "XF86AudioMute", "Volume mute", panel("volume-mute"), false },
-		{ "XF86AudioMicMute", "Microphone mute", panel("mic-mute"), false },
-		{ "XF86MonBrightnessUp", "Brightness up", panel("brightness-up"), true },
-		{ "XF86MonBrightnessDown", "Brightness down", panel("brightness-down"), true },
-		{ "SHIFT + XF86MonBrightnessUp", "Brightness up, fine", panel("brightness-up-fine"), true },
-		{ "SHIFT + XF86MonBrightnessDown", "Brightness down, fine", panel("brightness-down-fine"), true },
-		{ "XF86AudioNext", "Next track", panel("media-next"), false },
+		{ "SHIFT + XF86AudioRaiseVolume", "Volume up, fine", panel("volume-up-fine"), true, true },
+		{ "SHIFT + XF86AudioLowerVolume", "Volume down, fine", panel("volume-down-fine"), true, true },
+		{ "XF86AudioMute", "Volume mute", panel("volume-mute"), false, true },
+		{ "XF86AudioMicMute", "Microphone mute", panel("mic-mute"), false, true },
+		{ "XF86MonBrightnessUp", "Brightness up", panel("brightness-up"), true, true },
+		{ "XF86MonBrightnessDown", "Brightness down", panel("brightness-down"), true, true },
+		{ "SHIFT + XF86MonBrightnessUp", "Brightness up, fine", panel("brightness-up-fine"), true, true },
+		{ "SHIFT + XF86MonBrightnessDown", "Brightness down, fine", panel("brightness-down-fine"), true, true },
+		{ "XF86AudioNext", "Next track", panel("media-next"), false, false },
 		-- Keyboards' play/pause key (KEY_PLAYPAUSE); Play and Pause as such come from headphones
 		-- put on and taken off (KEY_PLAY, KEY_PAUSE), and must not toggle.
-		{ "code:172", "Play or pause", panel("media-play-pause"), false },
-		{ "code:215", "Play track", panel("media-play"), false },
-		{ "XF86AudioPause", "Pause track", panel("media-pause"), false },
-		{ "Pause", "Pause track", panel("media-pause"), false },
-		{ "XF86AudioPrev", "Previous track", panel("media-prev"), false },
+		{ "code:172", "Play or pause", panel("media-play-pause"), false, false },
+		{ "code:215", "Play track", panel("media-play"), false, false },
+		{ "XF86AudioPause", "Pause track", panel("media-pause"), false, true },
+		{ "Pause", "Pause track", panel("media-pause"), false, true },
+		{ "XF86AudioPrev", "Previous track", panel("media-prev"), false, false },
 	}) do
-		bind(m[1], m[2], m[3], { locked = true, repeating = m[4] })
+		bind(m[1], m[2], m[3], { locked = m[5], repeating = m[4] })
 	end
 end
 

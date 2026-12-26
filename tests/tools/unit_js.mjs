@@ -849,6 +849,77 @@ test("AudioModel singleton playback pauses MPRIS for non-MPRIS qualified streams
 	same(r.toPause, []);
 });
 
+test("AudioModel blocks playback-starting media actions while locked and pauses all playing players on lock", () => {
+	// Action gating: unlocked allows all valid actions; locked permits only pause and rejects unknowns.
+	for (const act of ["play", "toggle", "play-pause", "next", "prev", "previous", "seek"]) {
+		assert.equal(AudioModel.canRunMediaAction(act, false), true, `${act} unlocked`);
+		assert.equal(AudioModel.canRunMediaAction(act, true), false, `${act} locked`);
+	}
+	assert.equal(AudioModel.canRunMediaAction("pause", false), true);
+	assert.equal(AudioModel.canRunMediaAction("pause", true), true);
+	assert.equal(AudioModel.canRunMediaAction("bogus", false), false);
+	assert.equal(AudioModel.canRunMediaAction("bogus", true), false);
+	assert.equal(AudioModel.normalizeMediaAction("Toggle"), "play-pause");
+	assert.equal(AudioModel.normalizeMediaAction("prev"), "previous");
+
+	const spotify = (playing) => mkPlayer("org.mpris.MediaPlayer2.spotify", "Spotify", "spotify", playing);
+	const firefox = (playing) => mkPlayer("org.mpris.MediaPlayer2.firefox.instance42", "Firefox", "firefox", playing);
+	const unpausable = mkPlayer("org.mpris.MediaPlayer2.radio", "Radio", "radio", true, false);
+	const playerctld = mkPlayer("org.mpris.MediaPlayer2.playerctld", "playerctld", "playerctld", true);
+	const mpvStream = mkStream(14, "mpv", { "application.name": "mpv", "application.process.binary": "mpv", "media.role": "video" });
+
+	// Locking when already paused is a strict no-op (never emits anything to toggle).
+	let st = AudioModel.createSingletonState();
+	let r = AudioModel.reconcileSingletonPlayback(st, [spotify(false), firefox(false)], [], 1000, false, true);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	// Locking with multiple MPRIS players playing pauses ALL pausable real players, even during startup seedOnly,
+	// while skipping unpausable and ignored players and tolerating non-MPRIS streams.
+	r = AudioModel.reconcileSingletonPlayback(
+		AudioModel.createSingletonState(),
+		[spotify(true), firefox(true), unpausable, playerctld],
+		[mpvStream],
+		2000,
+		true,
+		true
+	);
+	same(
+		r.toPause.map((p) => p.dbusName),
+		["org.mpris.MediaPlayer2.spotify", "org.mpris.MediaPlayer2.firefox.instance42"]
+	);
+	st = r.nextState;
+
+	// Burst while slow players have not yet reported stopped does not spam duplicate pauses.
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(true)], [mpvStream], 2100, false, true);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	// Once stopped, an external attempt to start playback while still locked is paused immediately.
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(false), firefox(false)], [], 2200, false, true);
+	same(r.toPause, []);
+	st = r.nextState;
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(false)], [], 2300, false, true);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
+	st = r.nextState;
+
+	// Rapid unlock -> play -> re-lock -> unlock cycle leaves normal singleton playback working cleanly.
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(false), firefox(false)], [], 2400, false, false);
+	same(r.toPause, []);
+	st = r.nextState;
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(false)], [], 2500, false, false);
+	same(r.toPause, []);
+	st = r.nextState;
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(false)], [], 2550, false, true);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
+	st = r.nextState;
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(false), firefox(false)], [], 2600, false, false);
+	same(r.toPause, []);
+	st = r.nextState;
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(true)], [], 2700, false, false);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.firefox.instance42"]);
+});
+
 test("SettingsModel gates performance profile on battery/degradation and cycles cleanly", () => {
 	// Laptop on battery: skips performance (matches hardware Fn+Q).
 	const onBat = SettingsModel.powerProfileOrder(true, true, false, false);

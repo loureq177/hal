@@ -100,15 +100,27 @@ def op_mode(domain: str = "status", action: str = "status", value: str = "") -> 
     return handler()
 
 
+_LOCKED_MEDIA_BLOCKED = frozenset({"play", "toggle", "play-pause", "next", "prev", "previous", "seek"})
+
+
+def _is_shell_locked() -> bool:
+    return (ipc.runtime_dir() / "quickshell-locked").is_file()
+
+
 def op_audio(action: str = "status", target: str = "", value: str = "") -> Any:
     act = action.strip()
     if act and act.lstrip("+-").isdigit():
         return ipc.qs_hal("audio", "vol", act, "")
+    if act.lower() == "media":
+        return op_media(target or "status", value)
     return ipc.qs_hal("audio", act or "status", target, value)
 
 
 def op_media(action: str = "status", value: str = "") -> Any:
-    return ipc.qs_hal("audio", "media", action or "status", value)
+    act = (action or "").strip().lower() or "status"
+    if act in _LOCKED_MEDIA_BLOCKED and _is_shell_locked():
+        raise HalError("media playback is blocked while shell is locked")
+    return ipc.qs_hal("audio", "media", act, value)
 
 
 def op_brightness(action: str = "status", value: str = "") -> Any:
