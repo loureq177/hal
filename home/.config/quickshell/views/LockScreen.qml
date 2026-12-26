@@ -8,9 +8,9 @@ import QtQuick
 import QtQuick.Effects
 import QtQuick.Shapes
 
-// Unified Wayland ext-session-lock-v1 lock screen backed by the generative ScreensaverCanvas
+// Unified Wayland ext-session-lock-v1 lock screen backed by the topographic ScreensaverCanvas
 // (with a plain dark surface fallback when screensavers are disabled or fail to load),
-// bottom-left shared CornerClock, battery DPMS power-off after 15 s idle, and a centered Squircle.
+// bottom-left shared CornerClock, idle DPMS power-off (15 s on battery, 5 min on AC), and a centered Squircle.
 Scope {
 	id: root
 
@@ -35,8 +35,10 @@ Scope {
 	property bool inputRevealed: false
 	property bool timedOut: false
 	readonly property int batteryDpmsDelayMs: 15000
+	readonly property int acDpmsDelayMs: 300000
 	readonly property bool useScreensaver: Prefs.values.screensaverEnabled
-	readonly property bool batteryDpmsEligible: lockActive && !checking && !unlocking && Battery.present && Battery.onBattery
+	readonly property bool dpmsEligible: lockActive && !checking && !unlocking
+	readonly property int dpmsDelayMs: (Battery.present && Battery.onBattery) ? batteryDpmsDelayMs : acDpmsDelayMs
 	readonly property var resumeRefocusDelays: [150, 450, 1200]
 	readonly property bool inputOpen: inputRevealed || activeDots > 0 || checking || unlocking || errorText !== ""
 	readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ("/run/user/" + Quickshell.env("UID"))
@@ -94,18 +96,20 @@ Scope {
 			Hypr.wakeDisplays();
 	}
 
-	function scheduleBatteryDpms(): void {
-		if (root.batteryDpmsEligible && !Panels.lockDisplayOff)
-			batteryDpmsTimer.restart();
-		else
-			batteryDpmsTimer.stop();
+	function scheduleLockDpms(): void {
+		if (root.dpmsEligible && !Panels.lockDisplayOff) {
+			lockDpmsTimer.interval = root.dpmsDelayMs;
+			lockDpmsTimer.restart();
+		} else {
+			lockDpmsTimer.stop();
+		}
 	}
 
 	function noteLockActivity(): void {
 		if (!root.lockActive || root.unlocking)
 			return;
 		root.wakeLockDisplay(true);
-		root.scheduleBatteryDpms();
+		root.scheduleLockDpms();
 	}
 
 	function requestRefocus(fromResume: bool): void {
@@ -115,9 +119,9 @@ Scope {
 		root.refreshCapsLock();
 		root.refocusRequested();
 		if (fromResume) {
-			// after_sleep_cmd already runs workspaces.wake(true); only sync state and arm battery DPMS.
+			// after_sleep_cmd already runs workspaces.wake(true); only sync state and arm lock DPMS.
 			root.wakeLockDisplay(false);
-			root.scheduleBatteryDpms();
+			root.scheduleLockDpms();
 			root.resumeRefocusStep = 0;
 			resumeRefocusTimer.interval = root.resumeRefocusDelays[0];
 			resumeRefocusTimer.restart();
@@ -194,13 +198,13 @@ Scope {
 		clearDots();
 		triggerShake();
 		errorClearTimer.restart();
-		root.scheduleBatteryDpms();
+		root.scheduleLockDpms();
 	}
 
 	function submit(): void {
 		if (checking || unlocking || !lockActive || password === "")
 			return;
-		batteryDpmsTimer.stop();
+		lockDpmsTimer.stop();
 		inputIdleTimer.stop();
 		errorClearTimer.stop();
 		inputRevealed = false;
@@ -219,7 +223,7 @@ Scope {
 	}
 
 	function unlockSuccess(): void {
-		batteryDpmsTimer.stop();
+		lockDpmsTimer.stop();
 		root.wakeLockDisplay(true);
 		pamTimeout.stop();
 		inputIdleTimer.stop();
@@ -238,7 +242,7 @@ Scope {
 	}
 
 	function engageLock(instant: bool): void {
-		batteryDpmsTimer.stop();
+		lockDpmsTimer.stop();
 		Panels.lockDisplayOff = false;
 		unlockOutAnim.stop();
 		lockInAnim.stop();
@@ -260,7 +264,7 @@ Scope {
 		root.resetDotsNow();
 		root.lockActive = true;
 		root.refreshCapsLock();
-		root.scheduleBatteryDpms();
+		root.scheduleLockDpms();
 		Quickshell.execDetached(["sh", "-c", 'printf "1\\n" > "$1"', "sh", root.runtimeDir + "/quickshell-locked"]);
 		if (!instant)
 			lockInAnim.restart();
@@ -291,20 +295,17 @@ Scope {
 		function onOnBatteryChanged() {
 			if (!root.lockActive)
 				return;
-			if (!Battery.present || !Battery.onBattery) {
-				batteryDpmsTimer.stop();
+			if (!Battery.present || !Battery.onBattery)
 				root.wakeLockDisplay(true);
-			} else {
-				root.scheduleBatteryDpms();
-			}
+			root.scheduleLockDpms();
 		}
 	}
 
 	Timer {
-		id: batteryDpmsTimer
-		interval: root.batteryDpmsDelayMs
+		id: lockDpmsTimer
+		interval: root.dpmsDelayMs
 		onTriggered: {
-			if (!root.batteryDpmsEligible || Panels.lockDisplayOff)
+			if (!root.dpmsEligible || Panels.lockDisplayOff)
 				return;
 			Panels.lockDisplayOff = true;
 			Hypr.dpmsOff();
@@ -369,7 +370,7 @@ Scope {
 			root.lockImmediately(boot);
 	}
 	Component.onDestruction: {
-		batteryDpmsTimer.stop();
+		lockDpmsTimer.stop();
 		Panels.lockDisplayOff = false;
 		System.boostGpu("lock-in", false);
 		System.boostGpu("lock-out", false);
