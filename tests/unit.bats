@@ -989,3 +989,49 @@ EOF
 
     [[ "$(wc -l <"$notify_log")" -eq 1 ]] || fail "expected exactly 1 saved notification across concurrent stops:" "$(cat "$notify_log")"
 }
+
+@test "timer serializes concurrent starts and screenshot/ocr share slurp.lock" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local log="$BATS_TEST_TMPDIR/timer.log"
+    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$rundir"
+    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
+
+    cat >"$fakebin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+sleep 0.05
+exit 0
+EOF
+    cat >"$fakebin/systemd-run" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$TIMER_LOG"
+EOF
+    cat >"$fakebin/slurp" <<'EOF'
+#!/usr/bin/env bash
+printf 'slurp-ran\n' >>"$TIMER_LOG"
+exit 1
+EOF
+    chmod +x "$fakebin"/*
+
+    # Concurrent timer invocations serialize cleanly without failing or corrupting $STATE.
+    env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" TIMER_LOG="$log" \
+        "$REPO/home/.local/libexec/hal/timer" 10s &
+    local t1=$!
+    env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" TIMER_LOG="$log" \
+        "$REPO/home/.local/libexec/hal/timer" 20s &
+    local t2=$!
+    wait "$t1" "$t2"
+    [[ "$(wc -l <"$log")" -eq 2 ]] || fail "expected both serialized timer starts logged:" "$(cat "$log")"
+    [[ -s "$rundir/timer" ]] || fail "missing timer state file"
+
+    # Holding slurp.lock prevents ocr from launching a second overlapping slurp overlay.
+    : >"$log"
+    (
+        exec 200>"$rundir/slurp.lock"
+        flock -x 200
+        env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_RUNTIME_DIR="$rundir" TIMER_LOG="$log" \
+            "$REPO/home/.local/libexec/hal/ocr"
+    )
+    [[ ! -s "$log" ]] || fail "ocr ran slurp while slurp.lock was held:" "$(cat "$log")"
+}
