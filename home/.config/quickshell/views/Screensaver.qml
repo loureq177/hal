@@ -4,8 +4,7 @@ import Quickshell
 import Quickshell.Wayland
 import QtQuick
 
-// Multi-monitor GPU-accelerated generative screensaver (Topographic isolines,
-// Orbital harmonics, Phosphor cascade) with optional minimalist borderless clock.
+// Multi-monitor GPU-accelerated topographic screensaver with optional minimalist borderless clock.
 PanelWindow {
 	id: win
 
