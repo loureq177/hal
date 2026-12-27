@@ -49,6 +49,9 @@ Singleton {
 	// What the battery's tip says: the level, charging state, and UPower ETA when plausible.
 	readonly property string summary: [percent + "%", full ? "Full" : charging ? "Charging" : "", eta].filter(t => t !== "").join(" · ")
 
+	// Emitted on any kernel power_supply uevent (e.g. swapping USB-C and full-power AC adapters).
+	signal powerSupplyChanged()
+
 	// The lowest level warned of: once at 10% and 5%, again after charging; UPower
 	// takes over at 2%.
 	property int warnedAt: 101
@@ -73,6 +76,7 @@ Singleton {
 			onRead: line => {
 				if (!line.includes("/power_supply/"))
 					return;
+				root.powerSupplyChanged();
 				root.probePower();
 			}
 		}

@@ -737,6 +737,9 @@ Singleton {
 	}
 
 	property bool powerProfilesAvailable: false
+	// Set when the platform/EC rejects Performance (e.g. low-wattage USB-C charger); cleared on power-supply change.
+	property bool performanceRejected: false
+	property bool perfAttemptFromCycle: false
 	readonly property string powerProfile: !powerProfilesAvailable ? ""
 		: PowerProfiles.profile === PowerProfile.PowerSaver ? "power-saver"
 		: PowerProfiles.profile === PowerProfile.Performance ? "performance"
@@ -746,7 +749,7 @@ Singleton {
 			PowerProfiles.hasPerformanceProfile,
 			Battery.present,
 			Battery.plugged,
-			PowerProfiles.degradationReason !== PerformanceDegradationReason.None
+			PowerProfiles.degradationReason !== PerformanceDegradationReason.None || root.performanceRejected
 		)
 	readonly property var powerProfiles: !powerProfilesAvailable ? []
 		: powerProfileCycleOrder.includes(powerProfile) || powerProfile === ""
@@ -761,6 +764,12 @@ Singleton {
 			root.lastError = "Performance mode is unavailable right now";
 			return;
 		}
+		if (profile === "performance") {
+			perfVerify.restart();
+		} else {
+			perfVerify.stop();
+			root.perfAttemptFromCycle = false;
+		}
 		PowerProfiles.profile = profile === "power-saver" ? PowerProfile.PowerSaver
 			: profile === "performance" ? PowerProfile.Performance
 			: PowerProfile.Balanced;
@@ -768,7 +777,9 @@ Singleton {
 	function cyclePowerProfile(): void {
 		if (root.powerProfileCycleOrder.length < 2)
 			return;
-		setPowerProfile(M.nextPowerProfile(root.powerProfile, root.powerProfileCycleOrder));
+		var next = M.nextPowerProfile(root.powerProfile, root.powerProfileCycleOrder);
+		root.perfAttemptFromCycle = next === "performance";
+		setPowerProfile(next);
 	}
 	readonly property var powerProfileEntries: powerProfiles.length < 2 ? [] : [{
 		id: "power:profile", source: "power", name: "Power profile", section: "idle", sub: "Power",
@@ -1038,6 +1049,38 @@ Singleton {
 		running: true
 		command: ["systemctl", "is-active", "--quiet", "power-profiles-daemon.service"]
 		onExited: code => { root.powerProfilesAvailable = code === 0; }
+	}
+
+	Timer {
+		id: perfVerify
+		interval: 500
+		onTriggered: {
+			var fromCycle = root.perfAttemptFromCycle;
+			root.perfAttemptFromCycle = false;
+			if (root.powerProfile === "performance")
+				return;
+			root.performanceRejected = true;
+			root.lastError = "Performance mode unavailable on current power source";
+			if (fromCycle && root.powerProfileCycleOrder.length >= 2)
+				root.setPowerProfile(M.nextPowerProfile(root.powerProfile, root.powerProfileCycleOrder));
+		}
+	}
+
+	Connections {
+		target: Battery
+		function onPowerSupplyChanged() { root.performanceRejected = false; }
+		function onPluggedChanged() { root.performanceRejected = false; }
+	}
+
+	Connections {
+		target: PowerProfiles
+		function onProfileChanged() {
+			if (PowerProfiles.profile === PowerProfile.Performance) {
+				perfVerify.stop();
+				root.perfAttemptFromCycle = false;
+				root.performanceRejected = false;
+			}
+		}
 	}
 
 	function setIdle(key: string, seconds: int): void {
