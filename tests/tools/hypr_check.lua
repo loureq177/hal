@@ -912,6 +912,71 @@ do
 	if bad_local_panel ~= "auto" then
 		die("gap guard did not fall back to 'auto' when local.lua had a gap, got " .. tostring(bad_local_panel))
 	end
+
+	-- E: Desktop (no built-in panel) applies saved displays.lua layout on S.place() and re-applies after hotplug.
+	local d1 = { id = 1, name = "DP-1", description = "Desk Left", x = 0, y = 0, width = 2560, height = 1440, scale = 1, transform = 0, enabled = true }
+	local d2 = { id = 2, name = "DP-2", description = "Desk Right", x = 2560, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local fake_desk = make_fake_hl({ monitors = { d1, d2 }, workspaces = {} })
+	local eng_desk = ws_mod.create({
+		hl = fake_desk.hl,
+		machine = {},
+		load_displays = function()
+			return {
+				["layout:desc:Desk Left|desc:Desk Right"] = {
+					["desc:Desk Left"] = "0x0",
+					["desc:Desk Right"] = "2560x360",
+				},
+			}
+		end,
+	})
+	eng_desk.place()
+	local desk_pos = {}
+	for _, r in ipairs(fake_desk.monitor_rules) do
+		desk_pos[r.output] = r.position
+	end
+	if desk_pos["desc:Desk Left"] ~= "0x0" or desk_pos["desc:Desk Right"] ~= "2560x360" then
+		die(string.format("desktop S.place() skipped saved layout: L=%s R=%s", tostring(desk_pos["desc:Desk Left"]), tostring(desk_pos["desc:Desk Right"])))
+	end
+	-- Unplug and replug DP-2 resets applied_layout and re-applies saved layout.
+	fake_desk.monitors = { d1 }
+	fake_desk.monitor_rules = {}
+	eng_desk.place()
+	fake_desk.monitors = { d1, d2 }
+	eng_desk.place()
+	desk_pos = {}
+	for _, r in ipairs(fake_desk.monitor_rules) do
+		desk_pos[r.output] = r.position
+	end
+	if desk_pos["desc:Desk Right"] ~= "2560x360" then
+		die("desktop hotplug did not restore saved layout position 2560x360, got " .. tostring(desk_pos["desc:Desk Right"]))
+	end
+
+	-- F: Clamshell mode (lid closed with 2+ externals) applies saved external-only displays.lua layout.
+	local edp_c = { id = 0, name = "eDP-1", description = "Panel A", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local ext_c1 = { id = 1, name = "DP-6", description = "Monitor B1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local ext_c2 = { id = 2, name = "DP-5", description = "Monitor B2", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local fake_clam = make_fake_hl({ monitors = { edp_c, ext_c1, ext_c2 }, workspaces = {} })
+	local eng_clam = ws_mod.create({
+		hl = fake_clam.hl,
+		machine = machine_cfg,
+		lid_closed = function() return true end,
+		load_displays = function()
+			return {
+				["layout:" .. desk_b1 .. "|" .. desk_b2] = {
+					[desk_b1] = "0x180",
+					[desk_b2] = "1920x0",
+				},
+			}
+		end,
+	})
+	eng_clam.place(true)
+	local clam_pos = {}
+	for _, r in ipairs(fake_clam.monitor_rules) do
+		clam_pos[r.output] = r.position
+	end
+	if clam_pos[desk_b1] ~= "0x180" or clam_pos[desk_b2] ~= "1920x0" then
+		die(string.format("clamshell S.place(true) skipped external layout: B1=%s B2=%s", tostring(clam_pos[desk_b1]), tostring(clam_pos[desk_b2])))
+	end
 end
 
 -- 4. compact() breaks renumbering cycles and reserves free id 1 before focused occupied first workspace.
