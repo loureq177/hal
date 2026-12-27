@@ -367,13 +367,16 @@ def _seed_configs(repo: Path, paths: SandboxPaths, wallpaper: str, theme: str | 
     if theme:
         apply_ui = repo_home / ".local/libexec/hal/apply-ui"
         if apply_ui.is_file():
-            subprocess.run(
-                [str(apply_ui), "--theme", theme, "--no-reload"],
+            res = subprocess.run(
+                [str(apply_ui), f"--set=theme.name={theme}", "--no-reload"],
                 env=base_env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
                 check=False,
             )
+            if res.returncode != 0:
+                detail = (res.stderr or res.stdout or "").strip() or f"exit {res.returncode}"
+                raise HalError(f"failed to apply sandbox theme '{theme}': {detail}")
 
     _seed_wallpaper(paths, wallpaper)
 
