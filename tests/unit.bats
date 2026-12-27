@@ -1176,6 +1176,29 @@ EOF
     assert_status 0
     [[ -L "$fakehome/.config/hypr/conflict.conf" ]] || fail "retry after clearing conflict did not restow"
 
+    # 3b. Restow preserves existing symlink inodes (never unlinks live files) and prunes removed links.
+    local keep_inode
+    keep_inode=$(stat -c '%i' "$fakehome/.config/hypr/extra.conf")
+    rm -f "$work/home/.config/hypr/conflict.conf"
+    printf '// added2\n' >"$work/home/.config/quickshell/added2.qml"
+    git -C "$work" add -A && git -C "$work" commit -q -m "hal: remove conflict.conf and add added2" && git -C "$work" push -q origin main
+
+    local lockdir="$BATS_TEST_TMPDIR/run-locked"
+    mkdir -p "$lockdir"
+    printf '1\n' >"$lockdir/quickshell-locked"
+    : >"$calls"
+    run env XDG_RUNTIME_DIR="$lockdir" PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" \
+        XDG_CONFIG_HOME="$fakehome/.config" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" \
+        XDG_DATA_HOME="$fakehome/.local/share" HYPRLAND_INSTANCE_SIGNATURE="test-sig" \
+        "$fakehome/.local/bin/hal" update --self
+    assert_status 0
+    [[ "$(stat -c '%i' "$fakehome/.config/hypr/extra.conf")" == "$keep_inode" ]] || fail "live symlink was unlinked and recreated during restow"
+    [[ ! -e "$fakehome/.config/hypr/conflict.conf" && ! -L "$fakehome/.config/hypr/conflict.conf" ]] || fail "removed file symlink was not pruned"
+    [[ -L "$fakehome/.config/quickshell/added2.qml" ]] || fail "new file was not linked"
+    ! grep -q "hyprctl reload" "$calls" || fail "hyprctl reload ran while session was locked"
+    ! grep -q "restart quickshell" "$calls" || fail "quickshell restart ran while session was locked"
+    [[ "$output" == *"session is locked"* ]] || fail "expected locked-session warning:" "$output"
+
     # 4. Dirty tree, feature branch, and diverged main skip cleanly.
     printf 'dirty\n' >>"$live/packages.txt"
     run run_self
