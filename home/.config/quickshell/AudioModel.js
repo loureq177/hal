@@ -44,6 +44,26 @@ function streamProps(node) {
 	return (node && node.properties) ? node.properties : ({});
 }
 
+// Quickshell's PwNodePeakMonitor captures stereo (FrontLeft, FrontRight) and floods
+// quickshell.service.pipewire.peak errors on every buffer when a node lacks those channels
+// (e.g. Mono USB-C dock mics, mono streams, or Bluetooth HFP headsets).
+function supportsStereoPeak(node, frontLeft, frontRight) {
+	if (!node || !node.ready || !node.audio)
+		return false;
+	var ch = node.audio.channels;
+	if (!ch || typeof ch.length !== "number" || ch.length < 2)
+		return false;
+	var hasLeft = false;
+	var hasRight = false;
+	for (var i = 0; i < ch.length; i++) {
+		if (ch[i] === frontLeft)
+			hasLeft = true;
+		else if (ch[i] === frontRight)
+			hasRight = true;
+	}
+	return hasLeft && hasRight;
+}
+
 // Constant-property pre-filter for PwObjectTracker: reads only immutable registry fields
 // (audio, isStream, isSink, name) so binding/unbinding never feeds back into the tracked set.
 function isTrackablePlaybackStream(node) {
