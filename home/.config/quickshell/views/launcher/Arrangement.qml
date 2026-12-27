@@ -13,6 +13,8 @@ Item {
 	property var draft: []
 	property int selected: 0
 	property bool dirty: false
+	// Active pointer drag: { i, sx, sy, origX, origY, x, y, box } (freezes viewport and keeps x/y declarative).
+	property var drag: null
 
 	// The buttons, for the mouse: Enter and Esc for the keys.
 	signal applyRequested()
@@ -25,9 +27,10 @@ Item {
 		var x1 = Math.max(...draft.map(d => d.x + d.w)), y1 = Math.max(...draft.map(d => d.y + d.h));
 		return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 	}
-	readonly property real zoom: Math.max(0.01, Math.min((width - 48) / box.w, (height - 72) / box.h))
-	readonly property real originX: (width - box.w * zoom) / 2 - box.x * zoom
-	readonly property real originY: (height - 24 - box.h * zoom) / 2 - box.y * zoom
+	readonly property var viewBox: drag ? drag.box : box
+	readonly property real zoom: Math.max(0.01, Math.min((width - 48) / viewBox.w, (height - 72) / viewBox.h))
+	readonly property real originX: (width - viewBox.w * zoom) / 2 - viewBox.x * zoom
+	readonly property real originY: (height - 24 - viewBox.h * zoom) / 2 - viewBox.y * zoom
 	// A screen touching none of the others: the pointer could not reach it.
 	readonly property bool apart: M.apart(draft)
 
@@ -47,15 +50,15 @@ Item {
 		});
 		draft = list;
 		selected = Math.max(0, list.findIndex(d => d.focused));
+		drag = null;
 		dirty = false;
 	}
 
 	function place(i: int, x: int, y: int): bool {
-		if (!M.canPlace(draft, i, x, y))
+		var committed = M.commitDrag(draft, i, x, y);
+		if (!committed)
 			return false;
-		var next = draft.slice();
-		next[i] = Object.assign({}, draft[i], { x: x, y: y });
-		draft = next;
+		draft = committed;
 		dirty = true;
 		return true;
 	}
@@ -74,6 +77,7 @@ Item {
 
 	// Within this many screen pixels a dragged edge meets another's.
 	readonly property int snap: 14
+	readonly property int dragThresholdPx: 4
 
 	function snapped(i: int, x: real, y: real): var {
 		return M.snapped(draft, i, x, y, snap / zoom);
@@ -91,14 +95,12 @@ Item {
 			required property var modelData
 			required property int index
 			readonly property bool chosen: index === root.selected
-			property bool dragging: false
+			readonly property bool dragging: root.drag !== null && root.drag.i === index
+			readonly property int logicalX: dragging ? root.drag.x : modelData.x
+			readonly property int logicalY: dragging ? root.drag.y : modelData.y
 
-			function follow(): void {
-				x = Qt.binding(() => root.originX + screen.modelData.x * root.zoom);
-				y = Qt.binding(() => root.originY + screen.modelData.y * root.zoom);
-			}
-
-			Component.onCompleted: follow()
+			x: root.originX + logicalX * root.zoom
+			y: root.originY + logicalY * root.zoom
 			width: modelData.w * root.zoom
 			height: modelData.h * root.zoom
 			radius: Theme.roundingElement
@@ -137,7 +139,7 @@ Item {
 				anchors.left: parent.left
 				anchors.bottom: parent.bottom
 				anchors.margins: 10
-				text: screen.modelData.w + "×" + screen.modelData.h + " at " + screen.modelData.x + ", " + screen.modelData.y
+				text: screen.modelData.w + "×" + screen.modelData.h + " at " + screen.logicalX + ", " + screen.logicalY
 				tabular: true
 				font.pixelSize: Theme.fontSizeTiny
 				color: Theme.textDim
@@ -146,19 +148,44 @@ Item {
 			MouseArea {
 				anchors.fill: parent
 				cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-				drag.target: screen
-				drag.threshold: 4
-				onPressed: root.selected = screen.index
-				drag.onActiveChanged: {
-					if (drag.active) {
-						screen.dragging = true;
-						return;
-					}
-					var p = root.snapped(screen.index, (screen.x - root.originX) / root.zoom, (screen.y - root.originY) / root.zoom);
-					screen.dragging = false;
-					if (!root.place(screen.index, p.x, p.y) && typeof screen.follow === "function")
-						screen.follow();
+				onPressed: mouse => {
+					root.selected = screen.index;
+					var pt = mapToItem(root, mouse.x, mouse.y);
+					root.drag = {
+						i: screen.index,
+						sx: pt.x,
+						sy: pt.y,
+						origX: screen.modelData.x,
+						origY: screen.modelData.y,
+						x: screen.modelData.x,
+						y: screen.modelData.y,
+						box: root.box,
+						moved: false
+					};
 				}
+				onPositionChanged: mouse => {
+					if (!pressed || !root.drag || root.drag.i !== screen.index)
+						return;
+					var pt = mapToItem(root, mouse.x, mouse.y);
+					var dxPx = pt.x - root.drag.sx;
+					var dyPx = pt.y - root.drag.sy;
+					if (!root.drag.moved && Math.hypot(dxPx, dyPx) < root.dragThresholdPx)
+						return;
+					var p = root.snapped(
+						screen.index,
+						root.drag.origX + dxPx / root.zoom,
+						root.drag.origY + dyPx / root.zoom
+					);
+					if (!root.drag.moved || p.x !== root.drag.x || p.y !== root.drag.y)
+						root.drag = Object.assign({}, root.drag, { x: p.x, y: p.y, moved: true });
+				}
+				onReleased: {
+					var cur = root.drag;
+					root.drag = null;
+					if (cur && cur.moved && (cur.x !== cur.origX || cur.y !== cur.origY))
+						root.place(screen.index, cur.x, cur.y);
+				}
+				onCanceled: root.drag = null
 			}
 		}
 	}
