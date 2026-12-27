@@ -7,7 +7,7 @@ from typing import Any
 from hal import HalError, ipc
 
 _FLOAT_MODES = {"on": "enable", "enable": "enable", "off": "disable", "disable": "disable", "toggle": "toggle", "": "toggle"}
-_SWAP_DIRS = {"left": "l", "right": "r", "up": "u", "down": "d", "l": "l", "r": "r", "u": "u", "d": "d"}
+_SWAP_DIRS = {"left": "left", "right": "right", "up": "up", "down": "down", "l": "left", "r": "right", "u": "up", "d": "down"}
 
 
 def _find_window(selector: str) -> dict[str, Any]:
@@ -134,8 +134,8 @@ def _window_simple(act: str, target: str) -> dict[str, Any]:
     direction = _SWAP_DIRS.get(target.lower())
     if not direction:
         raise HalError("swap expects left|right|up|down")
-    ipc.hypr_dispatch(f"hl.dsp.window.swap({{ dir = {ipc.lua_quote(direction)} }})")
-    return {"swapped": target.lower()}
+    ipc.hypr_dispatch(f"hl.dsp.window.swap({{ direction = {ipc.lua_quote(direction)} }})")
+    return {"swapped": direction}
 
 
 def op_window(action: str = "list", target: str = "", value: str = "", extra: str = "") -> Any:
