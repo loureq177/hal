@@ -205,26 +205,104 @@ def op_sys(action: str = "info", target: str = "") -> Any:
     raise HalError(f"unknown sys action: {action} (expected info|battery|updates|reload)")
 
 
-def op_power(action: str, *, confirm: bool = False) -> dict[str, Any]:
+def parse_sleep_blockers(raw_json: str) -> list[dict[str, Any]]:
+    try:
+        parsed = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return []
+    data = parsed.get("data") if isinstance(parsed, dict) else None
+    rows = data[0] if isinstance(data, list) and data and isinstance(data[0], list) else []
+    blockers: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, list) or len(row) < 4:
+            continue
+        what, who, why, mode = str(row[0] or ""), str(row[1] or "").strip() or "Unknown", str(row[2] or "").strip(), str(row[3] or "")
+        if mode != "block" or "sleep" not in what.split(":"):
+            continue
+        blockers.append(
+            {
+                "what": what,
+                "who": who,
+                "why": why,
+                "uid": int(row[4]) if len(row) > 4 and isinstance(row[4], int) else 0,
+                "pid": int(row[5]) if len(row) > 5 and isinstance(row[5], int) else 0,
+                "label": f"{who}: {why}" if why else who,
+            }
+        )
+    return blockers
+
+
+def sleep_blockers() -> list[dict[str, Any]]:
+    proc = ipc.run(
+        [
+            "busctl",
+            "call",
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "ListInhibitors",
+            "--json=short",
+        ],
+        timeout=3.0,
+    )
+    if proc.returncode != 0:
+        return []
+    return parse_sleep_blockers(proc.stdout.decode(errors="replace"))
+
+
+def build_inhibit_argv(cmd: list[str], *, who: str | None = None, why: str | None = None) -> list[str]:
+    if not cmd:
+        raise HalError("run requires a command (e.g. 'hal run --who Agent -- cmd ...')", code=2)
+    inhibit_bin = ipc.find_bin("systemd-inhibit")
+    who_val = (who or "").strip() or Path(cmd[0]).name or cmd[0]
+    why_val = (why or "").strip() or f"Running {who_val}"
+    return [inhibit_bin, "--what=sleep", "--mode=block", f"--who={who_val}", f"--why={why_val}", "--", *cmd]
+
+
+def op_run(cmd: list[str], *, who: str | None = None, why: str | None = None) -> None:
+    argv = build_inhibit_argv(cmd, who=who, why=why)
+    os.execvp(argv[0], argv)
+
+
+def _exec_destructive_power(act: str, *, confirm: bool, when_done: bool, lock: bool) -> dict[str, Any]:
+    if not confirm:
+        raise HalError(
+            "I'm sorry, I'm afraid I can't do that. Pass --confirm to proceed.",
+            code=2,
+            tip=f"run 'hal power {act} --confirm' if you really want to {act}",
+        )
+    if when_done:
+        if act not in {"suspend", "reboot", "poweroff"}:
+            raise HalError(f"--when-done is only supported for suspend, reboot, or poweroff (not {act})", code=2)
+        return ipc.qs_hal("power", "queue", act, "" if lock else "no-lock")
+    commands = {
+        "suspend": ["systemctl", "suspend"],
+        "reboot": ["systemctl", "reboot"],
+        "poweroff": ["systemctl", "poweroff"],
+        "logout": [ipc.find_bin("hyprctl"), "dispatch", "exit"],
+    }
+    ipc.run(commands[act], check=True)
+    return {"power": act, "executed": True}
+
+
+def op_power(action: str, *, confirm: bool = False, when_done: bool = False, lock: bool = True) -> dict[str, Any]:
     act = action.lower()
-    if act == "lock":
-        return ipc.qs_hal("panel", "lock", "", "")
-    if act == "screensaver":
-        return ipc.qs_hal("panel", "screensaver", "", "")
+    if act == "status":
+        status = ipc.qs_hal("power", "status", "", "")
+        blockers = sleep_blockers()
+        return {
+            "pending": status.get("pending") or "",
+            "label": status.get("label") or "",
+            "blocked": bool(blockers),
+            "blockers": blockers,
+        }
+    if act == "cancel":
+        return ipc.qs_hal("power", "cancel", "", "")
+    if act in {"lock", "screensaver"}:
+        return ipc.qs_hal("panel", act, "", "")
     if act in DESTRUCTIVE_POWER:
-        if not confirm:
-            raise HalError(
-                "I'm sorry, I'm afraid I can't do that. Pass --confirm to proceed.",
-                code=2,
-                tip=f"run 'hal power {act} --confirm' if you really want to {act}",
-            )
-        if act == "suspend":
-            ipc.run(["systemctl", "suspend"], check=True)
-        elif act == "reboot":
-            ipc.run(["systemctl", "reboot"], check=True)
-        elif act == "poweroff":
-            ipc.run(["systemctl", "poweroff"], check=True)
-        elif act == "logout":
-            ipc.run([ipc.find_bin("hyprctl"), "dispatch", "exit"], check=True)
-        return {"power": act, "executed": True}
-    raise HalError(f"unknown power action: {action} (expected lock|screensaver|suspend|logout|reboot|poweroff)")
+        return _exec_destructive_power(act, confirm=confirm, when_done=when_done, lock=lock)
+    raise HalError(
+        f"unknown power action: {action} (expected status|cancel|lock|screensaver|suspend|logout|reboot|poweroff)",
+        code=2,
+    )

@@ -1331,4 +1331,105 @@ test("LockHudModel extracts multi-layout keyboard short codes and hides single-l
 	assert.equal(LockHudModel.layoutShortCode("latam", "Spanish (Latin American)", ["us", "latam"]), "ES");
 });
 
+// --- PowerModel.js -----------------------------------------------------------
+const PowerModel = loadQmlJs("PowerModel.js");
+
+test("PowerModel.parseSleepBlockers filters to sleep block inhibitors and rejects invalid payloads", () => {
+	const sample = JSON.stringify({
+		type: "a(ssssuu)",
+		data: [[
+			["sleep", "NetworkManager", "Network needs to turn off", "delay", 0, 475],
+			["sleep", "hypridle", "Hypridle wants to delay sleep", "delay", 1000, 2624],
+			["idle:handle-lid-switch", "awake", "Awake mode", "block", 1000, 1075090],
+			["shutdown", "Chromium", "Saving browser state", "block", 1000, 97944],
+			["sleep", "T3 Code", "Agents are working", "block", 1000, 2218601],
+			["sleep:shutdown", "Claude Code", "", "block", 1000, 2218999],
+		]],
+	});
+
+	const parsed = PowerModel.parseSleepBlockers(sample);
+	assert.equal(parsed.ok, true);
+	same(parsed.blockers.map((b) => ({ who: b.who, why: b.why, label: b.label, pid: b.pid })), [
+		{ who: "T3 Code", why: "Agents are working", label: "T3 Code: Agents are working", pid: 2218601 },
+		{ who: "Claude Code", why: "", label: "Claude Code", pid: 2218999 },
+	]);
+	assert.equal(PowerModel.summarizeBlockers(parsed.blockers), "T3 Code & Claude Code");
+	assert.equal(PowerModel.summarizeBlockers([]), "");
+	assert.equal(PowerModel.summarizeBlockers([{ who: "T3 Code" }, { who: "T3 Code" }]), "T3 Code");
+	assert.equal(
+		PowerModel.summarizeBlockers([{ who: "A" }, { who: "B" }, { who: "C" }, { who: "D" }]),
+		"A, B & 2 more"
+	);
+
+	// Malformed or empty output returns ok:false so transient probe errors never look clear.
+	same(PowerModel.parseSleepBlockers(""), { ok: false, blockers: [] });
+	same(PowerModel.parseSleepBlockers("not-json"), { ok: false, blockers: [] });
+	same(PowerModel.parseSleepBlockers("{}"), { ok: false, blockers: [] });
+});
+
+test("PowerModel debounces firing across 2 clear polls and guards cancel/re-queue generations", () => {
+	const t3 = [{ who: "T3 Code", why: "Agents are working", label: "T3 Code: Agents are working" }];
+	let st = PowerModel.createState();
+
+	// Non-deferrable actions are rejected.
+	assert.equal(PowerModel.queue(st, "lock").ok, false);
+	assert.equal(PowerModel.queue(st, "logout").ok, false);
+
+	// Queue suspend; generation advances.
+	const q = PowerModel.queue(st, "suspend", t3);
+	assert.equal(q.ok, true);
+	st = q.state;
+	const qGen = st.generation;
+	assert.equal(st.pendingAction, "suspend");
+
+	// Stale probe from before queue is dropped.
+	const staleBefore = PowerModel.applyPoll(st, qGen - 1, true, []);
+	assert.equal(staleBefore.stale, true);
+	assert.equal(staleBefore.fire, "");
+
+	// 1st clear poll does not fire yet (debounces gaps between agent turns).
+	let p = PowerModel.applyPoll(st, qGen, true, []);
+	assert.equal(p.stale, false);
+	assert.equal(p.fire, "");
+	assert.equal(p.state.clearPolls, 1);
+	st = p.state;
+
+	// Transient probe failure resets clearPolls instead of firing.
+	p = PowerModel.applyPoll(st, qGen, false, []);
+	assert.equal(p.fire, "");
+	assert.equal(p.state.clearPolls, 0);
+	st = p.state;
+
+	// Blocker returning resets debounce counter.
+	p = PowerModel.applyPoll(st, qGen, true, []);
+	st = p.state;
+	assert.equal(st.clearPolls, 1);
+	p = PowerModel.applyPoll(st, qGen, true, t3);
+	st = p.state;
+	assert.equal(st.clearPolls, 0);
+
+	// Cancel invalidates in-flight probes from qGen.
+	const c = PowerModel.cancel(st);
+	assert.equal(c.cancelled, "suspend");
+	st = c.state;
+	assert.equal(st.pendingAction, "");
+	const afterCancel = PowerModel.applyPoll(st, qGen, true, []);
+	assert.equal(afterCancel.stale, true);
+	assert.equal(afterCancel.fire, "");
+
+	// Re-queue reboot and pass 2 consecutive clear polls -> fires once atomically.
+	const q2 = PowerModel.queue(st, "reboot", t3);
+	st = q2.state;
+	const rGen = st.generation;
+	st = PowerModel.applyPoll(st, rGen, true, []).state;
+	const fired = PowerModel.applyPoll(st, rGen, true, []);
+	assert.equal(fired.stale, false);
+	assert.equal(fired.fire, "reboot");
+	assert.equal(fired.state.pendingAction, "");
+	// A duplicate late poll with rGen cannot fire a second time.
+	const dup = PowerModel.applyPoll(fired.state, rGen, true, []);
+	assert.equal(dup.stale, true);
+	assert.equal(dup.fire, "");
+});
+
 console.log(`unit_js: ${passed} tests passed`);

@@ -24,12 +24,15 @@ Column {
 	property int unreadCount: 0
 	property string workingLabel: ""
 	property string layoutCode: ""
+	property string pendingPowerLabel: ""
+	property bool pendingPowerDanger: false
 
 	readonly property var batteryInfo: LockHudModel.formatBattery(
 		batteryPresent, batteryPercent, batteryPlugged, batteryCharging, batteryCareHeld
 	)
 	readonly property string unreadText: LockHudModel.formatUnreadCount(unreadCount)
-	readonly property bool hasWorking: workingLabel !== ""
+	readonly property bool hasPendingPower: pendingPowerLabel !== ""
+	readonly property bool hasWorking: !hasPendingPower && workingLabel !== ""
 	readonly property bool hasUnread: unreadText !== ""
 	readonly property bool hasLayout: layoutCode !== ""
 	readonly property bool hasBattery: batteryInfo !== null
@@ -49,7 +52,7 @@ Column {
 	anchors.bottomMargin: 56
 	spacing: 10
 
-	visible: (hasAnyChip || showCaps) && opacity > 0.005
+	visible: (hasAnyChip || showCaps || hasPendingPower) && opacity > 0.005
 	opacity: uiFade * (1.0 - 0.18 * inputReveal)
 	transform: Translate {
 		y: Math.round((1 - root.uiFade) * (root.unlocking ? 18 : 24))
@@ -83,6 +86,28 @@ Column {
 			id: innerRow
 			anchors.centerIn: parent
 			spacing: 6
+		}
+	}
+
+	// Quiet pending deferred power notice (aligned above Caps Lock / status row).
+	Item {
+		anchors.right: parent.right
+		width: pendingPowerText.implicitWidth
+		height: pendingPowerText.implicitHeight
+		visible: root.hasPendingPower
+		opacity: 1.0 - 0.4 * root.inputReveal
+
+		Halo {
+			anchors.fill: pendingPowerText
+			source: pendingPowerText
+		}
+
+		StyledText {
+			id: pendingPowerText
+			text: root.pendingPowerLabel
+			font.family: Theme.fontMono
+			font.pixelSize: Theme.fontSizeSmall
+			color: root.pendingPowerDanger ? Theme.critical : Theme.warning
 		}
 	}
 

@@ -44,7 +44,7 @@ def _consume_flag(argv: list[str], idx: int, parsed: ParsedArgs) -> int | None:
     if arg == "--confirm":
         parsed.confirm = True
         return 1
-    if arg in {"--clipboard", "--list"}:
+    if arg in {"--clipboard", "--list", "--when-done", "--no-lock"}:
         parsed.options[arg[2:]] = "1"
         return 1
     if arg == "--window":
@@ -109,14 +109,87 @@ def _dispatch_capture(rest: list[str], options: dict[str, str]) -> Any:
     )
 
 
-def _dispatch_power(rest: list[str], confirm: bool) -> Any:
-    if not rest:
-        raise HalError(
-            "power requires an action: lock|screensaver|suspend|logout|reboot|poweroff",
-            code=2,
-            tip="run 'hal help power' to see available actions",
-        )
-    return system.op_power(rest[0], confirm=confirm)
+def _dispatch_power(rest: list[str], confirm: bool, options: dict[str, str]) -> Any:
+    return system.op_power(
+        _arg(rest, 0, "status"),
+        confirm=confirm,
+        when_done="when-done" in options,
+        lock="no-lock" not in options,
+    )
+
+
+def _split_run_invocation(argv: list[str]) -> tuple[list[str], list[str]] | None:
+    """Detect `hal [leading global opts] run <args...>` before child flags are parsed."""
+    idx = 0
+    while idx < len(argv):
+        arg = argv[idx]
+        if arg in {"-j", "--json", "--list", "-V", "--version", "-h", "--help"}:
+            idx += 1
+        elif arg == "--color":
+            idx += 2
+        elif arg.startswith("--color="):
+            idx += 1
+        elif arg.startswith("-"):
+            return None
+        else:
+            return (argv[:idx], argv[idx + 1 :]) if arg.lower() == "run" else None
+    return None
+
+
+def _parse_run_options(rest: list[str]) -> tuple[bool, str | None, str | None, list[str]]:
+    opts: dict[str, str | None] = {"who": None, "why": None}
+    pos = 0
+    while pos < len(rest):
+        tok = rest[pos]
+        if tok == "--":
+            return False, opts["who"], opts["why"], rest[pos + 1 :]
+        if tok in {"-h", "--help"}:
+            return True, None, None, []
+        if tok in {"--who", "--why"}:
+            if pos + 1 >= len(rest):
+                raise HalError(f"option '{tok}' requires a value", code=2)
+            opts[tok[2:]] = rest[pos + 1]
+            pos += 2
+        elif tok.startswith(("--who=", "--why=")):
+            key, val = tok[2:].split("=", 1)
+            opts[key] = val
+            pos += 1
+        elif tok.startswith("-"):
+            raise HalError(f"unknown option '{tok}' for 'hal run' (put '--' before the command)", code=2)
+        else:
+            return False, opts["who"], opts["why"], rest[pos:]
+    return False, opts["who"], opts["why"], []
+
+
+def _handle_run(prefix: list[str], rest: list[str]) -> int:
+    try:
+        lead = _extract_flags(prefix)
+    except HalError as exc:
+        return _print_error(exc, "-j" in prefix or "--json" in prefix, "auto")
+    color_mode = lead.options.get("color", "auto")
+    if any(arg in {"-h", "--help"} for arg in lead.positional):
+        print(render_target_help("run", Style(color_mode)), end="")
+        return 0
+    try:
+        want_help, who, why, cmd = _parse_run_options(rest)
+        if want_help:
+            print(render_target_help("run", Style(color_mode)), end="")
+            return 0
+        system.op_run(cmd, who=who, why=why)
+    except HalError as exc:
+        return _print_error(exc, lead.as_json, color_mode)
+    return 0
+
+
+def _early_dispatch(argv: list[str]) -> int | None:
+    if len(argv) >= 2 and argv[0] == "_complete":
+        for line in complete_topic(argv[1]):
+            print(line)
+        return 0
+    run_split = _split_run_invocation(argv)
+    if run_split is not None:
+        return _handle_run(*run_split)
+    return None
 
 
 def _dispatch_eval(rest: list[str]) -> Any:
@@ -153,7 +226,7 @@ def _dispatch(cmd: str, rest: list[str], *, confirm: bool, options: dict[str, st
         "cloud": lambda: system.op_cloud(_arg(rest, 0, "list"), _arg(rest, 1), _arg(rest, 2)),
         "sys": lambda: system.op_sys(_arg(rest, 0, "info"), _arg(rest, 1)),
         "reload": lambda: health.op_reload(_arg(rest, 0, "quickshell")),
-        "power": lambda: _dispatch_power(rest, confirm),
+        "power": lambda: _dispatch_power(rest, confirm, options),
         "lock": lambda: system.op_power("lock"),
         "eval": lambda: _dispatch_eval(rest),
     }
@@ -237,10 +310,9 @@ def _print_error(exc: HalError, as_json: bool, color_mode: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) >= 2 and argv[0] == "_complete":
-        for line in complete_topic(argv[1]):
-            print(line)
-        return 0
+    early_rc = _early_dispatch(argv)
+    if early_rc is not None:
+        return early_rc
 
     try:
         parsed = _extract_flags(argv)

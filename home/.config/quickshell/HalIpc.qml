@@ -172,6 +172,12 @@ Scope {
 					locked: Panels.locked,
 					screensaver: Panels.screensaver
 				},
+				power: {
+					pending: Commands.pendingPowerAction,
+					label: Commands.pendingPowerMeta?.pendingLabel ?? "",
+					blockers: Commands.sleepBlockers,
+					summary: Commands.sleepBlockerSummary
+				},
 				modes: root.modesSnapshot(),
 				audio: root.audioSnapshot(),
 				brightness: {
@@ -247,6 +253,34 @@ Scope {
 				return root.ok({ screensaver: Panels.screensaver });
 			}
 			return root.err("unknown panel action: " + act);
+		}
+
+		function power(action: string, target: string, opts: string): string {
+			var act = String(action || "status").toLowerCase();
+			if (act === "status") {
+				return root.ok({
+					pending: Commands.pendingPowerAction,
+					label: Commands.pendingPowerMeta?.pendingLabel ?? "",
+					blockers: Commands.sleepBlockers,
+					summary: Commands.sleepBlockerSummary
+				});
+			}
+			if (act === "cancel") {
+				var cancelled = Commands.cancelPendingPower(true);
+				return root.ok({ cancelled: cancelled, pending: Commands.pendingPowerAction });
+			}
+			if (act === "queue") {
+				var targetAct = String(target || "").toLowerCase();
+				var lockNow = String(opts || "").toLowerCase() !== "no-lock";
+				if (!Commands.queuePower(targetAct, lockNow))
+					return root.err("unknown deferrable power action: " + target + " (expected suspend|reboot|poweroff)");
+				return root.ok({
+					pending: Commands.pendingPowerAction,
+					label: Commands.pendingPowerMeta?.pendingLabel ?? "",
+					locked: Panels.locked
+				});
+			}
+			return root.err("unknown power action: " + act);
 		}
 
 		function mode(domain: string, action: string, value: string): string {

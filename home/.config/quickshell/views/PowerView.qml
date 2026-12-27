@@ -1,4 +1,5 @@
 import ".."
+import "../PowerModel.js" as Power
 import "../widgets"
 import "../widgets/Input.js" as Pointer
 import Quickshell.Wayland
@@ -13,7 +14,11 @@ StandbyWindow {
 	readonly property bool shown: Panels.active === "power"
 	property real progress: 0
 	property int currentIndex: 0
+	// Reboot and Power off stay immediate by default; press W to toggle "When done" for deferrable actions.
+	property bool deferWhenDone: false
 	readonly property bool animating: openAnim.running
+	readonly property bool deferActive: Commands.sleepBlocked && deferWhenDone && Commands.pendingPowerAction === ""
+	readonly property bool hasPendingPower: Commands.pendingPowerAction !== ""
 
 	readonly property var keyMap: ({
 		lock: "L",
@@ -32,6 +37,7 @@ StandbyWindow {
 			confirm: c.confirm ?? "",
 			key: root.keyMap[c.id] ?? "",
 			danger: c.id === "poweroff",
+			deferrable: Power.isDeferrable(c.id),
 			run: c.run
 		}))
 
@@ -49,7 +55,9 @@ StandbyWindow {
 		if (shown) {
 			screen = Panels.screen;
 			currentIndex = 0;
+			deferWhenDone = false;
 			confirm.reset();
+			Commands.refreshSleepBlockers();
 			Pointer.hold(Theme.animNormal);
 			stage.forceActiveFocus();
 		} else {
@@ -78,6 +86,17 @@ StandbyWindow {
 		if (item.confirm !== "" && !confirm.ask(item.id, byPointer))
 			return;
 		Panels.close("power");
+		if (root.deferActive && item.deferrable) {
+			Commands.queuePower(item.id, true);
+			return;
+		}
+		if (root.hasPendingPower) {
+			Commands.cancelPendingPower(false);
+			if (item.id === "suspend") {
+				Commands.suspendNow();
+				return;
+			}
+		}
 		item.run();
 	}
 
@@ -129,10 +148,17 @@ StandbyWindow {
 				if (!event.isAutoRepeat)
 					root.trigger(root.currentIndex, false);
 			} else if (!event.isAutoRepeat && event.modifiers === Qt.NoModifier) {
-				var idx = root.actions.findIndex(a => a.key !== "" && key === a.key.charCodeAt(0));
-				if (idx < 0)
-					return;
-				root.trigger(idx, false);
+				if (key === Qt.Key_W && Commands.sleepBlocked && !root.hasPendingPower) {
+					confirm.reset();
+					root.deferWhenDone = !root.deferWhenDone;
+				} else if (key === Qt.Key_X && root.hasPendingPower) {
+					Commands.cancelPendingPower(true);
+				} else {
+					var idx = root.actions.findIndex(a => a.key !== "" && key === a.key.charCodeAt(0));
+					if (idx < 0)
+						return;
+					root.trigger(idx, false);
+				}
 			} else {
 				return;
 			}
@@ -236,6 +262,21 @@ StandbyWindow {
 							}
 						}
 
+						LineIcon {
+							anchors {
+								right: parent.right
+								top: parent.top
+								rightMargin: 10
+								topMargin: 9
+							}
+							visible: (root.deferActive && slot.modelData.deferrable)
+								|| (Commands.sleepBlocked && !root.hasPendingPower && slot.modelData.id === "suspend")
+							name: "hourglass"
+							size: 13
+							color: slot.selected || slot.armed ? slot.tone : Theme.accentBlue
+							opacity: slot.selected || slot.armed ? 0.95 : 0.72
+						}
+
 						HotkeyHint {
 							anchors {
 								right: parent.right
@@ -275,27 +316,121 @@ StandbyWindow {
 			}
 		}
 
-		// Quiet Halo confirmation prompt below the row only when an action is armed.
-		Halo {
-			anchors.fill: confirmText
-			source: confirmText
-		}
-
-		StyledText {
-			id: confirmText
-			readonly property var armedItem: root.actions.find(a => a.id === confirm.armed) ?? null
+		// Quiet status/mode banner and Halo confirmation prompt below the tile row.
+		Column {
 			anchors.horizontalCenter: parent.horizontalCenter
 			y: tileRow.y + tileRow.height + 24
-			opacity: armedItem ? 1 : 0
-			visible: opacity > 0.01
-			text: !armedItem ? ""
-				: confirm.byPointer ? "Click again to " + armedItem.confirm
-				: "Press Enter or " + armedItem.key + " again to " + armedItem.confirm
-			font.bold: true
-			color: armedItem?.danger ? Theme.critical : Theme.warning
+			spacing: 12
 
-			Behavior on opacity {
-				NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+			Item {
+				id: powerStatusWrap
+				readonly property bool active: root.hasPendingPower || Commands.sleepBlocked
+				readonly property color accent: root.hasPendingPower
+					? ((Commands.pendingPowerMeta?.danger ?? false) ? Theme.critical : Theme.warning)
+					: (root.deferActive ? Theme.accentBlue : Theme.warning)
+
+				anchors.horizontalCenter: parent.horizontalCenter
+				width: statusRow.implicitWidth + 28
+				height: active ? 42 : 0
+				opacity: active ? 1 : 0
+				visible: opacity > 0.01
+
+				Behavior on opacity {
+					NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+				}
+
+				RectangularShadow {
+					anchors.fill: parent
+					radius: Theme.roundingElement
+					offset.y: 8
+					blur: 20
+					color: Theme.alpha(Theme.shadow, 0.36)
+				}
+
+				Squircle {
+					anchors.fill: parent
+					radius: Theme.roundingElement
+					color: Theme.surface
+					borderColor: Theme.tintBorder(powerStatusWrap.accent)
+					borderWidth: Theme.hairline > 0 ? Theme.hairline : 1
+				}
+
+				Row {
+					id: statusRow
+					anchors.centerIn: parent
+					spacing: 10
+
+					LineIcon {
+						anchors.verticalCenter: parent.verticalCenter
+						name: root.hasPendingPower ? (Commands.pendingPowerMeta?.icon ?? "hourglass") : "hourglass"
+						size: 15
+						color: powerStatusWrap.accent
+					}
+
+					StyledText {
+						anchors.verticalCenter: parent.verticalCenter
+						text: root.hasPendingPower
+							? ((Commands.pendingPowerMeta?.pendingLabel ?? "Waiting")
+								+ (Commands.sleepBlockerSummary !== "" ? " · " + Commands.sleepBlockerSummary : ""))
+							: (Commands.sleepBlockerSummary + " running")
+						font.pixelSize: Theme.fontSizeSmall
+						font.bold: true
+						color: Theme.textMain
+					}
+
+					TextButton {
+						anchors.verticalCenter: parent.verticalCenter
+						visible: root.hasPendingPower
+						text: "Cancel"
+						key: "X"
+						subtle: true
+						onClicked: Commands.cancelPendingPower(true)
+					}
+
+					TextButton {
+						anchors.verticalCenter: parent.verticalCenter
+						visible: !root.hasPendingPower && Commands.sleepBlocked
+						text: "When done"
+						key: "W"
+						primary: root.deferActive
+						subtle: !root.deferActive
+						onClicked: {
+							confirm.reset();
+							root.deferWhenDone = !root.deferWhenDone;
+						}
+					}
+				}
+			}
+
+			Item {
+				id: confirmWrap
+				readonly property var armedItem: root.actions.find(a => a.id === confirm.armed) ?? null
+				readonly property string confirmAction: !armedItem ? ""
+					: armedItem.confirm + (root.deferActive && armedItem.deferrable ? " when done" : "")
+
+				anchors.horizontalCenter: parent.horizontalCenter
+				width: confirmText.implicitWidth
+				height: confirmText.implicitHeight
+				opacity: armedItem ? 1 : 0
+				visible: opacity > 0.01
+
+				Behavior on opacity {
+					NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+				}
+
+				Halo {
+					anchors.fill: confirmText
+					source: confirmText
+				}
+
+				StyledText {
+					id: confirmText
+					text: !confirmWrap.armedItem ? ""
+						: confirm.byPointer ? "Click again to " + confirmWrap.confirmAction
+						: "Press Enter or " + confirmWrap.armedItem.key + " again to " + confirmWrap.confirmAction
+					font.bold: true
+					color: confirmWrap.armedItem?.danger ? Theme.critical : Theme.warning
+				}
 			}
 		}
 	}
