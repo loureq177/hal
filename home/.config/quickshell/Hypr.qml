@@ -132,6 +132,14 @@ Singleton {
 		dispatch('function() require("hyprland.workspaces").wake() end');
 	}
 
+	// True when any active non-parked monitor currently has DPMS off.
+	function anyActiveMonitorDpmsOff(): bool {
+		return (Hyprland.monitors.values ?? []).some(m => {
+			var ipc = m?.lastIpcObject;
+			return !!ipc && ipc.dpmsStatus === false && (ipc.x ?? 0) > -10000;
+		});
+	}
+
 	// Serialized Lua dispatch returning Hyprland's stdout ("ok" or error) to `done(said)`.
 	readonly property alias evalBusy: evalProc.busy
 

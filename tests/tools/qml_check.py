@@ -162,6 +162,10 @@ def check_lint(repo: Path) -> list[str]:
                 ):
                     problems.append(f"{rel}:{lineno}: typed property bound to optional chain without ?? fallback (may assign undefined)")
 
+    shell_txt = qml.get(qs / "shell.qml", "")
+    if shell_txt and not re.search(r"^\s*settings\.watchFiles\s*:\s*false\b", shell_txt, re.M):
+        problems.append("shell.qml: must set settings.watchFiles: false (in-process hot-reload destroys active WlSessionLock)")
+
     qmllint = find_qmllint()
     if not qmllint:
         if os.environ.get("HAL_REQUIRE_ALL_TOOLS") == "1":
