@@ -40,11 +40,11 @@ Singleton {
 		if (!ui)
 			return;
 		lastUi = ui;
-		if (committedTheme !== "" && ui.theme?.name === committedTheme) {
+		if (committedTheme !== "" && ui?.theme?.name === committedTheme) {
 			committedTheme = "";
 			previewColors = null;
 		}
-		if (committedAccentKey !== "" && ui.colors?.[committedAccentKey] === committedAccentValue) {
+		if (committedAccentKey !== "" && ui?.colors?.[committedAccentKey] === committedAccentValue) {
 			committedAccentKey = "";
 			committedAccentValue = "";
 			previewColors = null;
@@ -94,7 +94,7 @@ Singleton {
 		committedTheme = "";
 		committedAccentKey = "";
 		committedAccentValue = "";
-		var next = Object.assign({}, ui.colors);
+		var next = Object.assign({}, ui?.colors);
 		next[colorKey] = hexColor;
 		previewColors = next;
 		var ab = String(next.accent_blue ?? "").replace(/^#/, "");
@@ -111,7 +111,7 @@ Singleton {
 		committedAccentValue = hexColor;
 		desktopPreviewActive = false;
 		desktopPreview.cancel();
-		if (ui.colors?.[colorKey] === hexColor) {
+		if (ui?.colors?.[colorKey] === hexColor) {
 			committedAccentKey = "";
 			committedAccentValue = "";
 			previewColors = null;
@@ -123,7 +123,7 @@ Singleton {
 		committedWallpaper = wallPath;
 		desktopPreviewActive = false;
 		desktopPreview.cancel();
-		if (themeName !== "" && ui.theme?.name === themeName) {
+		if (themeName !== "" && ui?.theme?.name === themeName) {
 			committedTheme = "";
 			previewColors = null;
 		}
@@ -161,17 +161,17 @@ Singleton {
 	readonly property string bgDeep: activeColors.bg_deep ?? activeColors.shadow
 
 	readonly property color scrimColor: "#000000"
-	readonly property color backdropColor: alpha(scrimColor, ui.opacity?.dim_special ?? 0.55)
+	readonly property color backdropColor: alpha(scrimColor, ui?.opacity?.dim_special ?? 0.55)
 
-	readonly property int borderSize: ui.border?.size ?? 2
+	readonly property int borderSize: ui?.border?.size ?? 2
 	// The tiles' hairlines go with the windows' border.
 	readonly property int hairline: borderSize > 0 ? 1 : 0
-	readonly property int roundingWindow: ui.rounding?.window ?? 12
+	readonly property int roundingWindow: ui?.rounding?.window ?? 12
 	// The corner a window shows: Hyprland grows the radius by power / 2, the border adds its own.
-	readonly property real roundingShown: roundingWindow > 0 ? roundingWindow * (ui.rounding?.power ?? 2) / 2 + borderSize : 0
+	readonly property real roundingShown: roundingWindow > 0 ? roundingWindow * (ui?.rounding?.power ?? 2) / 2 + borderSize : 0
 	// Derived by apply-ui from rounding.window (two thirds, then 0.6 of that).
-	readonly property int roundingElement: ui.derived?.rounding_element ?? Math.max(6, Math.round(roundingWindow * 2 / 3))
-	readonly property int roundingSubtle: ui.derived?.rounding_subtle ?? Math.max(3, Math.round(roundingElement * 0.6))
+	readonly property int roundingElement: ui?.derived?.rounding_element ?? Math.max(6, Math.round(roundingWindow * 2 / 3))
+	readonly property int roundingSubtle: ui?.derived?.rounding_subtle ?? Math.max(3, Math.round(roundingElement * 0.6))
 	readonly property int paddingCard: 16
 	// Buttons: in a header or a form, and inside a row.
 	readonly property int controlHeight: Math.max(28, fontSize + 14)
@@ -185,11 +185,11 @@ Singleton {
 	// The icon at the start of a launcher row.
 	readonly property int rowIcon: 32
 
-	readonly property string fontFamily: ui.font?.family ?? "sans-serif"
-	readonly property string fontMono: ui.font?.mono ?? "monospace"
+	readonly property string fontFamily: ui?.font?.family ?? "sans-serif"
+	readonly property string fontMono: ui?.font?.mono ?? "monospace"
 	// Pixels, like every font size in the shell. Only the big numbers and
 	// glyphs (clock, temperature, emoji) have sizes of their own.
-	readonly property int fontSize: Math.max(10, Math.min(22, ui.font?.size ?? 16))
+	readonly property int fontSize: Math.max(10, Math.min(22, ui?.font?.size ?? 16))
 	readonly property int fontSizeTiny: Math.max(10, fontSize - 4)
 	readonly property int fontSizeSmall: Math.max(11, fontSize - 2)
 	readonly property int fontSizeBar: Math.max(12, fontSize - 1)
@@ -197,14 +197,14 @@ Singleton {
 	readonly property int fontSizeLarge: fontSize + 2
 
 	// Effective outer window gap (0 when spacing.edge_gaps is disabled).
-	readonly property int gapsOut: ui.derived?.gaps_out ?? ui.spacing?.gaps_out ?? 12
+	readonly property int gapsOut: ui?.derived?.gaps_out ?? ui?.spacing?.gaps_out ?? 12
 	// Bar geometry: shared with Hyprland (look.lua) via apply-ui.
-	readonly property int barHeight: ui.derived?.bar_height ?? 30
+	readonly property int barHeight: ui?.derived?.bar_height ?? 30
 	// Tracks outer window gaps, keeping a tight 6 px margin when windows sit flush to the edges.
 	readonly property int barMarginX: Math.max(6, gapsOut)
-	readonly property int barMarginY: ui.derived?.bar_margin_y ?? 2
+	readonly property int barMarginY: ui?.derived?.bar_margin_y ?? 2
 	// How much of the windows' outer gap the bar gives back on its side.
-	readonly property int barGapTrim: ui.derived?.bar_gap_trim ?? 2
+	readonly property int barGapTrim: ui?.derived?.bar_gap_trim ?? 2
 
 	// The drawers, the toasts and the OSD: below the bar, the drawers and the
 	// toasts at its right end.
@@ -215,7 +215,7 @@ Singleton {
 	readonly property int panelMargin: Math.max(10, gapsOut)
 	readonly property int panelTop: barMarginY * 2 + barHeight + panelMargin
 	// One tiled window alone fills the screen below the bar (look.lua).
-	readonly property bool fillSingle: ui.spacing?.fill_single ?? false
+	readonly property bool fillSingle: ui?.spacing?.fill_single ?? false
 	// Inside a notification card.
 	readonly property int notifPadV: 14
 	readonly property int notifPadH: 16
@@ -266,7 +266,7 @@ Singleton {
 	readonly property color raised: alpha(textMain, 0.05)
 
 	// Hover, selection and fades; movement (cards, lists, scrolling).
-	readonly property int animNormal: ui.animation?.duration ?? 360
+	readonly property int animNormal: ui?.animation?.duration ?? 360
 	readonly property int animFast: Math.round(animNormal / 2)
 
 	// Cubic bezier control points matching Hyprland:
