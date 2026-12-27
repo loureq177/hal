@@ -182,7 +182,7 @@ def _complete_apply_ui(kind: str) -> list[str]:
 
 _STATIC_TOPICS: dict[str, list[str]] = {
     "panels": ["launcher:Launcher", "actions:Quick settings", "notifications:Notifications", "weather:Weather", "look:Theme & wallpaper", "power:Power menu"],
-    "modes": ["status:All modes", "focus:Focus / DND", "dnd:Focus alias", "nightlight:Warm light", "awake:Keep awake", "battery-care:Charge limit", "timer:Timer", "record:Recording", "dictation:Dictation", "debug:Debug watcher"],
+    "modes": ["status:All modes", "focus:Focus / DND", "dnd:Focus alias", "nightlight:Warm light", "awake:Keep awake", "battery-care:Charge limit", "timer:Timer", "record:Recording", "dictation:Dictation", "debug:Error watcher"],
 }
 
 _TOPIC_COMPLETERS: dict[str, Any] = {

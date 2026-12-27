@@ -41,7 +41,7 @@ Singleton {
 	readonly property var pages: [
 		{ key: "displays", label: "Displays", icon: "monitor", keywords: "monitors screens arrangement", desc: "Resolution, refresh rate, scale, rotation and brightness" },
 		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
-		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock focus record debug", desc: "Bar layout and position, quick actions, clock, weather, warm light, focus, recording and debug mode", subs: ["Bar", "Quick actions", "Clock", "Weather", "Warm light", "Focus", "Recording", "Debug"] },
+		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock focus record debug error watcher", desc: "Bar layout and position, quick actions, clock, weather, warm light, focus, recording and error watcher", subs: ["Bar", "Quick actions", "Clock", "Weather", "Warm light", "Focus", "Recording", "Error watcher"] },
 		{ key: "apps", label: "Apps", icon: "package", keywords: "default apps browser editor pdf files image video audio hidden", desc: "Default apps for links and files, and hidden launcher entries", subs: ["Default apps", "Launcher"] },
 		{ key: "quickapps", label: "Quick Apps", icon: "zap", keywords: "special workspaces scratchpad shortcuts hotkeys apps", desc: "Special workspace apps and SUPER+SHIFT shortcuts", subs: ["Configured", "Add"] },
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
@@ -518,12 +518,12 @@ Singleton {
 			night("off", "Turns off at", "sunrise", halfHours(4, 10), Modes.dayStart, Modes.defaultDayStart,
 				v => Modes.setSchedule(Modes.nightStart, v), () => Modes.setSchedule(Modes.nightStart, Modes.defaultDayStart))
 		].concat(bedtimeEntries, [{
-			id: "debug:mode", source: "debug", name: "Debug mode", section: "desktop", sub: "Debug", group: "Desktop › Debug",
-			label: "Debug mode", icon: "bug", kind: "bool", value: Modes.debug, keywords: "debug errors warnings log diagnostics watch",
+			id: "debug:mode", source: "debug", name: "Error watcher", section: "desktop", sub: "Error watcher", group: "Desktop › Error watcher",
+			label: "Error watcher", icon: "bug", kind: "bool", value: Modes.debug, keywords: "debug error watcher errors warnings log diagnostics watch",
 			desc: "Watch Quickshell, Hyprland, and session logs for runtime errors, notify, and write ~/.local/state/shell-debug/errors.jsonl",
-			apply: v => Commands.script("shell-debug " + (v ? "on" : "off")),
+			apply: v => Modes.setDebug(v),
 			isChanged: () => Modes.debug,
-			reset: () => Commands.script("shell-debug off")
+			reset: () => Modes.setDebug(false)
 		}, {
 			id: "apps:hidden", source: "apps", name: "Hidden apps", section: "apps", sub: "Launcher", group: "Apps › Launcher",
 			label: "Hidden apps", icon: "eye-off", kind: "enum", stepless: true, value: "", keywords: "launcher hide show apps",

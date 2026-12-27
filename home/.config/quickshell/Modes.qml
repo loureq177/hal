@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import QtQuick
+import "DebugLogModel.js" as DebugLog
 import "widgets"
 
 // What the session's scripts switched on, from their files in $XDG_RUNTIME_DIR,
@@ -93,9 +94,74 @@ Singleton {
 			return ({ errors: 0, warnings: 0, unique: 0 });
 		}
 	}
-	readonly property int debugErrors: Number(debugSummary.errors) || 0
-	readonly property int debugWarnings: Number(debugSummary.warnings) || 0
+	readonly property int debugErrors: debugClearing ? 0 : (Number(debugSummary.errors) || 0)
+	readonly property int debugWarnings: debugClearing ? 0 : (Number(debugSummary.warnings) || 0)
 	readonly property int debugCount: debugErrors + debugWarnings
+	property var debugEntries: []
+	property bool debugLoading: false
+	readonly property bool debugClearing: _debugClearPending > 0
+	property int _debugClearPending: 0
+	property int _debugLogGen: 0
+	property bool _debugLogWatching: false
+
+	function setDebugLogWatching(active: bool): void {
+		_debugLogWatching = active;
+		if (active) {
+			_refreshDebugEntries();
+		} else {
+			_debugLogGen += 1;
+			debugLoading = false;
+			debugLogReader.cancel();
+		}
+	}
+
+	function _refreshDebugEntries(): void {
+		if (debugClearing)
+			return;
+		_debugLogGen += 1;
+		var gen = _debugLogGen;
+		debugLoading = true;
+		debugLogReader.run([
+			"sh", "-c", '[ -f "$1" ] || exit 0; tail -c "$2" -- "$1" | tail -n "$3"',
+			"sh", root.debugStateDir + "/errors.jsonl",
+			String(DebugLog.MAX_TAIL_BYTES),
+			String(DebugLog.MAX_TAIL_LINES)
+		], {
+			done: (code, out) => {
+				if (gen !== root._debugLogGen || root.debugClearing)
+					return;
+				root.debugLoading = false;
+				root.debugEntries = code === 0 ? DebugLog.parseTail(out, DebugLog.MAX_DISPLAY_ENTRIES, Date.now()) : [];
+			}
+		});
+	}
+
+	function toggleDebug(): void {
+		debugControl.run([Commands.libexec + "shell-debug", "toggle"]);
+	}
+
+	function setDebug(on: bool): void {
+		debugControl.run([Commands.libexec + "shell-debug", on ? "on" : "off"]);
+	}
+
+	function clearDebugLog(): void {
+		_debugClearPending += 1;
+		_debugLogGen += 1;
+		debugLoading = false;
+		debugLogReader.cancel();
+		debugEntries = [];
+		debugControl.run([Commands.libexec + "shell-debug", "clear"], {
+			done: () => {
+				root._debugClearPending = Math.max(0, root._debugClearPending - 1);
+				if (root._debugClearPending === 0 && root._debugLogWatching)
+					root._refreshDebugEntries();
+			}
+		});
+	}
+
+	function openDebugLog(): void {
+		Commands.terminal("shell-debug log");
+	}
 	readonly property bool recording: recordingMarker.loaded
 	readonly property var recordingState: {
 		var empty = { audio: false, mic: false, cam: false };
@@ -550,8 +616,25 @@ Singleton {
 	Marker { id: dictationMarker; path: root.runDir + "/dictation" }
 	Marker { id: dictationBandsMarker; path: root.runDir + "/dictation_bands" }
 	Marker { id: batteryCareMarker; path: root.runDir + "/battery_care" }
+	CommandRunner {
+		id: debugControl
+		mode: "queue"
+	}
+
+	CommandRunner {
+		id: debugLogReader
+		mode: "replace"
+	}
+
 	Marker { id: debugMarker; path: root.runDir + "/shell_debug" }
-	Marker { id: debugSummaryMarker; path: root.debugStateDir + "/summary.json" }
+	Marker {
+		id: debugSummaryMarker
+		path: root.debugStateDir + "/summary.json"
+		onStateChanged: {
+			if (root._debugLogWatching && !root.debugClearing)
+				root._refreshDebugEntries();
+		}
+	}
 
 	FileView {
 		id: overlayAnsFile

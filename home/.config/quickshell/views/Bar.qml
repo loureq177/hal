@@ -500,7 +500,7 @@ PanelWindow {
 		: audioPill.hovered && Audio.playing && !(Panels.active === "actions" && Panels.mode === "sound") ? audioPill
 		: weatherPill.hovered && Weather.current !== null && Prefs.values.weather && Panels.active !== "weather" ? weatherPill
 		: awakePill.hovered && Modes.awake ? awakePill
-		: debugPill.hovered && Modes.debug ? debugPill
+		: debugPill.hovered && Modes.debug && !(Panels.active === "actions" && Panels.mode === "debug") ? debugPill
 		: btPill.hovered && System.btConnected.length > 0 && Panels.active !== "actions" ? btPill
 		: system.hovered && Panels.active !== "actions" ? system
 		: null
@@ -521,7 +521,7 @@ PanelWindow {
 		: activeTipTarget === awakePill
 		? "Keep awake · click to turn off"
 		: activeTipTarget === debugPill
-		? "Debug mode · " + (Modes.debugCount === 0 ? "no errors" : Modes.debugErrors + " errors, " + Modes.debugWarnings + " warnings") + " · click: log · right-click: clear"
+		? "Error watcher · " + (Modes.debugCount === 0 ? "no errors" : Modes.debugErrors + " errors, " + Modes.debugWarnings + " warnings") + " · click: view · right-click: clear"
 		: activeTipTarget === btPill
 		? System.btConnected.map(d => {
 			var pct = System.btBattery(d);
@@ -1259,9 +1259,12 @@ PanelWindow {
 				shown: Modes.debug
 				icon: "bug"
 				value: Modes.debugCount > 0 ? String(Modes.debugCount) : ""
+				isActive: Panels.active === "actions" && Panels.mode === "debug"
+				tone: Modes.debugErrors > 0 ? Theme.critical : Theme.warning
 				textColor: Modes.debugErrors > 0 ? Theme.critical : Modes.debugWarnings > 0 ? Theme.warning : Theme.textDim
-				onActivated: Commands.run("debug-log")
-				onRightClicked: Commands.run("debug-clear")
+				panel: "actions"
+				onActivated: Panels.toggle("actions", "debug")
+				onRightClicked: Modes.clearDebugLog()
 			}
 
 			Pill {

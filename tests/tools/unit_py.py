@@ -1376,8 +1376,51 @@ class TestShellDebug(unittest.TestCase):
         # Single-item batch keeps the concise single-event title format.
         u1, t1, b1, _ = self.sd.format_batch_notification([(e1, 3)], Path("/tmp/errors.jsonl"))
         self.assertEqual(u1, "normal")
-        self.assertEqual(t1, "Debug · quickshell: Audio.qml:34 (×3)")
+        self.assertEqual(t1, "Error watcher · quickshell: Audio.qml:34 (×3)")
         self.assertIn("Unable to assign", b1)
+
+    def test_toggle_off_preserves_stowed_unit_symlink_and_human_status_uses_error_watcher(self):
+        with tempfile.TemporaryDirectory(prefix="test-shell-debug-toggle-") as td:
+            root = Path(td)
+            repo_unit = root / "repo/shell-debug.service"
+            repo_unit.parent.mkdir(parents=True)
+            repo_unit.write_text("[Unit]\nDescription=test\n", encoding="utf-8")
+
+            cfg = root / "cfg"
+            unit_link = cfg / "systemd/user/shell-debug.service"
+            unit_link.parent.mkdir(parents=True)
+            unit_link.symlink_to(repo_unit)
+            wants_link = cfg / "systemd/user/hyprland-session.target.wants/shell-debug.service"
+
+            calls: list[list[str]] = []
+
+            def fake_run(cmd, **_kwargs):
+                calls.append(list(cmd))
+                return mock.Mock(returncode=0)
+
+            env = {
+                "XDG_CONFIG_HOME": str(cfg),
+                "XDG_STATE_HOME": str(root / "state"),
+                "XDG_RUNTIME_DIR": str(root / "run"),
+            }
+            (root / "run").mkdir(parents=True)
+            with mock.patch.dict(os.environ, env, clear=False), \
+                 mock.patch.object(self.sd.subprocess, "run", side_effect=fake_run):
+                self.sd.cmd_toggle_or_set("on")
+                self.assertTrue(wants_link.is_symlink())
+                self.assertTrue(unit_link.is_symlink())
+
+                self.sd.cmd_toggle_or_set("off")
+                self.assertFalse(wants_link.exists() or wants_link.is_symlink())
+                # Stowed unit symlink must never be deleted when turning Error watcher off.
+                self.assertTrue(unit_link.is_symlink())
+                self.assertFalse(any("disable" in c for c in calls))
+
+                buf = io.StringIO()
+                with mock.patch.object(self.sd, "is_unit_active", return_value=True), \
+                     contextlib.redirect_stdout(buf):
+                    self.sd.cmd_status(as_json=False)
+                self.assertIn("Error watcher: on", buf.getvalue())
 
     def test_teardown_undefined_grace_and_external_clear_sync(self):
         asm = self.sd.QuickshellLogAssembler(flush_sec=0.15, teardown_grace_sec=2.0)
