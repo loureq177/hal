@@ -500,6 +500,19 @@ test("SettingsModel handles 2D monitor arrangement overlap, touching, gaps, stop
 		"eDP-1": "0x360",
 		"DP-1": "1920x0",
 	});
+
+	// commitDrag moves a bridge monitor across a peer, re-attaches disconnected peers, and normalizes to (0, 0).
+	const tri = [
+		{ output: "L", x: 0, y: 0, w: 1920, h: 1080 },
+		{ output: "M", x: 1920, y: 0, w: 1920, h: 1080 },
+		{ output: "R", x: 3840, y: 0, w: 1920, h: 1080 },
+	];
+	const dragged = SettingsModel.snapped(tri, 1, 5760, 0, 15);
+	same(dragged, { x: 5760, y: 0 });
+	const committed = SettingsModel.commitDrag(tri, 1, dragged.x, dragged.y);
+	assert.ok(committed !== null && SettingsModel.layoutValid(committed));
+	assert.equal(Math.min(...committed.map(d => d.x)), 0);
+	assert.equal(Math.min(...committed.map(d => d.y)), 0);
 });
 
 // --- CommandQueue.js ---------------------------------------------------------

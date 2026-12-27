@@ -301,6 +301,12 @@ function layoutValid(draft) {
 	return !apart(draft);
 }
 
+function canTouch(draft, i, x, y) {
+	var moved = Object.assign({}, draft[i], { x: x, y: y });
+	return !draft.some((o, j) => j !== i && overlaps(moved, o))
+		&& draft.some((o, j) => j !== i && touching(moved, o));
+}
+
 function canPlace(draft, i, x, y) {
 	var moved = Object.assign({}, draft[i], { x: x, y: y });
 	if (draft.some((o, j) => j !== i && overlaps(moved, o)))
@@ -374,9 +380,9 @@ function snapped(draft, i, x, y, reach) {
 				bestY = v;
 	}
 	var rx = Math.round(bestX ?? x), ry = Math.round(bestY ?? y);
-	if (canPlace(draft, i, rx, ry))
+	if (canTouch(draft, i, rx, ry))
 		return { x: rx, y: ry };
-	// Magnetically project onto the nearest valid edge-touching position so drags can never leave a gap or overlap.
+	// Magnetically project onto the nearest edge-touching position so drags never leave a gap or overlap.
 	var snapCoord = (val, minV, maxV, anchors) => {
 		var c = Math.max(minV, Math.min(maxV, val));
 		var chosen = c, best = reach;
@@ -402,7 +408,7 @@ function snapped(draft, i, x, y, reach) {
 			{ x: cx, y: o.y - s.h },
 			{ x: cx, y: o.y + o.h },
 		]) {
-			if (!canPlace(draft, i, p.x, p.y))
+			if (!canTouch(draft, i, p.x, p.y))
 				continue;
 			var d2 = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
 			if (d2 < bestD2) {
@@ -412,6 +418,32 @@ function snapped(draft, i, x, y, reach) {
 		}
 	}
 	return bestPos ?? { x: s.x, y: s.y };
+}
+
+// Commit tile `i` at (x, y), re-attaching any peers detached by moving a bridge monitor,
+// and normalize draft coordinates to (0, 0) so on-screen values match applied positions.
+function commitDrag(draft, i, x, y) {
+	if (!draft[i] || !canTouch(draft, i, x, y))
+		return null;
+	var next = draft.map((d, j) => j === i ? Object.assign({}, d, { x: x, y: y }) : Object.assign({}, d));
+	if (apart(next)) {
+		var anchored = [next[i]];
+		var rest = next.filter((_, j) => j !== i)
+			.sort((a, b) => Math.hypot(a.x - next[i].x, a.y - next[i].y) - Math.hypot(b.x - next[i].x, b.y - next[i].y));
+		for (const r of rest) {
+			var trial = anchored.concat([r]);
+			if (!canPlace(trial, anchored.length, r.x, r.y)) {
+				var p = snapped(trial, anchored.length, r.x, r.y, 14);
+				r.x = p.x;
+				r.y = p.y;
+			}
+			anchored.push(r);
+		}
+	}
+	if (!layoutValid(next))
+		return null;
+	var x0 = Math.min(...next.map(d => d.x)), y0 = Math.min(...next.map(d => d.y));
+	return next.map(d => Object.assign({}, d, { x: d.x - x0, y: d.y - y0 }));
 }
 
 function normalizePlaces(draft) {
