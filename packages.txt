@@ -57,6 +57,7 @@ cliphist
 fd
 flatpak
 fwupd
+gpu-screen-recorder
 grim
 jq
 libnotify
@@ -73,7 +74,6 @@ tesseract
 tesseract-data-eng
 uv
 v4l-utils
-wf-recorder
 wl-clip-persist
 wl-clipboard
 

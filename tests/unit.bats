@@ -518,7 +518,7 @@ EOF
         bash -c '
             set -euo pipefail
             source "$1/home/.local/libexec/hal/record-screen"
-            # At recording start set_mic_audio on runs before wf-recorder exists.
+            # At recording start set_mic_audio on runs before gpu-screen-recorder exists.
             recorder_running() { return 1; }
             watcher=""
             trap '\''[[ -z "$watcher" ]] || kill "$watcher" 2>/dev/null || true'\'' EXIT
@@ -971,7 +971,7 @@ EOF
     printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"$NOTIFY_LOG"\n' >"$fakebin/notify-send"
     chmod +x "$fakebin"/*
 
-    bash -c 'trap "exit 0" INT; sleep 30' &
+    bash -c 'trap "exit 0" INT TERM; sleep 30' &
     local fake_rec=$!
     printf '%s\n' "$fake_rec" >"$rundir/recording.pid"
     printf '%s\n' "$BATS_TEST_TMPDIR/clip.mp4" >"$rundir/recording_status"
@@ -988,6 +988,60 @@ EOF
     wait "$s1" "$s2"
 
     [[ "$(wc -l <"$notify_log")" -eq 1 ]] || fail "expected exactly 1 saved notification across concurrent stops:" "$(cat "$notify_log")"
+}
+
+@test "record-screen converts region geometry and handles portal cancel vs failure cleanly" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local notify_log="$BATS_TEST_TMPDIR/notify.log"
+    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$BATS_TEST_TMPDIR/cfg/ui" "$rundir"
+    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
+    cp "$REPO/home/.config/ui/ui.sh" "$BATS_TEST_TMPDIR/cfg/ui/ui.sh"
+
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakebin/canberra-gtk-play"
+    printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/pgrep"
+    printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/pactl"
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"$NOTIFY_LOG"\n' >"$fakebin/notify-send"
+    cat >"$fakebin/gpu-screen-recorder" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${FAKE_GSR_MODE:-}" == cancel ]]; then
+    echo "gsr_capture_portal_setup: desktop portal capture failed. It seems like desktop portal capture was canceled by the user." >&2
+    exit 1
+fi
+echo "gsr error: encoder init failed" >&2
+exit 1
+EOF
+    chmod +x "$fakebin"/*
+
+    run env HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
+        bash -c '
+            set -euo pipefail
+            source "$1/home/.local/libexec/hal/record-screen"
+            echo "to_gsr=$(geom_to_gsr_region "100,200 640x360")"
+            echo "from_gsr=$(parse_gsr_region "640x360+100+200")"
+            echo "neg=$(parse_gsr_region "800x600+-100+50")"
+            ! parse_gsr_region "0x360+0+0" && echo "zero_rejected=yes"
+            ! parse_gsr_region "bad" && echo "bad_rejected=yes"
+        ' _ "$REPO"
+    assert_status 0
+    [[ "$output" == *"to_gsr=640x360+100+200"* ]] || fail "geom_to_gsr_region mismatch:" "$output"
+    [[ "$output" == *"from_gsr=100,200 640x360"* ]] || fail "parse_gsr_region mismatch:" "$output"
+    [[ "$output" == *"neg=-100,50 800x600"* ]] || fail "negative offset parse failed:" "$output"
+    [[ "$output" == *"zero_rejected=yes"* ]] || fail "zero-dimension region was accepted:" "$output"
+    [[ "$output" == *"bad_rejected=yes"* ]] || fail "malformed region was accepted:" "$output"
+
+    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" \
+        XDG_RUNTIME_DIR="$rundir" NOTIFY_LOG="$notify_log" FAKE_GSR_MODE=cancel \
+        "$REPO/home/.local/libexec/hal/record-screen" --custom --no-audio --no-delay
+    assert_status 0
+    [[ ! -s "$notify_log" ]] || fail "portal cancel should not notify error:" "$(cat "$notify_log")"
+
+    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" \
+        XDG_RUNTIME_DIR="$rundir" NOTIFY_LOG="$notify_log" FAKE_GSR_MODE=fail \
+        "$REPO/home/.local/libexec/hal/record-screen" --custom --no-audio --no-delay
+    assert_status 1
+    grep -q "encoder init failed" "$notify_log" || fail "portal failure did not surface log error:" "$(cat "$notify_log")"
 }
 
 @test "timer serializes concurrent starts and screenshot/ocr share slurp.lock" {
@@ -1138,4 +1192,43 @@ EOF
     run run_self
     assert_status 0
     [[ "$output" == *"local main diverged (skipped)"* ]] || fail "diverged main not skipped:" "$output"
+}
+
+@test "record-screen passes -w WxH+X+Y and -k h264 to gpu-screen-recorder" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local args_log="$BATS_TEST_TMPDIR/gsr.args"
+    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$fakehome/Videos/Recordings" "$BATS_TEST_TMPDIR/cfg/ui" "$rundir"
+    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
+    cp "$REPO/home/.config/ui/ui.sh" "$BATS_TEST_TMPDIR/cfg/ui/ui.sh"
+
+    cat >"$fakebin/gpu-screen-recorder" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >"$args_log"
+sleep 10
+EOF
+    cat >"$fakebin/gsr-cli" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+    cat >"$fakebin/pactl" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+    cat >"$fakebin/notify-send" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+    chmod +x "$fakebin"/{gpu-screen-recorder,gsr-cli,pactl,notify-send}
+
+    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
+        "$REPO/home/.local/libexec/hal/record-screen" --region=640x360+100+200 --no-delay --no-audio
+    assert_status 0
+    [[ -f "$rundir/record_screen.pid" ]] && kill "$(<"$rundir/record_screen.pid")" 2>/dev/null || true
+
+    local recorded
+    recorded=$(<"$args_log")
+    [[ "$recorded" == *"-w 640x360+100+200"* ]] || fail "missing -w WxH+X+Y spec:" "$recorded"
+    [[ "$recorded" == *"-k h264"* ]] || fail "missing -k h264:" "$recorded"
 }
