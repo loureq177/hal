@@ -1,4 +1,5 @@
 import ".."
+import "../LockHudModel.js" as LockHudModel
 import "../widgets"
 import Quickshell
 import Quickshell.Io
@@ -34,6 +35,10 @@ Scope {
 	property int resumeRefocusStep: 0
 	property bool inputRevealed: false
 	property bool timedOut: false
+	property int hudProbeGen: 0
+	property string workingLabel: ""
+	property string keyboardLayoutCode: ""
+	readonly property int inhibitorPollMs: 4000
 	readonly property int batteryDpmsDelayMs: 15000
 	readonly property int acDpmsDelayMs: 300000
 	readonly property bool useScreensaver: Prefs.values.screensaverEnabled
@@ -51,6 +56,45 @@ Scope {
 
 	function refreshCapsLock(): void {
 		capsProc.run();
+	}
+
+	function refreshInhibitors(): void {
+		if (!root.lockActive || root.unlocking)
+			return;
+		var gen = root.hudProbeGen;
+		inhibitorProc.run(null, {
+			done: (code, out) => {
+				if (gen !== root.hudProbeGen || !root.lockActive || root.unlocking)
+					return;
+				var info = code === 0 ? LockHudModel.parseSleepBlockInhibitors(out) : null;
+				root.workingLabel = info ? info.label : "";
+			}
+		});
+	}
+
+	function refreshKeyboardLayout(): void {
+		if (!root.lockActive || root.unlocking)
+			return;
+		var gen = root.hudProbeGen;
+		layoutProc.run(null, {
+			done: (code, out) => {
+				if (gen !== root.hudProbeGen || !root.lockActive || root.unlocking)
+					return;
+				var info = code === 0 ? LockHudModel.parseKeyboardLayout(out) : null;
+				root.keyboardLayoutCode = info ? info.code : "";
+			}
+		});
+	}
+
+	function stopHudProbes(clearState: bool): void {
+		root.hudProbeGen += 1;
+		inhibitorPoll.stop();
+		inhibitorProc.cancel();
+		layoutProc.cancel();
+		if (clearState) {
+			root.workingLabel = "";
+			root.keyboardLayoutCode = "";
+		}
 	}
 
 	function clearDots(): void {
@@ -117,6 +161,8 @@ Scope {
 			return;
 		root.commitBump = root.commitBump === 0 ? 1 : 0;
 		root.refreshCapsLock();
+		root.refreshInhibitors();
+		root.refreshKeyboardLayout();
 		root.refocusRequested();
 		if (fromResume) {
 			// after_sleep_cmd already runs workspaces.wake(true); only sync state and arm lock DPMS.
@@ -224,6 +270,7 @@ Scope {
 
 	function unlockSuccess(): void {
 		lockDpmsTimer.stop();
+		root.stopHudProbes(false);
 		root.wakeLockDisplay(true);
 		pamTimeout.stop();
 		inputIdleTimer.stop();
@@ -262,8 +309,11 @@ Scope {
 		root.uiFade = instant ? 1 : 0;
 		root.lockedAt = Date.now();
 		root.resetDotsNow();
+		root.stopHudProbes(true);
 		root.lockActive = true;
 		root.refreshCapsLock();
+		root.refreshInhibitors();
+		root.refreshKeyboardLayout();
 		root.scheduleLockDpms();
 		Quickshell.execDetached(["sh", "-c", 'printf "1\\n" > "$1"', "sh", root.runtimeDir + "/quickshell-locked"]);
 		if (!instant)
@@ -287,6 +337,20 @@ Scope {
 		}
 		function onLockRefocus() {
 			root.requestRefocus(true);
+		}
+		function onLockDisplayOffChanged() {
+			if (root.lockActive && !root.unlocking && !Panels.lockDisplayOff) {
+				root.refreshInhibitors();
+				root.refreshKeyboardLayout();
+			}
+		}
+	}
+
+	Connections {
+		target: Hypr
+		function onKeyboardLayoutChanged() {
+			if (root.lockActive && !root.unlocking)
+				root.refreshKeyboardLayout();
 		}
 	}
 
@@ -355,6 +419,7 @@ Scope {
 		}
 		onFinished: {
 			if (root.bgFade <= 0.001) {
+				root.stopHudProbes(true);
 				root.lockActive = false;
 				root.unlocking = false;
 				root.resetDotsNow();
@@ -371,6 +436,7 @@ Scope {
 	}
 	Component.onDestruction: {
 		lockDpmsTimer.stop();
+		root.stopHudProbes(true);
 		Panels.lockDisplayOff = false;
 		System.boostGpu("lock-in", false);
 		System.boostGpu("lock-out", false);
@@ -466,6 +532,26 @@ Scope {
 		onFinished: (code, out) => {
 			root.capsLock = out.trim() === "1";
 		}
+	}
+
+	CommandRunner {
+		id: inhibitorProc
+		mode: "replace"
+		command: ["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "ListInhibitors", "--json=short"]
+	}
+
+	CommandRunner {
+		id: layoutProc
+		mode: "latest"
+		command: ["hyprctl", "devices", "-j"]
+	}
+
+	Timer {
+		id: inhibitorPoll
+		interval: root.inhibitorPollMs
+		repeat: true
+		running: root.lockActive && !root.unlocking && !Panels.lockDisplayOff
+		onTriggered: root.refreshInhibitors()
 	}
 
 	Timer {
@@ -833,32 +919,22 @@ Scope {
 					}
 				}
 
-				// Quiet bottom-right Caps Lock notice at rest (hidden unless Caps Lock is on).
-				Item {
-					anchors.right: parent.right
-					anchors.bottom: parent.bottom
-					anchors.rightMargin: 60
-					anchors.bottomMargin: 56
-					width: capsLabel.implicitWidth
-					height: capsLabel.implicitHeight
-					visible: root.capsLock && !root.inputOpen
-					opacity: root.uiFade * (1.0 - 0.5 * stage.inputReveal)
-					transform: Translate {
-						y: Math.round((1 - root.uiFade) * 16)
-					}
-
-					Halo {
-						anchors.fill: capsLabel
-						source: capsLabel
-					}
-
-					StyledText {
-						id: capsLabel
-						text: "Caps Lock"
-						font.family: Theme.fontMono
-						font.pixelSize: Theme.fontSizeSmall
-						color: Theme.warning
-					}
+				// Bottom-right contextual status HUD and quiet Caps Lock notice aligned with CornerClock.
+				LockStatusHud {
+					uiFade: root.uiFade
+					inputReveal: stage.inputReveal
+					unlocking: root.unlocking
+					pulseActive: root.lockActive && !root.unlocking && !Panels.lockDisplayOff
+					capsLock: root.capsLock
+					inputOpen: root.inputOpen
+					batteryPresent: Battery.present
+					batteryPercent: Battery.percent
+					batteryPlugged: Battery.plugged
+					batteryCharging: Battery.charging
+					batteryCareHeld: Battery.plugged && Modes.batteryCare && !Battery.charging
+					unreadCount: Notifications.history.count
+					workingLabel: root.workingLabel
+					layoutCode: root.keyboardLayoutCode
 				}
 
 				// Freely expanding centered frosted Squircle blooming cleanly on typing:
