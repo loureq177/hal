@@ -580,7 +580,13 @@ StandbyWindow {
 				}
 
 				// Frameless Halo name right beneath each floating card (readable on any wallpaper).
+				Halo {
+					anchors.fill: cardLabel
+					source: cardLabel
+				}
+
 				StyledText {
+					id: cardLabel
 					anchors.horizontalCenter: parent.horizontalCenter
 					y: root.cardTopPad + root.cardH + 10
 					width: root.cardW - 4
@@ -592,8 +598,6 @@ StandbyWindow {
 						: slot.isCurrent ? Theme.textStrong : Theme.textMain
 					opacity: slot.isCurrent || slot.isCommitted ? 1 : 0.82
 					elide: Text.ElideRight
-					layer.enabled: true
-					layer.effect: Halo {}
 				}
 			}
 		}

@@ -184,13 +184,16 @@ PanelWindow {
 			borderWidth: Theme.borderSize
 		}
 
+		Halo {
+			anchors.fill: line
+			source: line
+		}
+
 		Row {
 			id: line
 			anchors.centerIn: parent
 			height: parent.height
 			spacing: 10
-			layer.enabled: true
-			layer.effect: Halo {}
 
 			LineIcon {
 				anchors.verticalCenter: parent.verticalCenter
