@@ -21,6 +21,22 @@ for name, app in pairs(specials) do
 	end
 end
 
+-- Agent sandbox: live peek viewer lives on special:sandbox; transient nested Hyprland
+-- starts silently there so starting a headless sandbox never flashes on the active workspace.
+hl.workspace_rule({ workspace = "special:sandbox", gaps_out = 48 })
+hl.window_rule({
+	name = "sandbox-peek",
+	match = { class = "^(hal\\.sandbox\\.peek)$" },
+	workspace = "special:sandbox",
+})
+hl.window_rule({
+	name = "sandbox-nested-hyprland",
+	match = { class = "^(Hyprland)$" },
+	workspace = "special:sandbox silent",
+	no_anim = true,
+	no_initial_focus = true,
+})
+
 local function name_of(ws)
 	if ws == nil or type(ws.name) ~= "string" then
 		return ""

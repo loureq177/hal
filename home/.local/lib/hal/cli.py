@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from hal import VERSION, HalError, health, hypr, ipc, shell, system
+from hal import VERSION, HalError, health, hypr, ipc, sandbox, shell, system
 from hal.fmt import Style, print_result
 from hal.help import (
     COMMAND_BY_NAME,
@@ -309,8 +309,59 @@ def _print_error(exc: HalError, as_json: bool, color_mode: str) -> int:
     return exc.code
 
 
+def _extract_leading_globals(argv: list[str]) -> tuple[bool, str, list[str]]:
+    """Strip leading global flags (-j/--json/--color) before a raw-passthrough subcommand."""
+    as_json = False
+    color_mode = "auto"
+    idx = 0
+    while idx < len(argv):
+        arg = argv[idx]
+        if arg in {"-j", "--json"}:
+            as_json = True
+            idx += 1
+        elif arg == "--color" and idx + 1 < len(argv):
+            color_mode = argv[idx + 1]
+            idx += 2
+        elif arg.startswith("--color="):
+            color_mode = arg.split("=", 1)[1]
+            idx += 1
+        else:
+            break
+    return as_json, color_mode, argv[idx:]
+
+
+def _run_sandbox_cli(argv: list[str]) -> int | None:
+    as_json, color_mode, tail = _extract_leading_globals(argv)
+    if not tail or resolve_command(tail[0]) != "sandbox":
+        return None
+    sub_args = tail[1:]
+    if not sub_args or (sub_args[0] in {"-h", "--help"}):
+        print(render_target_help("sandbox", Style(color_mode)), end="")
+        return 0
+    if sub_args[0].lower() != "exec":
+        filtered: list[str] = []
+        for token in sub_args:
+            if token in {"-j", "--json"}:
+                as_json = True
+            else:
+                filtered.append(token)
+        sub_args = filtered
+    try:
+        result, raw_rc = sandbox.op_sandbox(sub_args)
+    except SystemExit as exc:
+        return int(exc.code) if isinstance(exc.code, int) else 0
+    except HalError as exc:
+        return _print_error(exc, as_json, color_mode)
+    if raw_rc is not None:
+        return raw_rc
+    print_result("sandbox", result, as_json, color_mode)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     early_rc = _early_dispatch(argv)
+    if early_rc is None:
+        early_rc = _run_sandbox_cli(argv)
     if early_rc is not None:
         return early_rc
 
