@@ -30,6 +30,7 @@ Scope {
 	property int activeDots: 0
 	property int nextDotId: 1
 	property double lockedAt: 0
+	property double lastWakeAt: 0
 	property string pamConfig: "quickshell"
 	property int commitBump: 0
 	property int resumeRefocusStep: 0
@@ -133,11 +134,17 @@ Scope {
 	}
 
 	function wakeLockDisplay(dispatchWake: bool): void {
-		if (!Panels.lockDisplayOff)
+		var needsWake = Panels.lockDisplayOff || (dispatchWake && Hypr.anyActiveMonitorDpmsOff());
+		if (!needsWake)
 			return;
 		Panels.lockDisplayOff = false;
-		if (dispatchWake)
+		if (dispatchWake) {
+			var now = Date.now();
+			if (now - root.lastWakeAt < 500)
+				return;
+			root.lastWakeAt = now;
 			Hypr.wakeDisplays();
+		}
 	}
 
 	function scheduleLockDpms(): void {

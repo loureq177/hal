@@ -7,6 +7,10 @@ import "widgets"
 
 // Windows created later stack above earlier ones on the same layer.
 ShellRoot {
+	// In-process hot-reload destroys an active WlSessionLock without unlocking, stranding
+	// Hyprland in a dead session lock; explicit reloads restart quickshell.service instead.
+	settings.watchFiles: false
+
 	WallpaperView {}
 
 	Variants {
