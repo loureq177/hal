@@ -4,7 +4,7 @@
 REPO="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
 
 # Prevent caller XDG_* overrides from leaking into tests that isolate HOME.
-unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME
+unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME ARDIA_CONFIG_HOME
 
 fail() {
     printf '%s\n' "$@" >&2
@@ -15,10 +15,17 @@ assert_status() {
     [[ "$status" -eq "$1" ]] || fail "expected exit $1, got $status" "--- output:" "$output"
 }
 
+skip_or_fail() {
+    if [[ "${HAL_REQUIRE_ALL_TOOLS:-0}" == "1" ]]; then
+        fail "required by HAL_REQUIRE_ALL_TOOLS=1: $*"
+    fi
+    skip "$*"
+}
+
 need() {
     local tool
     for tool in "$@"; do
-        command -v "$tool" >/dev/null 2>&1 || skip "needs $tool"
+        command -v "$tool" >/dev/null 2>&1 || skip_or_fail "needs $tool"
     done
 }
 

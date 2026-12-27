@@ -164,6 +164,8 @@ def check_lint(repo: Path) -> list[str]:
 
     qmllint = find_qmllint()
     if not qmllint:
+        if os.environ.get("HAL_REQUIRE_ALL_TOOLS") == "1":
+            problems.append("qmllint not found (required by HAL_REQUIRE_ALL_TOOLS=1)")
         return problems
 
     tmp = Path(tempfile.mkdtemp(prefix="qmllint-"))
@@ -338,6 +340,8 @@ def check_seam(repo: Path) -> list[str]:
                         problems.append(f'{rel}: bind description "{desc}" is not registered by hyprland/binds.lua')
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+    elif os.environ.get("HAL_REQUIRE_ALL_TOOLS") == "1":
+        problems.append("lua not found (required by HAL_REQUIRE_ALL_TOOLS=1)")
 
     # 3. Hyprland Lua eval call sites (`require("hyprland.<mod>").<fn>`) exist as exported functions
     hypr_mods: dict[str, set[str]] = {}
@@ -591,6 +595,8 @@ def check_apps(repo: Path) -> list[str]:
                 run = subprocess.run(["luac", "-p", str(lua)], capture_output=True, text=True)
                 if run.returncode:
                     problems.append(f"apps.lua for {b['id']}: {run.stderr.strip()}")
+            elif os.environ.get("HAL_REQUIRE_ALL_TOOLS") == "1":
+                problems.append("luac not found (required by HAL_REQUIRE_ALL_TOOLS=1)")
             shell = json.loads((Path(tmp) / "apps/apps.json").read_text())
             if len(shell["specials"]) != len(specials):
                 problems.append(f"apps.json for {b['id']}: specials missing")
