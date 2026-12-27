@@ -22,5 +22,11 @@ Update [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) when changing module bound
 ## Verify
 
 - Run `./tests/run` before pushing, then verify live by using the new code and trying to break it.
-- For QML/visual changes, run live (`qs -p <repo>/home/.config/quickshell/shell.qml` with `quickshell.service` stopped), capture with `grim`, inspect the pixels locally in chat, and restart `quickshell.service`. Never upload live desktop captures (`grim`, `hal_capture`, `gpu-screen-recorder`) to public PRs, issues, or gists.
+- **Standard agent live UI workflow (`hal sandbox`)**: run live UI tests inside an isolated headless Hyprland + Quickshell session so the user's live desktop stays undisturbed and testing works even while the host desktop is locked:
+  - `hal sandbox start --repo <repo>` (or `./home/.local/bin/hal sandbox start`)
+  - `hal sandbox exec hal panel open actions` / `hal sandbox exec hal health --json`
+  - `hal sandbox capture /tmp/shot.png` (inspect pixels locally in chat; never upload live desktop captures from `grim`, `hal_capture`, or `gpu-screen-recorder` to public PRs, issues, or gists)
+  - `hal sandbox stop` when finished (cleans up all sandbox processes and closes any host peek window)
+  - While the sandbox runs, a bot icon appears in the host top bar; clicking it or pressing `SUPER + SHIFT + Z` (`hal sandbox peek`) toggles a read-only live preview on `special:sandbox`.
+- For host-only integration tests that cannot run inside the sandbox (e.g., physical multi-monitor hotplug or systemd units), run live (`qs -p <repo>/home/.config/quickshell/shell.qml` with `quickshell.service` stopped), capture with `grim`, inspect pixels locally in chat, and restart `quickshell.service`.
 - In PR live-test instructions for contributors: always start with `gh pr checkout <PR>`. Standalone CLI changes can run `./home/.local/bin/hal <cmd>` or `./home/.local/libexec/hal/<cmd>` directly; anything invoked by Quickshell, Hyprland, or systemd must temporarily swap stow from the contributor's live install (`LIVE=$(realpath "$(dirname "$(readlink -f ~/.local/bin/hal)")/../../..")`, `[ "$LIVE" != "$PWD" ] && stow -D -t ~ -d "$LIVE" home && stow -R -t ~ home`, `hal reload all`).

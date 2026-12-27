@@ -46,6 +46,7 @@ def _active_mode_labels(modes: dict[str, Any]) -> list[str]:
         (modes.get("recording"), "recording"),
         (modes.get("dictation"), f"dictation({modes.get('dictation')})"),
         (modes.get("debug"), "debug"),
+        (modes.get("sandbox"), "sandbox"),
     )
     return [label for flag, label in entries if flag]
 

@@ -300,7 +300,10 @@ Singleton {
 		{ id: "sysclean", group: "system", name: "System cleanup", desc: "Caches, orphaned packages, the trash", icon: "trash", keywords: "sysclean", run: () => terminal("sysclean") },
 		{ id: "debug", group: "system", name: "Error watcher", desc: "Watch shell and system runtime errors", icon: "bug", active: Modes.debug, tint: Modes.debugErrors > 0 ? Theme.critical : Theme.warning, keywords: "debug error watcher errors warnings log diagnostics", run: () => Modes.toggleDebug() },
 		{ id: "debug-log", group: "system", name: "Error log", desc: "View recorded shell and system errors", icon: "terminal", keywords: "debug error watcher errors warnings log journal", run: () => Modes.openDebugLog() },
-		{ id: "debug-clear", group: "system", name: "Clear error log", desc: "Reset recorded runtime errors", icon: "trash", keywords: "debug error watcher clear reset log", run: () => Modes.clearDebugLog() },
+		{ id: "debug-clear", group: "system", name: "Clear error log", desc: "Reset recorded runtime errors", icon: "trash", keywords: "debug error watcher clear reset log", run: () => Modes.clearDebugLog() }
+	], Modes.sandbox ? [
+		{ id: "sandbox-peek", group: "system", bind: "Special workspaces: Agent sandbox", name: "Agent sandbox", desc: "Peek at the running agent sandbox", icon: "bot", tint: Theme.accentPurple, keywords: "sandbox agent headless peek preview", run: () => Hypr.exec([localBin + "hal", "sandbox", "peek"]) }
+	] : [], [
 
 		{ id: "power", group: "session", bind: "Session: Power menu", name: "Power menu", icon: "power", keywords: "shutdown session", run: () => open("power", "") },
 		{ id: "screensaver", group: "session", name: "Screensaver", desc: "Topographic animated screensaver", icon: "terminal", keywords: "idle screen saver topo", run: () => Panels.startScreensaver() },

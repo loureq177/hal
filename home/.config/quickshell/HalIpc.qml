@@ -121,7 +121,8 @@ Scope {
 			inCall: Modes.inCall,
 			debug: Modes.debug,
 			debugErrors: Modes.debugErrors,
-			debugWarnings: Modes.debugWarnings
+			debugWarnings: Modes.debugWarnings,
+			sandbox: Modes.sandbox
 		};
 	}
 

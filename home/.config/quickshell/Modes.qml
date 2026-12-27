@@ -14,6 +14,7 @@ Singleton {
 	readonly property string runDir: Quickshell.env("XDG_RUNTIME_DIR")
 	readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/quickshell"
 	readonly property string debugStateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/shell-debug"
+	readonly property bool inSandbox: Quickshell.env("HAL_SANDBOX") === "1"
 
 	// Focus: silences non-critical notifications and optionally dims other windows / blackens wallpaper.
 	property bool focus: false
@@ -85,6 +86,24 @@ Singleton {
 	readonly property bool batteryCare: batteryCareMarker.loaded && batteryCareMarker.state === "on"
 	readonly property bool awake: awakeMarker.loaded
 	readonly property bool debug: debugMarker.loaded
+	readonly property int sandboxPid: {
+		if (inSandbox || !sandboxMarker.loaded || sandboxMarker.state === "")
+			return 0;
+		try {
+			var parsed = JSON.parse(sandboxMarker.state);
+			var pid = parseInt(parsed?.hyprlandPid ?? parsed?.pid ?? 0, 10);
+			return isFinite(pid) && pid > 1 ? pid : 0;
+		} catch (e) {
+			return 0;
+		}
+	}
+	property bool sandboxAlive: false
+	readonly property bool sandbox: !inSandbox && sandboxPid > 0 && sandboxAlive
+
+	onSandboxPidChanged: {
+		if (sandboxPid <= 0)
+			sandboxAlive = false;
+	}
 	readonly property var debugSummary: {
 		if (!debugSummaryMarker.loaded || debugSummaryMarker.state === "")
 			return ({ errors: 0, warnings: 0, unique: 0 });
@@ -635,6 +654,23 @@ Singleton {
 				root._refreshDebugEntries();
 		}
 	}
+	Marker { id: sandboxMarker; path: root.runDir + "/hal_sandbox" }
+
+	FileView {
+		id: sandboxProcStat
+		path: !root.inSandbox && root.sandboxPid > 0 ? ("/proc/" + root.sandboxPid + "/stat") : ""
+		printErrors: false
+		onLoaded: root.sandboxAlive = text().includes("(Hyprland)") && !/\)\s+Z\b/.test(text())
+		onLoadFailed: root.sandboxAlive = false
+	}
+
+	Timer {
+		id: sandboxAlivePoll
+		interval: 3000
+		repeat: true
+		running: !root.inSandbox && root.sandboxPid > 0
+		onTriggered: sandboxProcStat.reload()
+	}
 
 	FileView {
 		id: overlayAnsFile
@@ -668,14 +704,16 @@ Singleton {
 		} else {
 			dimOthers(false);
 		}
-		Quickshell.execDetached([Commands.libexec + "battery-care", "--sync"]);
-		readNightLight();
+		if (!inSandbox) {
+			Quickshell.execDetached([Commands.libexec + "battery-care", "--sync"]);
+			readNightLight();
+		}
 	}
 
 	Connections {
 		target: Hyprland
 		function onRawEvent(ev) {
-			if (ev.name !== "screencastv2")
+			if (root.inSandbox || ev.name !== "screencastv2")
 				return;
 			var on = String(ev.data ?? "").split(",")[0] === "1";
 			root.screencasts = Math.max(0, root.screencasts + (on ? 1 : -1));
@@ -690,7 +728,7 @@ Singleton {
 
 	Timer {
 		id: effectsSync
-		running: true
+		running: !root.inSandbox
 		onTriggered: Quickshell.execDetached(["sh", "-c", '[ -x "$1" ] && exec "$1"', "sh", Commands.localBin + "ghostty-effects"])
 	}
 }

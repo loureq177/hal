@@ -55,6 +55,7 @@ _CMD_ROWS: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
     ("clean", ("sysclean",), "hal clean [--auto]", "Clean caches, orphans, logs, clipboard & trash"),
     ("events", (), "hal events [--count N]", "Stream Hyprland socket2 events as NDJSON"),
     ("eval", (), "hal eval <LUA>", "Evaluate Lua inside running Hyprland"),
+    ("sandbox", ("sb",), "hal sandbox <start|stop|status|exec|capture|peek> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
     ("completions", (), "hal completions [zsh]", "Print zsh completion script"),
     ("mcp", (), "hal mcp", "Run self-steering FastMCP stdio server"),
 )

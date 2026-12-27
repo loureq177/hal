@@ -120,7 +120,7 @@ PanelWindow {
 	readonly property string visibleSpecial: Hypr.visibleSpecialOn(modelData)
 	// Joined first so the list only changes when the set of specials does.
 	readonly property string specialsKey: Hypr.specials
-		.filter(n => Prefs.findSpecial(n)?.inBar !== false)
+		.filter(n => n !== "sandbox" && Prefs.findSpecial(n)?.inBar !== false)
 		.sort()
 		.join("\n")
 
@@ -501,6 +501,7 @@ PanelWindow {
 		: audioPill.hovered && Audio.playing && !(Panels.active === "actions" && Panels.mode === "sound") ? audioPill
 		: weatherPill.hovered && Weather.current !== null && Prefs.values.weather && Panels.active !== "weather" ? weatherPill
 		: awakePill.hovered && Modes.awake ? awakePill
+		: sandboxPill.hovered && Modes.sandbox ? sandboxPill
 		: debugPill.hovered && Modes.debug && !(Panels.active === "actions" && Panels.mode === "debug") ? debugPill
 		: btPill.hovered && System.btConnected.length > 0 && Panels.active !== "actions" ? btPill
 		: system.hovered && Panels.active !== "actions" ? system
@@ -523,6 +524,9 @@ PanelWindow {
 		? [Weather.location, Weather.current?.feelsLike ? "Feels like " + Weather.current.feelsLike : ""].filter(t => t !== "").join(" · ") || "Weather"
 		: activeTipTarget === awakePill
 		? "Keep awake · click to turn off"
+		: activeTipTarget === sandboxPill
+		? "Agent sandbox · " + (bar.visibleSpecial === "sandbox" ? "click to hide" : "click to peek")
+			+ (Keybinds.chordFor("Special workspaces: Agent sandbox") ? " · " + Keybinds.prose(Keybinds.chordFor("Special workspaces: Agent sandbox")) : "")
 		: activeTipTarget === debugPill
 		? "Error watcher · " + (Modes.debugCount === 0 ? "no errors" : Modes.debugErrors + " errors, " + Modes.debugWarnings + " warnings") + " · click: view · right-click: clear"
 		: activeTipTarget === btPill
@@ -1268,6 +1272,17 @@ PanelWindow {
 				shown: Modes.awake
 				icon: "coffee"
 				onActivated: Commands.run("awake")
+			}
+
+			Pill {
+				id: sandboxPill
+				shown: Modes.sandbox
+				icon: "bot"
+				isActive: bar.visibleSpecial === "sandbox"
+				tone: Theme.accentPurple
+				textColor: isActive ? Theme.accentPurple : Theme.accentBlue
+				onActivated: Hypr.exec([Commands.localBin + "hal", "sandbox", "peek"])
+				onRightClicked: Hypr.closeSpecial("sandbox")
 			}
 
 			Pill {
