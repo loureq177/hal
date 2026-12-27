@@ -138,7 +138,7 @@ end
 env("SAL_USE_VCLPLUGIN", "gtk3")
 env("QT_QPA_PLATFORMTHEME", "qt6ct")
 if has_nvidia() then
-	-- NVDEC drops parts of keyframes in wf-recorder's casts: libav decodes H.264.
+	-- NVDEC drops parts of keyframes in H.264 screencasts: libav decodes H.264.
 	env("GST_PLUGIN_FEATURE_RANK", "nvh264dec:NONE")
 end
 

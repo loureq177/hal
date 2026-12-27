@@ -349,7 +349,7 @@ listed_packages() {
     local needed=(
         qs notify-send nmcli brightnessctl checkupdates pacdiff paccache cliphist wl-copy wl-paste
         hyprctl Hyprland hypridle hyprsunset hyprpicker pw-record sox uv flock jq grim slurp socat
-        tesseract canberra-gtk-play satty wf-recorder pactl wpctl v4l2-ctl powerprofilesctl
+        tesseract canberra-gtk-play satty gpu-screen-recorder gsr-cli pactl wpctl v4l2-ctl powerprofilesctl
         curl playerctl stow python3 dconf systemd-inhibit xdg-open ghostty flatpak git
     )
     # Not here: the browser and the specials' apps (catalog.toml, checked above) and

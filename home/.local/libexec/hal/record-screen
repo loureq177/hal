@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# record-screen [stop | set <audio|mic|cam> <on|off> | toggle <audio|mic|cam> | [--screen|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--no-delay]]
-# Records the focused screen (wf-recorder + optional webcam overlay) or a chosen window,
-# workspace, region, or monitor (via PipeWire portal) with live-toggleable audio and microphone.
+# record-screen [stop | set <audio|mic|cam> <on|off> | toggle <audio|mic|cam> | [--screen|--region[=WxH+X+Y]|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--no-delay]]
+# Records the focused screen, a chosen region, or a PipeWire portal target (window, workspace,
+# region, or monitor) with gpu-screen-recorder, live-toggleable audio/mic, and optional webcam overlay.
 set -euo pipefail
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]] && [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    echo "usage: record-screen [stop | set <audio|mic|cam> <on|off> | toggle <audio|mic|cam> | [--screen|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--no-delay]]"
+    echo "usage: record-screen [stop | set <audio|mic|cam> <on|off> | toggle <audio|mic|cam> | [--screen|--region[=WxH+X+Y]|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--no-delay]]"
     exit 0
 fi
 
@@ -15,12 +15,12 @@ CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 STATUS_FILE="$RUN_DIR/recording_status"
 STATE_FILE="$RUN_DIR/recording_state"
 REC_PID_FILE="$RUN_DIR/recording.pid"
+REC_LOG_FILE="$RUN_DIR/recording.log"
+GSR_IPC_SOCK="$RUN_DIR/recording_gsr.sock"
 OVERLAY_REQ_FILE="$RUN_DIR/record_overlay_req"
 OVERLAY_ANS_FILE="$RUN_DIR/record_overlay_ans"
 CAM_SAVED_FILE="$RUN_DIR/record_cam_saved"
 CAM_SPAWN_FILE="$RUN_DIR/recording_webcam_spawn"
-PORTAL_READY_FILE="$RUN_DIR/record_portal_ready"
-PORTAL_LOG_FILE="$RUN_DIR/record_portal.log"
 
 CAM_PID_FILE="$RUN_DIR/recording_webcam.pid"
 MIX_MODULE_FILE="$RUN_DIR/recording_mix_module"
@@ -38,8 +38,9 @@ CAM_DEFAULT_Y=1000
 CAM_DEFAULT_W=360
 CAM_DEFAULT_H=202
 COUNTDOWN_SEC=3
+RECORD_FPS=60
+GSR_PROC_PATTERN='^([^ ]*/)?gpu-screen-recorder( |$)'
 WEBCAM_HELPER="$HOME/.local/lib/dotfiles/webcam-overlay.py"
-PORTAL_HELPER="$HOME/.local/lib/dotfiles/record-portal.py"
 
 source "$HOME/.local/lib/dotfiles/capture.sh"
 
@@ -66,7 +67,7 @@ cam_running() {
 }
 
 recorder_running() {
-    if pgrep -x wf-recorder >/dev/null; then
+    if pgrep -f "$GSR_PROC_PATTERN" >/dev/null; then
         return 0
     fi
     [[ -f "$REC_PID_FILE" ]] && kill -0 "$(<"$REC_PID_FILE")" 2>/dev/null
@@ -150,8 +151,16 @@ save_webcam_geometry() {
 stop_webcam() {
     save_webcam_geometry || true
     if [[ -f "$CAM_PID_FILE" ]]; then
-        kill "$(<"$CAM_PID_FILE")" 2>/dev/null || true
+        local pid
+        pid=$(<"$CAM_PID_FILE")
         rm -f "$CAM_PID_FILE"
+        if [[ -n "$pid" ]]; then
+            kill "$pid" 2>/dev/null || true
+            for _ in $(seq 1 20); do
+                kill -0 "$pid" 2>/dev/null || break
+                sleep 0.05
+            done
+        fi
     fi
     rm -f "$CAM_SPAWN_FILE"
 }
@@ -165,7 +174,7 @@ cleanup_extras() {
     rm -f "$MIC_SOURCE_FILE"
     unload_module_file "$MIX_MODULE_FILE"
     mic_restore "$MIC_UNMUTED"
-    rm -f "$STATE_FILE" "$PORTAL_READY_FILE"
+    rm -f "$STATE_FILE" "$GSR_IPC_SOCK"
 }
 
 set_desktop_audio() {
@@ -221,7 +230,7 @@ mic_switch_source() {
 mic_watch_loop() {
     local source
     # Only the mic loopback's lifetime matters: set_mic_audio on also runs before
-    # wf-recorder starts, so recorder_running is still false here at that point.
+    # gpu-screen-recorder starts, so recorder_running is still false here at that point.
     while [[ -f "$MIC_LOOP_FILE" ]]; do
         source=$(pactl get-default-source 2>/dev/null) || source=""
         [[ -n "$source" ]] && mic_switch_source "$source"
@@ -260,54 +269,44 @@ set_mic_audio() {
     fi
 }
 
-# Encodes on Hyprland's GPU (first of AQ_DRM_DEVICES): NVENC on NVIDIA, VA-API
-# elsewhere, x264 without an H.264 encoder.
-primary_gpu_dev() {
-    local card="${AQ_DRM_DEVICES:-}" cards
-    card="${card%%:*}"
-    if [[ -z "$card" ]]; then
-        shopt -s nullglob
-        cards=(/dev/dri/card*)
-        shopt -u nullglob
-        card="${cards[0]:-}"
-    fi
-    if [[ -n "$card" && -e "$card" ]]; then
-        echo "/sys/class/drm/$(basename "$(readlink -f "$card")")/device"
-    fi
+# Convert slurp/Hyprland geometry ("X,Y WxH") to gpu-screen-recorder region ("WxH+X+Y").
+geom_to_gsr_region() {
+    local x y w h
+    IFS=', x' read -r x y w h <<<"$1"
+    printf '%sx%s+%s+%s\n' "$w" "$h" "$x" "$y"
 }
 
-primary_gpu_driver() {
-    local dev
-    dev=$(primary_gpu_dev)
-    [[ -n "$dev" ]] && readlink -f "$dev/driver" 2>/dev/null || true
-}
-
-vaapi_render_node() {
-    local dev node
-    dev=$(primary_gpu_dev)
-    [[ -n "$dev" ]] || return 1
-    for node in "$dev"/drm/renderD*; do
-        node="/dev/dri/${node##*/}"
-        if [[ -c "$node" ]] && grep -q "VAProfileH264.*EncSlice" < <(vainfo --display drm --device "$node" 2>/dev/null); then
-            echo "$node"
-            return 0
-        fi
-    done
+# Validate and convert a gpu-screen-recorder region ("WxH+X+Y") to "X,Y WxH".
+parse_gsr_region() {
+    local spec=$1
+    if [[ "$spec" =~ ^([0-9]+)x([0-9]+)\+(-?[0-9]+)\+(-?[0-9]+)$ ]] && ((BASH_REMATCH[1] > 0 && BASH_REMATCH[2] > 0)); then
+        printf '%s,%s %sx%s\n' "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+        return 0
+    fi
     return 1
 }
 
-encoder_args() {
-    local drv node
-    drv=$(primary_gpu_driver)
-    if [[ "$drv" == */nvidia ]]; then
-        echo "-c h264_nvenc -p preset=p4 -p rc=vbr -p cq=23"
-        return
+last_log_line() {
+    local file=$1
+    [[ -s "$file" ]] || return 0
+    awk 'NF { line = $0 } END { print line }' "$file" 2>/dev/null || true
+}
+
+# Mix through a dedicated null sink so computer audio and microphone can be
+# toggled live mid-recording without restarting gpu-screen-recorder.
+setup_audio_mix() {
+    AUDIO_ARGS=()
+    local mix_mod
+    if mix_mod=$(pactl load-module module-null-sink sink_name=record_mix sink_properties=device.description=record_mix 2>/dev/null); then
+        echo "$mix_mod" >"$MIX_MODULE_FILE"
+        $AUDIO && set_desktop_audio on
+        $MIC && set_mic_audio on
+        for _ in $(seq 1 20); do
+            grep -q 'record_mix\.monitor' < <(pactl list short sources 2>/dev/null) && break
+            sleep 0.05
+        done
+        AUDIO_ARGS=(-ac aac -a "device:record_mix.monitor")
     fi
-    if node=$(vaapi_render_node); then
-        echo "-c h264_vaapi -d $node"
-        return
-    fi
-    echo "-c libx264 -x yuv420p"
 }
 
 webcam_device() {
@@ -588,10 +587,18 @@ stop_recording() {
         pid=$(<"$claim")
         rm -f "$claim"
     fi
-    if [[ -n "$pid" ]] && kill -INT "$pid" 2>/dev/null; then
+
+    # Prefer GSR's IPC stop when its socket is live (waits until MP4 is finalized),
+    # falling back to SIGTERM (unlike SIGINT, never SIG_IGN when backgrounded from bash).
+    if [[ -S "$GSR_IPC_SOCK" ]] && command -v gsr-cli >/dev/null 2>&1; then
+        if timeout 5 gsr-cli -ipc "$GSR_IPC_SOCK" stop >/dev/null 2>&1; then
+            stopped=true
+        fi
+    fi
+    if ! $stopped && [[ -n "$pid" ]] && kill -TERM "$pid" 2>/dev/null; then
         stopped=true
     fi
-    if pkill -INT -x wf-recorder 2>/dev/null; then
+    if ! $stopped && pkill -TERM -f "$GSR_PROC_PATTERN" 2>/dev/null; then
         stopped=true
     fi
 
@@ -606,9 +613,9 @@ stop_recording() {
         rm -f "$STATUS_FILE"
     fi
 
-    # Wait for the recorder to flush EOS before tearing down the PipeWire mix/loopbacks.
+    # Wait for the recorder to flush and finalize the MP4 before tearing down the PipeWire mix/loopbacks.
     for _ in $(seq 1 50); do
-        if ! pgrep -x wf-recorder >/dev/null && [[ -z "$pid" || ! -d "/proc/$pid" ]]; then
+        if ! pgrep -f "$GSR_PROC_PATTERN" >/dev/null && [[ -z "$pid" || ! -d "/proc/$pid" ]]; then
             break
         fi
         sleep 0.1
@@ -617,7 +624,7 @@ stop_recording() {
     cleanup_extras
     exec 200>&-
 
-    if [[ -n "$file" && -f "$file" ]]; then
+    if [[ -n "$file" && -s "$file" ]]; then
         notify_saved "$file"
     else
         play_sound dialog-warning
@@ -671,6 +678,7 @@ cleanup_extras
 rm -f "$STATUS_FILE" "$REC_PID_FILE"
 
 MODE="screen"
+REGION_SPEC=""
 AUDIO=true
 MIC=false
 CAM=false
@@ -683,6 +691,8 @@ CAM_H=""
 for arg in "$@"; do
     case "$arg" in
     --screen) MODE="screen" ;;
+    --region) MODE="region"; REGION_SPEC="" ;;
+    --region=*) MODE="region"; REGION_SPEC="${arg#--region=}" ;;
     --custom | --portal | --window) MODE="custom" ;;
     --audio) AUDIO=true ;;
     --no-audio) AUDIO=false ;;
@@ -717,12 +727,12 @@ CAM_H="${CAM_H:-$CAM_DEFAULT_H}"
 
 # Clean up setup artifacts if aborted before the recorder is running.
 STARTED=false
-PORTAL_PID=""
+REC_PID=""
 on_exit() {
-    rm -f "$OVERLAY_REQ_FILE" "$OVERLAY_ANS_FILE" "$PORTAL_READY_FILE"
+    rm -f "$OVERLAY_REQ_FILE" "$OVERLAY_ANS_FILE"
     if ! $STARTED; then
-        if [[ -n "$PORTAL_PID" ]]; then
-            kill "$PORTAL_PID" 2>/dev/null || true
+        if [[ -n "$REC_PID" ]]; then
+            kill -TERM "$REC_PID" 2>/dev/null || true
         fi
         rm -f "$STATUS_FILE" "$REC_PID_FILE"
         cleanup_extras
@@ -731,164 +741,110 @@ on_exit() {
 trap on_exit EXIT
 trap 'exit 143' INT TERM
 
-# --- Custom mode: PipeWire portal capture (window, workspace, region, or monitor) ---
-if [[ "$MODE" == custom ]]; then
-    FILE="$OUT_DIR/$(date +'%Y-%m-%d_%H-%M-%S').mp4"
-    rm -f "$PORTAL_READY_FILE" "$PORTAL_LOG_FILE"
-    PORTAL_ENC="x264"
-    if [[ "$(primary_gpu_driver)" == */nvidia ]]; then
-        PORTAL_ENC="nvenc"
-    elif vaapi_render_node >/dev/null; then
-        PORTAL_ENC="vaapi"
-    fi
-
-    python3 "$PORTAL_HELPER" \
-        --output "$FILE" \
-        --audio-source "record_mix.monitor" \
-        --encoder "$PORTAL_ENC" \
-        --ready-file "$PORTAL_READY_FILE" \
-        --wait-go 200>&- >"$PORTAL_LOG_FILE" 2>&1 &
-    PORTAL_PID=$!
-
-    # Wait for user to pick a source in hyprland-share-picker (or cancel).
-    while :; do
-        if [[ -s "$PORTAL_READY_FILE" ]] && grep -q '^READY$' "$PORTAL_READY_FILE" 2>/dev/null; then
-            break
+GEOM=""
+CAPTURE_TARGET=""
+case "$MODE" in
+screen)
+    GEOM=$(focused_monitor_geom)
+    [[ -n "$GEOM" ]] || exit 0
+    CAPTURE_TARGET=$(focused_output)
+    [[ -n "$CAPTURE_TARGET" ]] || CAPTURE_TARGET="screen"
+    ;;
+region)
+    if [[ -n "$REGION_SPEC" ]]; then
+        if ! GEOM=$(parse_gsr_region "$REGION_SPEC"); then
+            echo "record-screen: invalid region '$REGION_SPEC' (expected WxH+X+Y)" >&2
+            exit 2
         fi
-        if ! kill -0 "$PORTAL_PID" 2>/dev/null; then
-            portal_rc=0
-            wait "$PORTAL_PID" || portal_rc=$?
-            PORTAL_PID=""
-            # Exit code 3 = user cancelled the portal share picker.
-            if ((portal_rc == 0 || portal_rc == 3)); then
-                exit 0
-            fi
-            err_msg=$(tail -n 1 "$PORTAL_LOG_FILE" 2>/dev/null || true)
-            play_sound dialog-warning
-            notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording failed" "${err_msg:-Portal share picker failed (exit $portal_rc)}" 2>/dev/null || true
-            exit 1
-        fi
-        sleep 0.05
-    done
-
-    MON_GEOM=$(focused_monitor_geom)
-    if ((DELAY > 0)) && [[ -n "$MON_GEOM" ]]; then
-        run_countdown "$MON_GEOM" "$DELAY" || exit 0
+        CAPTURE_TARGET="$REGION_SPEC"
+    else
+        {
+            flock -n 202 || exit 0
+            pick_region --windows --outputs || exit 0
+        } 202>"$RUN_DIR/slurp.lock"
+        is_click "$GEOM" && exit 0
+        CAPTURE_TARGET=$(geom_to_gsr_region "$GEOM")
     fi
+    ;;
+custom)
+    CAPTURE_TARGET="portal"
+    CAM=false
+    ;;
+esac
 
-    if MIX_MOD=$(pactl load-module module-null-sink sink_name=record_mix sink_properties=device.description=record_mix 2>/dev/null); then
-        echo "$MIX_MOD" >"$MIX_MODULE_FILE"
-        $AUDIO && set_desktop_audio on
-        $MIC && set_mic_audio on
-        for _ in $(seq 1 20); do
-            grep -q 'record_mix\.monitor' < <(pactl list short sources 2>/dev/null) && break
-            sleep 0.05
-        done
+if [[ "$MODE" != custom ]]; then
+    if $CAM && ! $SKIP_PLACE; then
+        pick_webcam_placement "$GEOM" || exit 0
     fi
-
-    printf '%s\nportal\n' "$FILE" >"$STATUS_FILE"
-    echo "$PORTAL_PID" >"$REC_PID_FILE"
-
-    kill -USR1 "$PORTAL_PID" 2>/dev/null || true
-    portal_err=""
-    for _ in $(seq 1 80); do
-        if [[ -s "$PORTAL_READY_FILE" ]]; then
-            state_line=$(head -n 1 "$PORTAL_READY_FILE" 2>/dev/null || true)
-            if [[ "$state_line" == "STARTED" ]]; then
-                break
-            elif [[ "$state_line" == ERROR:* ]]; then
-                portal_err="${state_line#ERROR:}"
-                break
-            fi
-        fi
-        kill -0 "$PORTAL_PID" 2>/dev/null || break
-        sleep 0.05
-    done
-    rm -f "$PORTAL_READY_FILE"
-
-    if [[ -n "$portal_err" ]] || ! kill -0 "$PORTAL_PID" 2>/dev/null; then
-        [[ -n "$portal_err" ]] || portal_err=$(tail -n 1 "$PORTAL_LOG_FILE" 2>/dev/null || true)
-        play_sound dialog-warning
-        notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording failed" "${portal_err:-Portal recorder exited right after starting}" 2>/dev/null || true
-        exit 1
+    # Show the live webcam before the countdown so you can see your frame before recording begins.
+    if $CAM; then
+        start_webcam "$GEOM" "$CAM_X" "$CAM_Y" "$CAM_W" "$CAM_H"
     fi
-
-    write_state
-    STARTED=true
-    exec 200>&-
-    # Clean up state and notify if the portal stream ends on its own (e.g. recorded window closed).
-    (
-        trap - EXIT INT TERM
-        while kill -0 "$PORTAL_PID" 2>/dev/null; do
-            sleep 0.5
-        done
-        exec 201>"$RUN_DIR/record_ctrl.lock"
-        flock -w 5 201 || exit 0
-        if [[ -f "$REC_PID_FILE" && "$(<"$REC_PID_FILE")" == "$PORTAL_PID" ]]; then
-            rm -f "$REC_PID_FILE" "$STATUS_FILE"
-            cleanup_extras
-            exec 201>&-
-            if [[ -s "$FILE" ]]; then
-                notify_saved "$FILE"
-            else
-                play_sound dialog-warning
-                notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording stopped" "Portal stream ended before saving" 2>/dev/null || true
-            fi
-        fi
-    ) 200>&- >/dev/null 2>&1 &
-    disown
-    disown "$PORTAL_PID" 2>/dev/null || true
-    exit 0
-fi
-
-# --- Screen mode: current monitor (wf-recorder + optional webcam overlay) ----
-GEOM=$(focused_monitor_geom)
-[[ -n "$GEOM" ]] || exit 0
-
-if $CAM && ! $SKIP_PLACE; then
-    pick_webcam_placement "$GEOM" || exit 0
-fi
-
-# Show the live webcam before the countdown so you can see your frame before recording begins.
-if $CAM; then
-    start_webcam "$GEOM" "$CAM_X" "$CAM_Y" "$CAM_W" "$CAM_H"
-fi
-
-if ((DELAY > 0)); then
-    run_countdown "$GEOM" "$DELAY" || exit 0
+    if ((DELAY > 0)); then
+        run_countdown "$GEOM" "$DELAY" || exit 0
+    fi
 fi
 
 FILE="$OUT_DIR/$(date +'%Y-%m-%d_%H-%M-%S').mp4"
-printf '%s\n%s\n%d %d %d %d\n' "$FILE" "$GEOM" "$CAM_X" "$CAM_Y" "$CAM_W" "$CAM_H" >"$STATUS_FILE"
+rm -f "$REC_LOG_FILE" "$GSR_IPC_SOCK"
+setup_audio_mix
 
-# Always mix through a dedicated null sink so computer audio and microphone can be
-# toggled live mid-recording without restarting wf-recorder.
-AUDIO_ARGS=()
-if MIX_MOD=$(pactl load-module module-null-sink sink_name=record_mix sink_properties=device.description=record_mix 2>/dev/null); then
-    echo "$MIX_MOD" >"$MIX_MODULE_FILE"
-    $AUDIO && set_desktop_audio on
-    $MIC && set_mic_audio on
-    AUDIO_ARGS=(-C aac "--audio=record_mix.monitor")
-fi
+GSR_ARGS=(
+    -w "$CAPTURE_TARGET"
+    -f "$RECORD_FPS"
+    -k h264
+    -fallback-cpu-encoding yes
+    -ipc "$GSR_IPC_SOCK"
+    "${AUDIO_ARGS[@]}"
+    -o "$FILE"
+)
 
-write_state
-
-read -ra ENCODER_ARGS <<<"$(encoder_args)"
-
-wf-recorder "${ENCODER_ARGS[@]}" "${AUDIO_ARGS[@]}" -g "$GEOM" -f "$FILE" 200>&- >/dev/null 2>&1 &
+gpu-screen-recorder "${GSR_ARGS[@]}" 200>&- >"$REC_LOG_FILE" 2>&1 &
 REC_PID=$!
-echo "$REC_PID" >"$REC_PID_FILE"
-disown
 
-sleep 0.5
-if ! kill -0 "$REC_PID" 2>/dev/null; then
-    play_sound dialog-warning
-    notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording failed" "wf-recorder exited right after starting" 2>/dev/null || true
-    exit 1
+if [[ "$MODE" == custom ]]; then
+    # Wait for the user to choose a portal target (or cancel) before marking active.
+    while kill -0 "$REC_PID" 2>/dev/null; do
+        if [[ -e "$FILE" ]] || grep -q 'pipewire negotiation finished' "$REC_LOG_FILE" 2>/dev/null; then
+            break
+        fi
+        sleep 0.05
+    done
+    if ! kill -0 "$REC_PID" 2>/dev/null; then
+        rec_rc=0
+        wait "$REC_PID" || rec_rc=$?
+        REC_PID=""
+        if grep -qi 'canceled by the user' "$REC_LOG_FILE" 2>/dev/null; then
+            exit 0
+        fi
+        err_msg=$(last_log_line "$REC_LOG_FILE")
+        play_sound dialog-warning
+        notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording failed" "${err_msg:-Portal capture failed (exit $rec_rc)}" 2>/dev/null || true
+        exit 1
+    fi
+    printf '%s\nportal\n' "$FILE" >"$STATUS_FILE"
+else
+    for _ in $(seq 1 10); do
+        kill -0 "$REC_PID" 2>/dev/null || break
+        sleep 0.05
+    done
+    if ! kill -0 "$REC_PID" 2>/dev/null; then
+        REC_PID=""
+        err_msg=$(last_log_line "$REC_LOG_FILE")
+        play_sound dialog-warning
+        notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording failed" "${err_msg:-gpu-screen-recorder exited right after starting}" 2>/dev/null || true
+        exit 1
+    fi
+    printf '%s\n%s\n%d %d %d %d\n' "$FILE" "$GEOM" "$CAM_X" "$CAM_Y" "$CAM_W" "$CAM_H" >"$STATUS_FILE"
 fi
+
+echo "$REC_PID" >"$REC_PID_FILE"
+write_state
 STARTED=true
 exec 200>&-
-# Clean up state and notify if wf-recorder exits on its own (e.g. monitor unplugged).
+disown "$REC_PID" 2>/dev/null || true
+
+# Clean up state and notify if gpu-screen-recorder exits on its own (e.g. monitor unplugged or window closed).
 (
     trap - EXIT INT TERM
     while kill -0 "$REC_PID" 2>/dev/null; do
@@ -897,14 +853,14 @@ exec 200>&-
     exec 201>"$RUN_DIR/record_ctrl.lock"
     flock -w 5 201 || exit 0
     if [[ -f "$REC_PID_FILE" && "$(<"$REC_PID_FILE")" == "$REC_PID" ]]; then
-        rm -f "$REC_PID_FILE" "$STATUS_FILE"
+        rm -f "$REC_PID_FILE" "$STATUS_FILE" "$GSR_IPC_SOCK"
         cleanup_extras
         exec 201>&-
         if [[ -s "$FILE" ]]; then
             notify_saved "$FILE"
         else
             play_sound dialog-warning
-            notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording stopped" "wf-recorder exited before saving" 2>/dev/null || true
+            notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording stopped" "gpu-screen-recorder exited before saving" 2>/dev/null || true
         fi
     fi
 ) 200>&- >/dev/null 2>&1 &
