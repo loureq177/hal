@@ -111,6 +111,7 @@ SubViewPage {
 			model: root.items
 			spacing: 6
 			clip: true
+			cacheBuffer: 0
 			boundsBehavior: Flickable.StopAtBounds
 			ScrollBar.vertical: ThinScrollBar {}
 
