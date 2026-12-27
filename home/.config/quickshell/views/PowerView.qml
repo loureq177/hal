@@ -276,7 +276,13 @@ StandbyWindow {
 		}
 
 		// Quiet Halo confirmation prompt below the row only when an action is armed.
+		Halo {
+			anchors.fill: confirmText
+			source: confirmText
+		}
+
 		StyledText {
+			id: confirmText
 			readonly property var armedItem: root.actions.find(a => a.id === confirm.armed) ?? null
 			anchors.horizontalCenter: parent.horizontalCenter
 			y: tileRow.y + tileRow.height + 24
@@ -287,8 +293,6 @@ StandbyWindow {
 				: "Press Enter or " + armedItem.key + " again to " + armedItem.confirm
 			font.bold: true
 			color: armedItem?.danger ? Theme.critical : Theme.warning
-			layer.enabled: true
-			layer.effect: Halo {}
 
 			Behavior on opacity {
 				NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }

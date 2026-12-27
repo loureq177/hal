@@ -143,6 +143,8 @@ def check_lint(repo: Path) -> list[str]:
             if p.name != "Commands.qml" and re.search(r'Quickshell\.env\("HOME"\)\s*\+\s*"/\.local/(?:bin|libexec)\b', line):
                 problems.append(f'{rel}:{lineno}: hardcoded HOME + "/.local/bin|libexec" (use Commands.libexec or Commands.localBin)')
             # Runtime null/undefined safety guards (patterns that silently pass qmllint).
+            if re.search(r"\blayer\.effect\s*:\s*Halo\b", line):
+                problems.append(f"{rel}:{lineno}: Halo used as layer.effect (paint Halo behind source so fractional scales stay sharp)")
             if re.search(r"\.lastIpcObject\.", line):
                 problems.append(f"{rel}:{lineno}: unguarded .lastIpcObject. access (guard with ?. for hotplug/startup safety)")
             if re.search(r"\bAudio\.(?:sink|source)\.(?:audio|ready)\b", line) and not re.search(r"Audio\.(?:sink|source)\?\.", line):

@@ -186,24 +186,34 @@ PanelWindow {
 		property real level: lit ? 1 : 0
 		default property alias content: holder.data
 		readonly property bool dim: Qt.colorEqual(rest, Theme.textDim)
-		width: Math.ceil(holder.childrenRect.width) + 4
-		height: Math.ceil(holder.childrenRect.height) + 4
+		width: holder.width + 4
+		height: holder.height + 4
 		Behavior on level { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+		// Paint Halo behind litLayer from the unlayered inner holder so rest rendering stays
+		// direct to the framebuffer and hover-toggling litLayer.layer.enabled never glitches MultiEffect.
+		Halo {
+			anchors.fill: litLayer
+			source: holder
+			active: litRoot.halo
+		}
 		Item {
-			id: holder
+			id: litLayer
 			x: 2
 			y: 2
-			width: childrenRect.width
-			height: childrenRect.height
-		}
-		layer.enabled: true
-		layer.samplerName: "source"
-		layer.effect: ShaderEffect {
-			property real lift: litRoot.level * (litRoot.dim ? 1 : 0.35)
-			property color towards: litRoot.dim ? litRoot.towards : Theme.textStrong
-			fragmentShader: Qt.resolvedUrl("../shaders/lit.frag.qsb")
-			layer.enabled: litRoot.halo
-			layer.effect: Halo {}
+			width: holder.width
+			height: holder.height
+			layer.enabled: litRoot.level > 0
+			layer.samplerName: "source"
+			layer.effect: ShaderEffect {
+				property real lift: litRoot.level * (litRoot.dim ? 1 : 0.35)
+				property color towards: litRoot.dim ? litRoot.towards : Theme.textStrong
+				fragmentShader: Qt.resolvedUrl("../shaders/lit.frag.qsb")
+			}
+			Item {
+				id: holder
+				width: Math.ceil(childrenRect.width)
+				height: Math.ceil(childrenRect.height)
+			}
 		}
 	}
 
@@ -648,71 +658,80 @@ PanelWindow {
 				onActivated: Panels.toggle("launcher", "apps")
 			}
 
-			Row {
+			Item {
 				visible: Prefs.values.barWorkspaces
 				Layout.alignment: Qt.AlignVCenter
+				Layout.preferredWidth: wsRow.implicitWidth
 				Layout.preferredHeight: Theme.barHeight
-				layer.enabled: true
-				layer.effect: Halo {}
 
-				Repeater {
-					model: ScriptModel {
-						values: workspaceDots.shown
-					}
+				Halo {
+					anchors.fill: wsRow
+					source: wsRow
+				}
 
-					delegate: Item {
-						id: wsButton
-						required property int index
-						required property int modelData
-						readonly property bool active: bar.activeWorkspaceId === modelData
-						readonly property bool wanted: workspaceDots.values.includes(modelData)
-						property real revealed: 0
+				Row {
+					id: wsRow
+					height: parent.height
 
-						height: Theme.barHeight
-						width: (wsDot.width + 10) * revealed
-						opacity: revealed
-
-						Component.onCompleted: revealed = Qt.binding(() => wanted ? 1 : 0)
-
-						Behavior on revealed {
-							NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+					Repeater {
+						model: ScriptModel {
+							values: workspaceDots.shown
 						}
 
-						Rectangle {
-							id: wsDot
-							anchors.centerIn: parent
-							width: wsButton.active ? 26 : 8
-							height: 8
-							radius: 4
-							color: wsButton.active ? Theme.accentBlue : (wsArea.containsMouse ? Theme.textMain : Theme.textDim)
+						delegate: Item {
+							id: wsButton
+							required property int index
+							required property int modelData
+							readonly property bool active: bar.activeWorkspaceId === modelData
+							readonly property bool wanted: workspaceDots.values.includes(modelData)
+							property real revealed: 0
 
-							Behavior on width {
-								NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
-							}
-							Behavior on color {
-								ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
-							}
-						}
+							height: Theme.barHeight
+							width: (wsDot.width + 10) * revealed
+							opacity: revealed
 
-						Press {
-							id: wsPress
-							target: wsDot
-						}
+							Component.onCompleted: revealed = Qt.binding(() => wanted ? 1 : 0)
 
-						MouseArea {
-							id: wsArea
-							anchors {
-								fill: parent
-								topMargin: bar.bottom ? 0 : -Theme.barMarginY
-								bottomMargin: bar.bottom ? -Theme.barMarginY : 0
-								leftMargin: !Prefs.values.barLauncher && wsButton.index === 0 ? -Theme.barMarginX : 0
+							Behavior on revealed {
+								NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
 							}
-							hoverEnabled: true
-							cursorShape: Qt.PointingHandCursor
-							onPressed: wsPress.restart()
-							onClicked: {
-								bar.leavePanels("");
-								Hypr.focusWorkspace(wsButton.modelData);
+
+							Rectangle {
+								id: wsDot
+								anchors.centerIn: parent
+								width: wsButton.active ? 26 : 8
+								height: 8
+								radius: 4
+								color: wsButton.active ? Theme.accentBlue : (wsArea.containsMouse ? Theme.textMain : Theme.textDim)
+
+								Behavior on width {
+									NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
+								}
+								Behavior on color {
+									ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+								}
+							}
+
+							Press {
+								id: wsPress
+								target: wsDot
+							}
+
+							MouseArea {
+								id: wsArea
+								anchors {
+									fill: parent
+									topMargin: bar.bottom ? 0 : -Theme.barMarginY
+									bottomMargin: bar.bottom ? -Theme.barMarginY : 0
+									leftMargin: !Prefs.values.barLauncher && wsButton.index === 0 ? -Theme.barMarginX : 0
+								}
+								hoverEnabled: true
+								cursorShape: Qt.PointingHandCursor
+								onPressed: wsPress.restart()
+								onClicked: {
+									bar.leavePanels("");
+									Hypr.focusWorkspace(wsButton.modelData);
+								}
 							}
 						}
 					}
@@ -773,26 +792,35 @@ PanelWindow {
 				}
 			}
 
-			StyledText {
-				id: hintText
+			Item {
+				id: hintWrap
 				Layout.alignment: Qt.AlignVCenter
 				Layout.leftMargin: 2
-				Layout.maximumWidth: 360
+				Layout.preferredWidth: Math.min(hintText.implicitWidth, 360)
+				Layout.preferredHeight: hintText.implicitHeight
 				visible: opacity > 0
-				text: bar.lastSpecialHint
-				font.pixelSize: Theme.fontSizeBar
-				font.bold: true
-				color: Theme.textMain
-				elide: Text.ElideRight
 				opacity: bar.specialHint !== "" ? 1 : 0
-				layer.enabled: true
-				layer.effect: Halo {}
 				transform: Translate {
-					x: (hintText.opacity - 1) * 6
+					x: (hintWrap.opacity - 1) * 6
 				}
 
 				Behavior on opacity {
 					NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+				}
+
+				Halo {
+					anchors.fill: hintText
+					source: hintText
+				}
+
+				StyledText {
+					id: hintText
+					width: parent.width
+					text: bar.lastSpecialHint
+					font.pixelSize: Theme.fontSizeBar
+					font.bold: true
+					color: Theme.textMain
+					elide: Text.ElideRight
 				}
 			}
 		}
