@@ -279,6 +279,8 @@ Scope {
 		lockDpmsTimer.stop();
 		root.stopHudProbes(false);
 		root.wakeLockDisplay(true);
+		if (Commands.pendingPowerAction !== "")
+			Commands.cancelPendingPower(true);
 		pamTimeout.stop();
 		inputIdleTimer.stop();
 		errorClearTimer.stop();
