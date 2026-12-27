@@ -36,7 +36,7 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 ### 4. Single Sources of Truth
 | Source | Renderer | Rendered outputs |
 | --- | --- | --- |
-| `home/.config/ui/ui.toml` + `themes/*.toml` | `apply-ui` | `quickshell/ui.json`, `hypr/ui.lua`, `ui/ui.sh`, `gtk-{3,4}.0/gtk.css`, `qt6ct/*`, `ghostty/ui.conf`, `git/delta-ui.conf`, `nvim/after/plugin/ui.lua`, `hypr/hyprtoolkit.conf` |
+| `home/.config/ui/ui.toml` + `themes/*.toml` | `apply-ui` | `quickshell/ui.json`, `hypr/ui.lua`, `ui/ui.sh`, `gtk-{3,4}.0/gtk.css`, `qt6ct/*`, `ghostty/ui.conf`, `git/delta-ui.conf`, `nvim/after/plugin/ui.lua`, `hypr/hyprtoolkit.conf`, `btop/themes/hal.theme`, `vimium-c.json` |
 | `home/.config/apps/catalog.toml` + `~/.config/apps/apps.toml` | `apply-apps` | `~/.config/apps/apps.lua`, `~/.config/apps/apps.json`, `~/.config/hyprland-mimeapps.list` |
 | `~/.config/quickshell/prefs.json` | `Prefs.qml` | Bar/UI preferences |
 
