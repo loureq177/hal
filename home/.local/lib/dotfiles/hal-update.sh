@@ -47,7 +47,7 @@ hal_restow_home() {
         ui/ui.sh hypr/ui.lua hypr/hyprtoolkit.conf \
         nvim/after/plugin/ui.lua gtk-3.0/gtk.css gtk-4.0/gtk.css \
         qt6ct/qt6ct.conf qt6ct/colors/ui.conf ghostty/ui.conf quickshell/ui.json \
-        git/delta-ui.conf; do
+        git/delta-ui.conf btop/themes/hal.theme vimium-c.json; do
         [[ -L "$cfg_dir/$rendered" ]] && rm -f "$cfg_dir/$rendered"
     done
     for moved in "$repo"/home/.local/libexec/hal/*; do
