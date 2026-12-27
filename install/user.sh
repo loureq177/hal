@@ -79,6 +79,11 @@ _log_info "Linking home/ into ~..."
 cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
 hal_restow_home "$PWD" 1 || exit 1
 
+if [[ -e "$PWD/.git" && ! -L "$PWD/.git/objects" && -d "$PWD/.githooks" ]]; then
+    git config --get core.hooksPath >/dev/null 2>&1 ||
+        git config core.hooksPath .githooks 2>/dev/null || true
+fi
+
 # With --no-dotfiles, ensure Ghostty still loads hal's arch.conf and theme (ui.conf).
 if [ ! -e "$cfg_dir/ghostty/config" ]; then
     mkdir -p "$cfg_dir/ghostty"

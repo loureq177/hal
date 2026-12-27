@@ -301,7 +301,7 @@ EOF
 
     cat >"$fakebin/pw-play" <<'EOF'
 #!/usr/bin/env bash
-sleep 10
+exec sleep 10
 EOF
     cat >"$fakebin/notify-send" <<EOF
 #!/usr/bin/env bash
@@ -934,7 +934,7 @@ EOF
     mkdir -p "$fakehome/.local/lib/dotfiles" "$rundir"
     cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
 
-    sleep 30 &
+    sleep 30 </dev/null >/dev/null 2>&1 3>&- &
     local new_pid=$!
     printf '%s\n' "$new_pid" >"$rundir/dictation.pid"
     printf 'recording\n' >"$rundir/dictation"
@@ -971,7 +971,7 @@ EOF
     printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"$NOTIFY_LOG"\n' >"$fakebin/notify-send"
     chmod +x "$fakebin"/*
 
-    bash -c 'trap "exit 0" INT TERM; sleep 30' &
+    sleep 30 </dev/null >/dev/null 2>&1 3>&- &
     local fake_rec=$!
     printf '%s\n' "$fake_rec" >"$rundir/recording.pid"
     printf '%s\n' "$BATS_TEST_TMPDIR/clip.mp4" >"$rundir/recording_status"
@@ -986,6 +986,8 @@ EOF
         "$REPO/home/.local/libexec/hal/record-screen" stop &
     local s2=$!
     wait "$s1" "$s2"
+    kill "$fake_rec" 2>/dev/null || true
+    wait "$fake_rec" 2>/dev/null || true
 
     [[ "$(wc -l <"$notify_log")" -eq 1 ]] || fail "expected exactly 1 saved notification across concurrent stops:" "$(cat "$notify_log")"
 }
@@ -1102,7 +1104,7 @@ EOF
     : >"$calls"
 
     run_self() {
-        (cd /tmp && env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" \
+        (cd "$BATS_TEST_TMPDIR" && env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" \
             XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
             HYPRLAND_INSTANCE_SIGNATURE="test-sig" "$fakehome/.local/bin/hal" update --self)
     }
@@ -1206,7 +1208,7 @@ EOF
     cat >"$fakebin/gpu-screen-recorder" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >"$args_log"
-sleep 10
+exec sleep 10 </dev/null >/dev/null 2>&1 3>&-
 EOF
     cat >"$fakebin/gsr-cli" <<'EOF'
 #!/usr/bin/env bash
@@ -1225,7 +1227,12 @@ EOF
     run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
         "$REPO/home/.local/libexec/hal/record-screen" --region=640x360+100+200 --no-delay --no-audio
     assert_status 0
-    [[ -f "$rundir/record_screen.pid" ]] && kill "$(<"$rundir/record_screen.pid")" 2>/dev/null || true
+    if [[ -f "$rundir/recording.pid" ]]; then
+        local rec_pid
+        rec_pid="$(<"$rundir/recording.pid")"
+        rm -f "$rundir/recording.pid"
+        kill "$rec_pid" 2>/dev/null || true
+    fi
 
     local recorded
     recorded=$(<"$args_log")
