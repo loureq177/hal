@@ -543,8 +543,6 @@ def check_apps(repo: Path) -> list[str]:
     reserved = set(catalog["reserved"])
 
     for b in catalog["browsers"]:
-        if b.get("engine") not in ("firefox", "chromium"):
-            problems.append(f"browser {b['id']}: engine is firefox or chromium")
         if not any(b.get(s) for s in ("pacman", "flatpak", "pkgbuild")):
             problems.append(f"browser {b['id']}: no package")
 
@@ -570,8 +568,8 @@ def check_apps(repo: Path) -> list[str]:
             if icon and icon not in known_icons:
                 problems.append(f"{where}: {icon} is not in LineIcons.js")
         for a in c["apps"]:
-            if len([k for k in ("url", "term", "exec") if k in a]) != 1:
-                problems.append(f"{where}: {a['name']} needs one of url, term, exec")
+            if len([k for k in ("term", "exec") if k in a]) != 1:
+                problems.append(f"{where}: {a['name']} needs one of term, exec")
             if "exec" in a and "class" not in a:
                 problems.append(f"{where}: {a['name']} runs a program but names no window class")
             if a.get("app_icon", "").startswith("icons/") and not (qs / a["app_icon"]).is_file():

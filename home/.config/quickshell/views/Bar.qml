@@ -773,7 +773,7 @@ PanelWindow {
 						readonly property var special: Prefs.findSpecial(modelData)
 						readonly property var player: special?.player ? bar.playerFor(special.player) : null
 
-						readonly property string themeIcon: icon === "" && special?.appIcon !== "web-browser" ? Quickshell.iconPath(special?.appIcon ?? "", true) : ""
+						readonly property string themeIcon: icon === "" && special?.appIcon !== "" ? Quickshell.iconPath(special?.appIcon ?? "", true) : ""
 
 						icon: special?.icon ?? ""
 						custom: themeIcon !== ""
@@ -789,6 +789,7 @@ PanelWindow {
 							visible: specialPill.themeIcon !== ""
 							source: specialPill.themeIcon
 							tint: specialPill.textColor
+							colored: specialPill.hovered || specialPill.isActive
 						}
 					}
 				}
