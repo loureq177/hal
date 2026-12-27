@@ -1728,6 +1728,13 @@ class TestHal(unittest.TestCase):
         self.assertEqual(json.loads(out)["pending"], "suspend")
         qs.assert_called_once_with("power", "queue", "suspend", "no-lock")
 
+    def test_power_logout_dispatches_lua_exit(self):
+        with mock.patch.object(self.ipc, "find_bin", return_value="/usr/bin/hyprctl"), \
+             mock.patch.object(self.ipc, "run") as run_mock:
+            res = self.system.op_power("logout", confirm=True)
+        self.assertEqual(res, {"power": "logout", "executed": True})
+        run_mock.assert_called_once_with(["/usr/bin/hyprctl", "dispatch", "hl.dsp.exit()"], check=True)
+
     def test_hal_run_inhibit_argv_and_child_flag_passthrough(self):
         with mock.patch.object(self.ipc, "find_bin", return_value="/usr/bin/systemd-inhibit"):
             argv = self.system.build_inhibit_argv(["claude", "--json", "--help"], who="Claude Code", why="Fixing HAL-209")
@@ -2046,6 +2053,25 @@ asyncio.run(run())
             self.assertEqual(self.hypr.op_window("float", "on")["window"], "address:active")
             with self.assertRaises(self.hal_pkg.HalError):
                 self.hypr.op_window("float", "bogus", "firefox")
+
+    def test_window_swap_dispatches_lua_direction_key(self):
+        dispatched: list[str] = []
+        with mock.patch.object(self.ipc, "hypr_dispatch", side_effect=dispatched.append):
+            self.assertEqual(self.hypr.op_window("swap", "left"), {"swapped": "left"})
+            self.assertEqual(self.hypr.op_window("swap", "r"), {"swapped": "right"})
+            self.assertEqual(self.hypr.op_window("swap", "u"), {"swapped": "up"})
+            self.assertEqual(self.hypr.op_window("swap", "down"), {"swapped": "down"})
+            with self.assertRaises(self.hal_pkg.HalError):
+                self.hypr.op_window("swap", "sideways")
+        self.assertEqual(
+            dispatched,
+            [
+                'hl.dsp.window.swap({ direction = "left" })',
+                'hl.dsp.window.swap({ direction = "right" })',
+                'hl.dsp.window.swap({ direction = "up" })',
+                'hl.dsp.window.swap({ direction = "down" })',
+            ],
+        )
 
     def test_op_monitor_disable_and_enable_guards_last_active(self):
         dispatches: list[str] = []
