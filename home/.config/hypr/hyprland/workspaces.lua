@@ -710,11 +710,68 @@ function M.create(env)
 		return rects_valid(rects)
 	end
 
+	-- Validates a saved multi-monitor layout over `peers` (desktops or clamshell with >=2 externals).
+	local function peers_layout_valid(peers, planned, saved)
+		if planned == nil or next(planned) == nil then
+			return false
+		end
+		local rects, matched = {}, 0
+		for _, m in ipairs(peers) do
+			if m.name ~= "FALLBACK" and m.enabled ~= false then
+				local out = monitor_output(m)
+				local px, py = parse_pos(planned[out])
+				if px ~= nil and py ~= nil then
+					matched = matched + 1
+				end
+				local mx = px ~= nil and px or m.x
+				local my = py ~= nil and py or m.y
+				if mx == nil or my == nil or mx <= -10000 then
+					return false
+				end
+				local mw, mh = planned_size(m, saved)
+				table.insert(rects, { x = mx, y = my, w = mw, h = mh })
+			end
+		end
+		return matched > 0 and #rects >= 2 and rects_valid(rects)
+	end
+
+	local function apply_peers_layout(peers, layout, lkey, saved)
+		if lkey ~= applied_layout then
+			for _, m in ipairs(peers) do
+				local out = monitor_output(m)
+				if layout[out] ~= nil then
+					local spec = machine_spec(out)
+					rule(spec, spec.position or "auto", saved, layout[out])
+				end
+			end
+		end
+		applied_layout = lkey
+	end
+
 	-- Applied again only when it changes: a rule for the panel is itself a monitor change.
 	function S.place(closed_override)
 		local adopted = S.adopt_orphans()
 		local b = built_in()
 		if b == nil then
+			local others = externals()
+			local active_outputs = {}
+			for _, m in ipairs(others) do
+				if m.enabled ~= false then
+					table.insert(active_outputs, monitor_output(m))
+				end
+			end
+			if #active_outputs >= 2 then
+				local saved = load_displays()
+				local layout = saved_positions_for(saved, active_outputs)
+				local lkey = layout_key(active_outputs)
+				if peers_layout_valid(others, layout, saved) then
+					apply_peers_layout(others, layout, lkey, saved)
+				else
+					applied_layout = nil
+				end
+			else
+				applied_layout = nil
+			end
 			if adopted then
 				S.compact()
 			end
@@ -740,6 +797,9 @@ function M.create(env)
 		local apply_layout_peers = false
 		if is_parked then
 			position = PARKED
+			if #active_outputs >= 2 and peers_layout_valid(others, layout, saved) then
+				apply_layout_peers = true
+			end
 		else
 			local saved_pos = layout[b_out] or layout[b.output]
 			local default_pos = panel_position()
@@ -752,17 +812,11 @@ function M.create(env)
 				position = "auto"
 			end
 		end
-		local layout_sig = apply_layout_peers and lkey or nil
-		if apply_layout_peers and layout_sig ~= applied_layout then
-			for _, m in ipairs(others) do
-				local out = monitor_output(m)
-				if layout[out] ~= nil then
-					local spec = machine_spec(out)
-					rule(spec, spec.position or "auto", saved, layout[out])
-				end
-			end
+		if apply_layout_peers then
+			apply_peers_layout(others, layout, lkey, saved)
+		else
+			applied_layout = nil
 		end
-		applied_layout = layout_sig
 		if position ~= applied then
 			applied = position
 			rule(b, position, saved, nil)
