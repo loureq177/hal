@@ -281,11 +281,16 @@ LauncherPane {
 		if (!rowsStale)
 			return;
 		rowsStale = false;
+		if (rows === null)
+			return;
 		var index = list.currentIndex;
 		list.items = rows;
 		list.currentIndex = Math.max(0, Math.min(index, list.count - 1));
 	}
-	Component.onCompleted: list.items = rows
+	Component.onCompleted: {
+		if (rows !== null)
+			list.items = rows;
+	}
 	onQueryChanged: {
 		removal.reset();
 		if (files.query === "")
@@ -305,7 +310,7 @@ LauncherPane {
 
 	readonly property var rows: {
 		if (!pane.visible)
-			return [];
+			return null;
 		var timerSecs = Search.timerSeconds(pane.q);
 		var timer = timerSecs > 0 ? [{
 			label: "Timer " + Search.spokenDuration(timerSecs),

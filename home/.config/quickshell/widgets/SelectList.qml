@@ -67,6 +67,8 @@ ListView {
 	}
 
 	clip: true
+	// Avoid Qt 6 async offscreen delegate incubation racing with model clears (DelegateModel::cancel).
+	cacheBuffer: 0
 	highlightFollowsCurrentItem: false
 	keyNavigationEnabled: false
 	onCurrentIndexChanged: scrolling.reveal(currentIndex)

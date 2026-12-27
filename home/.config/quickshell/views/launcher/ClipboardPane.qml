@@ -358,7 +358,6 @@ LauncherPane {
 		model: pane.loaded ? pane.items : []
 		opacity: pane.expanded ? 0 : 1
 		visible: opacity > 0
-		cacheBuffer: 600
 
 		Behavior on opacity {
 			NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
