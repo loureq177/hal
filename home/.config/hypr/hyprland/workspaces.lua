@@ -204,8 +204,8 @@ function M.create(env)
 		return util.logical_size({
 			width = mw,
 			height = mh,
-			scale = chosen.scale or spec.scale or m.scale or 1,
-			transform = chosen.transform or spec.transform or m.transform or 0,
+			scale = chosen.scale or spec.scale or 1,
+			transform = chosen.transform or spec.transform or 0,
 		})
 	end
 
@@ -244,7 +244,14 @@ function M.create(env)
 		end
 		for output in pairs(saved_at_start) do
 			if not listed[output] and not output:match("^layout:") then
+				listed[output] = true
 				rule({ output = output }, "auto", saved_at_start, layout[output])
+			end
+		end
+		for output, pos in pairs(layout) do
+			if not listed[output] then
+				listed[output] = true
+				rule({ output = output }, "auto", saved_at_start, pos)
 			end
 		end
 		api.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })

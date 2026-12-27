@@ -126,6 +126,37 @@ hal_restow_home() {
     _hal_apply_stow_plan "$HOME" "$plan" "$verbose"
 }
 
+# Safely swaps the stowed checkout to `target_repo` without letting Hyprland's
+# autoreload watch see an unlinked hyprland.lua mid-swap, rolling back on error.
+hal_swap_home() {
+    local target live paused=0
+    target=$(realpath "${1:-$PWD}") || return 1
+    [[ -d "$target/home" ]] || { echo "not a hal checkout: $target" >&2; return 1; }
+    live=$(hal_find_repo 2>/dev/null || true)
+    [[ -n "$live" ]] && live=$(realpath "$live")
+
+    if [[ -z "$live" || "$live" == "$target" ]]; then
+        hal_restow_home "$target"
+        return $?
+    fi
+
+    if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && command -v hyprctl >/dev/null 2>&1; then
+        if hyprctl eval 'hl.config({ misc = { disable_autoreload = true } })' >/dev/null 2>&1; then
+            paused=1
+        fi
+    fi
+
+    if ! (cd "$live" && stow -D --target "$HOME" home); then
+        if ((paused)); then hyprctl reload >/dev/null 2>&1 || true; fi
+        return 1
+    fi
+    if ! hal_restow_home "$target"; then
+        hal_restow_home "$live" >/dev/null 2>&1 || true
+        if ((paused)); then hyprctl reload >/dev/null 2>&1 || true; fi
+        return 1
+    fi
+}
+
 _hal_any_changed() {
     local pattern=$1 path
     for path in "${_HAL_CHANGED[@]}"; do
