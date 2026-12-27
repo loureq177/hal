@@ -435,12 +435,17 @@ Scope {
 				return root.ok({ selected: chosen.value, label: chosen.label });
 			}
 			if (act === "media") {
-				var ma = String(target || "status").toLowerCase();
+				var ma = String(target || "status").trim().toLowerCase();
 				if (ma === "status") {
 					var snap = root.audioSnapshot();
 					return root.ok({ playing: snap.playing, players: snap.players });
 				}
-				if (ma === "seek") {
+				var norm = Audio.normalizeMediaAction(ma);
+				if (norm === "")
+					return root.err("unknown media action: " + target);
+				if (!Audio.canRunMediaAction(norm))
+					return root.err("media playback is blocked while shell is locked");
+				if (norm === "seek") {
 					var ps = Audio.mprisPlayers || [];
 					var pl = ps[0] ?? null;
 					if (!pl)
@@ -456,12 +461,8 @@ Scope {
 					pl.position = maxLen > 0 ? Math.max(0, Math.min(maxLen, dest)) : Math.max(0, dest);
 					return root.ok({ identity: String(pl.identity ?? ""), position: Math.round(pl.position || 0), length: Math.round(maxLen) });
 				}
-				if (ma === "prev")
-					ma = "previous";
-				if (ma === "toggle")
-					ma = "play-pause";
-				Audio.mediaControl(ma);
-				return root.ok({ action: ma });
+				Audio.mediaControl(norm);
+				return root.ok({ action: norm });
 			}
 			return root.err("unknown audio action: " + act);
 		}
