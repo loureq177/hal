@@ -279,7 +279,7 @@ def _exec_destructive_power(act: str, *, confirm: bool, when_done: bool, lock: b
         "suspend": ["systemctl", "suspend"],
         "reboot": ["systemctl", "reboot"],
         "poweroff": ["systemctl", "poweroff"],
-        "logout": [ipc.find_bin("hyprctl"), "dispatch", "exit"],
+        "logout": [ipc.find_bin("hyprctl"), "dispatch", "hl.dsp.exit()"],
     }
     ipc.run(commands[act], check=True)
     return {"power": act, "executed": True}
