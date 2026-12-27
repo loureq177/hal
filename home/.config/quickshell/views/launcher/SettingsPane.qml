@@ -68,8 +68,8 @@ LauncherPane {
 		}
 		// A value steps; elsewhere → goes in (a page, the choices, a value to type), ← out.
 		var e = mode === "browse" ? current : null;
-		if (e && !e.stepless && Settings.stepped(e, delta) !== undefined) {
-			list.keepIndex(() => Settings.set(e, Settings.stepped(e, delta)));
+		if (Settings.canStep(e)) {
+			list.keepIndex(() => Settings.step(e, delta));
 			return;
 		}
 		if (repeat)
