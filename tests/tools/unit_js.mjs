@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, SettingsModel.js, AudioModel.js, BatteryModel.js, DebugLogModel.js, Input.js, CommandQueue.js).
+// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, SettingsModel.js, AudioModel.js, BatteryModel.js, DebugLogModel.js, LockHudModel.js, Input.js, CommandQueue.js).
 // Zero external dependencies: uses Node's built-in assert + vm to evaluate QML JS libraries.
 
 import assert from "node:assert/strict";
@@ -1181,6 +1181,154 @@ test("DebugLogModel summarizes entries and formats Error watcher status subtitle
 	assert.equal(DebugLog.formatSummary(true, 1, 0), "Watching · 1 error");
 	assert.equal(DebugLog.formatSummary(true, 2, 1), "Watching · 2 errors, 1 warning");
 	assert.equal(DebugLog.formatSummary(false, 0, 4), "Off · 4 warnings");
+});
+
+// --- LockHudModel.js ---------------------------------------------------------
+const LockHudModel = loadQmlJs("LockHudModel.js");
+
+test("LockHudModel formats battery chip state and hides when battery is absent", () => {
+	assert.equal(LockHudModel.formatBattery(false, 80, false, false, false), null);
+	same(LockHudModel.formatBattery(true, 76, false, false, false), {
+		label: "76%",
+		icon: "battery-medium",
+		tone: "normal",
+		percent: 76,
+	});
+	same(LockHudModel.formatBattery(true, 28, false, false, false), {
+		label: "28%",
+		icon: "battery-medium",
+		tone: "warning",
+		percent: 28,
+	});
+	same(LockHudModel.formatBattery(true, 8, false, false, false), {
+		label: "8%",
+		icon: "battery-medium",
+		tone: "critical",
+		percent: 8,
+	});
+	// Charging or plugged suppresses low/critical warning tint.
+	same(LockHudModel.formatBattery(true, 8, true, true, false), {
+		label: "8%",
+		icon: "zap",
+		tone: "charging",
+		percent: 8,
+	});
+	same(LockHudModel.formatBattery(true, 80, true, false, true), {
+		label: "80%",
+		icon: "shield",
+		tone: "normal",
+		percent: 80,
+	});
+	same(LockHudModel.formatBattery(true, 100, true, false, false), {
+		label: "100%",
+		icon: "plug",
+		tone: "normal",
+		percent: 100,
+	});
+	// Out-of-range percentages clamp cleanly.
+	assert.equal(LockHudModel.formatBattery(true, 104.6, false, false, false).label, "100%");
+	assert.equal(LockHudModel.formatBattery(true, -5, false, false, false).label, "0%");
+});
+
+test("LockHudModel formats privacy-safe unread notification badge count", () => {
+	assert.equal(LockHudModel.formatUnreadCount(0), "");
+	assert.equal(LockHudModel.formatUnreadCount(-3), "");
+	assert.equal(LockHudModel.formatUnreadCount(null), "");
+	assert.equal(LockHudModel.formatUnreadCount(1), "1");
+	assert.equal(LockHudModel.formatUnreadCount(99), "99");
+	assert.equal(LockHudModel.formatUnreadCount(100), "99+");
+	assert.equal(LockHudModel.formatUnreadCount(250), "99+");
+});
+
+test("LockHudModel filters logind sleep-block inhibitors and ignores delay and awake idle locks", () => {
+	const busctlPayload = JSON.stringify({
+		type: "a(ssssuu)",
+		data: [[
+			["sleep", "hypridle", "Delay sleep", "delay", 1000, 2624],
+			["idle:handle-lid-switch", "awake", "Awake mode", "block", 1000, 1075090],
+			["shutdown", "Chromium", "Saving state", "delay", 1000, 97944],
+		]],
+	});
+	assert.equal(LockHudModel.parseSleepBlockInhibitors(busctlPayload), null);
+	assert.equal(LockHudModel.parseSleepBlockInhibitors(""), null);
+	assert.equal(LockHudModel.parseSleepBlockInhibitors("not-json"), null);
+
+	const activePayload = JSON.stringify({
+		type: "a(ssssuu)",
+		data: [[
+			["sleep", "NetworkManager", "Pause networks", "delay", 0, 475],
+			["idle:handle-lid-switch", "awake", "Awake mode", "block", 1000, 1075090],
+			["sleep", "T3 Code", "Agents are working", "block", 1000, 2218601],
+			["sleep:idle", "t3 code", "Duplicate case-insensitive", "block", 1000, 2218602],
+		]],
+	});
+	same(LockHudModel.parseSleepBlockInhibitors(activePayload), {
+		label: "T3 Code working",
+		who: "T3 Code",
+		count: 1,
+	});
+
+	const multiPayload = JSON.stringify({
+		type: "a(ssssuu)",
+		data: [[
+			["sleep", "T3 Code", "Agents are working", "block", 1000, 10],
+			["handle-lid-switch:sleep", "Backup", "Syncing snapshot", "block", 1000, 11],
+		]],
+	});
+	same(LockHudModel.parseSleepBlockInhibitors(multiPayload), {
+		label: "T3 Code +1 working",
+		who: "T3 Code",
+		count: 2,
+	});
+
+	const longNamePayload = JSON.stringify({
+		type: "a(ssssuu)",
+		data: [[["sleep", "Very Long Background Worker Name", "Busy", "block", 1000, 12]]],
+	});
+	assert.equal(LockHudModel.parseSleepBlockInhibitors(longNamePayload).label, "Very Long Backgroun… working");
+});
+
+test("LockHudModel extracts multi-layout keyboard short codes and hides single-layout setups", () => {
+	// Single-layout keyboards stay completely hidden.
+	const single = JSON.stringify({
+		keyboards: [
+			{ name: "kanata", layout: "pl", active_layout_index: 0, active_keymap: "Polish", main: true },
+		],
+	});
+	assert.equal(LockHudModel.parseKeyboardLayout(single), null);
+	assert.equal(LockHudModel.parseKeyboardLayout(""), null);
+	assert.equal(LockHudModel.parseKeyboardLayout("{}"), null);
+
+	// Multi-layout keyboard reports short code for the active index (EN / PL).
+	const dualEn = JSON.stringify({
+		keyboards: [
+			{ name: "video-bus", layout: "pl", active_layout_index: 0, active_keymap: "Polish", main: false },
+			{ name: "kanata", layout: "us,pl", active_layout_index: 0, active_keymap: "English (US)", main: true },
+		],
+	});
+	same(LockHudModel.parseKeyboardLayout(dualEn), {
+		code: "EN",
+		keymap: "English (US)",
+		count: 2,
+	});
+
+	const dualPl = JSON.stringify({
+		keyboards: [
+			{ name: "kanata", layout: "us,pl", active_layout_index: 1, active_keymap: "Polish", main: true },
+		],
+	});
+	same(LockHudModel.parseKeyboardLayout(dualPl), {
+		code: "PL",
+		keymap: "Polish",
+		count: 2,
+	});
+
+	// Multiple English layouts disambiguate instead of collapsing both to EN.
+	assert.equal(LockHudModel.layoutShortCode("us", "English (US)", ["us", "gb"]), "US");
+	assert.equal(LockHudModel.layoutShortCode("gb", "English (UK)", ["us", "gb"]), "GB");
+	assert.equal(LockHudModel.layoutShortCode("us(colemak)", "English (Colemak)", ["us(colemak)", "de"]), "EN");
+	assert.equal(LockHudModel.layoutShortCode("ara", "Arabic", ["us", "ara"]), "AR");
+	assert.equal(LockHudModel.layoutShortCode("latam", "Spanish (Latin American)", ["us", "latam"]), "ES");
 });
 
 console.log(`unit_js: ${passed} tests passed`);

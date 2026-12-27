@@ -18,6 +18,7 @@ Singleton {
 	// The other workspaces, { id, monitor, hasFullscreen, tiled } by id.
 	property var workspaces: []
 	signal monitorsChanged()
+	signal keyboardLayoutChanged()
 
 	function visibleSpecialOn(screen): string {
 		var name = screen?.name ?? "";
@@ -214,6 +215,8 @@ Singleton {
 				Hyprland.refreshMonitors();
 				root.monitorsChanged();
 			}
+			if (ev.name === "activelayout")
+				root.keyboardLayoutChanged();
 		}
 	}
 
