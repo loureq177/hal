@@ -26,6 +26,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import urllib.parse
 from pathlib import Path
 
 _TTY = sys.stdout.isatty()
@@ -247,17 +248,131 @@ def parse_desktop_file(path):
     return cp["Desktop Entry"] if cp.has_section("Desktop Entry") else None
 
 
+def find_desktop_path(desktop_id):
+    if not desktop_id:
+        return None
+    stem = desktop_id[:-8] if desktop_id.endswith(".desktop") else desktop_id
+    if not stem or "/" in stem or "\\" in stem or stem in (".", ".."):
+        return None
+    for folder in desktop_dirs():
+        path = folder / f"{stem}.desktop"
+        if path.is_file():
+            return path
+    return None
+
+
 def find_desktop_entry(desktop_id):
     stem = desktop_id[:-8] if desktop_id.endswith(".desktop") else desktop_id
     if not stem or "/" in stem or "\\" in stem or stem in (".", ".."):
         raise ValueError(f"Invalid desktop entry {desktop_id!r}")
-    for folder in desktop_dirs():
-        path = folder / f"{stem}.desktop"
-        if path.is_file():
-            fields = parse_desktop_file(path)
-            if fields is not None:
-                return stem, fields
+    path = find_desktop_path(stem)
+    if path is not None:
+        fields = parse_desktop_file(path)
+        if fields is not None:
+            return stem, fields, path
     raise ValueError(f"Desktop entry {desktop_id!r} not found")
+
+
+_PWA_URL_RE = re.compile(rb"https?://[^\x00-\x20\x7f\"'<>]+")
+_ACTION_URL_RE = re.compile(r"--app-launch-url-for-shortcuts-menu-item=(https?://[^\s\"']+)")
+
+
+def _chromium_app_wm_class(url, profile="Default"):
+    parsed = urllib.parse.urlparse(url)
+    host = parsed.netloc
+    path = parsed.path or "/"
+    app_name = f"{host}_{path.replace('/', '_')}"
+    return f"chrome-{app_name}-{profile}"
+
+
+def _chromium_pwa_start_url(app_id, user_data_dir, profile, desktop_path=None):
+    if user_data_dir:
+        leveldb = Path(user_data_dir) / profile / "Sync Data" / "LevelDB"
+        if leveldb.is_dir():
+            marker = f"web_apps-dt-{app_id}".encode()
+            candidates = sorted(
+                (p for p in leveldb.iterdir() if p.is_file() and p.suffix in {".log", ".ldb"}),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            for db_file in candidates:
+                try:
+                    data = db_file.read_bytes()
+                except OSError:
+                    continue
+                idx = data.rfind(marker)
+                if idx < 0:
+                    continue
+                match = _PWA_URL_RE.search(data, idx + len(marker), idx + len(marker) + 256)
+                if match:
+                    return match.group(0).decode("utf-8", errors="ignore")
+    if desktop_path is not None and desktop_path.is_file():
+        try:
+            text = desktop_path.read_text(errors="ignore")
+        except OSError:
+            text = ""
+        match = _ACTION_URL_RE.search(text)
+        if match:
+            parsed = urllib.parse.urlparse(match.group(1))
+            if parsed.scheme in {"http", "https"} and parsed.netloc:
+                return f"{parsed.scheme}://{parsed.netloc}/"
+    return None
+
+
+# Chromium draws an unremovable PWA toolbar on `--app-id=` windows on Wayland;
+# launching the same PWA's `start_url` via `--app=<url>` in the same profile keeps
+# logins and native icon while rendering completely chromeless under Hyprland.
+def normalize_chromium_pwa(exe, desktop_path=None):
+    try:
+        tokens = shlex.split(exe)
+    except ValueError:
+        return None
+    app_id = None
+    user_data_dir = None
+    profile = "Default"
+    has_ozone = False
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok.startswith("--app-id="):
+            app_id = tok.split("=", 1)[1]
+        elif tok == "--app-id" and i + 1 < len(tokens):
+            app_id = tokens[i + 1]
+            i += 1
+        elif tok.startswith("--user-data-dir="):
+            user_data_dir = tok.split("=", 1)[1]
+        elif tok == "--user-data-dir" and i + 1 < len(tokens):
+            user_data_dir = tokens[i + 1]
+            i += 1
+        elif tok.startswith("--profile-directory="):
+            profile = tok.split("=", 1)[1]
+        elif tok == "--profile-directory" and i + 1 < len(tokens):
+            profile = tokens[i + 1]
+            i += 1
+        elif tok == "--ozone-platform" or tok.startswith("--ozone-platform="):
+            has_ozone = True
+        i += 1
+    if not app_id:
+        return None
+    start_url = _chromium_pwa_start_url(app_id, user_data_dir, profile, desktop_path)
+    if not start_url:
+        return None
+    new_tokens = []
+    skip_next = False
+    for tok in tokens:
+        if skip_next:
+            skip_next = False
+            continue
+        if tok.startswith("--app-id="):
+            new_tokens.append(f"--app={start_url}")
+        elif tok == "--app-id":
+            new_tokens.append(f"--app={start_url}")
+            skip_next = True
+        else:
+            new_tokens.append(tok)
+    if not has_ozone and new_tokens:
+        new_tokens.insert(1, "--ozone-platform=wayland")
+    return " ".join(shlex.quote(t) for t in new_tokens), _chromium_app_wm_class(start_url, profile)
 
 
 def clean_desktop_exec(raw_exec):
@@ -283,7 +398,7 @@ def clean_desktop_exec(raw_exec):
 
 
 def add_desktop_special(catalog, choices, desktop_id, key=None):
-    stem, fields = find_desktop_entry(desktop_id)
+    stem, fields, desktop_path = find_desktop_entry(desktop_id)
     specials = list(choices.get("special", []))
     if any(s.get("desktop") == stem for s in specials):
         raise ValueError(f"Desktop app {stem!r} is already a quick app")
@@ -314,8 +429,12 @@ def add_desktop_special(catalog, choices, desktop_id, key=None):
     if fields.get("Terminal", "").strip().lower() == "true":
         entry["term"] = exe
     else:
+        pwa = normalize_chromium_pwa(exe, desktop_path)
+        if pwa is not None:
+            exe, wm_class = pwa
+        else:
+            wm_class = (fields.get("StartupWMClass") or "").strip()
         entry["exec"] = exe
-        wm_class = (fields.get("StartupWMClass") or "").strip()
         if wm_class:
             entry["class"] = regex_literal(wm_class)
     if fields.get("Icon"):
@@ -465,7 +584,16 @@ def user_has_pdf_default():
 
 def render(catalog, choices):
     browser = by_id(catalog, choices["browser"])
-    specials = [{**desktop_entry(s["exec"]), **s} if "exec" in s else s for s in choices.get("special", [])]
+    specials = []
+    for s in choices.get("special", []):
+        if "exec" in s:
+            merged = {**desktop_entry(s["exec"]), **s}
+            pwa = normalize_chromium_pwa(merged["exec"], find_desktop_path(merged.get("desktop")))
+            if pwa is not None:
+                merged = {**merged, "exec": pwa[0], "class": regex_literal(pwa[1])}
+            specials.append(merged)
+        else:
+            specials.append(s)
     hypr_specials = {s["name"]: hypr_special(s) for s in specials}
 
     hypr = {"browser": {"exec": browser["exec"]}, "specials": hypr_specials}

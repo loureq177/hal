@@ -961,6 +961,64 @@ class TestApplyApps(unittest.TestCase):
         )
         self.assertNotEqual(r2.returncode, 0)
 
+    def test_add_desktop_converts_chromium_app_id_pwa_to_chromeless_app_url(self):
+        data_dir = self.tmp / "data"
+        apps_dir = data_dir / "applications"
+        apps_dir.mkdir(parents=True)
+        prof_dir = self.tmp / "chromium"
+        ldb_dir = prof_dir / "Default/Sync Data/LevelDB"
+        ldb_dir.mkdir(parents=True)
+        app_id = "agimnkijcaahngcdmfeangaknmldooml"
+        (ldb_dir / "000001.log").write_bytes(
+            b"\x00\x01web_apps-dt-" + app_id.encode() + b"\x8c\x19\n%https://www.youtube.com/?feature=ytca\x12\x07YouTube"
+        )
+        (apps_dir / f"chrome-{app_id}-Default.desktop").write_text(
+            f"[Desktop Entry]\nName=YouTube\n"
+            f"Exec=/usr/lib/ardia/ardia --user-data-dir={prof_dir} --profile-directory=Default --app-id={app_id}\n"
+            f"Icon=/tmp/yt.png\nStartupWMClass=chrome-{app_id}-Default\n",
+            encoding="utf-8",
+        )
+        # Also test action-URL fallback when LevelDB has no record.
+        other_id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        (apps_dir / f"chrome-{other_id}-Default.desktop").write_text(
+            f"[Desktop Entry]\nName=FallbackApp\n"
+            f"Exec=/usr/lib/ardia/ardia --user-data-dir={prof_dir} --profile-directory=Default --app-id={other_id}\n"
+            f"Icon=/tmp/fb.png\nStartupWMClass=chrome-{other_id}-Default\n\n"
+            f"[Desktop Action Home]\nName=Home\n"
+            f'Exec=/usr/lib/ardia/ardia "--app-launch-url-for-shortcuts-menu-item=https://app.example.com/inbox"\n',
+            encoding="utf-8",
+        )
+        self.apps.save({"browser": "ardia", "special": []})
+        env = {**os.environ, "XDG_CONFIG_HOME": str(self.cfg), "XDG_DATA_HOME": str(data_dir)}
+        r = subprocess.run(
+            [sys.executable, str(LIBEXEC_DIR / "apply-apps"), "--no-reload", "--add-desktop", f"chrome-{app_id}-Default"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with (self.cfg / "apps/apps.toml").open("rb") as f:
+            parsed = tomllib.load(f)
+        yt = next(s for s in parsed["special"] if s["name"] == "youtube")
+        self.assertIn("--app=https://www.youtube.com/?feature=ytca", yt["exec"])
+        self.assertIn("--ozone-platform=wayland", yt["exec"])
+        self.assertNotIn("--app-id=", yt["exec"])
+        self.assertEqual(yt["class"], r"chrome-www\.youtube\.com__-Default")
+        self.assertEqual(yt["app_icon"], "/tmp/yt.png")
+
+        r2 = subprocess.run(
+            [sys.executable, str(LIBEXEC_DIR / "apply-apps"), "--no-reload", "--add-desktop", f"chrome-{other_id}-Default"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        with (self.cfg / "apps/apps.toml").open("rb") as f:
+            parsed2 = tomllib.load(f)
+        fb = next(s for s in parsed2["special"] if s["name"] == "fallbackapp")
+        self.assertIn("--app=https://app.example.com/", fb["exec"])
+        self.assertEqual(fb["class"], r"chrome-app\.example\.com__-Default")
+
 
 def require_or_skip(test: unittest.TestCase, reason: str) -> None:
     if os.environ.get("HAL_REQUIRE_ALL_TOOLS") == "1":
