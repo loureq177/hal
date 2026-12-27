@@ -32,11 +32,72 @@ _hal_preserve_local_file() {
     fi
 }
 
+_hal_apply_stow_plan() {
+    local target_home=$1 plan=$2 verbose=${3:-0} line rel dest link_target tmp
+    local -a mkdirs=() unlinks=() rmdirs=() link_rels=()
+    local -A desired=()
+
+    while IFS= read -r line; do
+        case $line in
+        "MKDIR: "*)
+            mkdirs+=("${line#MKDIR: }")
+            ;;
+        "LINK: "*)
+            rel=${line#LINK: }
+            link_target=${rel#* => }
+            rel=${rel%% => *}
+            link_target=${link_target% \(reverts previous action\)}
+            if [[ -z "${desired[$rel]+x}" ]]; then
+                link_rels+=("$rel")
+            fi
+            desired["$rel"]=$link_target
+            ;;
+        "UNLINK: "*)
+            unlinks+=("${line#UNLINK: }")
+            ;;
+        "RMDIR: "*)
+            rmdirs+=("${line#RMDIR: }")
+            ;;
+        esac
+    done <<<"$plan"
+
+    for rel in "${mkdirs[@]}"; do
+        dest="$target_home/$rel"
+        [[ -L "$dest" ]] && rm -f "$dest"
+        mkdir -p "$dest"
+        ((verbose)) && printf 'MKDIR: %s\n' "$rel"
+    done
+
+    for rel in "${link_rels[@]}"; do
+        dest="$target_home/$rel"
+        link_target=${desired[$rel]}
+        if [[ -L "$dest" && "$(readlink "$dest")" == "$link_target" ]]; then
+            continue
+        fi
+        mkdir -p "$(dirname "$dest")"
+        tmp=$(mktemp -u "$(dirname "$dest")/.hal-link.XXXXXX")
+        ln -s "$link_target" "$tmp"
+        mv -Tf "$tmp" "$dest" || { rm -f "$tmp"; return 1; }
+        ((verbose)) && printf 'LINK: %s => %s\n' "$rel" "$link_target"
+    done
+
+    for rel in "${unlinks[@]}"; do
+        [[ -n "${desired[$rel]+x}" ]] && continue
+        dest="$target_home/$rel"
+        if [[ -L "$dest" ]]; then
+            rm -f "$dest"
+            ((verbose)) && printf 'UNLINK: %s\n' "$rel"
+        fi
+    done
+
+    for rel in "${rmdirs[@]}"; do
+        rmdir "$target_home/$rel" 2>/dev/null || true
+    done
+}
+
 # Shared by install/user.sh and hal_self_update so machine-local migration and stow stay in sync.
 hal_restow_home() {
-    local repo=$1 verbose=${2:-0} cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}" rendered moved name err
-    local -a stow_args=(--restow --target "$HOME" home)
-    ((verbose)) && stow_args=(--verbose "${stow_args[@]}")
+    local repo=$1 verbose=${2:-0} cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}" rendered moved name plan
 
     mkdir -p "$HOME/.config" "$HOME/.local/share" "$HOME/.local/state" \
         "$HOME/.local/bin" "$HOME/.local/libexec/hal" "$HOME/.cache"
@@ -55,12 +116,14 @@ hal_restow_home() {
         name=$(basename "$moved")
         [[ -L "$HOME/.local/bin/$name" && ! -e "$HOME/.local/bin/$name" ]] && rm -f "$HOME/.local/bin/$name"
     done
-    if ! err=$(cd "$repo" && stow --simulate --restow --target "$HOME" home 2>&1); then
-        printf '%s\n' "$err" >&2
+    # Simulate first via Stow (honoring .stowrc ignores and conflict checks), then reconcile
+    # symlinks atomically in place so live configs never vanish mid-session.
+    if ! plan=$(cd "$repo" && stow --simulate --verbose=2 --restow --target "$HOME" home 2>&1); then
+        printf '%s\n' "$plan" >&2
         echo "stow conflict (move conflicting files aside)"
         return 1
     fi
-    (cd "$repo" && stow "${stow_args[@]}")
+    _hal_apply_stow_plan "$HOME" "$plan" "$verbose"
 }
 
 _hal_any_changed() {
@@ -119,13 +182,20 @@ _hal_apply_changes() {
         _hal_sync_units "$repo"
     fi
     if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
-        if ((did_apps || did_ui)) || _hal_any_changed '^home/\.config/hypr/'; then
-            task_status "Reloading Hyprland"
-            command -v hyprctl >/dev/null 2>&1 && hyprctl reload >/dev/null 2>&1 || true
-        fi
-        if ((did_apps || did_ui)) || _hal_any_changed '^home/\.config/quickshell/'; then
-            task_status "Reloading Quickshell"
-            command -v systemctl >/dev/null 2>&1 && systemctl --user restart quickshell.service >/dev/null 2>&1 || true
+        local lock_marker="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/quickshell-locked"
+        if [[ -e "$lock_marker" ]]; then
+            if ((did_apps || did_ui)) || _hal_any_changed '^home/\.config/(hypr|quickshell)/'; then
+                _HAL_WARNS+=("session is locked — skipped reload; run 'hal reload all' after unlocking")
+            fi
+        else
+            if ((did_apps || did_ui)) || _hal_any_changed '^home/\.config/hypr/'; then
+                task_status "Reloading Hyprland"
+                command -v hyprctl >/dev/null 2>&1 && hyprctl reload >/dev/null 2>&1 || true
+            fi
+            if ((did_apps || did_ui)) || _hal_any_changed '^home/\.config/quickshell/'; then
+                task_status "Reloading Quickshell"
+                command -v systemctl >/dev/null 2>&1 && systemctl --user restart quickshell.service >/dev/null 2>&1 || true
+            fi
         fi
     fi
 }
