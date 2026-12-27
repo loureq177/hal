@@ -167,10 +167,10 @@ function M.create(env)
 		return { output = output }
 	end
 
-	local function rule(m, position, saved, layout_pos)
+	local function rule(m, position, saved, layout_pos, force_enable)
 		local all = saved or load_displays()
 		local chosen = all[m.output] or {}
-		if chosen.disabled == true then
+		if chosen.disabled == true and not force_enable then
 			return api.monitor({ output = m.output, disabled = true })
 		end
 		local pos = position
@@ -755,9 +755,73 @@ function M.create(env)
 		applied_layout = lkey
 	end
 
+	-- Never strand the session with zero visible screens when the last active monitor is unplugged.
+	local function ensure_visible_monitor(saved, closed)
+		local b = built_in()
+		local function is_panel_mon(m)
+			return b ~= nil and (m.name == b.output or monitor_output(m) == b.output)
+		end
+		local visible = {}
+		for _, m in ipairs(api.get_monitors()) do
+			if m.name ~= "FALLBACK" and m.enabled ~= false and not (is_panel_mon(m) and closed) then
+				table.insert(visible, m)
+			end
+		end
+		if visible[1] ~= nil then
+			if #visible == 1 and visible[1].name ~= parked and visible[1].dpms_status == false then
+				dpms("on", visible[1].name)
+			end
+			return false
+		end
+		local disabled_ext, disabled_panel = {}, nil
+		for _, m in ipairs(api.get_monitors({ all = true })) do
+			if m.name ~= "FALLBACK" and m.enabled == false then
+				if is_panel_mon(m) then
+					disabled_panel = m
+				else
+					table.insert(disabled_ext, m)
+				end
+			end
+		end
+		local to_wake = {}
+		if closed and disabled_ext[1] ~= nil then
+			to_wake = disabled_ext
+		else
+			for _, m in ipairs(disabled_ext) do
+				table.insert(to_wake, m)
+			end
+			if disabled_panel ~= nil then
+				table.insert(to_wake, disabled_panel)
+			end
+		end
+		if to_wake[1] == nil then
+			return false
+		end
+		applied = nil
+		applied_layout = nil
+		for _, m in ipairs(to_wake) do
+			local out = monitor_output(m)
+			local spec = machine_spec(out)
+			local is_p = is_panel_mon(m)
+			rule(spec, is_p and panel_position() or (spec.position or "auto"), saved, nil, true)
+			if not (is_p and closed) then
+				dpms("on", m.name)
+			end
+		end
+		return true
+	end
+
 	-- Applied again only when it changes: a rule for the panel is itself a monitor change.
 	function S.place(closed_override)
 		local adopted = S.adopt_orphans()
+		local closed = type(closed_override) == "boolean" and closed_override or lid_closed()
+		local saved = load_displays()
+		if ensure_visible_monitor(saved, closed) then
+			if adopted then
+				S.compact()
+			end
+			return
+		end
 		local b = built_in()
 		if b == nil then
 			local others = externals()
@@ -768,7 +832,6 @@ function M.create(env)
 				end
 			end
 			if #active_outputs >= 2 then
-				local saved = load_displays()
 				local layout = saved_positions_for(saved, active_outputs)
 				local lkey = layout_key(active_outputs)
 				if peers_layout_valid(others, layout, saved) then
@@ -785,7 +848,6 @@ function M.create(env)
 			return
 		end
 		local p, others = panel(), externals()
-		local closed = type(closed_override) == "boolean" and closed_override or lid_closed()
 		local is_parked = closed and others[1] ~= nil
 		local b_out = p ~= nil and monitor_output(p) or b.output
 		local active_outputs = {}
@@ -797,7 +859,6 @@ function M.create(env)
 		if not is_parked then
 			table.insert(active_outputs, b_out)
 		end
-		local saved = load_displays()
 		local layout = saved_positions_for(saved, active_outputs)
 		local lkey = #active_outputs >= 2 and layout_key(active_outputs) or nil
 		local position
@@ -826,7 +887,7 @@ function M.create(env)
 		end
 		if position ~= applied then
 			applied = position
-			rule(b, position, saved, nil)
+			rule(b, position, saved, nil, others[1] == nil)
 		end
 		local was_parked = parked
 		parked = is_parked and p and p.name or nil

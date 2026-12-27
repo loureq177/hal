@@ -311,6 +311,7 @@ util.focus_dim(false)
 local function make_fake_hl(init)
 	local f = {
 		monitors = init.monitors or {},
+		disabled_monitors = init.disabled_monitors or {},
 		workspaces = init.workspaces or {},
 		windows = init.windows or {},
 		active_ws = init.active_ws,
@@ -345,7 +346,15 @@ local function make_fake_hl(init)
 			table.insert(f.timers, t)
 			return t
 		end,
-		get_monitors = function() return f.monitors end,
+		get_monitors = function(opts)
+			if opts and opts.all then
+				local all = {}
+				for i, m in ipairs(f.monitors) do all[i] = m end
+				for _, m in ipairs(f.disabled_monitors) do table.insert(all, m) end
+				return all
+			end
+			return f.monitors
+		end,
 		get_monitor = function(name)
 			for _, m in ipairs(f.monitors) do
 				if m.name == name or (m.description and "desc:" .. m.description == name) then return m end
@@ -1022,6 +1031,56 @@ do
 	end
 	if clam_pos[desk_b1] ~= "0x180" or clam_pos[desk_b2] ~= "1920x0" then
 		die(string.format("clamshell S.place(true) skipped external layout: B1=%s B2=%s", tostring(clam_pos[desk_b1]), tostring(clam_pos[desk_b2])))
+	end
+
+	-- G: Disabling one monitor and unplugging the other automatically re-enables and wakes the disabled monitor.
+	local fallback_mon = { id = 99, name = "FALLBACK", description = "", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local off_panel = { id = 0, name = "eDP-1", description = "Panel A", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = false }
+	local fake_wake = make_fake_hl({ monitors = { fallback_mon }, disabled_monitors = { off_panel }, workspaces = {} })
+	local eng_wake = ws_mod.create({
+		hl = fake_wake.hl,
+		machine = machine_cfg,
+		load_displays = function()
+			return { ["desc:Panel A"] = { disabled = true, scale = 1.1 } }
+		end,
+	})
+	eng_wake.place()
+	local woke_rule = fake_wake.monitor_rules[#fake_wake.monitor_rules]
+	if woke_rule == nil or woke_rule.output ~= "desc:Panel A" or woke_rule.disabled ~= false then
+		die("S.place() did not re-enable disabled panel when all other monitors were unplugged")
+	end
+	if fake_wake.dpms["eDP-1"] ~= "on" then
+		die("S.place() did not send dpms on when waking disabled panel, got " .. tostring(fake_wake.dpms["eDP-1"]))
+	end
+
+	-- G2: Clamshell (lid closed) with one disabled external and the other unplugged wakes the disabled external.
+	local parked_panel = { id = 0, name = "eDP-1", description = "Panel A", x = -20000, y = -20000, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local off_ext = { id = 1, name = "DP-6", description = "Monitor B1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = false }
+	local fake_clam_wake = make_fake_hl({ monitors = { parked_panel }, disabled_monitors = { off_ext }, workspaces = {} })
+	local eng_clam_wake = ws_mod.create({
+		hl = fake_clam_wake.hl,
+		machine = machine_cfg,
+		lid_closed = function() return true end,
+		load_displays = function()
+			return { [desk_b1] = { disabled = true } }
+		end,
+	})
+	eng_clam_wake.place(true)
+	local woke_ext = fake_clam_wake.monitor_rules[#fake_clam_wake.monitor_rules]
+	if woke_ext == nil or woke_ext.output ~= desk_b1 or woke_ext.disabled ~= false then
+		die("S.place(true) did not wake disabled external when last active external was unplugged in clamshell")
+	end
+	if fake_clam_wake.dpms["DP-6"] ~= "on" then
+		die("S.place(true) did not send dpms on to woken external DP-6")
+	end
+
+	-- G3: Sole remaining monitor with dpms_status == false wakes when the other monitor is unplugged.
+	local dark_ext = { id = 1, name = "DP-6", description = "Monitor B1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true, dpms_status = false }
+	local fake_dpms = make_fake_hl({ monitors = { dark_ext }, workspaces = {} })
+	local eng_dpms = ws_mod.create({ hl = fake_dpms.hl, machine = {} })
+	eng_dpms.place()
+	if fake_dpms.dpms["DP-6"] ~= "on" then
+		die("S.place() did not wake sole remaining DPMS-off monitor")
 	end
 end
 
