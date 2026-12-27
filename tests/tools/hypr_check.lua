@@ -856,6 +856,52 @@ do
 		die(string.format("init_rules dropped scaled layout: L=%s R=%s", tostring(sc_pos["desc:Desk L"]), tostring(sc_pos["desc:Desk R"])))
 	end
 
+	-- B4: init_rules validates scale+transform changes and default resets (ignoring stale live scale/transform).
+	local rot_l = { id = 1, name = "DP-8", description = "Desk L", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local rot_r = { id = 2, name = "DP-7", description = "Desk R", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local fake_rot = make_fake_hl({ monitors = { rot_l, rot_r }, workspaces = {} })
+	local eng_rot = ws_mod.create({
+		hl = fake_rot.hl,
+		machine = machine_cfg,
+		load_displays = function()
+			return {
+				["desc:Desk L"] = { scale = 1.25, transform = 1 },
+				["desc:Desk R"] = { scale = 1, transform = 0 },
+				["layout:desc:Desk L|desc:Desk R"] = { ["desc:Desk L"] = "0x0", ["desc:Desk R"] = "864x0" },
+			}
+		end,
+	})
+	eng_rot.init_rules()
+	local rot_pos = {}
+	for _, r in ipairs(fake_rot.monitor_rules) do
+		rot_pos[r.output] = r.position
+	end
+	if rot_pos["desc:Desk L"] ~= "0x0" or rot_pos["desc:Desk R"] ~= "864x0" then
+		die(string.format("init_rules dropped rotated/scaled layout: L=%s R=%s", tostring(rot_pos["desc:Desk L"]), tostring(rot_pos["desc:Desk R"])))
+	end
+
+	-- Stale live scale=1.25/transform=1 while displays.lua omits per-monitor overrides (back to default 1.0/0).
+	local stale_l = { id = 1, name = "DP-8", description = "Desk L", x = 0, y = 0, width = 1920, height = 1080, scale = 1.25, transform = 1, enabled = true }
+	local stale_r = { id = 2, name = "DP-7", description = "Desk R", x = 864, y = 0, width = 1920, height = 1080, scale = 1.25, transform = 0, enabled = true }
+	local fake_rst = make_fake_hl({ monitors = { stale_l, stale_r }, workspaces = {} })
+	local eng_rst = ws_mod.create({
+		hl = fake_rst.hl,
+		machine = machine_cfg,
+		load_displays = function()
+			return {
+				["layout:desc:Desk L|desc:Desk R"] = { ["desc:Desk L"] = "0x0", ["desc:Desk R"] = "1920x0" },
+			}
+		end,
+	})
+	eng_rst.init_rules()
+	local rst_pos = {}
+	for _, r in ipairs(fake_rst.monitor_rules) do
+		rst_pos[r.output] = r.position
+	end
+	if rst_pos["desc:Desk L"] ~= "0x0" or rst_pos["desc:Desk R"] ~= "1920x0" then
+		die(string.format("init_rules used stale live scale/transform on default reset: L=%s R=%s", tostring(rst_pos["desc:Desk L"]), tostring(rst_pos["desc:Desk R"])))
+	end
+
 	-- C: Hard overlap guard rejects even a matching layout if it overlaps a peer monitor.
 	local fake_ov = make_fake_hl({ monitors = { edp, dp6 }, workspaces = {} })
 	local eng_ov = ws_mod.create({

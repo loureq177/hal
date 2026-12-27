@@ -8,6 +8,7 @@ import socket
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,23 @@ _LUA_CALLBACK_ERRS_CODE = (
     'if type(e) == "table" then for _, m in pairs(e) do for msg in pairs(m) do table.insert(out, tostring(msg)) end end end; '
     f'error("{_LUA_CALLBACK_ERRS_MARKER}" .. table.concat(out, "\\n"))'
 )
+
+_SUPER_MODMASK = 64
+_EMERGENCY_BIND_KEYS = frozenset({"Q", "R", "M"})
+_EMERGENCY_EXIT_DISPATCHERS = frozenset({"exit", "hl.dispatcher(exit)"})
+_QS_BIN_NAMES = frozenset({"quickshell", "qs"})
+_QS_CLIENT_SUBCOMMANDS = frozenset({"ipc", "list", "log", "kill", "msg"})
+_QS_INFO_FLAGS = frozenset({"-h", "--help", "-V", "--version"})
+_QS_VALUE_FLAGS = frozenset({"-p", "--path", "-c", "--config", "-m", "--manifest", "--log-rules", "--debug"})
+
+
+@dataclass(frozen=True)
+class _ProcInfo:
+    pid: int
+    ppid: int
+    comm: str
+    argv: tuple[str, ...]
+    cwd: str | None = None
 
 
 def _normalize_severity(raw: Any) -> str:
@@ -416,11 +434,197 @@ def _check_qs() -> bool:
         return False
 
 
-def _check_monitors() -> dict[str, Any]:
+def _config_error_monitors(monitors: Any) -> list[str]:
+    if not isinstance(monitors, list):
+        return []
+    flagged: list[str] = []
+    for mon in monitors:
+        if not isinstance(mon, dict):
+            continue
+        blocked = mon.get("solitaryBlockedBy")
+        if isinstance(blocked, list) and any(str(reason).upper() == "CONFIGERROR" for reason in blocked):
+            flagged.append(str(mon.get("name") or "unknown"))
+    return flagged
+
+
+def _check_monitors() -> tuple[dict[str, Any], list[str]]:
     try:
-        return ipc.monitors_valid(ipc.hypr_json("monitors") or [])
+        monitors = ipc.hypr_json("monitors") or []
     except HalError:
-        return {"valid": False, "overlaps": [], "connected": False}
+        return {"valid": False, "overlaps": [], "connected": False}, []
+    return ipc.monitors_valid(monitors), _config_error_monitors(monitors)
+
+
+def _bind_has_description(bind: dict[str, Any]) -> bool:
+    return bool(bind.get("has_description") or bind.get("description"))
+
+
+def _is_emergency_super_bind(bind: dict[str, Any]) -> bool:
+    return (
+        int(bind.get("modmask") or 0) == _SUPER_MODMASK
+        and str(bind.get("key") or "").upper() in _EMERGENCY_BIND_KEYS
+        and not _bind_has_description(bind)
+    )
+
+
+def _is_emergency_exit_bind(bind: dict[str, Any]) -> bool:
+    dispatcher = str(bind.get("dispatcher") or "").strip().lower()
+    return (
+        int(bind.get("modmask") or 0) == _SUPER_MODMASK
+        and str(bind.get("key") or "").upper() == "M"
+        and not _bind_has_description(bind)
+        and dispatcher in _EMERGENCY_EXIT_DISPATCHERS
+    )
+
+
+def _detect_emergency_binds(binds: Any) -> dict[str, Any]:
+    if not isinstance(binds, list):
+        return {"active": False, "bindCount": 0, "reason": None, "error": "unexpected hyprctl binds payload"}
+    valid = [bind for bind in binds if isinstance(bind, dict)]
+    count = len(valid)
+    if count == 0:
+        return {"active": True, "bindCount": 0, "reason": "no keybinds registered"}
+    non_switch = [bind for bind in valid if not str(bind.get("key") or "").startswith("switch:")]
+    if not non_switch:
+        return {"active": True, "bindCount": count, "reason": "no keyboard or mouse keybinds registered"}
+    if all(_is_emergency_super_bind(bind) for bind in non_switch):
+        return {"active": True, "bindCount": count, "reason": f"emergency-only bind table ({len(non_switch)} bind(s))"}
+    described = sum(1 for bind in valid if _bind_has_description(bind))
+    if described == 0 and any(_is_emergency_exit_bind(bind) for bind in non_switch):
+        return {"active": True, "bindCount": count, "reason": f"emergency exit bind active ({count} bind(s))"}
+    return {"active": False, "bindCount": count, "reason": None}
+
+
+def _check_emergency_binds() -> dict[str, Any]:
+    try:
+        return _detect_emergency_binds(ipc.hypr_json("binds"))
+    except HalError as exc:
+        return {"active": False, "bindCount": 0, "reason": None, "error": str(exc)}
+
+
+def _read_proc_info(pid_dir: Path, uid: int) -> _ProcInfo | None:
+    if pid_dir.stat().st_uid != uid:
+        return None
+    stat_text = (pid_dir / "stat").read_text(encoding="utf-8", errors="replace")
+    lparen = stat_text.find("(")
+    rparen = stat_text.rfind(")")
+    if lparen < 0 or rparen <= lparen:
+        return None
+    comm = stat_text[lparen + 1 : rparen]
+    rest = stat_text[rparen + 2 :].split()
+    if len(rest) < 2 or rest[0] in {"Z", "X"}:
+        return None
+    raw_cmd = (pid_dir / "cmdline").read_bytes()
+    argv = tuple(part.decode("utf-8", errors="replace") for part in raw_cmd.split(b"\0") if part)
+    if not argv:
+        return None
+    try:
+        cwd = os.readlink(pid_dir / "cwd")
+    except OSError:
+        cwd = None
+    return _ProcInfo(pid=int(pid_dir.name), ppid=int(rest[1]), comm=comm, argv=argv, cwd=cwd)
+
+
+def _iter_user_processes(proc_root: Path = Path("/proc")) -> list[_ProcInfo]:
+    uid = os.getuid()
+    procs: list[_ProcInfo] = []
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            info = _read_proc_info(entry, uid)
+        except (OSError, ValueError):
+            continue
+        if info is not None:
+            procs.append(info)
+    return procs
+
+
+def _consume_qs_option(args: tuple[str, ...], idx: int) -> tuple[str | None, int]:
+    token = args[idx]
+    if token in {"-p", "--path"}:
+        val = args[idx + 1] if idx + 1 < len(args) else ""
+        return val, idx + 2
+    if token.startswith("--path="):
+        return token.split("=", 1)[1], idx + 1
+    if token.startswith("-p") and len(token) > 2:
+        return token[2:], idx + 1
+    if token in _QS_VALUE_FLAGS:
+        return None, idx + 2
+    return None, idx + 1
+
+
+def _parse_qs_invocation(proc: _ProcInfo) -> tuple[bool, str | None]:
+    if not proc.argv:
+        return False, None
+    if proc.comm not in _QS_BIN_NAMES and Path(proc.argv[0]).name not in _QS_BIN_NAMES:
+        return False, None
+    explicit_path: str | None = None
+    args = proc.argv[1:]
+    idx = 0
+    while idx < len(args):
+        token = args[idx]
+        if token == "--":
+            break
+        if token in _QS_INFO_FLAGS:
+            return False, None
+        if not token.startswith("-"):
+            return token not in _QS_CLIENT_SUBCOMMANDS, explicit_path
+        path_val, idx = _consume_qs_option(args, idx)
+        if path_val is not None:
+            explicit_path = path_val
+    return True, explicit_path
+
+
+def _live_shell_qml() -> Path | None:
+    cfg_dir = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+    entry = cfg_dir / "quickshell" / "shell.qml"
+    try:
+        return entry.resolve(strict=True)
+    except OSError:
+        return None
+
+
+def _validate_qs_explicit_path(pid: int, explicit_path: str, cwd: str | None, live_shell_qml: Path | None) -> str | None:
+    target = Path(explicit_path)
+    if not target.is_absolute() and cwd:
+        target = Path(cwd) / target
+    entry = target / "shell.qml" if target.is_dir() else target
+    try:
+        resolved = entry.resolve(strict=True)
+    except OSError:
+        return f"quickshell pid {pid} points to deleted or missing path: {explicit_path}"
+    if live_shell_qml is None:
+        return f"quickshell pid {pid} runs -p {explicit_path} while live ~/.config/quickshell/shell.qml is missing"
+    if resolved != live_shell_qml:
+        return f"quickshell pid {pid} runs non-live checkout {resolved} (live: {live_shell_qml})"
+    return None
+
+
+def _inspect_qs_processes(procs: list[_ProcInfo], live_shell_qml: Path | None) -> dict[str, Any]:
+    instances: list[dict[str, Any]] = []
+    issues: list[str] = []
+    for proc in sorted(procs, key=lambda p: p.pid):
+        is_shell, explicit_path = _parse_qs_invocation(proc)
+        if not is_shell:
+            continue
+        instances.append({"pid": proc.pid, "ppid": proc.ppid, "comm": proc.comm, "path": explicit_path})
+        if explicit_path is not None:
+            path_issue = _validate_qs_explicit_path(proc.pid, explicit_path, proc.cwd, live_shell_qml)
+            if path_issue:
+                issues.append(path_issue)
+    if len(instances) > 1:
+        pids = ", ".join(str(inst["pid"]) for inst in instances)
+        issues.insert(0, f"multiple quickshell processes running ({len(instances)}): pids {pids}")
+    return {"count": len(instances), "processes": instances, "issues": issues}
+
+
+def _check_qs_processes() -> dict[str, Any]:
+    return _inspect_qs_processes(_iter_user_processes(), _live_shell_qml())
 
 
 def _runtime_issue_lines(runtime_errs: dict[str, Any], failed_units: list[str], cfg_errs: list[str]) -> list[str]:
@@ -429,39 +633,50 @@ def _runtime_issue_lines(runtime_errs: dict[str, Any], failed_units: list[str], 
     if runtime_errs.get("error"):
         lines.append(f"runtime: {runtime_errs['error']}")
     for item in runtime_errs.get("recent") or []:
-        if item.get("severity") != "error":
-            continue
+        sev = str(item.get("severity") or "error").lower()
         if item.get("source") == "systemd" and item.get("location") in failed_set:
             continue
         if item.get("source") == "hyprland" and item.get("location") == "hyprland.conf" and cfg_errs:
             continue
         loc = f" @ {item['location']}" if item.get("location") else ""
         cnt = f" (×{item['count']})" if item.get("count", 1) > 1 else ""
-        lines.append(f"runtime ({item.get('source', 'shell')}{loc}): {item.get('message', '')}{cnt}")
+        prefix = "runtime warn" if sev != "error" else "runtime"
+        lines.append(f"{prefix} ({item.get('source', 'shell')}{loc}): {item.get('message', '')}{cnt}")
     return lines
 
 
 def op_health() -> dict[str, Any]:
-    with ThreadPoolExecutor(max_workers=7) as pool:
+    with ThreadPoolExecutor(max_workers=9) as pool:
         f_cfg = pool.submit(_check_configerrors)
         f_lua = pool.submit(_check_lua_errors)
         f_dep = pool.submit(_check_deprecated)
         f_sys = pool.submit(_check_systemd_failed)
         f_qs = pool.submit(_check_qs)
+        f_qs_proc = pool.submit(_check_qs_processes)
         f_mon = pool.submit(_check_monitors)
+        f_binds = pool.submit(_check_emergency_binds)
         f_rt = pool.submit(_collect_runtime_errors)
         cfg_errs = f_cfg.result()
         lua_errs = f_lua.result()
         dep_warns = f_dep.result()
         failed_units = f_sys.result()
         qs_alive = f_qs.result()
-        mon_layout = f_mon.result()
+        qs_procs = f_qs_proc.result()
+        mon_layout, mon_cfg_errs = f_mon.result()
+        emergency_mode = f_binds.result()
         shell_dbg, runtime_errs = f_rt.result()
 
     issues: list[str] = []
     if not qs_alive:
         issues.append("quickshell hal IPC unavailable")
+    issues.extend(qs_procs["issues"])
     issues.extend(f"configerror: {err}" for err in cfg_errs)
+    if mon_cfg_errs:
+        issues.append(f"hyprland monitor CONFIGERROR active on: {', '.join(mon_cfg_errs)}")
+    if emergency_mode.get("error"):
+        issues.append(f"hyprland binds check failed: {emergency_mode['error']}")
+    elif emergency_mode.get("active"):
+        issues.append(f"hyprland emergency mode active: {emergency_mode['reason']}")
     issues.extend(f"lua: {err}" for err in lua_errs)
     issues.extend(f"deprecated: {warn}" for warn in dep_warns)
     issues.extend(f"systemd failed: {unit}" for unit in failed_units)
@@ -473,7 +688,10 @@ def op_health() -> dict[str, Any]:
         "healthy": len(issues) == 0,
         "issues": issues,
         "quickshellIpc": qs_alive,
+        "quickshellProcesses": qs_procs,
         "configErrors": cfg_errs,
+        "monitorConfigErrors": mon_cfg_errs,
+        "emergencyMode": emergency_mode,
         "luaCallbackErrors": lua_errs,
         "deprecatedConfig": dep_warns,
         "failedUserUnits": failed_units,

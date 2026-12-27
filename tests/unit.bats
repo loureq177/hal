@@ -1333,3 +1333,45 @@ EOF
     [[ "$(cat "$clip_log")" == "hello world " ]] || fail "unexpected transcribed output:" "$(cat "$clip_log")"
     grep -q "dictation_cancel(false)" "$hypr_log" || fail "esc_cancels false was not called"
 }
+
+@test "hal_swap_home pauses Hyprland autoreload before swapping checkouts and rolls back on conflict" {
+    need stow
+    local repo_a="$BATS_TEST_TMPDIR/repo_a"
+    local repo_b="$BATS_TEST_TMPDIR/repo_b"
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local calls="$BATS_TEST_TMPDIR/calls.log"
+    mkdir -p "$fakehome" "$fakebin"
+    : >"$calls"
+
+    for r in "$repo_a" "$repo_b"; do
+        mkdir -p "$r/.git" "$r/home/.local/bin" "$r/home/.config/hypr"
+        cp "$REPO/.stowrc" "$r/.stowrc"
+        printf '#!/usr/bin/env bash\n' >"$r/home/.local/bin/hal"
+        chmod +x "$r/home/.local/bin/hal"
+        printf -- '-- %s\n' "$(basename "$r")" >"$r/home/.config/hypr/hyprland.lua"
+    done
+    stow --target "$fakehome" -d "$repo_a" home
+
+    printf '#!/usr/bin/env bash\nprintf "hyprctl %%s\\n" "$*" >>"%s"\nexit 0\n' "$calls" >"$fakebin/hyprctl"
+    chmod +x "$fakebin/hyprctl"
+
+    # 1. Clean swap A -> B pauses Hyprland autoreload and links B's hyprland.lua.
+    run env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" \
+        HYPRLAND_INSTANCE_SIGNATURE="test-sig" \
+        bash -c 'set -euo pipefail; source "$1/home/.local/lib/dotfiles/hal-update.sh"; hal_swap_home "$2"' _ "$REPO" "$repo_b"
+    assert_status 0
+    [[ "$(readlink -f "$fakehome/.config/hypr/hyprland.lua")" == "$repo_b/home/.config/hypr/hyprland.lua" ]] || fail "did not swap to repo_b"
+    grep -q "disable_autoreload = true" "$calls" || fail "did not pause Hyprland autoreload before swap"
+
+    # 2. Conflict in repo_a rolls back cleanly to repo_b so hyprland.lua is never left unlinked.
+    printf '# conflict\n' >"$repo_a/home/.config/hypr/conflict.conf"
+    printf '# existing\n' >"$fakehome/.config/hypr/conflict.conf"
+    : >"$calls"
+    run env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" \
+        HYPRLAND_INSTANCE_SIGNATURE="test-sig" \
+        bash -c 'set -euo pipefail; source "$1/home/.local/lib/dotfiles/hal-update.sh"; hal_swap_home "$2"' _ "$REPO" "$repo_a"
+    assert_status 1
+    [[ "$(readlink -f "$fakehome/.config/hypr/hyprland.lua")" == "$repo_b/home/.config/hypr/hyprland.lua" ]] || fail "did not roll back hyprland.lua to repo_b"
+    grep -q "hyprctl reload" "$calls" || fail "did not reload Hyprland on rollback"
+}
