@@ -150,28 +150,65 @@ local function settle_open(name, tries)
 	end
 end
 
--- Moving a hidden special workspace onto a different monitor would animate its windows
--- diagonally from the old monitor's coordinates while specialWorkspaceIn slides vertically.
--- Suppress per-window move/resize animation across the monitor handoff so only the slide runs.
+local CROSS_MONITOR_ANIM_SUPPRESS_MS = 100
+local no_anim_generations = {}
+
+local function is_special_visible(name)
+	for _, m in ipairs(hl.get_monitors() or {}) do
+		if m.enabled ~= false then
+			local sp = m.active_special_workspace
+			if sp ~= nil and name_of(sp) == name then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function clear_window_anim_suppression(windows)
+	for _, w in ipairs(windows) do
+		local addr = w.address
+		if addr ~= nil and no_anim_generations[addr] ~= nil then
+			no_anim_generations[addr] = nil
+			hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "unset", window = w }))
+		end
+	end
+end
+
+-- Moving a hidden special workspace onto a different monitor animates its windows
+-- diagonally from the old monitor while specialWorkspaceIn slides vertically.
+-- Suppress per-window animation across that handoff so only the slide runs; when
+-- the special is already visible on another monitor, Hyprland skips specialWorkspaceIn
+-- and relies on windowsMove for the cross-monitor transition, so leave it animated.
 local function suppress_cross_monitor_window_anim(name, target_mon)
 	if target_mon == nil then
 		return
 	end
+	local windows = hl.get_windows({ workspace = "special:" .. name }) or {}
+	if is_special_visible(name) then
+		clear_window_anim_suppression(windows)
+		return
+	end
 	local moved = {}
-	for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name }) or {}) do
-		if w.mapped and (w.monitor == nil or w.monitor.name ~= target_mon.name) then
+	for _, w in ipairs(windows) do
+		if w.mapped and w.address ~= nil and (w.monitor == nil or w.monitor.name ~= target_mon.name) then
+			local gen = (no_anim_generations[w.address] or 0) + 1
+			no_anim_generations[w.address] = gen
 			hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "1", window = w }))
-			table.insert(moved, w)
+			table.insert(moved, { window = w, address = w.address, gen = gen })
 		end
 	end
 	if moved[1] ~= nil then
 		hl.timer(function()
-			for _, w in ipairs(moved) do
-				if w.address ~= nil then
-					hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "unset", window = w }))
+			for _, entry in ipairs(moved) do
+				if no_anim_generations[entry.address] == entry.gen then
+					no_anim_generations[entry.address] = nil
+					if entry.window.address ~= nil then
+						hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "unset", window = entry.window }))
+					end
 				end
 			end
-		end, { timeout = 100, type = "oneshot" })
+		end, { timeout = CROSS_MONITOR_ANIM_SUPPRESS_MS, type = "oneshot" })
 	end
 end
 

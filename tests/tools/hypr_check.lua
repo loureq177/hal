@@ -1140,6 +1140,176 @@ do
 	end
 end
 
+-- Regression tests (HAL-173, HAL-212): cross-monitor quick-app animation behavior.
+-- Hidden special opening on another monitor suppresses per-window swoop (`no_anim = 1` -> unset);
+-- already-visible special moving to another monitor keeps `windowsMove` animated; rapid toggles
+-- across monitors never leave `no_anim` stuck or prematurely unset a newer suppression.
+do
+	local specials_mod = require("hyprland.specials")
+	local orig_get_monitors = _G.hl.get_monitors
+	local orig_get_windows = _G.hl.get_windows
+	local orig_get_active_ws = _G.hl.get_active_workspace
+	local orig_get_special = _G.hl.get_active_special_workspace
+	local orig_get_layers = _G.hl.get_layers
+	local orig_dispatch = _G.hl.dispatch
+	local orig_timer = _G.hl.timer
+
+	local mon_a = { id = 0, name = "DP-4", enabled = true, active_special_workspace = nil }
+	local mon_b = { id = 1, name = "DP-5", enabled = true, active_special_workspace = nil }
+	local mon_c = { id = 2, name = "eDP-1", enabled = true, active_special_workspace = nil }
+	local ws_b = { id = 2, name = "2", special = false, windows = 1, monitor = mon_b }
+	local ws_c = { id = 3, name = "3", special = false, windows = 1, monitor = mon_c }
+	local cal_ws = { id = -99, name = "special:calendar", special = true }
+	local tasks_ws = { id = -98, name = "special:tasks", special = true }
+	local cal_win = { address = "0xca1", class = "calendar", mapped = true, workspace = cal_ws, monitor = mon_a }
+
+	local active_ws = ws_b
+	local active_special = nil
+	local recorded, timers = {}, {}
+	local no_anim_state = {}
+
+	_G.hl.get_monitors = function() return { mon_a, mon_b, mon_c } end
+	_G.hl.get_windows = function(opts)
+		if type(opts) == "table" and opts.workspace == "special:calendar" then
+			return { cal_win }
+		end
+		return { cal_win }
+	end
+	_G.hl.get_active_workspace = function() return active_ws end
+	_G.hl.get_active_special_workspace = function() return active_special end
+	_G.hl.get_layers = function() return {} end
+	_G.hl.dispatch = function(cmd)
+		table.insert(recorded, cmd)
+		if type(cmd) == "table" and cmd.kind == "window.set_prop" and type(cmd.args[1]) == "table" then
+			local a = cmd.args[1]
+			if a.prop == "no_anim" and a.window and a.window.address then
+				no_anim_state[a.window.address] = a.value
+			end
+		end
+	end
+	_G.hl.timer = function(fn, opts)
+		local t = orig_timer(fn, opts)
+		table.insert(timers, t)
+		return t
+	end
+
+	-- (a) HAL-173: Hidden special on DP-4 opening on DP-5 suppresses window move anim, then unsets it.
+	mon_a.active_special_workspace, mon_b.active_special_workspace, mon_c.active_special_workspace = nil, nil, nil
+	cal_win.monitor = mon_a
+	active_ws = ws_b
+	active_special = nil
+	recorded, timers = {}, {}
+	specials_mod.toggle("calendar")
+	if #recorded ~= 2
+		or recorded[1].kind ~= "window.set_prop" or recorded[1].args[1].prop ~= "no_anim" or recorded[1].args[1].value ~= "1"
+		or recorded[2].kind ~= "workspace.toggle_special" or recorded[2].args[1] ~= "calendar" then
+		die("HAL-173: hidden special cross-monitor open did not set no_anim=1 before toggle_special")
+	end
+	if #timers ~= 1 then
+		die("HAL-173: hidden special cross-monitor open did not schedule unset timer")
+	end
+	timers[1].fn()
+	if no_anim_state["0xca1"] ~= "unset" then
+		die("HAL-173: unset timer did not restore no_anim=unset")
+	end
+
+	-- (b) HAL-212: Already-visible special on DP-4 moving to DP-5 must NOT set no_anim=1.
+	mon_a.active_special_workspace = cal_ws
+	mon_b.active_special_workspace = nil
+	cal_win.monitor = mon_a
+	active_ws = ws_b
+	active_special = nil
+	recorded, timers = {}, {}
+	specials_mod.toggle("calendar")
+	if #recorded ~= 1 or recorded[1].kind ~= "workspace.toggle_special" or recorded[1].args[1] ~= "calendar" then
+		die("HAL-212: already-visible special moving to another monitor unexpectedly suppressed window animation")
+	end
+	if #timers ~= 0 then
+		die("HAL-212: already-visible special move should not schedule no_anim timer")
+	end
+
+	-- (b2) HAL-212: Same when another special (tasks) is currently showing on target monitor DP-5.
+	mon_a.active_special_workspace = cal_ws
+	mon_b.active_special_workspace = tasks_ws
+	active_special = tasks_ws
+	recorded, timers = {}, {}
+	specials_mod.toggle("calendar")
+	if #recorded ~= 1 or recorded[1].kind ~= "workspace.toggle_special" then
+		die("HAL-212: already-visible special replacing another special on target monitor suppressed animation")
+	end
+
+	-- (c) Rapid toggle stress: overlapping hidden cross-monitor opens do not prematurely unset,
+	--     and moving the now-visible special immediately clears any pending suppression.
+	mon_a.active_special_workspace, mon_b.active_special_workspace, mon_c.active_special_workspace = nil, nil, nil
+	active_special = nil
+	recorded, timers = {}, {}
+	cal_win.monitor = mon_a
+	active_ws = ws_b
+	specials_mod.toggle("calendar") -- hidden A -> B (gen 1, timer 1)
+	local t1 = timers[#timers]
+	cal_win.monitor = mon_b
+	active_ws = ws_c
+	specials_mod.toggle("calendar") -- hidden B -> C before t1 fires (gen 2, timer 2)
+	local t2 = timers[#timers]
+	t1.fn()
+	if no_anim_state["0xca1"] ~= "1" then
+		die("HAL-212: stale timer from earlier cross-monitor open prematurely cleared no_anim")
+	end
+	-- Now calendar is visible on C; user moves it to B before t2 fires.
+	mon_c.active_special_workspace = cal_ws
+	cal_win.monitor = mon_c
+	active_ws = ws_b
+	recorded = {}
+	specials_mod.toggle("calendar")
+	if #recorded ~= 2
+		or recorded[1].kind ~= "window.set_prop" or recorded[1].args[1].value ~= "unset"
+		or recorded[2].kind ~= "workspace.toggle_special" then
+		die("HAL-212: moving already-visible special while prior suppression timer pending did not clear no_anim first")
+	end
+	-- Firing stale t2 afterwards is a no-op and leaves no_anim unset.
+	recorded = {}
+	t2.fn()
+	if #recorded ~= 0 or no_anim_state["0xca1"] ~= "unset" then
+		die("HAL-212: stale timer dispatched after suppression was already cleared")
+	end
+
+	-- (d) MTBF stress: 20 rapid alternating hidden opens and already-visible moves across 3 monitors
+	--     leave no_anim cleanly unset once timers drain.
+	local mons = { mon_a, mon_b, mon_c }
+	local wss = {
+		{ id = 1, name = "1", special = false, windows = 1, monitor = mon_a },
+		ws_b,
+		ws_c,
+	}
+	timers = {}
+	for i = 1, 20 do
+		local src = mons[((i - 1) % 3) + 1]
+		local dst_idx = (i % 3) + 1
+		mon_a.active_special_workspace, mon_b.active_special_workspace, mon_c.active_special_workspace = nil, nil, nil
+		if i % 2 == 0 then
+			src.active_special_workspace = cal_ws
+		end
+		cal_win.monitor = src
+		active_ws = wss[dst_idx]
+		active_special = nil
+		specials_mod.toggle("calendar")
+	end
+	for _, t in ipairs(timers) do
+		t.fn()
+	end
+	if no_anim_state["0xca1"] ~= "unset" then
+		die("HAL-212: rapid cross-monitor toggles left no_anim stuck at " .. tostring(no_anim_state["0xca1"]))
+	end
+
+	_G.hl.get_monitors = orig_get_monitors
+	_G.hl.get_windows = orig_get_windows
+	_G.hl.get_active_workspace = orig_get_active_ws
+	_G.hl.get_active_special_workspace = orig_get_special
+	_G.hl.get_layers = orig_get_layers
+	_G.hl.dispatch = orig_dispatch
+	_G.hl.timer = orig_timer
+end
+
 -- Regression test (HAL-120): cold-starting a Chromium/Ardia webapp special must keep
 -- restored main browser windows off the special workspace (at w[0] and during the
 -- startup race), while leaving the matching webapp window, floating dialogs, and
