@@ -42,6 +42,7 @@ class _ProcInfo:
     comm: str
     argv: tuple[str, ...]
     cwd: str | None = None
+    runtime_dir: str | None = None
 
 
 def _normalize_severity(raw: Any) -> str:
@@ -522,7 +523,15 @@ def _read_proc_info(pid_dir: Path, uid: int) -> _ProcInfo | None:
         cwd = os.readlink(pid_dir / "cwd")
     except OSError:
         cwd = None
-    return _ProcInfo(pid=int(pid_dir.name), ppid=int(rest[1]), comm=comm, argv=argv, cwd=cwd)
+    runtime_dir: str | None = None
+    try:
+        for entry in (pid_dir / "environ").read_bytes().split(b"\0"):
+            if entry.startswith(b"XDG_RUNTIME_DIR="):
+                runtime_dir = entry[16:].decode("utf-8", errors="replace") or None
+                break
+    except OSError:
+        pass
+    return _ProcInfo(pid=int(pid_dir.name), ppid=int(rest[1]), comm=comm, argv=argv, cwd=cwd, runtime_dir=runtime_dir)
 
 
 def _iter_user_processes(proc_root: Path = Path("/proc")) -> list[_ProcInfo]:
@@ -605,10 +614,16 @@ def _validate_qs_explicit_path(pid: int, explicit_path: str, cwd: str | None, li
     return None
 
 
-def _inspect_qs_processes(procs: list[_ProcInfo], live_shell_qml: Path | None) -> dict[str, Any]:
+def _inspect_qs_processes(
+    procs: list[_ProcInfo],
+    live_shell_qml: Path | None,
+    current_runtime_dir: str | None = None,
+) -> dict[str, Any]:
     instances: list[dict[str, Any]] = []
     issues: list[str] = []
     for proc in sorted(procs, key=lambda p: p.pid):
+        if current_runtime_dir and proc.runtime_dir and proc.runtime_dir != current_runtime_dir:
+            continue
         is_shell, explicit_path = _parse_qs_invocation(proc)
         if not is_shell:
             continue
@@ -624,7 +639,7 @@ def _inspect_qs_processes(procs: list[_ProcInfo], live_shell_qml: Path | None) -
 
 
 def _check_qs_processes() -> dict[str, Any]:
-    return _inspect_qs_processes(_iter_user_processes(), _live_shell_qml())
+    return _inspect_qs_processes(_iter_user_processes(), _live_shell_qml(), os.environ.get("XDG_RUNTIME_DIR"))
 
 
 def _runtime_issue_lines(runtime_errs: dict[str, Any], failed_units: list[str], cfg_errs: list[str]) -> list[str]:
