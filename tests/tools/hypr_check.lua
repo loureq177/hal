@@ -1711,6 +1711,27 @@ do
 	if #state.dispatches ~= disp_before then
 		die("non-floating Bitwarden window triggered cursor warp")
 	end
+
+	-- Regression test (HAL-258): nested sandbox Hyprland rule matches Aquamarine's app_id
+	-- and sends it silently off-screen; toggling sandbox without a marker is a clean no-op.
+	local nested_rule
+	for _, r in ipairs(state.window_rules) do
+		if r.name == "sandbox-nested-hyprland" then
+			nested_rule = r
+			break
+		end
+	end
+	if nested_rule == nil or not tostring(nested_rule.match and nested_rule.match.class or ""):find("aquamarine", 1, true) then
+		die("sandbox-nested-hyprland rule must match Aquamarine's 'aquamarine' app_id")
+	end
+	if nested_rule.workspace ~= "special:sandbox-init silent" or not nested_rule.no_anim or not nested_rule.no_initial_focus then
+		die("sandbox-nested-hyprland must route silently with no_anim and no_initial_focus")
+	end
+	local disp_sb = #state.dispatches
+	require("hyprland.specials").toggle("sandbox")
+	if #state.dispatches ~= disp_sb then
+		die("specials.toggle('sandbox') unexpectedly dispatched when no sandbox marker exists")
+	end
 end
 
 print(string.format("hyprland.lua ok: %d binds, %d window rules, %d configs", #state.binds, #state.window_rules, #state.configs))

@@ -328,7 +328,7 @@ Singleton {
 		{ id: "debug-log", group: "system", name: "Error log", desc: "View recorded shell and system errors", icon: "terminal", keywords: "debug error watcher errors warnings log journal", run: () => Modes.openDebugLog() },
 		{ id: "debug-clear", group: "system", name: "Clear error log", desc: "Reset recorded runtime errors", icon: "trash", keywords: "debug error watcher clear reset log", run: () => Modes.clearDebugLog() }
 	], Modes.sandbox ? [
-		{ id: "sandbox-peek", group: "system", bind: "Special workspaces: Agent sandbox", name: "Agent sandbox", desc: "Peek at the running agent sandbox", icon: "bot", tint: Theme.accentPurple, keywords: "sandbox agent headless peek preview", run: () => Hypr.exec([localBin + "hal", "sandbox", "peek"]) }
+		{ id: "sandbox-peek", group: "system", bind: "Special workspaces: Agent sandbox", name: "Agent sandbox", desc: "Peek at the running agent sandbox", icon: "bot", tint: Theme.accentPurple, keywords: "sandbox agent headless peek preview", run: () => Hypr.toggleSpecial("sandbox", "") }
 	] : [], [
 
 		{ id: "power", group: "session", bind: "Session: Power menu", name: "Power menu", icon: "power", keywords: "shutdown session", run: () => open("power", "") },

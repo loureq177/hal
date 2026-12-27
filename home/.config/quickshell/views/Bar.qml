@@ -501,7 +501,6 @@ PanelWindow {
 		: audioPill.hovered && Audio.playing && !(Panels.active === "actions" && Panels.mode === "sound") ? audioPill
 		: weatherPill.hovered && Weather.current !== null && Prefs.values.weather && Panels.active !== "weather" ? weatherPill
 		: awakePill.hovered && Modes.awake ? awakePill
-		: sandboxPill.hovered && Modes.sandbox ? sandboxPill
 		: debugPill.hovered && Modes.debug && !(Panels.active === "actions" && Panels.mode === "debug") ? debugPill
 		: btPill.hovered && System.btConnected.length > 0 && Panels.active !== "actions" ? btPill
 		: system.hovered && Panels.active !== "actions" ? system
@@ -524,9 +523,6 @@ PanelWindow {
 		? [Weather.location, Weather.current?.feelsLike ? "Feels like " + Weather.current.feelsLike : ""].filter(t => t !== "").join(" · ") || "Weather"
 		: activeTipTarget === awakePill
 		? "Keep awake · click to turn off"
-		: activeTipTarget === sandboxPill
-		? "Agent sandbox · " + (bar.visibleSpecial === "sandbox" ? "click to hide" : "click to peek")
-			+ (Keybinds.chordFor("Special workspaces: Agent sandbox") ? " · " + Keybinds.prose(Keybinds.chordFor("Special workspaces: Agent sandbox")) : "")
 		: activeTipTarget === debugPill
 		? "Error watcher · " + (Modes.debugCount === 0 ? "no errors" : Modes.debugErrors + " errors, " + Modes.debugWarnings + " warnings") + " · click: view · right-click: clear"
 		: activeTipTarget === btPill
@@ -746,11 +742,11 @@ PanelWindow {
 			// The activity special when open; the other open specials follow it,
 			// side by side. Actions always shows the memory readout.
 			Row {
-				visible: Prefs.values.barSpecials
+				visible: Prefs.values.barSpecials || Modes.sandbox
 				Layout.alignment: Qt.AlignVCenter
 
 				Pill {
-					shown: Hypr.specials.includes("activity")
+					shown: Prefs.values.barSpecials && Hypr.specials.includes("activity")
 					edgeLeft: !Prefs.values.barLauncher && !Prefs.values.barWorkspaces
 					interactive: Prefs.findSpecial("activity") !== null
 					icon: "activity"
@@ -764,7 +760,7 @@ PanelWindow {
 				// Open special workspaces: generic line icon or native .desktop icon tinted to the bar colour.
 				Repeater {
 					model: ScriptModel {
-						values: specialIcons.shown
+						values: Prefs.values.barSpecials ? specialIcons.shown : []
 					}
 
 					delegate: Pill {
@@ -792,6 +788,18 @@ PanelWindow {
 							colored: specialPill.hovered || specialPill.isActive
 						}
 					}
+				}
+
+				Pill {
+					id: sandboxPill
+					shown: Modes.sandbox
+					edgeLeft: !Prefs.values.barLauncher && !Prefs.values.barWorkspaces && (!Prefs.values.barSpecials || (!Hypr.specials.includes("activity") && specialIcons.shown.length === 0))
+					icon: "bot"
+					isActive: bar.visibleSpecial === "sandbox"
+					textColor: isActive ? Theme.accentBlue : Theme.accentPurple
+					hoverHint: "Agent sandbox"
+					onReleased: Hypr.toggleSpecial("sandbox", bar.screenName)
+					onRightClicked: Hypr.closeSpecial("sandbox")
 				}
 			}
 
@@ -1273,17 +1281,6 @@ PanelWindow {
 				shown: Modes.awake
 				icon: "coffee"
 				onActivated: Commands.run("awake")
-			}
-
-			Pill {
-				id: sandboxPill
-				shown: Modes.sandbox
-				icon: "bot"
-				isActive: bar.visibleSpecial === "sandbox"
-				tone: Theme.accentPurple
-				textColor: isActive ? Theme.accentPurple : Theme.accentBlue
-				onActivated: Hypr.exec([Commands.localBin + "hal", "sandbox", "peek"])
-				onRightClicked: Hypr.closeSpecial("sandbox")
 			}
 
 			Pill {

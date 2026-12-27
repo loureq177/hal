@@ -31,8 +31,8 @@ hl.window_rule({
 })
 hl.window_rule({
 	name = "sandbox-nested-hyprland",
-	match = { class = "^(Hyprland)$" },
-	workspace = "special:sandbox silent",
+	match = { class = "^(aquamarine|Hyprland)$" },
+	workspace = "special:sandbox-init silent",
 	no_anim = true,
 	no_initial_focus = true,
 })
@@ -228,6 +228,23 @@ local function suppress_cross_monitor_window_anim(name, target_mon)
 	end
 end
 
+local LAUNCH_GRACE_MS = 3000
+local launching = {}
+
+local function sandbox_marker_path()
+	local rt = os.getenv("XDG_RUNTIME_DIR")
+	if not rt or rt == "" then
+		return nil
+	end
+	local path = rt .. "/hal_sandbox"
+	local f = io.open(path, "r")
+	if f == nil then
+		return nil
+	end
+	f:close()
+	return path
+end
+
 -- Hiding one over an empty workspace leaves the keyboard on its window, and the next
 -- panel to close brings it back, unless the cursor is over no surface: for that moment, it is.
 -- If `monitor_name` currently shows `name`, focus it first so toggle_special hides it there
@@ -243,6 +260,23 @@ local function toggle(name, monitor_name)
 	local showing = hl.get_active_special_workspace()
 	local ws = hl.get_active_workspace()
 	local opening = showing == nil or name_of(showing) ~= name
+	if name == "sandbox" and opening and not has_special_window(name) then
+		local marker = sandbox_marker_path()
+		if marker == nil then
+			return
+		end
+		if launching[name] == nil then
+			local token = 1
+			launching[name] = token
+			hl.timer(function()
+				if launching[name] == token then
+					launching[name] = nil
+				end
+			end, { timeout = LAUNCH_GRACE_MS, type = "oneshot" })
+			local home = os.getenv("HOME") or ""
+			hl.exec_cmd(string.format("python3 %q --state %q", home .. "/.local/lib/dotfiles/sandbox-peek.py", marker))
+		end
+	end
 	if opening and not has_special_window(name) then
 		local existing = find_regular_window(name)
 		if existing ~= nil then
@@ -293,9 +327,6 @@ hl.on("workspace.active", function(ws)
 		toggle(name_of(showing))
 	end
 end)
-
-local LAUNCH_GRACE_MS = 3000
-local launching = {}
 
 -- Hyprland opens it there in the background: the special goes and the window takes the
 -- focus, once the opening is done (that hands the focus back first). The rule's tag is
