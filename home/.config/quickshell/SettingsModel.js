@@ -136,6 +136,29 @@ function scales() {
 	return SCALE_NUMERATORS.map(k => k / 120);
 }
 
+// Match Hyprland's wp_fractional_scale_v1 (N/120) rounding for 2-decimal IPC scales like 1.33.
+function snapScale(scale) {
+	var s = Number(scale);
+	if (!Number.isFinite(s) || s <= 0)
+		return 1;
+	var n = Math.round(s * 120) / 120;
+	return n > 0 && Math.abs(n - s) < 0.005 ? n : s;
+}
+
+function logicalSize(m, change) {
+	var mode = change?.mode;
+	var mw = m.width, mh = m.height;
+	var parsed = typeof mode === "string" ? /^(\d+)x(\d+)/.exec(mode) : null;
+	if (parsed) {
+		mw = Number(parsed[1]);
+		mh = Number(parsed[2]);
+	}
+	var scale = snapScale(change?.scale !== undefined ? change.scale : m.scale);
+	var transform = change?.transform !== undefined ? change.transform : (m.transform ?? 0);
+	var w = Math.round(mw / scale), h = Math.round(mh / scale);
+	return transform % 2 === 1 ? { w: h, h: w } : { w: w, h: h };
+}
+
 function currentMode(m) {
 	return m.width + "x" + m.height + "@" + m.refreshRate.toFixed(2);
 }
@@ -454,6 +477,109 @@ function normalizePlaces(draft) {
 	for (const d of draft)
 		places[d.output] = (d.x - x0) + "x" + (d.y - y0);
 	return places;
+}
+
+// Reflow active monitors around `targetOutput` when its scale/mode/transform changes,
+// propagating shifts along original touching neighbors to eliminate gaps and overlaps.
+function reflowLayout(monitors, targetOutput, change) {
+	var active = (monitors ?? []).filter(m => isActiveMonitor(m));
+	if (active.length < 2)
+		return null;
+	var rects = active.map(m => {
+		var out = displayOutput(m);
+		var oldSz = logicalSize(m);
+		var newSz = out === targetOutput ? logicalSize(m, change) : oldSz;
+		return {
+			output: out,
+			x: m.x,
+			y: m.y,
+			w: newSz.w,
+			h: newSz.h,
+			origX: m.x,
+			origY: m.y,
+			oldW: oldSz.w,
+			oldH: oldSz.h
+		};
+	});
+	var target = rects.find(r => r.output === targetOutput);
+	if (!target || (target.w === target.oldW && target.h === target.oldH))
+		return null;
+	var origBox = r => ({ x: r.origX, y: r.origY, w: r.oldW, h: r.oldH });
+	var centerDist = (a, b) => Math.hypot(
+		(a.origX + a.oldW / 2) - (b.origX + b.oldW / 2),
+		(a.origY + a.oldH / 2) - (b.origY + b.oldH / 2)
+	);
+	var placed = [target];
+	var remaining = rects.filter(r => r !== target);
+	while (remaining.length > 0) {
+		// Prefer the closest peer that originally touched an already-placed monitor so
+		// multi-monitor chains (including L-shaped 3+ layouts) propagate cleanly.
+		var bestIdx = -1, bestAnchor = null, bestDist = Infinity;
+		for (var i = 0; i < remaining.length; i++) {
+			var p = remaining[i];
+			for (const a of placed) {
+				if (!touching(origBox(p), origBox(a)))
+					continue;
+				var d = centerDist(p, a);
+				if (d < bestDist) {
+					bestDist = d;
+					bestIdx = i;
+					bestAnchor = a;
+				}
+			}
+		}
+		if (bestIdx < 0) {
+			for (var j = 0; j < remaining.length; j++) {
+				for (const a of placed) {
+					var d2 = centerDist(remaining[j], a);
+					if (d2 < bestDist) {
+						bestDist = d2;
+						bestIdx = j;
+						bestAnchor = a;
+					}
+				}
+			}
+		}
+		var peer = remaining.splice(bestIdx, 1)[0];
+		var sx = peer.origX >= bestAnchor.origX + bestAnchor.oldW - 1
+			? peer.origX + (bestAnchor.x + bestAnchor.w) - (bestAnchor.origX + bestAnchor.oldW)
+			: peer.origX + peer.oldW <= bestAnchor.origX + 1
+				? peer.origX + (bestAnchor.x - bestAnchor.origX)
+				: bestAnchor.x + (peer.origX - bestAnchor.origX);
+		var sy = peer.origY >= bestAnchor.origY + bestAnchor.oldH - 1
+			? peer.origY + (bestAnchor.y + bestAnchor.h) - (bestAnchor.origY + bestAnchor.oldH)
+			: peer.origY + peer.oldH <= bestAnchor.origY + 1
+				? peer.origY + (bestAnchor.y - bestAnchor.origY)
+				: bestAnchor.y + (peer.origY - bestAnchor.origY);
+		var next = Object.assign({}, peer, { x: sx, y: sy });
+		var trial = placed.concat([next]);
+		if (!canPlace(trial, placed.length, sx, sy)) {
+			var snap = snapped(trial, placed.length, sx, sy, 14);
+			next.x = snap.x;
+			next.y = snap.y;
+		}
+		placed.push(next);
+	}
+	return layoutValid(placed) ? normalizePlaces(placed) : null;
+}
+
+function applyPlaces(savedDisplays, places) {
+	var next = Object.assign({}, savedDisplays);
+	var keys = Object.keys(places).sort();
+	var layout = {};
+	for (const o of keys) {
+		layout[o] = places[o];
+		if (next[o] && next[o].position !== undefined) {
+			var d = Object.assign({}, next[o]);
+			delete d.position;
+			if (Object.keys(d).length === 0)
+				delete next[o];
+			else
+				next[o] = d;
+		}
+	}
+	next[layoutKey(keys)] = layout;
+	return next;
 }
 
 // Power profiles eligible for switching right now: Performance is excluded on battery
