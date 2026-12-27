@@ -285,6 +285,14 @@ function stepped(e, delta) {
 	return undefined;
 }
 
+function canStep(e) {
+	if (!e || e.stepless || e.readOnly)
+		return false;
+	if (e.kind === "enum")
+		return Array.isArray(e.choices) && e.choices.length > 1;
+	return stepped(e, 1) !== undefined || stepped(e, -1) !== undefined;
+}
+
 // --- 2D monitor arrangement geometry -----------------------------------------
 
 function overlaps(a, b) {
