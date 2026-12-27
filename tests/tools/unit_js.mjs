@@ -655,6 +655,17 @@ const mkStream = (id, name, props = {}, extra = {}) => ({
 	...extra,
 });
 
+test("AudioModel.supportsStereoPeak rejects mono, unready, and empty-channel nodes", () => {
+	const FL = 3, FR = 4, MONO = 2;
+	assert.equal(AudioModel.supportsStereoPeak(null, FL, FR), false);
+	assert.equal(AudioModel.supportsStereoPeak({ ready: false, audio: { channels: [FL, FR] } }, FL, FR), false);
+	assert.equal(AudioModel.supportsStereoPeak({ ready: true, audio: { channels: [MONO] } }, FL, FR), false);
+	assert.equal(AudioModel.supportsStereoPeak({ ready: true, audio: { channels: [] } }, FL, FR), false);
+	assert.equal(AudioModel.supportsStereoPeak({ ready: true, audio: { channels: [FL] } }, FL, FR), false);
+	assert.equal(AudioModel.supportsStereoPeak({ ready: true, audio: { channels: [FL, FR] } }, FL, FR), true);
+	assert.equal(AudioModel.supportsStereoPeak({ ready: true, audio: { channels: [FL, FR, 5, 6] } }, FL, FR), true);
+});
+
 test("AudioModel hard-ignores non-playback nodes, system/event roles, and loopback/UI utilities", () => {
 	assert.equal(AudioModel.isHardIgnored(null), true);
 	assert.equal(AudioModel.isHardIgnored({ id: 1, name: "sink", audio: {}, isStream: false, isSink: true }), true);

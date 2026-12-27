@@ -38,13 +38,16 @@ Singleton {
 	// instead of waiting 4-5 s for browsers/Spotify to cork their PipeWire stream).
 	property bool sinkAudible: false
 
+	readonly property bool sinkCanPeak: AudioModel.supportsStereoPeak(root.sink, PwAudioChannel.FrontLeft, PwAudioChannel.FrontRight)
+	readonly property bool sourceCanPeak: AudioModel.supportsStereoPeak(root.source, PwAudioChannel.FrontLeft, PwAudioChannel.FrontRight)
+
 	function syncMicLevel(): void {
 		var p = micPeak && micPeak.enabled ? micPeak.peak : NaN;
 		micLevel = isFinite(p) ? Math.max(0, Math.min(1, (p - 0.28) / 0.52)) : 0;
 	}
 
 	function syncOutputLevel(): void {
-		var p = sinkPeak ? sinkPeak.peak : NaN;
+		var p = sinkPeak && sinkPeak.enabled ? sinkPeak.peak : NaN;
 		outputLevel = playing && !muted && isFinite(p) ? Math.max(0, Math.min(1, (p - 0.08) / 0.72)) : 0;
 	}
 
@@ -626,10 +629,21 @@ Singleton {
 			id: cand
 			required property PwNode modelData
 			readonly property int streamId: modelData?.id ?? -1
+			readonly property bool canPeak: AudioModel.supportsStereoPeak(modelData, PwAudioChannel.FrontLeft, PwAudioChannel.FrontRight)
+			readonly property bool monoCandidate: !canPeak && streamId >= 0 && (modelData?.ready ?? false)
+
+			onMonoCandidateChanged: {
+				if (monoCandidate && !qualifyTimer.running)
+					qualifyTimer.start();
+			}
+			Component.onCompleted: {
+				if (monoCandidate && !qualifyTimer.running)
+					qualifyTimer.start();
+			}
 
 			readonly property PwNodePeakMonitor peakMonitor: PwNodePeakMonitor {
 				node: cand.modelData
-				enabled: cand.modelData !== null
+				enabled: cand.canPeak
 				onPeakChanged: {
 					if (peak > AudioModel.AUDIBLE_PEAK_THRESHOLD) {
 						cand.silenceGrace.stop();
@@ -644,7 +658,7 @@ Singleton {
 			readonly property Timer qualifyTimer: Timer {
 				interval: AudioModel.QUALIFY_MS
 				onTriggered: {
-					if (cand.streamId >= 0 && cand.peakMonitor.peak > AudioModel.AUDIBLE_PEAK_THRESHOLD)
+					if (cand.streamId >= 0 && (cand.monoCandidate || cand.peakMonitor.peak > AudioModel.AUDIBLE_PEAK_THRESHOLD))
 						root.markStreamQualified(cand.streamId);
 				}
 			}
@@ -652,7 +666,7 @@ Singleton {
 			readonly property Timer silenceGrace: Timer {
 				interval: AudioModel.SILENCE_GRACE_MS
 				onTriggered: {
-					if (!(cand.peakMonitor.peak > AudioModel.AUDIBLE_PEAK_THRESHOLD))
+					if (!cand.monoCandidate && !(cand.peakMonitor.peak > AudioModel.AUDIBLE_PEAK_THRESHOLD))
 						cand.qualifyTimer.stop();
 				}
 			}
@@ -668,10 +682,21 @@ Singleton {
 			id: ext
 			required property PwNode modelData
 			readonly property int streamId: modelData?.id ?? -1
+			readonly property bool canPeak: AudioModel.supportsStereoPeak(modelData, PwAudioChannel.FrontLeft, PwAudioChannel.FrontRight)
+			readonly property bool monoActive: !canPeak && streamId >= 0 && (modelData?.ready ?? false)
+
+			onMonoActiveChanged: {
+				if (monoActive)
+					root.setExternalStreamAudible(streamId, true);
+			}
+			Component.onCompleted: {
+				if (monoActive)
+					root.setExternalStreamAudible(streamId, true);
+			}
 
 			readonly property PwNodePeakMonitor peakMonitor: PwNodePeakMonitor {
 				node: ext.modelData
-				enabled: ext.modelData !== null
+				enabled: ext.canPeak
 				onPeakChanged: {
 					if (peak > AudioModel.AUDIBLE_PEAK_THRESHOLD) {
 						ext.silenceTimer.stop();
@@ -685,7 +710,7 @@ Singleton {
 			readonly property Timer silenceTimer: Timer {
 				interval: AudioModel.EXTERNAL_SILENCE_MS
 				onTriggered: {
-					if (!(ext.peakMonitor.peak > AudioModel.AUDIBLE_PEAK_THRESHOLD))
+					if (!ext.monoActive && !(ext.peakMonitor.peak > AudioModel.AUDIBLE_PEAK_THRESHOLD))
 						root.setExternalStreamAudible(ext.streamId, false);
 				}
 			}
@@ -696,7 +721,7 @@ Singleton {
 	PwNodePeakMonitor {
 		id: micPeak
 		node: root.source
-		enabled: Modes.dictation === "recording" || (Panels.active === "actions" && Panels.mode === "sound" && !root.inputMuted)
+		enabled: root.sourceCanPeak && (Modes.dictation === "recording" || (Panels.active === "actions" && Panels.mode === "sound" && !root.inputMuted))
 		onPeakChanged: root.syncMicLevel()
 		onEnabledChanged: root.syncMicLevel()
 	}
@@ -706,7 +731,7 @@ Singleton {
 	PwNodePeakMonitor {
 		id: sinkPeak
 		node: root.sink
-		enabled: (root.linkActiveStreams ?? []).length > 0 && !root.muted
+		enabled: root.sinkCanPeak && (root.linkActiveStreams ?? []).length > 0 && !root.muted
 		onEnabledChanged: root.syncOutputLevel()
 		onPeakChanged: {
 			root.syncOutputLevel();
@@ -723,9 +748,10 @@ Singleton {
 		if (linkActiveStreams.length === 0 || root.muted) {
 			silenceHold.stop();
 			sinkAudible = false;
-		} else if (sinkPeak.peak > 0.002) {
+		} else if (!root.sinkCanPeak || sinkPeak.peak > 0.002) {
 			sinkAudible = true;
-			silenceHold.restart();
+			if (root.sinkCanPeak)
+				silenceHold.restart();
 		}
 	}
 
@@ -733,7 +759,7 @@ Singleton {
 		id: silenceHold
 		interval: 280
 		onTriggered: {
-			if (sinkPeak.peak <= 0.002)
+			if (root.sinkCanPeak && sinkPeak.peak <= 0.002)
 				root.sinkAudible = false;
 		}
 	}
