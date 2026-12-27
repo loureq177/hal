@@ -25,6 +25,8 @@ var MEDIA_ROLES = {
 var IGNORED_NAME_RE = /^(pw-play|canberra|libcanberra|quickshell|record_mix|paplay|aplay|speech-dispatcher|spd-say|espeak|orca)|loopback/i;
 var IGNORED_MEDIA_NAME_RE = /^(notification|alert|event|bell|chime|ding|ring|sound[- ]?effect|ui[- ]?sound|system[- ]?sound)\b/i;
 var MIC_IGNORED_RE = /^pw-record$|^quickshell|^echo[-_]cancel|^effect_input\.|loopback/i;
+var ECHO_CANCEL_NAME_RE = /^echo[-_]cancel/i;
+var ECHO_CANCEL_CAPTURE_RE = /^echo[-_]cancel[_-]?capture/i;
 
 // Per-stream cube-root peak threshold (~-78 dB linear) to ignore silent WebAudio contexts and
 // faint chime decay tails, continuous audible hold before admitting unlabeled non-MPRIS streams,
@@ -379,4 +381,91 @@ function reconcileSingletonPlayback(state, players, externalStreams, nowMs, seed
 			pausedAt: nextPausedAt
 		}
 	};
+}
+
+function isSourceAvailable(node, metaMap, currentId) {
+	var meta = metaMap[node.name];
+	return node.id === currentId || !meta || meta.available !== false;
+}
+
+// Returns raw Audio/Source node IDs wrapped behind an active echo-cancel virtual Audio/Source.
+// Reads only immutable registry fields (never bound node.properties) plus deviceMeta so callers
+// stay decoupled from PwObjectTracker.
+function hiddenEchoCancelSourceIds(nodes, links, deviceMeta, currentId) {
+	var hidden = {};
+	var liveSources = [];
+	var liveSourceByName = {};
+	var hasNamedEchoCancelSource = false;
+	var metaMap = deviceMeta || {};
+
+	for (var i = 0; i < (nodes || []).length; i++) {
+		var n = nodes[i];
+		if (!n || !n.audio || n.isStream || n.isSink || n.name === "record_mix")
+			continue;
+		liveSources.push(n);
+		var name = String(n.name || "");
+		if (name !== "") {
+			liveSourceByName[name] = n;
+			if (ECHO_CANCEL_NAME_RE.test(name) && isSourceAvailable(n, metaMap, currentId))
+				hasNamedEchoCancelSource = true;
+		}
+	}
+
+	if (liveSources.length < 2)
+		return hidden;
+
+	for (var j = 0; j < liveSources.length; j++) {
+		var src = liveSources[j];
+		var meta = metaMap[src.name];
+		var wrapper = meta && typeof meta.wrappedBy === "string" ? meta.wrappedBy : "";
+		var wrapperNode = wrapper !== "" && wrapper !== src.name ? liveSourceByName[wrapper] : null;
+		if (wrapperNode && isSourceAvailable(wrapperNode, metaMap, currentId))
+			hidden[src.id] = true;
+	}
+
+	// Direct live-graph fallback before audio-devices.py metadata arrives or if pactl is absent.
+	if (hasNamedEchoCancelSource) {
+		for (var k = 0; k < (links || []).length; k++) {
+			var link = links[k];
+			var raw = link ? link.source : null;
+			var cap = link ? link.target : null;
+			if (!raw || !cap || !raw.audio || raw.isStream || raw.isSink)
+				continue;
+			if (!cap.isStream || cap.isSink)
+				continue;
+			var rawName = String(raw.name || "");
+			var capName = String(cap.name || "");
+			if (rawName === "record_mix" || ECHO_CANCEL_NAME_RE.test(rawName))
+				continue;
+			if (ECHO_CANCEL_CAPTURE_RE.test(capName))
+				hidden[raw.id] = true;
+		}
+	}
+
+	return hidden;
+}
+
+// Filters PipeWire nodes into selectable sinks or sources ({ label, value, icon }).
+// Hides unplugged ports unless currently selected, and hides raw sources wrapped behind an active
+// echo-cancel virtual source while keeping external inputs visible.
+function visibleDevices(nodes, links, deviceMeta, sinks, currentId) {
+	var metaMap = deviceMeta || {};
+	var hiddenSources = sinks ? {} : hiddenEchoCancelSourceIds(nodes, links, metaMap, currentId);
+	var out = [];
+	for (var i = 0; i < (nodes || []).length; i++) {
+		var n = nodes[i];
+		if (!n || !n.audio || n.isStream || n.isSink !== sinks || n.name === "record_mix")
+			continue;
+		if (!sinks && hiddenSources[n.id])
+			continue;
+		var meta = metaMap[n.name];
+		if (n.id !== currentId && meta && meta.available === false)
+			continue;
+		out.push({
+			label: n.description || n.nickname || n.name,
+			value: n.id,
+			icon: (meta && meta.icon) || (sinks ? "speaker" : "mic")
+		});
+	}
+	return out;
 }

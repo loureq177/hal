@@ -1524,6 +1524,78 @@ class TestAudioDevices(unittest.TestCase):
         }
         self.assertEqual(self.ad.classify_icon(webcam_src, is_sink=False), "webcam")
 
+    def test_echo_cancel_wrapped_sources(self):
+        raw_mic = {
+            "index": 72,
+            "name": "alsa_input.pci-0000_00_1f.3.analog-stereo",
+            "properties": {"object.id": "69", "object.serial": "72", "media.class": "Audio/Source"},
+        }
+        usb_mic = {
+            "index": 70,
+            "name": "alsa_input.usb-headset.mono-fallback",
+            "properties": {"object.id": "68", "object.serial": "70", "media.class": "Audio/Source"},
+        }
+        ec_source = {
+            "index": 41,
+            "name": "echo_cancel_source",
+            "properties": {
+                "node.virtual": "true",
+                "node.link-group": "echo-cancel-1000-29",
+                "media.class": "Audio/Source",
+            },
+        }
+        ec_capture = {
+            "index": 40,
+            "source": 72,
+            "properties": {
+                "node.name": "echo_cancel_capture",
+                "node.virtual": "true",
+                "node.link-group": "echo-cancel-1000-29",
+                "target.object": "alsa_input.pci-0000_00_1f.3.analog-stereo",
+            },
+        }
+        ec_sink_monitor = {
+            "index": 42,
+            "source": 70,
+            "properties": {
+                "node.name": "echo-cancel-sink",
+                "node.virtual": "true",
+                "node.link-group": "echo-cancel-1000-29",
+                "stream.capture.sink": "true",
+                "stream.monitor": "true",
+            },
+        }
+
+        # Active echo-cancel wraps only its targeted raw mic; external USB mic and monitor streams stay untouched.
+        wrapped = self.ad.echo_cancel_wrapped_sources(
+            [ec_source, raw_mic, usb_mic], [ec_capture, ec_sink_monitor]
+        )
+        self.assertEqual(wrapped, {"alsa_input.pci-0000_00_1f.3.analog-stereo": "echo_cancel_source"})
+
+        # Without an active echo-cancel Audio/Source, raw mics are never hidden.
+        self.assertEqual(self.ad.echo_cancel_wrapped_sources([raw_mic, usb_mic], [ec_capture]), {})
+
+        # Custom node names sharing an echo-cancel link-group still resolve via target.object even before linking.
+        custom_ec = {
+            "index": 51,
+            "name": "clean_mic",
+            "properties": {"node.virtual": "true", "node.link-group": "echo-cancel-2000-7"},
+        }
+        unlinked_capture = {
+            "index": 50,
+            "source": None,
+            "properties": {
+                "node.name": "clean_capture",
+                "node.virtual": "true",
+                "node.link-group": "echo-cancel-2000-7",
+                "target.object": "alsa_input.pci-0000_00_1f.3.analog-stereo",
+            },
+        }
+        self.assertEqual(
+            self.ad.echo_cancel_wrapped_sources([custom_ec, raw_mic, usb_mic], [unlinked_capture]),
+            {"alsa_input.pci-0000_00_1f.3.analog-stereo": "clean_mic"},
+        )
+
 
 class TestHal(unittest.TestCase):
     @classmethod

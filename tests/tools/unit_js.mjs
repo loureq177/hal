@@ -920,6 +920,68 @@ test("AudioModel blocks playback-starting media actions while locked and pauses 
 	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.firefox.instance42"]);
 });
 
+test("AudioModel.visibleDevices hides raw mic wrapped behind echo-cancel while preserving external mics and fallback safety", () => {
+	const mkDev = (id, name, description, isSink = false) => ({
+		id,
+		name,
+		description,
+		audio: {},
+		isStream: false,
+		isSink,
+	});
+	const ecSource = mkDev(41, "echo_cancel_source", "Built-in Mic (Noise Canceled)");
+	const rawMic = mkDev(69, "alsa_input.pci-0000_00_1f.3.analog-stereo", "Built-in Audio Analog Stereo");
+	const usbMic = mkDev(70, "alsa_input.usb-headset.mono-fallback", "USB Headset Mic");
+	const unpluggedMic = mkDev(71, "alsa_input.dock.mono-fallback", "Dock Mic");
+	const recordMix = mkDev(90, "record_mix", "record_mix");
+	const ecCapture = { id: 40, name: "echo_cancel_capture", audio: {}, isStream: true, isSink: false };
+	const ecSinkMon = { id: 42, name: "echo-cancel-sink", audio: {}, isStream: true, isSink: false };
+
+	// Guard: device filtering must never touch bound node.properties.
+	Object.defineProperty(rawMic, "properties", {
+		get() {
+			throw new Error("visibleDevices must not read bound node.properties");
+		},
+	});
+
+	const meta = {
+		[rawMic.name]: { icon: "mic", available: true, wrappedBy: ecSource.name },
+		[ecSource.name]: { icon: "mic", available: true },
+		[usbMic.name]: { icon: "headphones", available: true },
+		[unpluggedMic.name]: { icon: "mic", available: false },
+	};
+
+	// Hides raw mic (and unplugged dock mic / record_mix) while keeping noise-canceled + USB mic.
+	const normal = AudioModel.visibleDevices([ecSource, rawMic, usbMic, unpluggedMic, recordMix], [], meta, false, ecSource.id);
+	same(
+		normal.map((d) => ({ value: d.value, icon: d.icon })),
+		[
+			{ value: ecSource.id, icon: "mic" },
+			{ value: usbMic.id, icon: "headphones" },
+		]
+	);
+
+	// Even if raw mic is temporarily default, keep it hidden while echo_cancel_source is present (never empty).
+	const rawDefault = AudioModel.visibleDevices([ecSource, rawMic], [], meta, false, rawMic.id);
+	same(rawDefault.map((d) => d.value), [ecSource.id]);
+
+	// Direct PipeWire graph fallback works with empty deviceMeta and ignores echo-cancel-sink links.
+	const links = [
+		{ source: rawMic, target: ecCapture },
+		{ source: usbMic, target: ecSinkMon },
+	];
+	const graphOnly = AudioModel.visibleDevices([ecSource, rawMic, usbMic], links, {}, false, ecSource.id);
+	same(graphOnly.map((d) => d.value), [ecSource.id, usbMic.id]);
+
+	// Without echo_cancel_source, raw mic stays visible even if stale deviceMeta still says wrappedBy.
+	const noEchoCancel = AudioModel.visibleDevices([rawMic, usbMic], links, meta, false, rawMic.id);
+	same(noEchoCancel.map((d) => d.value), [rawMic.id, usbMic.id]);
+
+	// Unplugged source stays visible if it is the current default.
+	const unpluggedDefault = AudioModel.visibleDevices([ecSource, unpluggedMic], [], meta, false, unpluggedMic.id);
+	same(unpluggedDefault.map((d) => d.value), [ecSource.id, unpluggedMic.id]);
+});
+
 test("SettingsModel gates performance profile on battery/degradation and cycles cleanly", () => {
 	// Laptop on battery: skips performance (matches hardware Fn+Q).
 	const onBat = SettingsModel.powerProfileOrder(true, true, false, false);
