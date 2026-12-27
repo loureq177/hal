@@ -2532,6 +2532,49 @@ class TestAgentSandbox(unittest.TestCase):
             with self.assertRaises(ValueError):
                 peek.parse_ppm(bad)
 
+    def test_seed_configs_applies_theme_with_set_flag_and_raises_on_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self.sb._make_paths(Path(tmp))
+            calls: list[list[str]] = []
+
+            def fake_run(argv, **_kw):
+                calls.append(argv)
+                return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+            with mock.patch.object(self.sb.subprocess, "run", side_effect=fake_run):
+                self.sb._seed_configs(REPO, paths, "none", "dracula")
+            ui_calls = [c for c in calls if c[0].endswith("apply-ui")]
+            self.assertEqual(len(ui_calls), 1)
+            self.assertEqual(ui_calls[0][1:], ["--set=theme.name=dracula", "--no-reload"])
+            # Config subdirs must be real dirs (not symlinks to repo) so apply-ui never mutates the repo.
+            self.assertFalse((paths.config / "btop").is_symlink())
+            self.assertFalse((paths.config / "ghostty").is_symlink())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self.sb._make_paths(Path(tmp))
+
+            def fake_fail(argv, **_kw):
+                if argv[0].endswith("apply-ui"):
+                    return subprocess.CompletedProcess(argv, 1, stdout="", stderr="unknown theme: bogus")
+                return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+            with mock.patch.object(self.sb.subprocess, "run", side_effect=fake_fail), \
+                 self.assertRaises(self.sb.HalError) as ctx:
+                self.sb._seed_configs(REPO, paths, "none", "bogus")
+            self.assertIn("unknown theme: bogus", str(ctx.exception))
+
+    def test_peek_load_theme_bg_reads_snake_case_bg_deep(self):
+        peek = load_module("sandbox_peek", LIB_DIR / "sandbox-peek.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "quickshell"
+            cfg.mkdir(parents=True)
+            (cfg / "ui.json").write_text(json.dumps({"colors": {"bg_deep": "#1e1f29"}}), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp}):
+                self.assertEqual(peek._load_theme_bg(), "#1e1f29")
+            (cfg / "ui.json").write_text(json.dumps({"colors": {"bgDeep": "#282a36"}}), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp}):
+                self.assertEqual(peek._load_theme_bg(), "#282a36")
+
 
 if __name__ == "__main__":
     unittest.main()

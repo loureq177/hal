@@ -93,7 +93,8 @@ def _load_theme_bg() -> str:
     cfg = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "quickshell/ui.json"
     try:
         data = json.loads(cfg.read_text(encoding="utf-8"))
-        color = str((data.get("colors") or {}).get("bgDeep") or "")
+        colors = data.get("colors") or {}
+        color = str(colors.get("bg_deep") or colors.get("bgDeep") or "")
         if color.startswith("#") and len(color) in {4, 7}:
             return color
     except (OSError, ValueError):
