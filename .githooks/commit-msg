@@ -26,8 +26,8 @@ check_msg() {
         esac
     fi
 
-    # Strip GitHub's squash-merge suffix when checking the title text itself,
-    # while still enforcing MAX_SUBJECT against the full subject including " (#N)".
+    # Strip GitHub's squash-merge suffix when checking the title text itself;
+    # PR mode still enforces MAX_SUBJECT against the full subject including " (#N)".
     if [[ "$subject" =~ ^(.*)\ \(#[0-9]+\)$ ]]; then
         title="${BASH_REMATCH[1]}"
     fi
@@ -42,8 +42,10 @@ check_msg() {
     fi
     [[ "$title" =~ ^[a-z0-9][a-z0-9\ ,./_+-]*:\ [^\ ] ]] ||
         problems+=("the subject is not \"area: what it does now\" (area in lowercase)")
-    ((${#subject} <= MAX_SUBJECT)) ||
-        problems+=("the subject has ${#subject} characters, at most $MAX_SUBJECT")
+    local len=${#title}
+    ((pr_mode)) && len=${#subject}
+    ((len <= MAX_SUBJECT)) ||
+        problems+=("the subject has $len characters, at most $MAX_SUBJECT")
     [[ "$title" != *. ]] || problems+=("the subject ends with a full stop")
     [[ "$msg" != *$'\n'* || "$msg" == "$subject"$'\n\n'* ]] ||
         problems+=("no blank line between the subject and the body")
