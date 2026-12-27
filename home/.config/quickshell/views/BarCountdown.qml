@@ -45,13 +45,16 @@ Rectangle {
 		ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
 	}
 
+	Halo {
+		anchors.fill: row
+		source: row
+	}
+
 	Row {
 		id: row
 		anchors.centerIn: parent
 		height: parent.height
 		spacing: 10
-		layer.enabled: true
-		layer.effect: Halo {}
 
 		LineIcon {
 			anchors.verticalCenter: parent.verticalCenter
