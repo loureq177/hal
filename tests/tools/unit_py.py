@@ -924,12 +924,18 @@ class TestApplyApps(unittest.TestCase):
         self.assertNotEqual(r2.returncode, 0)
 
 
+def require_or_skip(test: unittest.TestCase, reason: str) -> None:
+    if os.environ.get("HAL_REQUIRE_ALL_TOOLS") == "1":
+        test.fail(f"required by HAL_REQUIRE_ALL_TOOLS=1: {reason}")
+    test.skipTest(reason)
+
+
 class TestBtAgent(unittest.TestCase):
     def test_rejects_pairing_when_adapter_not_pairable_and_locks_adapter(self):
         try:
             bt = load_module("bt_agent_unit", LIBEXEC_DIR / "bt-agent")
         except ImportError:
-            self.skipTest("requires python-dbus and python-gobject")
+            require_or_skip(self, "requires python-dbus and python-gobject")
 
         set_calls: list[tuple[str, str, object]] = []
 
@@ -971,13 +977,13 @@ def load_gi_module(test: unittest.TestCase, name: str, path: Path, reason: str):
     try:
         import gi
     except ImportError:
-        test.skipTest(reason)
+        require_or_skip(test, reason)
     if not hasattr(gi, "require_version"):
-        test.skipTest(reason)
+        require_or_skip(test, reason)
     try:
         return load_module(name, path)
     except (ImportError, ValueError):
-        test.skipTest(reason)
+        require_or_skip(test, reason)
 
 
 class TestWebcamOverlay(unittest.TestCase):
@@ -1919,7 +1925,7 @@ class TestHal(unittest.TestCase):
     def test_fastmcp_server_instructions_schemas_annotations_and_dispatch(self):
         mcp_py = Path(os.environ.get("HAL_MCP_PYTHON") or (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "hal/mcp-venv/bin/python"))
         if not mcp_py.is_file():
-            self.skipTest("FastMCP venv not installed in this environment")
+            require_or_skip(self, "FastMCP venv not installed in this environment")
         probe = r"""
 import asyncio, json, sys
 from pathlib import Path
@@ -2260,7 +2266,7 @@ asyncio.run(run())
     def test_mcp_stdio_automatically_surfaces_new_alerts_and_omits_when_clean(self):
         mcp_py = Path(os.environ.get("HAL_MCP_PYTHON") or (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "hal/mcp-venv/bin/python"))
         if not mcp_py.is_file():
-            self.skipTest("FastMCP venv not installed in this environment")
+            require_or_skip(self, "FastMCP venv not installed in this environment")
         with tempfile.TemporaryDirectory(prefix="test-hal-mcp-alerts-") as td:
             state_dir = Path(td) / "state"
             sd_dir = state_dir / "shell-debug"

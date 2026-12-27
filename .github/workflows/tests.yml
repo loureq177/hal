@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -13,6 +14,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  pr-title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .githooks
+
+      - name: Check PR title and body
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          msg="$(mktemp)"
+          trap 'rm -f "$msg"' EXIT
+          printf '%s (#%s)\n\n%s\n' "$PR_TITLE" "$PR_NUMBER" "$PR_BODY" >"$msg"
+          .githooks/commit-msg --pr "$msg"
+
   tests:
     runs-on: ubuntu-latest
     container: archlinux:latest
@@ -37,4 +58,4 @@ jobs:
         run: |
           # As an ordinary user, like on the desktop
           chown -R tester: .
-          runuser -u tester -- env HOME=/home/tester tests/run
+          runuser -u tester -- env HOME=/home/tester HAL_REQUIRE_ALL_TOOLS=1 tests/run

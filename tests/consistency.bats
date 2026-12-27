@@ -158,7 +158,7 @@ EOF
 
 @test "no listed package needs a repository that install.sh does not enable" {
     need pacman
-    pacman -Si pacman >/dev/null 2>&1 || skip "no pacman sync database"
+    pacman -Si pacman >/dev/null 2>&1 || skip_or_fail "no pacman sync database"
     local pkgs
     mapfile -t pkgs < <(listed_packages "$REPO"/{packages.txt,packages-laptop.txt})
     local outside
@@ -207,8 +207,10 @@ EOF
 # --- apply-ui ----------------------------------------------------------------
 
 @test "the files apply-ui renders from ui.toml are committed up to date" {
+    export HOME="$BATS_TEST_TMPDIR/home"
     export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/config"
-    mkdir -p "$XDG_CONFIG_HOME"
+    export XDG_STATE_HOME="$BATS_TEST_TMPDIR/state"
+    mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME"
     cp -r "$REPO/home/.config/ui" "$XDG_CONFIG_HOME/ui"
     run python3 "$REPO/home/.local/libexec/hal/apply-ui" --no-reload
     assert_status 0
@@ -313,7 +315,7 @@ listed_packages() {
 
 @test "official packages exist in the pacman repositories" {
     need pacman
-    pacman -Si pacman >/dev/null 2>&1 || skip "no pacman sync database"
+    pacman -Si pacman >/dev/null 2>&1 || skip_or_fail "no pacman sync database"
     local pkgs
     mapfile -t pkgs < <(listed_packages "$REPO"/{packages.txt,packages-laptop.txt})
     run pacman -Si "${pkgs[@]}"
@@ -324,7 +326,7 @@ listed_packages() {
 
 @test "packages built here are not in the official repositories" {
     need pacman
-    pacman -Si pacman >/dev/null 2>&1 || skip "no pacman sync database"
+    pacman -Si pacman >/dev/null 2>&1 || skip_or_fail "no pacman sync database"
     local pkgs=() dir
     for dir in "$REPO"/home/.local/share/pkgbuilds/*/; do
         pkgs+=("$(basename "$dir")")
@@ -343,7 +345,7 @@ listed_packages() {
 
 @test "the package lists install every program the scripts and units need" {
     need pacman pactree
-    pacman -Si pacman >/dev/null 2>&1 || skip "no pacman sync database"
+    pacman -Si pacman >/dev/null 2>&1 || skip_or_fail "no pacman sync database"
     # Programs the dotfiles call. Keep in step with the scripts; optional
     # tools guarded by `command -v` (showtime, fwupdmgr, ...) are left out.
     local needed=(
