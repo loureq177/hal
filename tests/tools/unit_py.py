@@ -2169,7 +2169,7 @@ class TestHal(unittest.TestCase):
             ])
             self.assertTrue(live_dir["healthy"], live_dir["issues"])
 
-            # Duplicate Quickshell instances fail health.
+            # Duplicate Quickshell instances in the same session fail health.
             dup = run_with_procs([
                 Proc(pid=301, ppid=1, comm="quickshell", argv=("/usr/bin/quickshell", "--no-duplicate")),
                 Proc(pid=302, ppid=1, comm="qs", argv=("qs", "--no-duplicate")),
@@ -2177,6 +2177,15 @@ class TestHal(unittest.TestCase):
             self.assertFalse(dup["healthy"])
             self.assertEqual(dup["quickshellProcesses"]["count"], 2)
             self.assertTrue(any("multiple quickshell" in i and "301" in i and "302" in i for i in dup["issues"]), dup["issues"])
+
+            # Quickshell in another session's XDG_RUNTIME_DIR (e.g. hal sandbox) is ignored.
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/1000"}):
+                scoped = run_with_procs([
+                    Proc(pid=310, ppid=1, comm="quickshell", argv=("/usr/bin/quickshell", "--no-duplicate"), runtime_dir="/run/user/1000"),
+                    Proc(pid=311, ppid=1, comm="quickshell", argv=("/usr/bin/quickshell", "-p", str(other_shell.parent)), runtime_dir="/tmp/hs-test/r"),
+                ])
+            self.assertTrue(scoped["healthy"], scoped["issues"])
+            self.assertEqual(scoped["quickshellProcesses"]["count"], 1)
 
             # Stray qs -p pointing at a deleted path fails health.
             deleted = run_with_procs([
