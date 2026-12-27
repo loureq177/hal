@@ -42,9 +42,9 @@ Singleton {
 		return dur + " " + suffix;
 	}
 
-	readonly property string eta: charging ? etaText(device?.timeToFull ?? 0, "to full")
+	readonly property string eta: (charging ? etaText(device?.timeToFull ?? 0, "to full")
 		: onBattery ? etaText(device?.timeToEmpty ?? 0, "left")
-		: ""
+		: "") || ""
 
 	// What the battery's tip says: the level, charging state, and UPower ETA when plausible.
 	readonly property string summary: [percent + "%", full ? "Full" : charging ? "Charging" : "", eta].filter(t => t !== "").join(" · ")

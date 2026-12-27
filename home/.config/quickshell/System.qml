@@ -23,7 +23,6 @@ Singleton {
 		interval: Panels.active === "actions" || root.memoryPercent > 70 ? 5000 : 15000
 		running: true
 		repeat: true
-		triggeredOnStart: true
 		onTriggered: meminfo.reload()
 	}
 
