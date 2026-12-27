@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-VERSION = "0.3.0"
+from pathlib import Path
+
+try:
+    VERSION = (Path(__file__).resolve().parents[4] / "VERSION").read_text(encoding="utf-8").strip()
+except (IndexError, OSError):
+    VERSION = "0.0.0-dev"
+
 DESTRUCTIVE_POWER = {"suspend", "logout", "reboot", "poweroff"}
 
 
