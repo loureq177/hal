@@ -1239,3 +1239,26 @@ EOF
     [[ "$recorded" == *"-w 640x360+100+200"* ]] || fail "missing -w WxH+X+Y spec:" "$recorded"
     [[ "$recorded" == *"-k h264"* ]] || fail "missing -k h264:" "$recorded"
 }
+
+@test "sysupdate step_pacman diagnoses stale db.lck without running pacman" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local lockfile="$BATS_TEST_TMPDIR/db.lck"
+    local called="$BATS_TEST_TMPDIR/sudo.called"
+    mkdir -p "$fakebin"
+    : >"$lockfile"
+    printf '#!/usr/bin/env bash\ntouch "%s"\nexit 0\n' "$called" >"$fakebin/sudo"
+    printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/pgrep"
+    chmod +x "$fakebin"/{sudo,pgrep}
+
+    run env PATH="$fakebin:/usr/bin:/bin" PACMAN_DB_LOCK="$lockfile" \
+        XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" bash -c '
+            source "'"$REPO"'/home/.local/lib/dotfiles/common.sh"
+            source "'"$REPO"'/home/.local/lib/dotfiles/tasks.sh"
+            eval "$(sed -n "/^step_pacman()/,/^}/p" "'"$REPO"'/home/.local/libexec/hal/sysupdate")"
+            step_pacman
+        '
+    assert_status 1
+    [[ "$output" == *"stale pacman lock ($lockfile)"* ]] || fail "expected stale lock diagnosis:" "$output"
+    [[ "$output" == *"sudo rm $lockfile"* ]] || fail "expected recovery command:" "$output"
+    [[ ! -e "$called" ]] || fail "sudo pacman should not be invoked when lock exists"
+}

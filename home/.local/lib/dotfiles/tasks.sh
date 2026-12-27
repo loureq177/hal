@@ -107,9 +107,15 @@ _task_row() {
 
 _tasks_abort() {
     local p
+    # Send SIGINT first so child tools (e.g. pacman) can release lock files cleanly.
     for p in "${_TASK_PIDS[@]}"; do
-        pkill -P "$p" 2>/dev/null || true
-        kill "$p" 2>/dev/null || true
+        pkill -INT -P "$p" 2>/dev/null || true
+        kill -INT "$p" 2>/dev/null || true
+    done
+    sleep 0.2
+    for p in "${_TASK_PIDS[@]}"; do
+        pkill -TERM -P "$p" 2>/dev/null || true
+        kill -TERM "$p" 2>/dev/null || true
     done
 }
 
@@ -126,7 +132,7 @@ run_tasks() {
     if [[ -t 1 ]]; then
         cols=$(tput cols 2>/dev/null || echo 80)
         printf '\e[?25l'
-        trap 'printf "\e[?25h"; _tasks_abort; exit 130' INT TERM
+        trap 'printf "\e[?25h"; _tasks_abort; exit 130' INT TERM HUP
         while :; do
             finished=0
             for ((i = 0; i < n; i++)); do
@@ -148,7 +154,7 @@ run_tasks() {
             sleep 0.08
         done
         printf '\e[?25h'
-        trap - INT TERM
+        trap - INT TERM HUP
     else
         wait "${_TASK_PIDS[@]}" 2>/dev/null || true
         for ((i = 0; i < n; i++)); do _task_settle "$i"; done
