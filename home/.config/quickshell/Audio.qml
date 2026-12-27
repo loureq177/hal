@@ -600,27 +600,17 @@ Singleton {
 		}
 	}
 
-	// What can be chosen: { label, value, icon }. Hides devices whose active port is explicitly
-	// unplugged ("not available"), unless currently selected as the default sink/source.
+	// What can be chosen: { label, value, icon }. Hides unplugged ports unless currently selected,
+	// and hides raw sources wrapped behind an active echo-cancel virtual source.
 	function devices(sinks: bool): var {
 		var currentId = sinks ? root.sink?.id : root.source?.id;
-		return (Pipewire.nodes.values ?? [])
-			.filter(n => {
-				if (!n.audio || n.isStream || n.isSink !== sinks || n.name === "record_mix")
-					return false;
-				if (n.id === currentId)
-					return true;
-				var meta = root.deviceMeta[n.name];
-				return !meta || meta.available !== false;
-			})
-			.map(n => {
-				var meta = root.deviceMeta[n.name];
-				return {
-					label: n.description || n.nickname || n.name,
-					value: n.id,
-					icon: meta?.icon || (sinks ? "speaker" : "mic")
-				};
-			});
+		return AudioModel.visibleDevices(
+			Pipewire.nodes.values ?? [],
+			sinks ? [] : (Pipewire.links.values ?? []),
+			root.deviceMeta,
+			sinks,
+			currentId ?? -1
+		);
 	}
 
 	PwObjectTracker {

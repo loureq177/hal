@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect PipeWire audio sinks/sources for port availability and device icons."""
+"""Inspect PipeWire audio sinks/sources for port availability, icons, and echo-cancel wrappers."""
 
 from __future__ import annotations
 
@@ -8,9 +8,11 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import Any
+from typing import Any, NamedTuple
 
 sys.dont_write_bytecode = True
+
+ECHO_CANCEL_RE = re.compile(r"^echo[-_]cancel", re.IGNORECASE)
 
 
 def active_port(node: dict[str, Any]) -> dict[str, Any] | None:
@@ -92,14 +94,122 @@ def pactl_json(kind: str) -> list[dict[str, Any]]:
     return data if isinstance(data, list) else []
 
 
+def _is_virtual_node(props: dict[str, Any]) -> bool:
+    return str(props.get("node.virtual", "")).lower() == "true"
+
+
+def _link_group(props: dict[str, Any]) -> str:
+    return str(props.get("node.link-group") or props.get("node.group") or "").strip()
+
+
+def _is_echo_cancel_source(node: dict[str, Any]) -> bool:
+    props = node.get("properties") or {}
+    if not _is_virtual_node(props):
+        return False
+    group = _link_group(props)
+    name = str(node.get("name") or "")
+    return bool(ECHO_CANCEL_RE.match(group) or ECHO_CANCEL_RE.match(name))
+
+
+def _is_sink_monitor_stream(props: dict[str, Any]) -> bool:
+    return (
+        str(props.get("stream.capture.sink", "")).lower() == "true"
+        or str(props.get("stream.monitor", "")).lower() == "true"
+    )
+
+
+class _SourceIndex(NamedTuple):
+    ec_by_group: dict[str, str]
+    ec_names: set[str]
+    by_index: dict[int, dict[str, Any]]
+    by_target_key: dict[str, dict[str, Any]]
+
+
+def _index_sources(sources: list[dict[str, Any]]) -> _SourceIndex:
+    ec_by_group: dict[str, str] = {}
+    ec_names: set[str] = set()
+    by_index: dict[int, dict[str, Any]] = {}
+    by_target_key: dict[str, dict[str, Any]] = {}
+
+    for src in sources:
+        name = str(src.get("name") or "")
+        if not name or name.endswith(".monitor"):
+            continue
+        props = src.get("properties") or {}
+        if _is_echo_cancel_source(src):
+            ec_names.add(name)
+            group = _link_group(props)
+            if group:
+                ec_by_group[group] = name
+        if isinstance(src.get("index"), int):
+            by_index[src["index"]] = src
+        by_target_key[name] = src
+        for key in ("object.serial", "object.id"):
+            val = str(props.get(key) or "").strip()
+            if val:
+                by_target_key[val] = src
+
+    return _SourceIndex(ec_by_group, ec_names, by_index, by_target_key)
+
+
+def _match_echo_cancel_capture(stream: dict[str, Any], index: _SourceIndex, fallback_ec: str) -> str:
+    props = stream.get("properties") or {}
+    if _is_sink_monitor_stream(props):
+        return ""
+    ec_source = index.ec_by_group.get(_link_group(props), "")
+    if ec_source:
+        return ec_source
+    stream_name = str(props.get("node.name") or "")
+    return fallback_ec if fallback_ec and ECHO_CANCEL_RE.match(stream_name) else ""
+
+
+def echo_cancel_wrapped_sources(
+    sources: list[dict[str, Any]], source_outputs: list[dict[str, Any]]
+) -> dict[str, str]:
+    """Map raw Audio/Source names fed into an active echo-cancel capture stream to its virtual source."""
+    index = _index_sources(sources)
+    if not index.ec_names:
+        return {}
+
+    fallback_ec = next(iter(index.ec_names)) if len(index.ec_names) == 1 else ""
+    wrapped: dict[str, str] = {}
+    for stream in source_outputs:
+        ec_source = _match_echo_cancel_capture(stream, index, fallback_ec)
+        if not ec_source:
+            continue
+        linked_idx = stream.get("source")
+        raw = index.by_index.get(linked_idx) if isinstance(linked_idx, int) else None
+        if raw is None:
+            target_obj = str((stream.get("properties") or {}).get("target.object") or "").strip()
+            raw = index.by_target_key.get(target_obj) if target_obj else None
+        if raw is None:
+            continue
+        raw_name = str(raw.get("name") or "")
+        if raw_name and raw_name not in index.ec_names and not _is_virtual_node(raw.get("properties") or {}):
+            wrapped[raw_name] = ec_source
+
+    return wrapped
+
+
 def inspect_devices() -> dict[str, dict[str, Any]]:
     result: dict[str, dict[str, Any]] = {}
-    for is_sink, kind in ((True, "sinks"), (False, "sources")):
-        for node in pactl_json(kind):
+    sinks = pactl_json("sinks")
+    sources = pactl_json("sources")
+    has_echo_cancel = any(_is_echo_cancel_source(s) for s in sources)
+    wrapped_sources = echo_cancel_wrapped_sources(sources, pactl_json("source-outputs")) if has_echo_cancel else {}
+
+    for is_sink, nodes in ((True, sinks), (False, sources)):
+        for node in nodes:
             name = str(node.get("name") or "")
             if not name or (not is_sink and name.endswith(".monitor")):
                 continue
-            result[name] = {"icon": classify_icon(node, is_sink=is_sink), "available": is_port_available(node)}
+            entry: dict[str, Any] = {
+                "icon": classify_icon(node, is_sink=is_sink),
+                "available": is_port_available(node),
+            }
+            if not is_sink and name in wrapped_sources:
+                entry["wrappedBy"] = wrapped_sources[name]
+            result[name] = entry
     return result
 
 
