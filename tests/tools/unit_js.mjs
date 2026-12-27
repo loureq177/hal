@@ -1432,4 +1432,29 @@ test("PowerModel debounces firing across 2 clear polls and guards cancel/re-queu
 	assert.equal(dup.fire, "");
 });
 
+test("PowerModel.executionPlan locks before forced suspend and skips hyprshutdown while locked", () => {
+	const forcedUnlocked = PowerModel.executionPlan("suspend", false, true);
+	assert.equal(forcedUnlocked.mode, "suspend");
+	assert.equal(forcedUnlocked.lockFirst, true);
+	assert.deepEqual([...forcedUnlocked.command], ["systemctl", "suspend", "-i", "--no-ask-password"]);
+
+	const forcedLocked = PowerModel.executionPlan("suspend", true, true);
+	assert.equal(forcedLocked.lockFirst, false);
+	assert.deepEqual([...forcedLocked.command], ["systemctl", "suspend", "-i", "--no-ask-password"]);
+
+	const lockedReboot = PowerModel.executionPlan("reboot", true, false);
+	assert.equal(lockedReboot.mode, "direct");
+	assert.deepEqual([...lockedReboot.command], ["systemctl", "reboot", "--no-wall"]);
+
+	const lockedPoweroff = PowerModel.executionPlan("poweroff", true, false);
+	assert.equal(lockedPoweroff.mode, "direct");
+	assert.deepEqual([...lockedPoweroff.command], ["systemctl", "poweroff", "--no-wall"]);
+
+	const unlockedReboot = PowerModel.executionPlan("reboot", false, false);
+	assert.equal(unlockedReboot.mode, "hyprshutdown");
+	assert.equal(unlockedReboot.postCmd, "systemctl reboot --no-wall");
+
+	assert.equal(PowerModel.executionPlan("bogus", false, false), null);
+});
+
 console.log(`unit_js: ${passed} tests passed`);
