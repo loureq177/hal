@@ -29,6 +29,7 @@ TASKS_LOG="$STATE/last.log"
 source "$([[ -f "$_LIB_DIR/tasks.sh" ]] && echo "$_LIB_DIR/tasks.sh" || echo "$HOME/.local/lib/dotfiles/tasks.sh")"
 
 PACMAN_LOG=${PACMAN_LOG:-/var/log/pacman.log}
+PACMAN_DB_LOCK=${PACMAN_DB_LOCK:-/var/lib/pacman/db.lck}
 ATTENTION=()
 
 queue() {
@@ -56,6 +57,15 @@ detail_rows() {
 }
 
 step_pacman() {
+    if [[ -e "$PACMAN_DB_LOCK" ]]; then
+        if pgrep -x pacman >/dev/null 2>&1; then
+            echo "pacman database locked by another running pacman process"
+        else
+            echo "stale pacman lock ($PACMAN_DB_LOCK) — remove with: sudo rm $PACMAN_DB_LOCK"
+        fi
+        printf '1\n' >"$TASKS_DIR/pacman.rc"
+        return 1
+    fi
     task_status "Syncing databases"
     local line
     sudo -n pacman -Syu --noconfirm 2>&1 | while IFS= read -r line; do
