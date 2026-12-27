@@ -361,6 +361,7 @@ StandbyWindow {
 			leftMargin: 16
 			rightMargin: 16
 			clip: contentWidth > width
+			cacheBuffer: 0
 			boundsBehavior: Flickable.StopAtBounds
 			highlightRangeMode: ListView.ApplyRange
 			preferredHighlightBegin: Math.min(120, width * 0.2)

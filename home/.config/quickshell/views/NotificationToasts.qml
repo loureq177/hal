@@ -125,6 +125,7 @@ PanelWindow {
 			height: contentHeight
 			onCountChanged: Qt.callLater(win.fit)
 			interactive: false
+			cacheBuffer: 0
 			spacing: 10
 			model: Notifications.toasts
 
