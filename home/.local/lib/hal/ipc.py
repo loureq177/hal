@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socket
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -83,6 +84,32 @@ def qs_hal(fn: str, *args: str, timeout: float = 6.0) -> Any:
     if not payload.get("ok"):
         raise HalError(str(payload.get("error") or f"hal.{fn} failed"))
     return payload.get("data")
+
+
+def hypr_socket_path() -> Path | None:
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if not sig:
+        return None
+    sock_path = runtime_dir() / "hypr" / sig / ".socket.sock"
+    return sock_path if sock_path.exists() else None
+
+
+def hypr_socket_query(command: str, *, timeout: float = 1.0) -> str | None:
+    """Query Hyprland's IPC socket directly (~0.2 ms) instead of spawning hyprctl."""
+    sock_path = hypr_socket_path()
+    if sock_path is None:
+        return None
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(str(sock_path))
+            sock.sendall(command.encode("utf-8"))
+            chunks: list[bytes] = []
+            while chunk := sock.recv(4096):
+                chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8", errors="replace")
+    except OSError:
+        return None
 
 
 def hypr_json(cmd: str, *, timeout: float = 5.0) -> Any:

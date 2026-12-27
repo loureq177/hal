@@ -367,7 +367,11 @@ def parse_systemd_journal_entry(entry: dict[str, Any]) -> dict[str, Any] | None:
     # coredumps and no-coredump notices when MaxUse skips dumping), and collapse real
     # coredumps to a single deduplicated summary line.
     if unit == "systemd-coredump":
-        if "CConfigManager11cleanTimersEv" in msg or HYPR_VERIFY_NO_COREDUMP_RE.search(msg):
+        if (
+            "CConfigManager11cleanTimersEv" in msg
+            or HYPR_VERIFY_NO_COREDUMP_RE.search(msg)
+            or "--verify-config" in str(entry.get("COREDUMP_CMDLINE") or "")
+        ):
             return None
         m = re.search(r"Process \d+ \(([^)]+)\).*dumped core", msg)
         if m:

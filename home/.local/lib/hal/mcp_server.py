@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import sys
+import threading
 from typing import Any, Literal
 
-from fastmcp import FastMCP
+from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from hal import VERSION, HalError, health, hypr, shell, system
+from hal.fmt import format_alert_line
 
 MCP_INSTRUCTIONS = """\
 You are connected to HAL, a live Hyprland + Quickshell Linux desktop control and diagnostics server.
@@ -21,6 +24,12 @@ Workflow:
 - Prefer these structured `hal_*` tools over shelling out to `hyprctl`, `qs`, `pactl`, `playerctl`,
   `grim`, or `cliphist`.
 - Read-only live snapshots are also exposed as resources: `hal://state` and `hal://health`.
+
+Live Error Feedback:
+- Every mutating `hal_*` tool automatically checks for active Hyprland config/Lua errors and newly
+  emitted `shell-debug` runtime errors/warnings, attaching an `alerts` list to the response (and
+  sending MCP error/warning log notifications) whenever issues appear.
+- When any tool response includes `alerts`, resolve those live errors before concluding your task.
 
 Rules & Conventions:
 - Window selectors accept a `0x...` hex address, a window class substring, or a title substring;
@@ -41,6 +50,13 @@ _MUTATING = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorld
 _DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
 
 mcp = FastMCP(name="hal", instructions=MCP_INSTRUCTIONS, version=VERSION)
+_alert_lock = threading.Lock()
+_alert_cursor = health.AlertCursor(from_end=True)
+
+
+def reset_alert_cursor() -> None:
+    with _alert_lock:
+        _alert_cursor.sync_to_end()
 
 
 def _call(fn: Any, *args: Any, **kwargs: Any) -> Any:
@@ -48,6 +64,34 @@ def _call(fn: Any, *args: Any, **kwargs: Any) -> Any:
         return fn(*args, **kwargs)
     except (HalError, ValueError, OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
         raise ToolError(str(exc)) from exc
+
+
+async def _emit_mcp_alerts(ctx: Context | None, alerts: list[dict[str, Any]]) -> None:
+    if not alerts or ctx is None or ctx.request_context is None:
+        return
+    summary = "; ".join(format_alert_line(alert) for alert in alerts)
+    try:
+        if health.has_error_alerts(alerts):
+            await ctx.error(f"HAL live error(s): {summary}")
+        else:
+            await ctx.warning(f"HAL live warning(s): {summary}")
+    except (RuntimeError, ValueError, OSError) as exc:
+        print(f"hal mcp: failed to emit alert notification: {exc}", file=sys.stderr)
+
+
+async def _call_mutating(ctx: Context | None, fn: Any, *args: Any, **kwargs: Any) -> Any:
+    result = _call(fn, *args, **kwargs)
+    with _alert_lock:
+        alerts = health.collect_alerts(_alert_cursor)
+    existing = result.get("alerts") if isinstance(result, dict) else None
+    if isinstance(existing, list) and existing:
+        alerts = health.merge_alerts(existing, alerts)
+    if not alerts:
+        return result
+    await _emit_mcp_alerts(ctx, alerts)
+    if isinstance(result, dict):
+        return {**result, "alerts": alerts}
+    return {"result": result, "alerts": alerts}
 
 
 @mcp.resource("hal://state", name="Desktop State", mime_type="application/json")
@@ -75,76 +119,99 @@ def hal_health() -> dict[str, Any]:
 
 
 @mcp.tool(annotations=_MUTATING)
-def hal_window(
+async def hal_window(
     action: Literal["list", "active", "focus", "close", "float", "pin", "center", "swap", "fullscreen", "move", "resize"] = "list",
     target: str = "",
     value: str = "",
     extra: str = "",
+    ctx: Context | None = None,
 ) -> Any:
     """Inspect and control Hyprland windows. Selectors accept 0x address, class substring, or title substring (empty string = active window)."""
-    return _call(hypr.op_window, action, target, value, extra)
+    if action in {"list", "active"}:
+        return _call(hypr.op_window, action, target, value, extra)
+    return await _call_mutating(ctx, hypr.op_window, action, target, value, extra)
 
 
 @mcp.tool(annotations=_MUTATING)
-def hal_workspace(
+async def hal_workspace(
     kind: Literal["workspace", "monitor"] = "workspace",
     action: str = "list",
     target: str = "",
     extra: str = "",
+    ctx: Context | None = None,
 ) -> Any:
     """Inspect and control Hyprland workspaces (list, focus, step left/right, special) and monitors (kind='monitor': list, layout, dpms on/off, reload)."""
-    return _call(hypr.op_monitor if kind == "monitor" else hypr.op_workspace, action, target, extra)
+    op = hypr.op_monitor if kind == "monitor" else hypr.op_workspace
+    if action.lower() in {"list", "layout"}:
+        return _call(op, action, target, extra)
+    return await _call_mutating(ctx, op, action, target, extra)
 
 
 @mcp.tool(annotations=_MUTATING)
-def hal_panel(
+async def hal_panel(
     action: Literal["status", "open", "close", "toggle", "back"] = "status",
     name: str = "",
     mode: str = "",
+    ctx: Context | None = None,
 ) -> Any:
     """Inspect or control Quickshell panels: launcher, actions, notifications, weather, look, and power."""
-    return _call(shell.op_panel, action, name, mode)
+    if action == "status":
+        return _call(shell.op_panel, action, name, mode)
+    return await _call_mutating(ctx, shell.op_panel, action, name, mode)
 
 
 @mcp.tool(annotations=_MUTATING)
-def hal_mode(
+async def hal_mode(
     domain: Literal["status", "focus", "dnd", "nightlight", "awake", "battery-care", "timer", "record", "dictation", "debug"],
     action: str = "status",
     value: str = "",
+    ctx: Context | None = None,
 ) -> Any:
     """Control desktop modes: focus/dnd, nightlight, awake, battery-care, timer, record, dictation, and debug."""
-    return _call(shell.op_mode, domain, action, value)
+    if domain == "status" or action.lower() == "status":
+        return _call(shell.op_mode, domain, action, value)
+    return await _call_mutating(ctx, shell.op_mode, domain, action, value)
 
 
 @mcp.tool(annotations=_MUTATING)
-def hal_audio(
+async def hal_audio(
     action: str,
     kind: Literal["audio", "brightness"] = "audio",
     target: str = "",
     value: str = "",
+    ctx: Context | None = None,
 ) -> Any:
     """Control audio (vol/mute/mic/mic-mute/call-mute/stream-*/sink/source/media) and display brightness (kind='brightness': status|set|step)."""
+    act = action.lower()
     if kind == "brightness":
-        return _call(shell.op_brightness, action, value or target)
-    return _call(shell.op_audio, action, target, value)
+        if act == "status":
+            return _call(shell.op_brightness, action, value or target)
+        return await _call_mutating(ctx, shell.op_brightness, action, value or target)
+    if act == "status" or (act == "media" and target.lower() in {"", "status"}):
+        return _call(shell.op_audio, action, target, value)
+    return await _call_mutating(ctx, shell.op_audio, action, target, value)
 
 
 @mcp.tool(annotations=_MUTATING)
-def hal_notifications(
+async def hal_notifications(
     action: Literal["list", "dismiss", "dismiss-app", "activate", "invoke", "clear"],
     target: str = "",
     arg: str = "",
+    ctx: Context | None = None,
 ) -> Any:
     """Read and act on desktop notifications (list, dismiss, dismiss-app, activate, invoke, clear)."""
-    return _call(shell.op_notif, action, target, arg)
+    if action == "list":
+        return _call(shell.op_notif, action, target, arg)
+    return await _call_mutating(ctx, shell.op_notif, action, target, arg)
 
 
 @mcp.tool(annotations=_MUTATING)
-def hal_system(
+async def hal_system(
     subsystem: Literal["look", "net", "prefs", "clipboard", "weather", "debug", "keys", "cmd", "app", "cloud", "sys"],
     action: str = "status",
     target: str = "",
     value: str = "",
+    ctx: Context | None = None,
 ) -> Any:
     """Control look, net, prefs, clipboard, weather, debug, keys, cmd, app, cloud, and sys."""
     routes: dict[str, Any] = {
@@ -163,21 +230,26 @@ def hal_system(
     handler = routes.get(subsystem)
     if handler is None:
         raise ToolError(f"unknown subsystem: {subsystem}")
-    return _call(handler)
+    if subsystem == "keys" or action.lower() in {"status", "list", "info", "get", "defaults", "hidden-apps", "log", "scan", "battery", "updates"}:
+        return _call(handler)
+    return await _call_mutating(ctx, handler)
 
 
 @mcp.tool(annotations=_DESTRUCTIVE)
-def hal_power(
+async def hal_power(
     action: Literal["status", "cancel", "lock", "screensaver", "suspend", "logout", "reboot", "poweroff"] = "status",
     confirm: bool = False,
     when_done: bool = False,
+    ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Session, sleep-inhibitor status, deferred power, and power actions. Destructive actions (suspend, logout, reboot, poweroff) require confirm=true."""
-    return _call(system.op_power, action, confirm=confirm, when_done=when_done)
+    if action == "status":
+        return _call(system.op_power, action, confirm=confirm, when_done=when_done)
+    return await _call_mutating(ctx, system.op_power, action, confirm=confirm, when_done=when_done)
 
 
 @mcp.tool(annotations=_MUTATING)
-def hal_capture(
+async def hal_capture(
     kind: Literal["screen", "window", "region", "ocr"] = "screen",
     geom: str | None = None,
     monitor: str | None = None,
@@ -185,9 +257,20 @@ def hal_capture(
     output: str | None = None,
     lang: str | None = None,
     clipboard: bool = False,
+    ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Local-only non-blocking screenshot (screen, window, region) or OCR via grim + tesseract. Contains live private desktop state; never upload outputs publicly."""
-    return _call(system.op_capture, kind, geom=geom, monitor=monitor, window=window, output=output, lang=lang, to_clipboard=clipboard)
+    return await _call_mutating(
+        ctx,
+        system.op_capture,
+        kind,
+        geom=geom,
+        monitor=monitor,
+        window=window,
+        output=output,
+        lang=lang,
+        to_clipboard=clipboard,
+    )
 
 
 def create_server() -> FastMCP:
@@ -195,6 +278,7 @@ def create_server() -> FastMCP:
 
 
 def run_mcp_stdio() -> None:
+    reset_alert_cursor()
     mcp.run(transport="stdio", show_banner=False, log_level="WARNING")
 
 

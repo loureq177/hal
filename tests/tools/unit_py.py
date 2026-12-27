@@ -1436,6 +1436,16 @@ class TestShellDebug(unittest.TestCase):
                 }
             )
         )
+        self.assertIsNone(
+            self.sd.parse_systemd_journal_entry(
+                {
+                    "SYSLOG_IDENTIFIER": "systemd-coredump",
+                    "PRIORITY": "2",
+                    "COREDUMP_CMDLINE": "/usr/bin/Hyprland --verify-config --config /tmp/verify.lua",
+                    "MESSAGE": "Process 4123 (Hyprland) of user 1000 dumped core.\n#0 unrelated_teardown",
+                }
+            )
+        )
         # ...while real Hyprland coredumps and other services' abnormal exits still alert.
         hypr_real = self.sd.parse_systemd_journal_entry(
             {
@@ -2110,6 +2120,227 @@ asyncio.run(run())
                         mock.call("audio", "media", "next", ""),
                     ],
                 )
+
+    def test_alert_cursor_delta_reads_truncation_rotation_and_corrupt_lines(self):
+        with tempfile.TemporaryDirectory(prefix="test-hal-cursor-") as td:
+            log_path = Path(td) / "shell-debug/errors.jsonl"
+            log_path.parent.mkdir(parents=True)
+            old_ev = {"fingerprint": "old", "source": "quickshell", "severity": "error", "location": "Old.qml:1", "message": "old"}
+            log_path.write_text(json.dumps(old_ev) + "\n", encoding="utf-8")
+
+            cursor = self.health.AlertCursor(log_path, from_end=True)
+            self.assertEqual(cursor.read_new(), [])
+
+            # Appended lines (including duplicates, warn normalization, and corrupt lines) read only the delta.
+            e1 = {"fingerprint": "fp1", "source": "quickshell", "severity": "error", "location": "Bar.qml:12", "message": "boom"}
+            w1 = {"fingerprint": "fp2", "source": "quickshell", "severity": "warn", "location": "Audio.qml:5", "message": "loop"}
+            with log_path.open("a", encoding="utf-8") as fh:
+                fh.write("not valid json\n\n" + json.dumps(e1) + "\n" + json.dumps(e1) + "\n" + json.dumps(w1) + "\n")
+
+            delta = cursor.read_new()
+            self.assertEqual(
+                delta,
+                [
+                    {"source": "quickshell", "severity": "error", "location": "Bar.qml:12", "message": "boom", "count": 2},
+                    {"source": "quickshell", "severity": "warning", "location": "Audio.qml:5", "message": "loop", "count": 1},
+                ],
+            )
+            self.assertEqual(cursor.read_new(), [])
+
+            # Truncation / clear resets offset so subsequent writes are read from byte 0.
+            log_path.write_text("", encoding="utf-8")
+            self.assertEqual(cursor.read_new(), [])
+            e2 = {"fingerprint": "fp3", "source": "hyprland", "severity": "error", "location": "init.lua:9", "message": "nil"}
+            log_path.write_text(json.dumps(e2) + "\n", encoding="utf-8")
+            self.assertEqual(cursor.read_new(), [{"source": "hyprland", "severity": "error", "location": "init.lua:9", "message": "nil", "count": 1}])
+
+            # Atomic file replacement (new inode, even if larger) resets offset cleanly.
+            tmp_file = log_path.with_suffix(".tmp")
+            e3 = {"fingerprint": "fp4", "source": "quickshell", "severity": "error", "location": "Shell.qml:44", "message": "replaced " + ("x" * 200)}
+            tmp_file.write_text(json.dumps(e3) + "\n", encoding="utf-8")
+            os.replace(tmp_file, log_path)
+            after_replace = cursor.read_new()
+            self.assertEqual(len(after_replace), 1)
+            self.assertEqual(after_replace[0]["location"], "Shell.qml:44")
+
+    def test_reload_surfaces_config_and_runtime_errors_with_nonzero_exit(self):
+        with tempfile.TemporaryDirectory(prefix="test-hal-reload-") as td:
+            sd_dir = Path(td) / "shell-debug"
+            sd_dir.mkdir(parents=True)
+            log_path = sd_dir / "errors.jsonl"
+            log_path.write_text("", encoding="utf-8")
+
+            # Clean quickshell reload -> exit 0, healthy=True, no alerts key, empty stderr.
+            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td)), \
+                 mock.patch.object(self.ipc, "hypr_socket_path", return_value=None), \
+                 mock.patch.object(self.ipc, "run", return_value=subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")), \
+                 mock.patch.object(self.health, "_wait_hal_ipc", return_value=True), \
+                 mock.patch.object(self.health, "RELOAD_SETTLE_SEC", 0.0), \
+                 mock.patch.object(self.health.time, "sleep"):
+                rc_ok, out_ok, err_ok = self._run_cli(["reload", "quickshell", "--json"])
+            self.assertEqual(rc_ok, 0, err_ok)
+            parsed_ok = json.loads(out_ok)
+            self.assertTrue(parsed_ok["healthy"])
+            self.assertNotIn("alerts", parsed_ok)
+            self.assertEqual(err_ok, "")
+
+            # Quickshell reload that emits a new errors.jsonl entry -> exit 1 + alerts + stderr.
+            def restart_emits_error(argv, **_kw):
+                if argv[:3] == ["systemctl", "--user", "restart"]:
+                    ev = {"fingerprint": "qs1", "source": "quickshell", "severity": "error", "location": "Panel.qml:9", "message": "ReferenceError: bad"}
+                    with log_path.open("a", encoding="utf-8") as fh:
+                        fh.write(json.dumps(ev) + "\n")
+                return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+
+            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td)), \
+                 mock.patch.object(self.ipc, "hypr_socket_path", return_value=None), \
+                 mock.patch.object(self.ipc, "run", side_effect=restart_emits_error), \
+                 mock.patch.object(self.health, "_wait_hal_ipc", return_value=True), \
+                 mock.patch.object(self.health.time, "sleep"):
+                rc_bad, out_bad, err_bad = self._run_cli(["reload", "quickshell", "--json"])
+            self.assertEqual(rc_bad, 1)
+            parsed_bad = json.loads(out_bad)
+            self.assertFalse(parsed_bad["healthy"])
+            self.assertEqual(parsed_bad["alerts"][0]["location"], "Panel.qml:9")
+            self.assertIn("alert:", err_bad)
+            self.assertIn("Panel.qml:9", err_bad)
+
+            # Quickshell reload ignores unrelated pre-existing Hyprland config errors.
+            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td)), \
+                 mock.patch.object(self.ipc, "hypr_socket_path", return_value=Path(td) / "sock"), \
+                 mock.patch.object(self.ipc, "hypr_socket_query", return_value="Config error: unrelated\n"), \
+                 mock.patch.object(self.ipc, "run", return_value=subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")), \
+                 mock.patch.object(self.health, "_wait_hal_ipc", return_value=True), \
+                 mock.patch.object(self.health, "RELOAD_SETTLE_SEC", 0.0), \
+                 mock.patch.object(self.health.time, "sleep"):
+                rc_qs_iso, out_qs_iso, _ = self._run_cli(["reload", "quickshell", "--json"])
+            self.assertEqual(rc_qs_iso, 0)
+            self.assertTrue(json.loads(out_qs_iso)["healthy"])
+
+            # Hyprland reload with active configerror -> exit 1 in human mode + alert on stderr.
+            def hypr_cfg_err(argv, **_kw):
+                if len(argv) >= 2 and argv[1] == "configerrors":
+                    return subprocess.CompletedProcess(argv, 0, stdout=b"Config error in hyprland.lua: bad option\n", stderr=b"")
+                return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+
+            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td)), \
+                 mock.patch.object(self.ipc, "hypr_socket_path", return_value=None), \
+                 mock.patch.object(self.ipc, "find_bin", side_effect=lambda n: n), \
+                 mock.patch.object(self.ipc, "run", side_effect=hypr_cfg_err), \
+                 mock.patch.object(self.health.time, "sleep"):
+                rc_h, _, err_h = self._run_cli(["--color=never", "reload", "hyprland"])
+            self.assertEqual(rc_h, 1)
+            self.assertIn("alert:", err_h)
+            self.assertIn("bad option", err_h)
+
+    def test_cli_mutating_command_surfaces_new_alerts_in_stderr_and_json(self):
+        with tempfile.TemporaryDirectory(prefix="test-hal-cli-alert-") as td:
+            sd_dir = Path(td) / "shell-debug"
+            sd_dir.mkdir(parents=True)
+            log_path = sd_dir / "errors.jsonl"
+            log_path.write_text("", encoding="utf-8")
+
+            def panel_with_error(_action, _name, _mode):
+                ev = {"fingerprint": "p1", "source": "quickshell", "severity": "error", "location": "Launcher.qml:22", "message": "TypeError: null"}
+                with log_path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(ev) + "\n")
+                return {"active": "launcher"}
+
+            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td)), \
+                 mock.patch.object(self.ipc, "hypr_socket_query", return_value=None), \
+                 mock.patch.object(self.shell, "op_panel", side_effect=panel_with_error):
+                rc, out, err = self._run_cli(["--color=never", "--json", "panel", "open", "launcher"])
+            self.assertEqual(rc, 0)
+            payload = json.loads(out)
+            self.assertEqual(payload["active"], "launcher")
+            self.assertEqual(payload["alerts"][0]["location"], "Launcher.qml:22")
+            self.assertIn("alert:", err)
+            self.assertIn("Launcher.qml:22", err)
+
+    def test_mcp_stdio_automatically_surfaces_new_alerts_and_omits_when_clean(self):
+        mcp_py = Path(os.environ.get("HAL_MCP_PYTHON") or (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "hal/mcp-venv/bin/python"))
+        if not mcp_py.is_file():
+            self.skipTest("FastMCP venv not installed in this environment")
+        with tempfile.TemporaryDirectory(prefix="test-hal-mcp-alerts-") as td:
+            state_dir = Path(td) / "state"
+            sd_dir = state_dir / "shell-debug"
+            sd_dir.mkdir(parents=True)
+            log_path = sd_dir / "errors.jsonl"
+            # Seed a pre-existing historical error that must NOT fire on the first tool call.
+            log_path.write_text(
+                json.dumps({"fingerprint": "hist", "source": "quickshell", "severity": "error", "location": "Old.qml:1", "message": "historical"}) + "\n",
+                encoding="utf-8",
+            )
+            runner = (
+                "import sys; from unittest import mock; sys.path.insert(0, sys.argv[1]); "
+                "from hal import ipc, mcp_server, shell; "
+                "p1 = mock.patch.object(shell, 'op_panel', return_value={'active': 'launcher'}); "
+                "p2 = mock.patch.object(ipc, 'hypr_socket_query', return_value=None); "
+                "p1.start(); p2.start(); mcp_server.run_mcp_stdio()"
+            )
+            env = {**os.environ, "XDG_STATE_HOME": str(state_dir)}
+            env.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
+            proc = subprocess.Popen(
+                [str(mcp_py), "-B", "-c", runner, str(HAL_LIB_DIR)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+            )
+            try:
+                assert proc.stdin and proc.stdout
+
+                def send(msg: dict) -> None:
+                    proc.stdin.write(json.dumps(msg) + "\n")
+                    proc.stdin.flush()
+
+                def recv_until_id(req_id: int) -> tuple[dict, list[dict]]:
+                    notifs: list[dict] = []
+                    while True:
+                        line = proc.stdout.readline()
+                        assert line, "MCP server exited early"
+                        data = json.loads(line)
+                        if data.get("id") == req_id:
+                            return data, notifs
+                        notifs.append(data)
+
+                send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}})
+                init_resp, _ = recv_until_id(1)
+                self.assertIn("alerts", init_resp["result"]["instructions"])
+                send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+                # Call 1 (clean): historical error is skipped; no alerts key and no notification.
+                send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "hal_panel", "arguments": {"action": "open", "name": "launcher"}}})
+                r1, n1 = recv_until_id(2)
+                p1 = json.loads(r1["result"]["content"][0]["text"])
+                self.assertEqual(p1, {"active": "launcher"})
+                self.assertEqual(n1, [])
+
+                # Inject a new live error into errors.jsonl.
+                live_ev = {"fingerprint": "live1", "source": "quickshell", "severity": "error", "location": "Bar.qml:77", "message": "TypeError: undefined"}
+                with log_path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(live_ev) + "\n")
+
+                # Call 2: alerts automatically surfaced in tool response AND MCP log notification.
+                send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "hal_panel", "arguments": {"action": "close"}}})
+                r2, n2 = recv_until_id(3)
+                p2 = json.loads(r2["result"]["content"][0]["text"])
+                self.assertEqual(p2["active"], "launcher")
+                self.assertEqual(len(p2["alerts"]), 1)
+                self.assertEqual(p2["alerts"][0]["location"], "Bar.qml:77")
+                self.assertTrue(any(n.get("method") == "notifications/message" and n["params"]["level"] == "error" for n in n2), n2)
+
+                # Call 3 (no new errors): alerts omitted again.
+                send({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "hal_panel", "arguments": {"action": "status"}}})
+                r3, n3 = recv_until_id(4)
+                p3 = json.loads(r3["result"]["content"][0]["text"])
+                self.assertNotIn("alerts", p3)
+                self.assertEqual(n3, [])
+            finally:
+                if proc.stdin:
+                    proc.stdin.close()
+                proc.wait(timeout=5)
 
 
 class TestClipboardRegressions(unittest.TestCase):
