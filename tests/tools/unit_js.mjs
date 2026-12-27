@@ -459,6 +459,24 @@ test("SettingsModel formats, parses, clamps, steps, and describes settings entri
 	assert.equal(SettingsModel.parse(pct, "101"), undefined);
 	assert.equal(SettingsModel.stepped(pct, 1), 36);
 	assert.equal(SettingsModel.stepped({ ...pct, value: 1 }, -1), 0);
+
+	// canStep identifies steppable settings (even at min/max endpoints) and excludes stepless/readOnly/text/color entries.
+	const scaleChoices = [{ label: "50%", value: 0.5 }, { label: "100%", value: 1 }, { label: "300%", value: 3 }];
+	assert.equal(SettingsModel.canStep({ kind: "enum", stepless: false, slider: true, value: 0.5, choices: scaleChoices }), true);
+	assert.equal(SettingsModel.canStep({ kind: "enum", stepless: false, slider: true, value: 3, choices: scaleChoices }), true);
+	assert.equal(SettingsModel.canStep({ kind: "enum", stepless: true, value: 1, choices: scaleChoices }), false);
+	assert.equal(SettingsModel.canStep({ kind: "enum", value: 1, choices: [{ label: "100%", value: 1 }] }), false);
+	assert.equal(SettingsModel.canStep({ kind: "enum", value: 1, choices: [] }), false);
+	assert.equal(SettingsModel.canStep({ ...pct, value: 0 }), true);
+	assert.equal(SettingsModel.canStep({ ...pct, value: 100 }), true);
+	assert.equal(SettingsModel.canStep({ kind: "bool", value: false }), true);
+	assert.equal(SettingsModel.canStep({ kind: "bool", stepless: true, value: true }), false);
+	assert.equal(SettingsModel.canStep({ kind: "int", readOnly: true, min: 0, max: 10, step: 1, value: 5 }), false);
+	assert.equal(SettingsModel.canStep({ kind: "text", value: "foo" }), false);
+	assert.equal(SettingsModel.canStep({ kind: "color", value: "#388bfd" }), false);
+	assert.equal(SettingsModel.canStep({ kind: "arrange", value: "eDP-1" }), false);
+	assert.equal(SettingsModel.canStep({ kind: "shortcut", stepless: true, value: "B" }), false);
+	assert.equal(SettingsModel.canStep(null), false);
 });
 
 test("SettingsModel handles 2D monitor arrangement overlap, touching, gaps, stops, magnetic snapping, and normalization", () => {

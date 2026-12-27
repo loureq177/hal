@@ -11,9 +11,20 @@ LauncherPane {
 
 	readonly property string q: query.trim()
 	readonly property bool commandsOnly: q.startsWith("/")
+	readonly property var currentRow: list.items[list.currentIndex] ?? null
+	readonly property var currentSetting: q !== "" ? (currentRow?.settingEntry ?? null) : null
+	property bool active: false
+	readonly property bool onBrightness: active && currentSetting?.id === "display:brightness"
+	onOnBrightnessChanged: {
+		Brightness.track("apps", onBrightness);
+		if (onBrightness)
+			Brightness.read();
+	}
+	Component.onDestruction: Brightness.track("apps", false)
 
 	icon: commandsOnly ? "zap" : q.startsWith("=") ? "calculator" : "search"
 	placeholder: "Search…"
+	error: Settings.lastError
 	// Whole rows of tiles, as many as the launcher has room for: none cut at the bottom.
 	preferredHeight: q === "" ? Math.min(list.preferredHeight, tileRoom.rows * list.tileHeight) : list.preferredHeight
 	// What a command accepts after its name ("/timer ", "focus "): its hint after the text.
@@ -28,8 +39,8 @@ LauncherPane {
 		// A name's second line takes the tile's padding, not a row.
 		readonly property int rows: Math.max(1, Math.round(Theme.listHeight / (list.tileContent + 20)))
 	}
-	// The apps' tiles, picked: Left and Right go among them.
-	grid: q === "" && list.items[list.currentIndex]?.tiles !== undefined
+	// App tiles when browsing, or a steppable setting when searching: Left and Right act on them.
+	grid: (q === "" && currentRow?.tiles !== undefined) || Settings.canStep(currentSetting)
 
 	function step(delta: int, repeat: bool): void {
 		applyRows();
@@ -37,12 +48,26 @@ LauncherPane {
 	}
 
 	function stepColumn(delta: int, repeat: bool): void {
-		list.stepTile(delta);
+		applyRows();
+		if (q === "") {
+			list.stepTile(delta);
+			return;
+		}
+		var e = list.items[list.currentIndex]?.settingEntry ?? null;
+		if (Settings.canStep(e))
+			list.keepIndex(() => Settings.step(e, delta));
 	}
 
 	function activate(): void {
 		applyRows();
 		list.activate();
+	}
+
+	function resetValue(): void {
+		applyRows();
+		var e = list.items[list.currentIndex]?.settingEntry ?? null;
+		if (e)
+			list.keepIndex(() => Settings.reset(e));
 	}
 
 	// Delete twice: the app picked leaves the launcher (Settings › Desktop brings it back).
@@ -58,8 +83,15 @@ LauncherPane {
 	}
 
 	function opened(): void {
+		active = true;
 		allFiles = false;
+		Settings.clearError();
 		list.rewind();
+	}
+
+	function closed(): void {
+		active = false;
+		removal.reset();
 	}
 
 	// Desktop entries a special workspace stands for are listed as that special
@@ -135,10 +167,11 @@ LauncherPane {
 			section: e.section,
 			score: Search.settingScore(e, q, false),
 			desc: e.desc ?? "",
+			settingEntry: e,
 			setting: Settings.rowValue(e),
 			run: () => {
 				if (e.kind === "bool") {
-					Settings.set(e, !e.value);
+					list.keepIndex(() => Settings.set(e, !e.value));
 					return false;
 				}
 				if (e.name === "theme.name" || e.id === "wallpaper" || e.name === "colors.accent_blue" || e.name === "colors.accent_purple") {

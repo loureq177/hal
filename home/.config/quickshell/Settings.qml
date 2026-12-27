@@ -869,7 +869,13 @@ Singleton {
 	function range(e: var): string { return M.range(e); }
 	function describe(e: var): string { return M.describe(e); }
 	function changed(e: var): bool { return e.isChanged ? e.isChanged() : false; }
-	function stepped(e: var, delta: int): var { return M.stepped(e, delta); }
+	function canStep(e: var): bool { return M.canStep(e); }
+	function step(e: var, delta: int): bool {
+		if (!M.canStep(e))
+			return false;
+		set(e, M.stepped(e, delta));
+		return true;
+	}
 	function clearError(): void { root.lastError = ""; }
 
 	// View-ready descriptor for ResultList so it stays decoupled from Settings.
@@ -878,12 +884,8 @@ Singleton {
 			kind: e.kind, value: e.value, min: e.min, max: e.max, step: e.step, stepless: !!e.stepless,
 			slider: !!e.slider, choices: e.slider ? e.choices : null,
 			changed: changed(e), swatch: M.swatch(e), display: M.display(e),
-			stepBy: delta => {
-				var next = M.stepped(e, delta);
-				if (next !== undefined)
-					set(e, next);
-			},
-			setValue: val => set(e, val),
+			stepBy: delta => step(entries.find(x => x.id === e.id) ?? e, delta),
+			setValue: val => set(entries.find(x => x.id === e.id) ?? e, val),
 		};
 	}
 
