@@ -83,10 +83,19 @@ Singleton {
 	// Wait for LockScreen's lock-in animation (0.78 * animNormal) to settle before entering sleep.
 	Timer {
 		id: suspendDelay
+		property bool pendingForce: false
+		property var pendingBlockers: []
+		property var pendingCommand: null
 		interval: Math.round(Theme.animNormal * 0.78) + 40
 		onTriggered: {
-			if (Panels.locked)
-				Quickshell.execDetached(["systemctl", "suspend", "--no-ask-password"]);
+			if (!Panels.locked)
+				return;
+			if (pendingForce) {
+				suspendForce.blockers = pendingBlockers;
+				suspendForce.run();
+			} else {
+				Quickshell.execDetached(pendingCommand ?? ["systemctl", "suspend", "--no-ask-password"]);
+			}
 		}
 	}
 
@@ -136,17 +145,23 @@ Singleton {
 	}
 
 	function _executePowerAction(actionId: string): void {
-		if (actionId === "suspend") {
-			if (Panels.locked) {
-				Quickshell.execDetached(["systemctl", "suspend", "--no-ask-password"]);
+		var plan = Power.executionPlan(actionId, Panels.locked, false);
+		if (!plan)
+			return;
+		if (plan.mode === "suspend") {
+			if (!plan.lockFirst) {
+				Quickshell.execDetached(plan.command);
 			} else {
+				suspendDelay.pendingForce = false;
+				suspendDelay.pendingBlockers = [];
+				suspendDelay.pendingCommand = plan.command;
 				Panels.lockScreen(false);
 				suspendDelay.restart();
 			}
-		} else if (actionId === "reboot") {
-			shutdown("systemctl reboot --no-wall", "Rebooting…");
-		} else if (actionId === "poweroff") {
-			shutdown("systemctl poweroff --no-wall", "Powering off…");
+		} else if (plan.mode === "direct") {
+			Quickshell.execDetached(plan.command);
+		} else if (plan.mode === "hyprshutdown") {
+			shutdown(plan.postCmd, plan.label);
 		}
 	}
 
@@ -204,8 +219,18 @@ Singleton {
 				}
 				return;
 			}
-			suspendForce.blockers = blockers.map(b => b.label);
-			suspendForce.run();
+			var forcePlan = Power.executionPlan("suspend", Panels.locked, true);
+			var labels = blockers.map(b => b.label);
+			if (!forcePlan.lockFirst) {
+				suspendForce.blockers = labels;
+				suspendForce.run();
+			} else {
+				suspendDelay.pendingForce = true;
+				suspendDelay.pendingBlockers = labels;
+				suspendDelay.pendingCommand = forcePlan.command;
+				Panels.lockScreen(false);
+				suspendDelay.restart();
+			}
 		}
 	}
 
@@ -215,11 +240,8 @@ Singleton {
 		property var blockers: []
 		command: ["systemctl", "suspend", "-i", "--no-ask-password"]
 		onFinished: code => {
-			if (code === 0) {
-				Panels.lockScreen(true);
-				return;
-			}
-			Quickshell.execDetached(["notify-send", "-a", "System", "-u", "normal", "Suspend blocked", blockers.join("\n")]);
+			if (code !== 0)
+				Quickshell.execDetached(["notify-send", "-a", "System", "-u", "normal", "Suspend blocked", blockers.join("\n")]);
 		}
 	}
 
