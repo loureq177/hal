@@ -178,6 +178,26 @@ def _fmt_generic(data: Any, style: Style) -> str:
     return "\n".join(lines)
 
 
+def format_alert_line(alert: dict[str, Any]) -> str:
+    sev = str(alert.get("severity") or "error")
+    src = str(alert.get("source") or "shell")
+    loc = f" @ {alert['location']}" if alert.get("location") else ""
+    cnt = f" (×{alert['count']})" if int(alert.get("count") or 1) > 1 else ""
+    msg = str(alert.get("message") or "")
+    return f"[{src}:{sev}{loc}] {msg}{cnt}"
+
+
+def print_alerts(alerts: list[dict[str, Any]], color_mode: str = "auto") -> None:
+    if not alerts:
+        return
+    style = Style(color_mode, stream=sys.stderr)
+    has_err = any(alert.get("severity") == "error" for alert in alerts)
+    color = style.error if has_err else style.yellow
+    print(f"{color}alert:{style.reset} {len(alerts)} live issue(s) detected:", file=sys.stderr)
+    for alert in alerts:
+        print(f"  • {format_alert_line(alert)}", file=sys.stderr)
+
+
 def print_result(cmd: str, data: Any, as_json: bool, color_mode: str = "auto") -> None:
     if as_json:
         print(json.dumps(data, indent=2))
