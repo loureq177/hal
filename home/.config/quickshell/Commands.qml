@@ -93,8 +93,11 @@ Singleton {
 	Connections {
 		target: Panels
 		function onLockedChanged() {
-			if (!Panels.locked)
+			if (!Panels.locked) {
 				suspendDelay.stop();
+				if (root.pendingPowerAction !== "")
+					root.cancelPendingPower(true);
+			}
 		}
 	}
 
@@ -166,6 +169,7 @@ Singleton {
 	}
 
 	function cancelPendingPower(notify): string {
+		suspendDelay.stop();
 		var res = Power.cancel(root._powerState);
 		inhibitCheck.cancel();
 		root._powerState = res.state;
