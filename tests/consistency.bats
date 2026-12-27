@@ -253,7 +253,7 @@ stow_ignored() {
     need stow
     # Docs, machine-local files, and apply-ui's runtime theme files stay unlinked so
     # switching themes or machine settings never dirties the repo.
-    local allowed='^((.*/)?README\.md|\.config/hypr/local\.lua|\.config/mimeapps\.list|\.config/ui/ui\.(toml|sh)|\.config/hypr/(ui\.lua|hyprtoolkit\.conf)|\.config/nvim/after/plugin/ui\.lua|\.config/gtk-[34]\.0/gtk\.css|\.config/qt6ct/(qt6ct\.conf|colors/ui\.conf)|\.config/ghostty/ui\.conf|\.config/quickshell/ui\.json|\.config/git/delta-ui\.conf|\.config/vimium-c\.json)$'
+    local allowed='^((.*/)?README\.md|\.config/hypr/local\.lua|\.config/mimeapps\.list|\.config/ui/ui\.(toml|sh)|\.config/hypr/(ui\.lua|hyprtoolkit\.conf)|\.config/nvim/after/plugin/ui\.lua|\.config/gtk-[34]\.0/gtk\.css|\.config/qt6ct/(qt6ct\.conf|colors/ui\.conf)|\.config/ghostty/ui\.conf|\.config/quickshell/ui\.json|\.config/git/delta-ui\.conf|\.config/btop/themes/hal\.theme|\.config/vimium-c\.json)$'
     local path bad=0
     while IFS= read -r path; do
         [[ -n "$path" ]] || continue
@@ -262,6 +262,33 @@ stow_ignored() {
         echo "home/$path is tracked but .stowrc keeps stow from linking it" >&2
         bad=1
     done < <(stow_ignored home)
+    [[ "$bad" -eq 0 ]]
+}
+
+@test "every apply-ui rendered target is ignored by stow and cleaned in hal-update.sh" {
+    need stow
+    local ignored
+    ignored="$(stow_ignored home)"
+    local target bad=0
+    while IFS= read -r target; do
+        [[ -n "$target" ]] || continue
+        if ! grep -qxF ".config/$target" <<<"$ignored"; then
+            echo "apply-ui target .config/$target is not ignored in .stowrc" >&2
+            bad=1
+        fi
+        if ! grep -qF "$target" "$REPO/home/.local/lib/dotfiles/hal-update.sh"; then
+            echo "apply-ui target $target is missing from hal-update.sh rendered cleanup" >&2
+            bad=1
+        fi
+    done < <(python3 -c '
+import ast, pathlib
+tree = ast.parse(pathlib.Path("'"$REPO"'/home/.local/libexec/hal/apply-ui").read_text())
+for node in tree.body:
+    if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "TEMPLATES" for t in node.targets):
+        for v in ast.literal_eval(node.value).values():
+            print(v)
+print("quickshell/ui.json")
+')
     [[ "$bad" -eq 0 ]]
 }
 
