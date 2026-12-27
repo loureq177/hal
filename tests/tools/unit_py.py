@@ -1719,6 +1719,98 @@ class TestHal(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
         self.assertIn("--confirm", str(ctx.exception))
 
+        with self.assertRaises(self.hal_pkg.HalError) as ctx2:
+            self.system.op_power("suspend", confirm=False, when_done=True)
+        self.assertEqual(ctx2.exception.code, 2)
+
+        with self.assertRaises(self.hal_pkg.HalError) as ctx3:
+            self.system.op_power("logout", confirm=True, when_done=True)
+        self.assertEqual(ctx3.exception.code, 2)
+
+    def test_power_status_cancel_queue_and_sleep_blockers(self):
+        raw = json.dumps(
+            {
+                "type": "a(ssssuu)",
+                "data": [
+                    [
+                        ["sleep", "hypridle", "delay", "delay", 1000, 10],
+                        ["idle:handle-lid-switch", "awake", "Awake mode", "block", 1000, 20],
+                        ["sleep", "T3 Code", "Agents are working", "block", 1000, 30],
+                    ]
+                ],
+            }
+        )
+        blockers = self.system.parse_sleep_blockers(raw)
+        self.assertEqual(len(blockers), 1)
+        self.assertEqual(blockers[0]["who"], "T3 Code")
+        self.assertEqual(blockers[0]["label"], "T3 Code: Agents are working")
+
+        with mock.patch.object(self.ipc, "qs_hal", return_value={"pending": "suspend", "label": "Suspending when done"}) as qs, \
+             mock.patch.object(self.system, "sleep_blockers", return_value=blockers):
+            rc, out, _ = self._run_cli(["--json", "power", "status"])
+        self.assertEqual(rc, 0)
+        snap = json.loads(out)
+        self.assertEqual(snap["pending"], "suspend")
+        self.assertTrue(snap["blocked"])
+        self.assertEqual(snap["blockers"][0]["who"], "T3 Code")
+        qs.assert_called_once_with("power", "status", "", "")
+
+        with mock.patch.object(self.ipc, "qs_hal", return_value={"cancelled": "suspend", "pending": ""}) as qs:
+            rc, out, _ = self._run_cli(["--json", "power", "cancel"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["cancelled"], "suspend")
+        qs.assert_called_once_with("power", "cancel", "", "")
+
+        with mock.patch.object(self.ipc, "qs_hal", return_value={"pending": "suspend", "locked": False}) as qs:
+            rc, out, _ = self._run_cli(["--json", "power", "suspend", "--when-done", "--no-lock", "--confirm"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["pending"], "suspend")
+        qs.assert_called_once_with("power", "queue", "suspend", "no-lock")
+
+    def test_hal_run_inhibit_argv_and_child_flag_passthrough(self):
+        with mock.patch.object(self.ipc, "find_bin", return_value="/usr/bin/systemd-inhibit"):
+            argv = self.system.build_inhibit_argv(["claude", "--json", "--help"], who="Claude Code", why="Fixing HAL-209")
+            self.assertEqual(
+                argv,
+                [
+                    "/usr/bin/systemd-inhibit",
+                    "--what=sleep",
+                    "--mode=block",
+                    "--who=Claude Code",
+                    "--why=Fixing HAL-209",
+                    "--",
+                    "claude",
+                    "--json",
+                    "--help",
+                ],
+            )
+            default_argv = self.system.build_inhibit_argv(["/usr/bin/cargo", "build"])
+            self.assertIn("--who=cargo", default_argv)
+            self.assertIn("--why=Running cargo", default_argv)
+
+        # Child flags (--json, --help, --confirm) after the command must not be eaten by hal.
+        with mock.patch.object(self.system, "op_run") as run_mock:
+            rc, _, _ = self._run_cli(["run", "--who", "Codex", "--", "codex", "--json", "--help", "--confirm"])
+        self.assertEqual(rc, 0)
+        run_mock.assert_called_once_with(["codex", "--json", "--help", "--confirm"], who="Codex", why=None)
+
+        with mock.patch.object(self.system, "op_run") as run_mock:
+            rc, _, _ = self._run_cli(["run", "--who=Agent", "pytest", "-j", "4"])
+        self.assertEqual(rc, 0)
+        run_mock.assert_called_once_with(["pytest", "-j", "4"], who="Agent", why=None)
+
+        rc, _, err = self._run_cli(["--color=never", "run"])
+        self.assertEqual(rc, 2)
+        self.assertIn("requires a command", err)
+
+        rc, _, err = self._run_cli(["--color=never", "run", "--who"])
+        self.assertEqual(rc, 2)
+        self.assertIn("--who", err)
+
+        rc, out, _ = self._run_cli(["run", "--help"])
+        self.assertEqual(rc, 0)
+        self.assertIn("Usage: hal run", out)
+
     def test_cli_flags_route_inline_and_spaced_options_to_capture(self):
         with mock.patch.object(self.system, "op_capture", return_value={"text": "ok"}) as cap:
             rc, out, _ = self._run_cli(

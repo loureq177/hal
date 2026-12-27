@@ -59,7 +59,7 @@ Scope {
 	}
 
 	function refreshInhibitors(): void {
-		if (!root.lockActive || root.unlocking)
+		if (!root.lockActive || root.unlocking || Commands.pendingPowerAction !== "")
 			return;
 		var gen = root.hudProbeGen;
 		inhibitorProc.run(null, {
@@ -919,7 +919,7 @@ Scope {
 					}
 				}
 
-				// Bottom-right contextual status HUD and quiet Caps Lock notice aligned with CornerClock.
+				// Bottom-right contextual status HUD, deferred power notice, and Caps Lock aligned with CornerClock.
 				LockStatusHud {
 					uiFade: root.uiFade
 					inputReveal: stage.inputReveal
@@ -935,6 +935,11 @@ Scope {
 					unreadCount: Notifications.history.count
 					workingLabel: root.workingLabel
 					layoutCode: root.keyboardLayoutCode
+					pendingPowerLabel: Commands.pendingPowerAction !== ""
+						? ((Commands.pendingPowerMeta?.pendingLabel ?? "")
+							+ (Commands.sleepBlockerSummary !== "" ? " · " + Commands.sleepBlockerSummary : ""))
+						: ""
+					pendingPowerDanger: Commands.pendingPowerMeta?.danger ?? false
 				}
 
 				// Freely expanding centered frosted Squircle blooming cleanly on typing:
