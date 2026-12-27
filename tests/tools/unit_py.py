@@ -722,7 +722,7 @@ class TestApplyApps(unittest.TestCase):
         choices = {
             "browser": catalog["browsers"][0]["id"],
             "special": self.apps.standard(catalog) + [
-                {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "url": "https://calendar.google.com", "icon": "googlecalendar", "app_icon": "icons/google-calendar.svg"},
+                {"name": "music", "key": "S", "title": "Music", "app": "Spotify", "exec": "spotify", "class": "spotify", "app_icon": "spotify-client"},
             ],
         }
         self.apps.render(catalog, choices)
@@ -731,10 +731,8 @@ class TestApplyApps(unittest.TestCase):
         self.assertTrue(all(isinstance(v, str) and v for v in exes.values()))
         data = json.loads((self.cfg / "apps/apps.json").read_text(encoding="utf-8"))
         by_name = {s["name"]: s for s in data["specials"]}
-        self.assertEqual(by_name["calendar"]["host"], "calendar.google.com")
-        self.assertEqual(by_name["calendar"]["icon"], "calendar")
-        self.assertEqual(by_name["calendar"]["appIcon"], "")
-        self.assertNotIn("host", by_name["files"])
+        self.assertEqual(by_name["music"]["icon"], "")
+        self.assertEqual(by_name["music"]["appIcon"], "spotify-client")
         self.assertIn("application/pdf=", (self.cfg / "hyprland-mimeapps.list").read_text(encoding="utf-8"))
 
     def test_render_preserves_user_pdf_default_in_mimeapps(self):
@@ -751,11 +749,25 @@ class TestApplyApps(unittest.TestCase):
         self.assertIn("text/html=", hypr_mime)
 
     def test_terminal_special_starts_in_its_dir_only_when_it_exists(self):
-        browser = {"engine": "chromium", "exec": "chromium"}
         there = {"name": "ai", "key": "A", "title": "AI", "app": "Agent", "term": "agent", "dir": str(self.tmp)}
-        self.assertEqual(self.apps.hypr_special(there, browser)["exe"], f"ghostty +new-window --working-directory={self.tmp} -e agent")
+        self.assertEqual(self.apps.hypr_special(there)["exe"], f"ghostty +new-window --working-directory={self.tmp} -e agent")
         gone = {**there, "dir": str(self.tmp / "missing")}
-        self.assertEqual(self.apps.hypr_special(gone, browser)["exe"], "ghostty +new-window -e agent")
+        self.assertEqual(self.apps.hypr_special(gone)["exe"], "ghostty +new-window -e agent")
+
+    def test_load_choices_skips_legacy_url_entries(self):
+        with (self.cfg / "apps/catalog.toml").open("rb") as f:
+            catalog = tomllib.load(f)
+        self.apps.save(
+            {
+                "browser": "ardia",
+                "special": [
+                    {"name": "messages", "key": "W", "title": "Messages", "app": "WhatsApp", "url": "https://web.whatsapp.com"},
+                    {"name": "music", "key": "S", "title": "Music", "app": "Spotify", "exec": "spotify"},
+                ],
+            }
+        )
+        loaded = self.apps.load_choices(catalog)
+        self.assertEqual([s["name"] for s in loaded["special"]], ["music"])
 
     def test_desktop_entry_handles_leading_comments_and_empty_command(self):
         data_dir = self.tmp / "data"
@@ -800,7 +812,7 @@ class TestApplyApps(unittest.TestCase):
             {
                 "browser": "firefox",
                 "special": [
-                    {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "url": "https://calendar.google.com", "icon": "googlecalendar"},
+                    {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "exec": "gcal-pwa", "app_icon": "gcal"},
                     {"name": "scratch", "key": "Z", "title": "Scratch", "app": "MyTool", "exec": "mytool", "class": "MyTool", "icon": "terminal"},
                 ],
             }
@@ -870,8 +882,8 @@ class TestApplyApps(unittest.TestCase):
             {
                 "browser": "ardia",
                 "special": [
-                    {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "url": "https://calendar.google.com"},
-                    {"name": "mail", "key": "E", "title": "Mail", "app": "Gmail", "url": "https://mail.google.com"},
+                    {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "exec": "gcal-pwa"},
+                    {"name": "mail", "key": "E", "title": "Mail", "app": "Gmail", "exec": "gmail-pwa"},
                 ],
             }
         )
@@ -901,7 +913,7 @@ class TestApplyApps(unittest.TestCase):
         # Occupy Files' default key "F" with calendar, and symlink apps.toml to verify symlink replacement.
         repo_target = self.tmp / "orig_apps.toml"
         repo_target.write_text(
-            'browser = "ardia"\n\n[[special]]\nname = "calendar"\nkey = "F"\ntitle = "Calendar"\napp = "Google Calendar"\nurl = "https://calendar.google.com"\n',
+            'browser = "ardia"\n\n[[special]]\nname = "calendar"\nkey = "F"\ntitle = "Calendar"\napp = "Google Calendar"\nexec = "gcal-pwa"\n',
             encoding="utf-8",
         )
         orig = repo_target.read_text(encoding="utf-8")
@@ -948,6 +960,64 @@ class TestApplyApps(unittest.TestCase):
             text=True,
         )
         self.assertNotEqual(r2.returncode, 0)
+
+    def test_add_desktop_converts_chromium_app_id_pwa_to_chromeless_app_url(self):
+        data_dir = self.tmp / "data"
+        apps_dir = data_dir / "applications"
+        apps_dir.mkdir(parents=True)
+        prof_dir = self.tmp / "chromium"
+        ldb_dir = prof_dir / "Default/Sync Data/LevelDB"
+        ldb_dir.mkdir(parents=True)
+        app_id = "agimnkijcaahngcdmfeangaknmldooml"
+        (ldb_dir / "000001.log").write_bytes(
+            b"\x00\x01web_apps-dt-" + app_id.encode() + b"\x8c\x19\n%https://www.youtube.com/?feature=ytca\x12\x07YouTube"
+        )
+        (apps_dir / f"chrome-{app_id}-Default.desktop").write_text(
+            f"[Desktop Entry]\nName=YouTube\n"
+            f"Exec=/usr/lib/ardia/ardia --user-data-dir={prof_dir} --profile-directory=Default --app-id={app_id}\n"
+            f"Icon=/tmp/yt.png\nStartupWMClass=chrome-{app_id}-Default\n",
+            encoding="utf-8",
+        )
+        # Also test action-URL fallback when LevelDB has no record.
+        other_id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        (apps_dir / f"chrome-{other_id}-Default.desktop").write_text(
+            f"[Desktop Entry]\nName=FallbackApp\n"
+            f"Exec=/usr/lib/ardia/ardia --user-data-dir={prof_dir} --profile-directory=Default --app-id={other_id}\n"
+            f"Icon=/tmp/fb.png\nStartupWMClass=chrome-{other_id}-Default\n\n"
+            f"[Desktop Action Home]\nName=Home\n"
+            f'Exec=/usr/lib/ardia/ardia "--app-launch-url-for-shortcuts-menu-item=https://app.example.com/inbox"\n',
+            encoding="utf-8",
+        )
+        self.apps.save({"browser": "ardia", "special": []})
+        env = {**os.environ, "XDG_CONFIG_HOME": str(self.cfg), "XDG_DATA_HOME": str(data_dir)}
+        r = subprocess.run(
+            [sys.executable, str(LIBEXEC_DIR / "apply-apps"), "--no-reload", "--add-desktop", f"chrome-{app_id}-Default"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with (self.cfg / "apps/apps.toml").open("rb") as f:
+            parsed = tomllib.load(f)
+        yt = next(s for s in parsed["special"] if s["name"] == "youtube")
+        self.assertIn("--app=https://www.youtube.com/?feature=ytca", yt["exec"])
+        self.assertIn("--ozone-platform=wayland", yt["exec"])
+        self.assertNotIn("--app-id=", yt["exec"])
+        self.assertEqual(yt["class"], r"chrome-www\.youtube\.com__-Default")
+        self.assertEqual(yt["app_icon"], "/tmp/yt.png")
+
+        r2 = subprocess.run(
+            [sys.executable, str(LIBEXEC_DIR / "apply-apps"), "--no-reload", "--add-desktop", f"chrome-{other_id}-Default"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        with (self.cfg / "apps/apps.toml").open("rb") as f:
+            parsed2 = tomllib.load(f)
+        fb = next(s for s in parsed2["special"] if s["name"] == "fallbackapp")
+        self.assertIn("--app=https://app.example.com/", fb["exec"])
+        self.assertEqual(fb["class"], r"chrome-app\.example\.com__-Default")
 
 
 def require_or_skip(test: unittest.TestCase, reason: str) -> None:

@@ -56,7 +56,6 @@ _hal() {
     'ocr:Interactive screen OCR to clipboard'
     'wallpaper:List, set, or build thumbnails for wallpapers'
     'wifi:Join, share, or inspect Wi-Fi networks'
-    'webapp:Launch a browser web app window'
     'apply-ui:Render theme and ui.toml tokens across apps'
     'apply-apps:Render apps.toml browser and special workspace configs'
     'help:Show help for a specific command'
