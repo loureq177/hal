@@ -25,6 +25,7 @@
 --ignore=^\.config/ghostty/ui\.conf$
 --ignore=^\.config/quickshell/ui\.json$
 --ignore=^\.config/git/delta-ui\.conf$
+--ignore=^\.config/vimium-c\.json$
 --ignore=config\.local
 --ignore=backup\.conf
 --ignore=\.ruff_cache
