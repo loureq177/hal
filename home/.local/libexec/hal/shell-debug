@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Centralized shell & system runtime error tracker (Debug mode).
+"""Centralized shell & system runtime error tracker (Error watcher).
 
 Streams Quickshell QML/JS errors, Hyprland Lua/compositor errors, and failed user
 systemd units into an agent-readable log (~/.local/state/shell-debug/errors.jsonl +
@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 UNIT_NAME = "shell-debug.service"
+WANTS_DIR_REL = Path("systemd/user/hyprland-session.target.wants")
 MAX_LOG_LINES = 500
 TRIM_THRESHOLD = 600
 DEFAULT_COOLDOWN_SEC = 60.0
@@ -683,7 +684,7 @@ def format_batch_notification(items: list[tuple[dict[str, Any], int]], log_path:
         ev, count = items[0]
         urgency = "critical" if ev.get("severity") == "error" else "normal"
         suffix = f" (×{count})" if count > 1 else ""
-        title = f"Debug · {ev['source']}: {ev['location']}{suffix}"
+        title = f"Error watcher · {ev['source']}: {ev['location']}{suffix}"
         body = str(ev.get("message", ""))[:260]
         return urgency, title, body, format_agent_snippet(ev, log_path)
 
@@ -697,7 +698,7 @@ def format_batch_notification(items: list[tuple[dict[str, Any], int]], log_path:
         parts.append(f"{warnings} warning" + ("s" if warnings != 1 else ""))
     sources = sorted({str(ev.get("source", "")) for ev, _ in items if ev.get("source")})
     src_label = f" ({sources[0]})" if len(sources) == 1 else ""
-    title = f"Debug · {', '.join(parts)}{src_label}"
+    title = f"Error watcher · {', '.join(parts)}{src_label}"
 
     lines: list[str] = []
     for ev, count in items[:4]:
@@ -723,7 +724,7 @@ def _dispatch_notification(urgency: str, title: str, body: str, snippet: str) ->
                 [
                     "notify-send",
                     "-a",
-                    "Debug Mode",
+                    "Error watcher",
                     "-u",
                     urgency,
                     "-A",
@@ -813,13 +814,40 @@ def is_unit_active() -> bool:
     return res.returncode == 0
 
 
+def _systemd_user_dir() -> Path:
+    cfg = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(cfg) / "systemd/user"
+
+
+def _unit_wants_link() -> Path:
+    cfg = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(cfg) / WANTS_DIR_REL / UNIT_NAME
+
+
 def cmd_toggle_or_set(mode: str) -> int:
     active = is_unit_active()
     want_on = (not active) if mode == "toggle" else (mode == "on")
+    unit_file = _systemd_user_dir() / UNIT_NAME
+    wants_link = _unit_wants_link()
     if want_on:
-        subprocess.run(["systemctl", "--user", "enable", "--now", UNIT_NAME], check=False)
+        if unit_file.exists():
+            wants_link.parent.mkdir(parents=True, exist_ok=True)
+            target = f"../{UNIT_NAME}"
+            if wants_link.is_symlink() and os.readlink(wants_link) != target:
+                wants_link.unlink()
+            if not wants_link.exists() and not wants_link.is_symlink():
+                wants_link.symlink_to(target)
+            subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
+            subprocess.run(["systemctl", "--user", "start", UNIT_NAME], check=False)
+        else:
+            subprocess.run(["systemctl", "--user", "enable", "--now", UNIT_NAME], check=False)
     else:
-        subprocess.run(["systemctl", "--user", "disable", "--now", UNIT_NAME], check=False)
+        # Never call `systemctl --user disable` on a stowed unit symlink: systemd treats
+        # external symlinks in ~/.config/systemd/user/ as linked units and deletes them.
+        subprocess.run(["systemctl", "--user", "stop", UNIT_NAME], check=False)
+        if wants_link.is_symlink() or wants_link.exists():
+            wants_link.unlink(missing_ok=True)
+            subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
         runtime_marker().unlink(missing_ok=True)
     return 0
 
@@ -844,7 +872,7 @@ def cmd_status(as_json: bool) -> int:
         print(json.dumps(data))
     else:
         state = "on" if data["enabled"] else "off"
-        print(f"Debug mode: {state} ({data['errors']} errors, {data['warnings']} warnings, {data['unique']} unique)")
+        print(f"Error watcher: {state} ({data['errors']} errors, {data['warnings']} warnings, {data['unique']} unique)")
         print(f"Log: {data['log']}")
     return 0
 
@@ -872,7 +900,7 @@ def cmd_log(limit: int, raw: bool, as_json: bool) -> int:
         return 0
 
     state = "ON" if is_unit_active() else "OFF"
-    print(f"Debug mode: {state} | {summary['errors']} errors, {summary['warnings']} warnings ({summary['unique']} unique)")
+    print(f"Error watcher: {state} | {summary['errors']} errors, {summary['warnings']} warnings ({summary['unique']} unique)")
     print(f"Log file:   {store.log_path}")
     print(f"Summary:    {store.summary_path}")
     if not rows:
@@ -1155,11 +1183,11 @@ def build_parser() -> argparse.ArgumentParser:
         description="Track Quickshell, Hyprland, and user systemd runtime errors.",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("on", help="Enable and start Debug mode")
-    sub.add_parser("off", help="Stop and disable Debug mode")
-    sub.add_parser("toggle", help="Toggle Debug mode on or off")
+    sub.add_parser("on", help="Enable and start Error watcher")
+    sub.add_parser("off", help="Stop and disable Error watcher")
+    sub.add_parser("toggle", help="Toggle Error watcher on or off")
 
-    st = sub.add_parser("status", help="Show Debug mode status and error counts")
+    st = sub.add_parser("status", help="Show Error watcher status and error counts")
     st.add_argument("--json", action="store_true", help="Output JSON")
 
     w = sub.add_parser("watch", help="Watch live logs and record/notify runtime errors")

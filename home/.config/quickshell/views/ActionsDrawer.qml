@@ -7,13 +7,13 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Volume, brightness and the switches of the desktop, with a page of their
-// own for sound, Network, Bluetooth, Warm light, Focus and recording.
+// own for sound, Network, Bluetooth, Warm light, Focus, recording and Error watcher.
 // Pressing E (or clicking Edit) enters inline live edit mode right on the tile grid.
 Drawer {
 	id: win
 
 	name: "actions"
-	// "main", or a subview ("sound", "network", "bluetooth", "nightlight", "focus", "record").
+	// "main", or a subview ("sound", "network", "bluetooth", "nightlight", "focus", "record", "debug").
 	property string subView: "main"
 	property string prevSubView: "main"
 	// Inline live edit mode on the Quick Actions tile grid (mouse drag + keyboard reorder).
@@ -29,7 +29,7 @@ Drawer {
 			mainFlick.contentY = 0;
 	}
 
-	readonly property var pages: ({ main: mainPage, sound: soundPage, network: networkPage, wifi: networkPage, bluetooth: btPage, nightlight: nightPage, focus: focusPage, record: recordPage })
+	readonly property var pages: ({ main: mainPage, sound: soundPage, network: networkPage, wifi: networkPage, bluetooth: btPage, nightlight: nightPage, focus: focusPage, record: recordPage, debug: debugPage })
 	tall: subView === "sound"
 	contentHeight: (pages[subView] ?? mainPage).implicitHeight
 
@@ -99,10 +99,10 @@ Drawer {
 			toggle: () => Commands.run("dictation")
 		},
 		{
-			id: "debug", key: "G", title: "Debug", page: "",
-			icon: "bug", subtitle: Modes.debug ? (Modes.debugCount > 0 ? Modes.debugCount + " logged" : "Watching") : "",
+			id: "debug", key: "G", title: "Error watcher", page: "debug",
+			icon: "bug", subtitle: Modes.debugCount > 0 ? Modes.debugCount + " logged" : Modes.debug ? "Watching" : "",
 			active: Modes.debug, tint: Modes.debugErrors > 0 ? Theme.critical : Theme.warning,
-			toggle: () => Commands.run("debug")
+			toggle: () => Modes.toggleDebug()
 		}
 	].concat(Modes.batteryCareSupported ? [{
 		id: "batterycare", key: "C", title: "Battery care", page: "",
@@ -1435,6 +1435,13 @@ Drawer {
 		id: recordPage
 		anchors.fill: parent
 		visible: win.subView === "record"
+		onBackRequested: win.subView = "main"
+	}
+
+	ErrorWatcherSubView {
+		id: debugPage
+		anchors.fill: parent
+		visible: win.subView === "debug"
 		onBackRequested: win.subView = "main"
 	}
 	}
