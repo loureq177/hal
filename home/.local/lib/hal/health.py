@@ -16,6 +16,132 @@ from hal import HalError, ipc
 
 HEALTH_SCAN_SINCE = "15 minutes ago"
 MAX_HEALTH_RUNTIME_ITEMS = 15
+RELOAD_SETTLE_SEC = 0.3
+
+_LUA_CALLBACK_ERRS_MARKER = "HAL_LUA_ERRS:"
+_LUA_CALLBACK_ERRS_CODE = (
+    'local out = {}; local e = debug and debug.getregistry and debug.getregistry()["hl_lua_callback_errors"]; '
+    'if type(e) == "table" then for _, m in pairs(e) do for msg in pairs(m) do table.insert(out, tostring(msg)) end end end; '
+    f'error("{_LUA_CALLBACK_ERRS_MARKER}" .. table.concat(out, "\\n"))'
+)
+
+
+def _normalize_severity(raw: Any) -> str:
+    return "error" if str(raw or "").lower() == "error" else "warning"
+
+
+def _group_alert_lines(lines: list[str]) -> list[dict[str, Any]]:
+    grouped: OrderedDict[str, dict[str, Any]] = OrderedDict()
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        source = str(event.get("source") or "unknown")
+        location = str(event.get("location") or "")
+        message = str(event.get("message") or "")
+        severity = _normalize_severity(event.get("severity"))
+        fp = str(event.get("fingerprint") or f"{source}:{location}:{message}")
+        if fp in grouped:
+            grouped[fp]["count"] += 1
+            if severity == "error":
+                grouped[fp]["severity"] = "error"
+            grouped.move_to_end(fp)
+        else:
+            grouped[fp] = {
+                "source": source,
+                "severity": severity,
+                "location": location,
+                "message": message,
+                "count": 1,
+            }
+    return list(grouped.values())
+
+
+def merge_alerts(*groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged: OrderedDict[tuple[str, str, str], dict[str, Any]] = OrderedDict()
+    for group in groups:
+        for alert in group:
+            key = (
+                str(alert.get("source") or "unknown"),
+                str(alert.get("location") or ""),
+                str(alert.get("message") or ""),
+            )
+            severity = _normalize_severity(alert.get("severity"))
+            count = max(1, int(alert.get("count") or 1))
+            if key in merged:
+                if severity == "error":
+                    merged[key]["severity"] = "error"
+                merged[key]["count"] = max(merged[key]["count"], count)
+            else:
+                merged[key] = {
+                    "source": key[0],
+                    "severity": severity,
+                    "location": key[1],
+                    "message": key[2],
+                    "count": count,
+                }
+    return list(merged.values())
+
+
+def has_error_alerts(alerts: list[dict[str, Any]]) -> bool:
+    return any(alert.get("severity") == "error" for alert in alerts)
+
+
+class AlertCursor:
+    """Tracks byte offset and inode of shell-debug's errors.jsonl for O(new bytes) delta reads."""
+
+    def __init__(self, log_path: Path | None = None, *, from_end: bool = True) -> None:
+        self._log_path = log_path
+        self.offset = 0
+        self._ino: int | None = None
+        if from_end:
+            self.sync_to_end()
+
+    @property
+    def path(self) -> Path:
+        return self._log_path if self._log_path is not None else ipc.state_dir() / "shell-debug/errors.jsonl"
+
+    def sync_to_end(self) -> None:
+        try:
+            st = self.path.stat()
+        except OSError:
+            self.offset = 0
+            self._ino = None
+            return
+        self.offset = st.st_size
+        self._ino = st.st_ino
+
+    def read_new(self) -> list[dict[str, Any]]:
+        path = self.path
+        try:
+            st = path.stat()
+        except OSError:
+            self.offset = 0
+            self._ino = None
+            return []
+        if self._ino == st.st_ino and st.st_size == self.offset:
+            return []
+        rotated = self._ino is not None and st.st_ino != self._ino
+        start = 0 if (st.st_size < self.offset or rotated) else self.offset
+        try:
+            with path.open("rb") as fh:
+                fh.seek(start)
+                raw = fh.read()
+        except OSError:
+            return []
+        last_nl = raw.rfind(b"\n")
+        if last_nl < 0:
+            self._ino = st.st_ino
+            return []
+        complete = raw[: last_nl + 1]
+        self.offset = start + len(complete)
+        self._ino = st.st_ino
+        return _group_alert_lines(complete.decode("utf-8", errors="replace").splitlines())
 
 
 def _summarize_monitors(monitors: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -210,6 +336,43 @@ def _collect_runtime_errors() -> tuple[dict[str, Any] | None, dict[str, Any]]:
     return summary, _scan_runtime_errors(watcher_active)
 
 
+def _parse_lua_errors(raw: str) -> list[str]:
+    if _LUA_CALLBACK_ERRS_MARKER not in raw:
+        return []
+    return [line for line in raw.split(_LUA_CALLBACK_ERRS_MARKER, 1)[1].strip().splitlines() if line.strip()]
+
+
+def _hypr_errors_to_alerts(cfg_errs: list[str], lua_errs: list[str]) -> list[dict[str, Any]]:
+    alerts = [
+        {"source": "hyprland", "severity": "error", "location": "hyprctl:configerrors", "message": err, "count": 1}
+        for err in cfg_errs
+    ]
+    alerts.extend(
+        {"source": "hyprland", "severity": "error", "location": "hyprland:lua", "message": err, "count": 1}
+        for err in lua_errs
+    )
+    return alerts
+
+
+def _active_hypr_alerts() -> list[dict[str, Any]]:
+    raw_cfg = ipc.hypr_socket_query("/configerrors")
+    raw_lua = ipc.hypr_socket_query(f"/eval {_LUA_CALLBACK_ERRS_CODE}")
+    cfg_errs = [line for line in (raw_cfg or "").splitlines() if line.strip()]
+    lua_errs = _parse_lua_errors(raw_lua or "")
+    return _hypr_errors_to_alerts(cfg_errs, lua_errs)
+
+
+def collect_alerts(
+    cursor: AlertCursor | None = None,
+    *,
+    include_hypr: bool = True,
+) -> list[dict[str, Any]]:
+    """Collect newly appended shell-debug alerts and active Hyprland config/Lua errors."""
+    runtime_alerts = cursor.read_new() if cursor is not None else []
+    hypr_alerts = _active_hypr_alerts() if include_hypr else []
+    return merge_alerts(hypr_alerts, runtime_alerts)
+
+
 def _check_configerrors() -> list[str]:
     try:
         proc = ipc.run([ipc.find_bin("hyprctl"), "configerrors"], timeout=4.0)
@@ -219,20 +382,11 @@ def _check_configerrors() -> list[str]:
 
 
 def _check_lua_errors() -> list[str]:
-    code = (
-        'local out = {}; local e = debug and debug.getregistry and debug.getregistry()["hl_lua_callback_errors"]; '
-        'if type(e) == "table" then for _, m in pairs(e) do for msg in pairs(m) do table.insert(out, tostring(msg)) end end end; '
-        'error("HAL_LUA_ERRS:" .. table.concat(out, "\\n"))'
-    )
     try:
-        proc = ipc.run([ipc.find_bin("hyprctl"), "eval", code], timeout=4.0)
+        proc = ipc.run([ipc.find_bin("hyprctl"), "eval", _LUA_CALLBACK_ERRS_CODE], timeout=4.0)
     except HalError as exc:
         return [str(exc)]
-    raw = proc.stdout.decode(errors="replace")
-    marker = "HAL_LUA_ERRS:"
-    if marker not in raw:
-        return []
-    return [line for line in raw.split(marker, 1)[1].strip().splitlines() if line.strip()]
+    return _parse_lua_errors(proc.stdout.decode(errors="replace"))
 
 
 def _check_deprecated() -> list[str]:
@@ -355,21 +509,68 @@ def _wait_hal_ipc(timeout: float = 5.0) -> bool:
     return False
 
 
-def op_reload(target: str = "quickshell") -> dict[str, Any]:
+def _reload_hypr_alerts(check_hypr: bool) -> list[dict[str, Any]]:
+    if not check_hypr:
+        return []
+    if ipc.hypr_socket_path() is not None:
+        return _active_hypr_alerts()
+    cfg_errs: list[str] = []
+    try:
+        proc = ipc.run([ipc.find_bin("hyprctl"), "configerrors"], timeout=4.0)
+        if proc.returncode == 0:
+            cfg_errs = [line for line in proc.stdout.decode(errors="replace").splitlines() if line.strip()]
+    except HalError:
+        pass
+    lua_errs: list[str] = []
+    try:
+        proc = ipc.run([ipc.find_bin("hyprctl"), "eval", _LUA_CALLBACK_ERRS_CODE], timeout=4.0)
+        lua_errs = _parse_lua_errors(proc.stdout.decode(errors="replace"))
+    except HalError:
+        pass
+    return _hypr_errors_to_alerts(cfg_errs, lua_errs)
+
+
+def op_reload(target: str = "quickshell", *, settle_sec: float = RELOAD_SETTLE_SEC) -> dict[str, Any]:
     what = (target or "quickshell").lower()
-    if what in {"hypr", "hyprland"}:
+    if what not in {"hypr", "hyprland", "qs", "quickshell", "shell", "hal", "all"}:
+        raise HalError(f"unknown reload target: {what} (expected quickshell|hyprland|all)")
+
+    reload_hypr = what in {"hypr", "hyprland", "all"}
+    reload_qs = what in {"qs", "quickshell", "shell", "hal", "all"}
+    cursor = AlertCursor(from_end=True)
+
+    reloaded: list[str] = []
+    if reload_hypr:
         ipc.run([ipc.find_bin("hyprctl"), "reload"], check=True)
-        return {"reloaded": ["hyprland"]}
-    if what in {"qs", "quickshell", "shell", "hal"}:
+        reloaded.append("hyprland")
+
+    result: dict[str, Any] = {"reloaded": reloaded}
+    extra_alerts: list[dict[str, Any]] = []
+    if reload_qs:
         ipc.run(["systemctl", "--user", "reset-failed", "quickshell.service"], check=False)
         ipc.run(["systemctl", "--user", "restart", "quickshell.service"], check=True)
-        return {"reloaded": ["quickshell"], "ipcReady": _wait_hal_ipc()}
-    if what == "all":
-        ipc.run([ipc.find_bin("hyprctl"), "reload"], check=True)
-        ipc.run(["systemctl", "--user", "reset-failed", "quickshell.service"], check=False)
-        ipc.run(["systemctl", "--user", "restart", "quickshell.service"], check=True)
-        return {"reloaded": ["hyprland", "quickshell"], "ipcReady": _wait_hal_ipc()}
-    raise HalError(f"unknown reload target: {what} (expected quickshell|hyprland|all)")
+        reloaded.append("quickshell")
+        ipc_ready = _wait_hal_ipc()
+        result["ipcReady"] = ipc_ready
+        if not ipc_ready:
+            extra_alerts.append(
+                {
+                    "source": "quickshell",
+                    "severity": "error",
+                    "location": "quickshell:ipc",
+                    "message": "quickshell hal IPC unavailable after reload",
+                    "count": 1,
+                }
+            )
+
+    if settle_sec > 0:
+        time.sleep(settle_sec)
+
+    alerts = merge_alerts(_reload_hypr_alerts(reload_hypr), cursor.read_new(), extra_alerts)
+    result["healthy"] = not has_error_alerts(alerts)
+    if alerts:
+        result["alerts"] = alerts
+    return result
 
 
 def op_events(count: int = 0) -> None:

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from hal import VERSION, HalError, health, hypr, ipc, sandbox, shell, system
-from hal.fmt import Style, print_result
+from hal.fmt import Style, print_alerts, print_result
 from hal.help import (
     COMMAND_BY_NAME,
     LIBEXEC_PASSTHROUGH,
@@ -26,6 +26,7 @@ from hal.help import (
 
 _VALUE_FLAGS = {"--geom", "--monitor", "--output", "--lang", "--count", "--color"}
 _INLINE_PREFIXES = tuple(f"{flag}=" for flag in (*sorted(_VALUE_FLAGS), "--window"))
+_ALERT_SKIP_COMMANDS = {"health", "debug", "state", "reload"}
 
 
 @dataclass
@@ -309,6 +310,30 @@ def _print_error(exc: HalError, as_json: bool, color_mode: str) -> int:
     return exc.code
 
 
+def _run_dispatched(cmd: str, rest: list[str], parsed: ParsedArgs, raw_cmd: str, color_mode: str) -> int:
+    is_reload = cmd == "reload" or (cmd == "sys" and _arg(rest, 0).lower() == "reload")
+    cursor = health.AlertCursor(from_end=True) if (not is_reload and cmd not in _ALERT_SKIP_COMMANDS) else None
+    matched, result = _dispatch(cmd, rest, confirm=parsed.confirm, options=parsed.options)
+    if not matched:
+        candidates = list(COMMAND_BY_NAME.keys()) + list(LIBEXEC_PASSTHROUGH.keys()) + sorted(MODE_SHORTHANDS)
+        close = difflib.get_close_matches(raw_cmd.lower(), candidates, n=1, cutoff=0.6)
+        tip = f"a similar command exists: '{close[0]}'" if close else "run 'hal --help' to see available commands"
+        raise HalError(f"unknown command '{raw_cmd}'", code=2, tip=tip)
+
+    alerts = health.collect_alerts(cursor) if cursor is not None else []
+    if isinstance(result, dict) and isinstance(result.get("alerts"), list):
+        alerts = health.merge_alerts(result["alerts"], alerts)
+    display = result
+    if alerts and isinstance(result, dict):
+        display = {**result, "alerts": alerts} if parsed.as_json else {k: v for k, v in result.items() if k != "alerts"}
+    print_result(cmd, display, parsed.as_json, color_mode)
+    if alerts:
+        print_alerts(alerts, color_mode)
+    if (cmd == "health" or is_reload) and isinstance(result, dict) and result.get("healthy") is False:
+        return 1
+    return 0
+
+
 def _extract_leading_globals(argv: list[str]) -> tuple[bool, str, list[str]]:
     """Strip leading global flags (-j/--json/--color) before a raw-passthrough subcommand."""
     as_json = False
@@ -395,14 +420,7 @@ def main(argv: list[str]) -> int:
         special_rc = _handle_special(cmd, rest, parsed.options)
         if special_rc is not None:
             return special_rc
-        matched, result = _dispatch(cmd, rest, confirm=parsed.confirm, options=parsed.options)
-        if not matched:
-            candidates = list(COMMAND_BY_NAME.keys()) + list(LIBEXEC_PASSTHROUGH.keys()) + sorted(MODE_SHORTHANDS)
-            close = difflib.get_close_matches(raw_cmd.lower(), candidates, n=1, cutoff=0.6)
-            tip = f"a similar command exists: '{close[0]}'" if close else "run 'hal --help' to see available commands"
-            raise HalError(f"unknown command '{raw_cmd}'", code=2, tip=tip)
-        print_result(cmd, result, parsed.as_json, color_mode)
-        return 1 if (cmd == "health" and isinstance(result, dict) and not result.get("healthy")) else 0
+        return _run_dispatched(cmd, rest, parsed, raw_cmd, color_mode)
     except HalError as exc:
         return _print_error(exc, parsed.as_json, color_mode)
 
