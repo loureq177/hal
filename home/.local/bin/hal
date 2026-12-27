@@ -18,7 +18,7 @@ clean | sysclean)
     shift
     exec "$LIBEXEC/sysclean" "$@"
     ;;
-screenshot | record-screen | ocr | wallpaper | wifi | webapp | apply-ui | apply-apps)
+screenshot | record-screen | ocr | wallpaper | wifi | apply-ui | apply-apps)
     cmd="$1"
     shift
     exec "$LIBEXEC/$cmd" "$@"

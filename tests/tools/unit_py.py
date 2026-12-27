@@ -722,7 +722,7 @@ class TestApplyApps(unittest.TestCase):
         choices = {
             "browser": catalog["browsers"][0]["id"],
             "special": self.apps.standard(catalog) + [
-                {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "url": "https://calendar.google.com", "icon": "googlecalendar", "app_icon": "icons/google-calendar.svg"},
+                {"name": "music", "key": "S", "title": "Music", "app": "Spotify", "exec": "spotify", "class": "spotify", "app_icon": "spotify-client"},
             ],
         }
         self.apps.render(catalog, choices)
@@ -731,10 +731,8 @@ class TestApplyApps(unittest.TestCase):
         self.assertTrue(all(isinstance(v, str) and v for v in exes.values()))
         data = json.loads((self.cfg / "apps/apps.json").read_text(encoding="utf-8"))
         by_name = {s["name"]: s for s in data["specials"]}
-        self.assertEqual(by_name["calendar"]["host"], "calendar.google.com")
-        self.assertEqual(by_name["calendar"]["icon"], "calendar")
-        self.assertEqual(by_name["calendar"]["appIcon"], "")
-        self.assertNotIn("host", by_name["files"])
+        self.assertEqual(by_name["music"]["icon"], "")
+        self.assertEqual(by_name["music"]["appIcon"], "spotify-client")
         self.assertIn("application/pdf=", (self.cfg / "hyprland-mimeapps.list").read_text(encoding="utf-8"))
 
     def test_render_preserves_user_pdf_default_in_mimeapps(self):
@@ -751,11 +749,25 @@ class TestApplyApps(unittest.TestCase):
         self.assertIn("text/html=", hypr_mime)
 
     def test_terminal_special_starts_in_its_dir_only_when_it_exists(self):
-        browser = {"engine": "chromium", "exec": "chromium"}
         there = {"name": "ai", "key": "A", "title": "AI", "app": "Agent", "term": "agent", "dir": str(self.tmp)}
-        self.assertEqual(self.apps.hypr_special(there, browser)["exe"], f"ghostty +new-window --working-directory={self.tmp} -e agent")
+        self.assertEqual(self.apps.hypr_special(there)["exe"], f"ghostty +new-window --working-directory={self.tmp} -e agent")
         gone = {**there, "dir": str(self.tmp / "missing")}
-        self.assertEqual(self.apps.hypr_special(gone, browser)["exe"], "ghostty +new-window -e agent")
+        self.assertEqual(self.apps.hypr_special(gone)["exe"], "ghostty +new-window -e agent")
+
+    def test_load_choices_skips_legacy_url_entries(self):
+        with (self.cfg / "apps/catalog.toml").open("rb") as f:
+            catalog = tomllib.load(f)
+        self.apps.save(
+            {
+                "browser": "ardia",
+                "special": [
+                    {"name": "messages", "key": "W", "title": "Messages", "app": "WhatsApp", "url": "https://web.whatsapp.com"},
+                    {"name": "music", "key": "S", "title": "Music", "app": "Spotify", "exec": "spotify"},
+                ],
+            }
+        )
+        loaded = self.apps.load_choices(catalog)
+        self.assertEqual([s["name"] for s in loaded["special"]], ["music"])
 
     def test_desktop_entry_handles_leading_comments_and_empty_command(self):
         data_dir = self.tmp / "data"
@@ -800,7 +812,7 @@ class TestApplyApps(unittest.TestCase):
             {
                 "browser": "firefox",
                 "special": [
-                    {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "url": "https://calendar.google.com", "icon": "googlecalendar"},
+                    {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "exec": "gcal-pwa", "app_icon": "gcal"},
                     {"name": "scratch", "key": "Z", "title": "Scratch", "app": "MyTool", "exec": "mytool", "class": "MyTool", "icon": "terminal"},
                 ],
             }
@@ -870,8 +882,8 @@ class TestApplyApps(unittest.TestCase):
             {
                 "browser": "ardia",
                 "special": [
-                    {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "url": "https://calendar.google.com"},
-                    {"name": "mail", "key": "E", "title": "Mail", "app": "Gmail", "url": "https://mail.google.com"},
+                    {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "exec": "gcal-pwa"},
+                    {"name": "mail", "key": "E", "title": "Mail", "app": "Gmail", "exec": "gmail-pwa"},
                 ],
             }
         )
@@ -901,7 +913,7 @@ class TestApplyApps(unittest.TestCase):
         # Occupy Files' default key "F" with calendar, and symlink apps.toml to verify symlink replacement.
         repo_target = self.tmp / "orig_apps.toml"
         repo_target.write_text(
-            'browser = "ardia"\n\n[[special]]\nname = "calendar"\nkey = "F"\ntitle = "Calendar"\napp = "Google Calendar"\nurl = "https://calendar.google.com"\n',
+            'browser = "ardia"\n\n[[special]]\nname = "calendar"\nkey = "F"\ntitle = "Calendar"\napp = "Google Calendar"\nexec = "gcal-pwa"\n',
             encoding="utf-8",
         )
         orig = repo_target.read_text(encoding="utf-8")

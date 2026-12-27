@@ -4,13 +4,12 @@
 # Taken by other SUPER + SHIFT binds (binds.lua): browser, moving/killing windows, agent sandbox.
 reserved = ["B", "H", "J", "K", "L", "Q", "Z"]
 
-# `engine`: the family, and how its web apps run: as windows of a Firefox profile of
-# their own or as Chromium --app windows.
+# Default browsers rendered into apps.lua and hyprland-mimeapps.list.
 browsers = [
-	{ id = "ardia", name = "Ardia", exec = "ardia", desktop = "ardia.desktop", engine = "chromium", pkgbuild = ["ardia-browser"] },
-	{ id = "firefox", name = "Firefox", exec = "firefox", desktop = "firefox.desktop", engine = "firefox", pacman = ["firefox"] },
-	{ id = "zen", name = "Zen", exec = "zen-browser", desktop = "zen.desktop", engine = "firefox", pkgbuild = ["zen-browser"] },
-	{ id = "chromium", name = "Chromium", exec = "chromium", desktop = "chromium.desktop", engine = "chromium", pacman = ["chromium"] },
+	{ id = "ardia", name = "Ardia", exec = "ardia", desktop = "ardia.desktop", pkgbuild = ["ardia-browser"] },
+	{ id = "firefox", name = "Firefox", exec = "firefox", desktop = "firefox.desktop", pacman = ["firefox"] },
+	{ id = "zen", name = "Zen", exec = "zen-browser", desktop = "zen.desktop", pkgbuild = ["zen-browser"] },
+	{ id = "chromium", name = "Chromium", exec = "chromium", desktop = "chromium.desktop", pacman = ["chromium"] },
 ]
 
 # `standard`: in the set the installer offers as a whole; `fixed`: always there, not

@@ -18,7 +18,6 @@ LIBEXEC_PASSTHROUGH: dict[str, tuple[str, str, list[str]]] = {
     "ocr": ("ocr", "Interactive screen OCR to clipboard", []),
     "wallpaper": ("wallpaper", "List, set, or build thumbnails for wallpapers", []),
     "wifi": ("wifi", "Join, share, or inspect Wi-Fi networks", []),
-    "webapp": ("webapp", "Launch a browser web app window", []),
     "apply-ui": ("apply-ui", "Render theme and ui.toml tokens across apps", []),
     "apply-apps": ("apply-apps", "Render apps.toml browser and special workspace configs", []),
 }
