@@ -87,7 +87,7 @@ dependencies and symlinks.
 ## Install
 
 ```sh
-git clone https://github.com/loureq177/hal.git ~/Projects/hal && ~/Projects/hal/install.sh
+git clone https://github.com/loureq177/hal.git ~/.local/share/hal && ~/.local/share/hal/install.sh
 ```
 
 It first shows what it will do; Enter starts it, Ctrl+C stops it. Then the sudo
@@ -118,6 +118,15 @@ Copy `home/.config/hypr/local.lua.example` to `~/.config/hypr/local.lua` (ignore
 by git and stow) to set machine-local keyboard `layout`/`variant`/`options`,
 monitor positions, GPU env overrides, autostart commands, or hardware-specific
 keybinds.
+
+## Updating
+
+```sh
+hal update          # update hal, then Arch packages, Flatpaks, plugins, and tools
+hal update --self   # update only hal
+```
+
+`hal update` fast-forwards `main`, restows `home/`, syncs changed configs/units, and reloads Hyprland and Quickshell when needed. Dirty working trees, non-`main` branches, and diverged histories warn and skip.
 
 ## Keys
 
