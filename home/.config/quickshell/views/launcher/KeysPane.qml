@@ -43,7 +43,7 @@ LauncherPane {
 		if (e.category === "In the launcher")
 			return "search";
 		if (e.category === "Special workspaces")
-			return Prefs.specials.find(sp => sp.title === e.action)?.icon || "app-window";
+			return e.action === "Agent sandbox" ? "bot" : (Prefs.specials.find(sp => sp.title === e.action)?.icon || "app-window");
 		return actionIcons[e.id] ?? Commands.all.find(c => c.bind === e.id)?.icon ?? "keyboard";
 	}
 

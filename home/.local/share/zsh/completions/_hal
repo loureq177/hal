@@ -48,6 +48,7 @@ _hal() {
     'clean:Clean package caches, orphans, logs, clipboard, and trash'
     'events:Stream live Hyprland socket2 events as NDJSON'
     'eval:Evaluate a Lua expression inside running Hyprland'
+    'sandbox:Manage isolated headless Hyprland + Quickshell agent sandbox'
     'completions:Print shell completion script (zsh)'
     'mcp:Run FastMCP stdio server for AI agents (11 tools + live resources)'
     'screenshot:Interactive screenshot capture (region, fullscreen)'
@@ -102,7 +103,7 @@ _hal() {
     s) cmd=state ;; h) cmd=health ;; p) cmd=panel ;; a) cmd=audio ;;
     bri|b) cmd=brightness ;; w) cmd=window ;; ws) cmd=workspace ;; m) cmd=monitor ;;
     n|notifications) cmd=notif ;; l) cmd=look ;; c) cmd=capture ;; cb) cmd=clipboard ;;
-    k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;; sysupdate) cmd=update ;; sysclean) cmd=clean ;;
+    k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;; sb) cmd=sandbox ;; sysupdate) cmd=update ;; sysclean) cmd=clean ;;
   esac
 
   case "$cmd" in
@@ -372,6 +373,28 @@ _hal() {
       ;;
     completions)
       (( ${#pos} == 1 )) && compadd zsh
+      ;;
+    sandbox)
+      case ${#pos} in
+        1)
+          local -a a=(
+            'start:Start isolated headless Hyprland + Quickshell sandbox'
+            'stop:Stop running sandbox and close peek viewer'
+            'status:Inspect running sandbox status'
+            'exec:Run a command inside the running sandbox'
+            'capture:Capture a PNG screenshot from the sandbox'
+            'peek:Toggle live peek window on special:sandbox'
+          )
+          _describe 'action' a
+          ;;
+        2)
+          case "$sub" in
+            start) compadd -- --monitors --repo --wallpaper --theme --no-shell --reuse ;;
+            capture) compadd -- --monitor --geom ;;
+            peek) compadd -- --close ;;
+          esac
+          ;;
+      esac
       ;;
   esac
 }

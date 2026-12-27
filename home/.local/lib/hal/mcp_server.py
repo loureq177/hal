@@ -27,10 +27,13 @@ Rules & Conventions:
   pass an empty string to target the currently focused window.
 - Never pass `confirm=true` on destructive `hal_power` actions (`suspend`, `logout`, `reboot`,
   `poweroff`) unless the user explicitly asked for that action.
-- For visual or UI verification: open/toggle panels with `hal_panel`, capture PNGs or OCR text
-  with `hal_capture`, and confirm zero runtime/Lua/QML regressions with `hal_health`. Keep
-  `hal_capture` outputs strictly local in chat — never upload live desktop captures to public PRs,
-  issues, or gists.
+- For visual or UI verification: prefer `hal sandbox` (`start` / `exec` / `capture` / `stop`) so
+  live UI tests run in an isolated headless Hyprland + Quickshell session without disturbing the
+  user's desktop (works even while the host desktop is locked; the user can peek live via the bar
+  icon or `SUPER + SHIFT + Z`). On the host desktop, open/toggle panels with `hal_panel`, capture
+  PNGs or OCR text with `hal_capture`, and confirm zero runtime/Lua/QML regressions with
+  `hal_health`. Keep live desktop captures strictly local in chat — never upload them to public
+  PRs, issues, or gists.
 """
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)

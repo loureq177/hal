@@ -15,7 +15,9 @@ PanelWindow {
 	readonly property bool active: specialName !== "" && Panels.active === "" && !Hypr.fullscreenOn(modelData)
 	property real progress: 0
 	property string lastSpecialName: ""
-	readonly property var shownSpecial: lastSpecialName !== "" ? Prefs.findSpecial(lastSpecialName) : null
+	readonly property var shownSpecial: lastSpecialName === "sandbox"
+		? ({ icon: "bot", title: "Agent Sandbox" })
+		: (lastSpecialName !== "" ? Prefs.findSpecial(lastSpecialName) : null)
 	readonly property int barOffset: Theme.barMarginY + Theme.barHeight - Theme.barGapTrim
 	readonly property int margin: 46
 	readonly property bool marginHovered: topArea.containsMouse || bottomArea.containsMouse || leftArea.containsMouse || rightArea.containsMouse
