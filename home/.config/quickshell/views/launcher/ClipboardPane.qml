@@ -669,7 +669,6 @@ LauncherPane {
 				color: Theme.textMain
 				selectionColor: Theme.accentBlue
 				selectedTextColor: Theme.bgMain
-				renderType: Text.NativeRendering
 
 				Keys.onPressed: event => {
 					if (event.key === Qt.Key_Escape)

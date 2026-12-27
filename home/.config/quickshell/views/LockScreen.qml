@@ -834,21 +834,30 @@ Scope {
 				}
 
 				// Quiet bottom-right Caps Lock notice at rest (hidden unless Caps Lock is on).
-				StyledText {
+				Item {
 					anchors.right: parent.right
 					anchors.bottom: parent.bottom
 					anchors.rightMargin: 60
 					anchors.bottomMargin: 56
+					width: capsLabel.implicitWidth
+					height: capsLabel.implicitHeight
 					visible: root.capsLock && !root.inputOpen
-					text: "Caps Lock"
-					font.family: Theme.fontMono
-					font.pixelSize: Theme.fontSizeSmall
-					color: Theme.warning
 					opacity: root.uiFade * (1.0 - 0.5 * stage.inputReveal)
-					layer.enabled: visible
-					layer.effect: Halo {}
 					transform: Translate {
 						y: Math.round((1 - root.uiFade) * 16)
+					}
+
+					Halo {
+						anchors.fill: capsLabel
+						source: capsLabel
+					}
+
+					StyledText {
+						id: capsLabel
+						text: "Caps Lock"
+						font.family: Theme.fontMono
+						font.pixelSize: Theme.fontSizeSmall
+						color: Theme.warning
 					}
 				}
 
@@ -1050,7 +1059,13 @@ Scope {
 						: (root.capsLock && root.inputOpen) ? "Caps Lock"
 						: ""
 
+					Halo {
+						anchors.fill: statusLabel
+						source: statusLabel
+					}
+
 					StyledText {
+						id: statusLabel
 						anchors.horizontalCenter: parent.horizontalCenter
 						y: statusBox.statusText !== "" ? 0 : 6
 						opacity: statusBox.statusText !== "" ? 1 : 0
@@ -1058,8 +1073,6 @@ Scope {
 						font.family: Theme.fontMono
 						font.pixelSize: Theme.fontSizeSmall
 						color: root.errorText !== "" ? Theme.critical : Theme.warning
-						layer.enabled: opacity > 0.01
-						layer.effect: Halo {}
 
 						Behavior on opacity { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
 						Behavior on y { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }

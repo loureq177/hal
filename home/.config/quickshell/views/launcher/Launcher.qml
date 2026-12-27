@@ -225,7 +225,6 @@ StandbyWindow {
 
 						TextInput {
 							id: input
-							renderType: TextInput.NativeRendering
 							Layout.fillWidth: true
 							Layout.alignment: Qt.AlignVCenter
 							font.family: Theme.fontFamily
