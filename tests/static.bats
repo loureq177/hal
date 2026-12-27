@@ -56,7 +56,7 @@ check_each() {
     cd "$REPO"
     run python3 -c 'import sys; [compile(open(f, encoding="utf-8").read(), f, "exec") for f in sys.argv[1:]]' "${files[@]}"
     assert_status 0
-    command -v ruff >/dev/null || skip "lint part needs ruff"
+    command -v ruff >/dev/null || skip_or_fail "lint part needs ruff"
     run ruff check --no-cache --quiet --config "$REPO/pyproject.toml" "${files[@]}"
     assert_status 0
 }
@@ -70,7 +70,9 @@ check_each() {
 @test "hyprland lua has no lua-language-server warnings" {
     need lua-language-server
     cd "$REPO"
-    run lua-language-server --check=home/.config/hypr --checklevel=Warning --configpath=home/.config/hypr/.luarc.json
+    run lua-language-server --check=home/.config/hypr --checklevel=Warning \
+        --configpath=home/.config/hypr/.luarc.json \
+        --logpath="$BATS_TEST_TMPDIR/lls-log" --metapath="$BATS_TEST_TMPDIR/lls-meta"
     local problems
     problems="$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r/\n/g' <<<"$output" | grep -E '^home/.*\[(Warning|Error)\]' || true)"
     [[ -z "$problems" ]] || fail "$problems"
@@ -196,7 +198,7 @@ LUA
 
 @test "compiled quickshell shader matches its source" {
     local qsb=/usr/lib/qt6/bin/qsb
-    [[ -x "$qsb" ]] || skip "needs Qt6 qsb"
+    [[ -x "$qsb" ]] || skip_or_fail "needs Qt6 qsb"
     local dir="$REPO/home/.config/quickshell/shaders" src name
     for src in "$dir"/*.frag; do
         name="${src##*/}"

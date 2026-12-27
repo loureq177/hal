@@ -21,7 +21,7 @@ Update [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) when changing module bound
 
 ## Verify
 
-- Run `./tests/run` before pushing, then verify live by using the new code and trying to break it.
+- Run `./tests/run` before pushing (it also enables `.githooks/` via `core.hooksPath` on fresh clones/worktrees; `install/user.sh` does the same, or run `git config core.hooksPath .githooks`), then verify live by using the new code and trying to break it. Keep PR titles at most 65 chars so GitHub's squash-merge ` (#NNN)` suffix stays within `.githooks/commit-msg`'s 72-char limit.
 - **Standard agent live UI workflow (`hal sandbox`)**: run live UI tests inside an isolated headless Hyprland + Quickshell session so the user's live desktop stays undisturbed and testing works even while the host desktop is locked:
   - `hal sandbox start --repo <repo>` (or `./home/.local/bin/hal sandbox start`)
   - `hal sandbox exec hal panel open actions` / `hal sandbox exec hal health --json`

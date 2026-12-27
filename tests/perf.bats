@@ -189,5 +189,7 @@ async def bench():
 asyncio.run(bench())
 EOF
         assert_status 0
+    elif [[ "${HAL_REQUIRE_ALL_TOOLS:-0}" == "1" ]]; then
+        fail "required by HAL_REQUIRE_ALL_TOOLS=1: FastMCP venv not found at $mcp_py"
     fi
 }

@@ -37,16 +37,90 @@ msg() {
     assert_status 1
 }
 
+@test "commit-msg --pr enforces squash-merge (#N) length, rejects fixup/period, and checks PR body" {
+    pr_msg() {
+        printf '%s\n' "$@" >"$BATS_TEST_TMPDIR/pr-msg"
+        run "$REPO/.githooks/commit-msg" --pr "$BATS_TEST_TMPDIR/pr-msg"
+    }
+
+    # A 69-char PR title passes raw commit-msg alone, but overflows 72 chars once GitHub adds " (#107)".
+    local title69="displays: reflow layout on scale, mode, and transform changes cleanly"
+    ((${#title69} == 69))
+    msg "$title69"
+    assert_status 0
+    pr_msg "$title69 (#107)" "" "Ticket: HAL-232"
+    assert_status 1
+
+    # 65-char title + " (#107)" = 72 chars passes (with CRLF PR body like GitHub emits).
+    local title65="displays: reflow layout on scale, mode, and transform changes now"
+    ((${#title65} == 65))
+    printf '%s (#107)\r\n\r\n<!-- template comment -->\r\nTicket: HAL-232\r\n' "$title65" >"$BATS_TEST_TMPDIR/pr-msg"
+    run "$REPO/.githooks/commit-msg" --pr "$BATS_TEST_TMPDIR/pr-msg"
+    assert_status 0
+
+    # Trailing period before " (#107)" is caught even though the full subject ends in ")".
+    pr_msg "bar: fix clock. (#107)"
+    assert_status 1
+
+    # fixup!/squash!/amend!/Merge titles are rejected for PRs (allowed only for local commits).
+    pr_msg "fixup! bar: the clock (#107)"
+    assert_status 1
+    pr_msg "squash! bar: the clock (#107)"
+    assert_status 1
+    pr_msg "amend! bar: the clock (#107)"
+    assert_status 1
+    pr_msg "Merge branch 'main' (#107)"
+    assert_status 1
+
+    # AI attribution in CRLF PR body is rejected.
+    printf 'bar: the clock (#107)\r\n\r\nCo-Authored-By: Claude <noreply@anthropic.com>\r\n' >"$BATS_TEST_TMPDIR/pr-msg"
+    run "$REPO/.githooks/commit-msg" --pr "$BATS_TEST_TMPDIR/pr-msg"
+    assert_status 1
+}
+
 @test "every commit since the hooks came in follows the convention" {
     # CI checks pushed commits; this catches a commit made with --no-verify.
-    local first c bad=0
+    local first range
     first="$(git -C "$REPO" log --format=%H --diff-filter=A -- .githooks/commit-msg | tail -1)"
     [[ -n "$first" ]] || skip "the hook is not committed yet"
-    while IFS= read -r c; do
-        git -C "$REPO" log -1 --format=%B "$c" >"$BATS_TEST_TMPDIR/msg"
-        "$REPO/.githooks/commit-msg" "$BATS_TEST_TMPDIR/msg" || { echo "in $c" >&2; bad=1; }
-    done < <(git -C "$REPO" rev-list "$first~1..HEAD" 2>/dev/null || git -C "$REPO" rev-list HEAD)
-    [[ "$bad" -eq 0 ]]
+    if git -C "$REPO" rev-parse --verify --quiet "$first~1" >/dev/null; then
+        range="$first~1..HEAD"
+    else
+        range="HEAD"
+    fi
+    run "$REPO/.githooks/commit-msg" --check-commits "$REPO" "$range"
+    assert_status 0
+}
+
+@test "tests/run auto-configures core.hooksPath on fresh clones without clobbering custom hooks" {
+    local clone="$BATS_TEST_TMPDIR/clone"
+    mkdir -p "$clone/.githooks" "$clone/tests"
+    cp "$REPO/tests/run" "$clone/tests/run"
+    cat >"$clone/tests/smoke.bats" <<'EOF'
+#!/usr/bin/env bats
+@test "ok" { true; }
+EOF
+    git init -q --initial-branch=main "$clone"
+    git -C "$clone" config --unset core.hooksPath 2>/dev/null || true
+
+    # Pre-commit staged runs must not touch core.hooksPath.
+    run env HAL_PRE_COMMIT_RUNNING=1 "$clone/tests/run" smoke
+    assert_status 0
+    ! git -C "$clone" config --local --get core.hooksPath >/dev/null 2>&1 ||
+        fail "HAL_PRE_COMMIT_RUNNING=1 unexpectedly wrote core.hooksPath"
+
+    # Normal run on a fresh clone configures core.hooksPath=.githooks.
+    run env -u HAL_PRE_COMMIT_RUNNING "$clone/tests/run" smoke
+    assert_status 0
+    [[ "$(git -C "$clone" config --local --get core.hooksPath)" == ".githooks" ]] ||
+        fail "tests/run did not configure core.hooksPath=.githooks"
+
+    # Explicit user configuration is preserved.
+    git -C "$clone" config core.hooksPath /custom/hooks
+    run env -u HAL_PRE_COMMIT_RUNNING "$clone/tests/run" smoke
+    assert_status 0
+    [[ "$(git -C "$clone" config --local --get core.hooksPath)" == "/custom/hooks" ]] ||
+        fail "tests/run overwrote custom core.hooksPath"
 }
 
 @test "pre-commit isolates GIT_* env vars and guards against recursive commits in tests" {

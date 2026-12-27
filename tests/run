@@ -10,6 +10,7 @@
 set -uo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 2
+REPO="$(cd .. && pwd)"
 
 filter=()
 bats_files=()
@@ -42,9 +43,36 @@ if ! command -v bats >/dev/null; then
     exit 2
 fi
 
+# Enable repo git hooks automatically on fresh clones/worktrees unless already configured
+# or running inside pre-commit's staged snapshot (.git/objects is a symlink there).
+if [[ -z "${HAL_PRE_COMMIT_RUNNING:-}" && -e "$REPO/.git" && ! -L "$REPO/.git/objects" && -d "$REPO/.githooks" ]]; then
+    git -C "$REPO" config --get core.hooksPath >/dev/null 2>&1 ||
+        git -C "$REPO" config core.hooksPath .githooks 2>/dev/null || true
+fi
+
+# Preserve the caller's FastMCP venv before isolating HOME/XDG_DATA_HOME so
+# FastMCP unit and latency tests run under tests/run and CI instead of skipping.
+if [[ -z "${HAL_MCP_PYTHON:-}" ]]; then
+    _mcp_py="${XDG_DATA_HOME:-$HOME/.local/share}/hal/mcp-venv/bin/python"
+    [[ -x "$_mcp_py" ]] && export HAL_MCP_PYTHON="$_mcp_py"
+    unset _mcp_py
+fi
+
+# Run perf.bats sequentially after the parallel batch so 20 ms latency budgets
+# never contend with shellcheck, pactree, or lua-language-server.
+parallel_files=()
+run_perf=0
+for f in "${bats_files[@]}"; do
+    if [[ "$f" == "perf.bats" ]]; then
+        run_perf=1
+    else
+        parallel_files+=("$f")
+    fi
+done
+
 jobs=()
 # Test files are independent; run them side by side when GNU parallel is there.
-if command -v parallel >/dev/null && ((${#bats_files[@]} > 1)); then
+if command -v parallel >/dev/null && ((${#parallel_files[@]} > 1)); then
     jobs=(--jobs "$(nproc 2>/dev/null || echo 4)" --no-parallelize-within-files)
 fi
 
@@ -52,9 +80,31 @@ fi
 TEST_HOME="$(mktemp -d)"
 trap 'rm -rf "$TEST_HOME"' EXIT
 export HOME="$TEST_HOME" PYTHONDONTWRITEBYTECODE=1
-unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME
+unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME ARDIA_CONFIG_HOME
 
-if bats "${jobs[@]}" "${filter[@]}" "${bats_files[@]}"; then
+run_parallel=$((${#parallel_files[@]} > 0))
+if ((${#filter[@]})) && ((run_parallel && run_perf)); then
+    p_count=$(bats --count "${filter[@]}" "${parallel_files[@]}" 2>/dev/null || echo 0)
+    perf_count=$(bats --count "${filter[@]}" perf.bats 2>/dev/null || echo 0)
+    if ((p_count == 0 && perf_count == 0)); then
+        bats "${filter[@]}" "${bats_files[@]}" || {
+            echo "FAILED: see the 'not ok' lines above." >&2
+            exit 1
+        }
+    fi
+    ((p_count > 0)) || run_parallel=0
+    ((perf_count > 0)) || run_perf=0
+fi
+
+rc=0
+if ((run_parallel)); then
+    bats "${jobs[@]}" "${filter[@]}" "${parallel_files[@]}" || rc=1
+fi
+if ((run_perf)); then
+    bats "${filter[@]}" perf.bats || rc=1
+fi
+
+if ((rc == 0)); then
     echo "All tests passed."
 else
     echo "FAILED: see the 'not ok' lines above." >&2
