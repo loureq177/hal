@@ -2520,6 +2520,9 @@ class TestAgentSandbox(unittest.TestCase):
             ui_calls = [c for c in calls if c[0].endswith("apply-ui")]
             self.assertEqual(len(ui_calls), 1)
             self.assertEqual(ui_calls[0][1:], ["--set=theme.name=dracula", "--no-reload"])
+            # Config subdirs must be real dirs (not symlinks to repo) so apply-ui never mutates the repo.
+            self.assertFalse((paths.config / "btop").is_symlink())
+            self.assertFalse((paths.config / "ghostty").is_symlink())
 
         with tempfile.TemporaryDirectory() as tmp:
             paths = self.sb._make_paths(Path(tmp))
