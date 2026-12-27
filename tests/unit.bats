@@ -1285,3 +1285,51 @@ EOF
     [[ "$output" == *"sudo rm $lockfile"* ]] || fail "expected recovery command:" "$output"
     [[ ! -e "$called" ]] || fail "sudo pacman should not be invoked when lock exists"
 }
+
+@test "dictation stop cleans up transcribing state and temp wav files on exit" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local hypr_log="$BATS_TEST_TMPDIR/hypr.log"
+    local clip_log="$BATS_TEST_TMPDIR/clip.log"
+    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$fakehome/.local/libexec/hal" "$rundir"
+    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
+    cp "$REPO/home/.local/libexec/hal/dictation" "$fakehome/.local/libexec/hal/dictation"
+    chmod +x "$fakehome/.local/libexec/hal/dictation"
+
+    cat >"$fakebin/onnx-asr" <<'EOF'
+#!/usr/bin/env bash
+echo "hello world"
+EOF
+    cat >"$fakebin/sox" <<'EOF'
+#!/usr/bin/env bash
+cp "$1" "$6"
+EOF
+    cat >"$fakebin/hyprctl" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$hypr_log"
+EOF
+    cat >"$fakehome/.local/libexec/hal/clipboard" <<EOF
+#!/usr/bin/env bash
+cat >"$clip_log"
+EOF
+    cat >"$fakehome/.local/lib/dotfiles/dictation-model.py" <<'EOF'
+import sys
+sys.exit(1)
+EOF
+    chmod +x "$fakebin"/{onnx-asr,sox,hyprctl} "$fakehome/.local/libexec/hal/clipboard"
+
+    # Seed a recording state + >=8KB audio file, then run `dictation stop` (second Super+D press).
+    printf 'recording\n' >"$rundir/dictation"
+    printf '1 0.5\n' >"$rundir/dictation_bands"
+    dd if=/dev/zero of="$rundir/dictation_raw.wav" bs=1024 count=10 2>/dev/null
+
+    run env HOME="$fakehome" PATH="$fakebin:/usr/bin:/bin" XDG_RUNTIME_DIR="$rundir" \
+        "$fakehome/.local/libexec/hal/dictation" stop
+    assert_status 0
+    [[ ! -e "$rundir/dictation" ]] || fail "transcribing state marker was left behind"
+    [[ ! -e "$rundir/dictation_bands" ]] || fail "dictation_bands was left behind"
+    [[ -z "$(find "$rundir" -name 'dictation_*.wav')" ]] || fail "temp wav files were left behind"
+    [[ "$(cat "$clip_log")" == "hello world " ]] || fail "unexpected transcribed output:" "$(cat "$clip_log")"
+    grep -q "dictation_cancel(false)" "$hypr_log" || fail "esc_cancels false was not called"
+}

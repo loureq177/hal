@@ -18,6 +18,8 @@ AUDIO_CLEAN="$RUN_DIR/dictation_clean.wav"
 UNMUTED="$RUN_DIR/dictation_unmuted"
 PAUSED_MEDIA="$RUN_DIR/dictation_paused_media"
 CANCELLED="$RUN_DIR/dictation_cancelled"
+JOB_RAW=""
+JOB_CLEAN=""
 # Quiet this long ends a recording: typed after speech, dropped if nothing was said.
 SILENCE="${DICTATION_SILENCE:-4}"
 MODEL="${XDG_DATA_HOME:-$HOME/.local/share}/parakeet/parakeet-tdt-0.6b-v3-onnx"
@@ -112,9 +114,10 @@ cancel() {
 }
 
 stop() {
-    local job_raw="" job_clean=""
     cleanup_stop() {
-        rm -f "$job_raw" "$job_clean" "$CANCELLED"
+        [[ -n "${JOB_RAW:-}" ]] && rm -f "$JOB_RAW"
+        [[ -n "${JOB_CLEAN:-}" ]] && rm -f "$JOB_CLEAN"
+        rm -f "$CANCELLED"
         if [[ ! -f "$PID_FILE" ]]; then
             rm -f "$STATE_FILE" "$BANDS_FILE"
             esc_cancels false
@@ -129,20 +132,20 @@ stop() {
         exit 0
     fi
 
-    job_raw=$(mktemp "$RUN_DIR/dictation_raw.XXXXXX.wav")
-    job_clean=$(mktemp "$RUN_DIR/dictation_clean.XXXXXX.wav")
-    mv -f "$AUDIO_RAW" "$job_raw"
+    JOB_RAW=$(mktemp "$RUN_DIR/dictation_raw.XXXXXX.wav")
+    JOB_CLEAN=$(mktemp "$RUN_DIR/dictation_clean.XXXXXX.wav")
+    mv -f "$AUDIO_RAW" "$JOB_RAW"
     echo transcribing >"$STATE_FILE"
     # Release the control lock before slow transcription so a new recording can start immediately.
     exec 200>&-
 
-    sox "$job_raw" -b 16 -e signed-integer "$job_clean" highpass 80 norm -3.0 2>/dev/null || cp "$job_raw" "$job_clean"
+    sox "$JOB_RAW" -b 16 -e signed-integer "$JOB_CLEAN" highpass 80 norm -3.0 2>/dev/null || cp "$JOB_RAW" "$JOB_CLEAN"
 
     # The loaded model; the CLI loads its own (2 s more) when that one does not answer.
     # Nothing of a failed run is typed: it may have printed something else than the text.
     local rc=0
-    TEXT=$("$(asr_python)" -I "$SERVER" ask "$job_clean" 2>/dev/null) ||
-        TEXT=$(onnx-asr nemo-parakeet-tdt-0.6b-v3 -p "$MODEL" -q int8 "$job_clean" 2>/dev/null) || rc=$?
+    TEXT=$("$(asr_python)" -I "$SERVER" ask "$JOB_CLEAN" 2>/dev/null) ||
+        TEXT=$(onnx-asr nemo-parakeet-tdt-0.6b-v3 -p "$MODEL" -q int8 "$JOB_CLEAN" 2>/dev/null) || rc=$?
     if ((rc != 0)); then
         TEXT=""
         notify-send --app-name "Dictation" -i "dialog-warning" "Transcription failed" \
