@@ -279,13 +279,18 @@ def _make_paths(root: Path) -> SandboxPaths:
     return paths
 
 
-def _link_dir_entries(src_dir: Path, dst_dir: Path, *, skip: set[str] | None = None) -> None:
+def _link_dir_entries(
+    src_dir: Path, dst_dir: Path, *, skip: set[str] | None = None, recursive: bool = False
+) -> None:
     dst_dir.mkdir(parents=True, exist_ok=True)
     ignored = skip or set()
     for entry in sorted(src_dir.iterdir()):
         if entry.name in ignored:
             continue
         target = dst_dir / entry.name
+        if recursive and entry.is_dir() and not entry.is_symlink():
+            _link_dir_entries(entry, target, recursive=True)
+            continue
         if not target.exists() and not target.is_symlink():
             target.symlink_to(entry)
 
@@ -344,9 +349,7 @@ def _seed_configs(repo: Path, paths: SandboxPaths, wallpaper: str, theme: str | 
             (local_dir / name).symlink_to(src)
 
     repo_cfg = repo_home / ".config"
-    for entry in sorted(repo_cfg.iterdir()):
-        if entry.name not in {"hypr", "quickshell", "apps", "ui"}:
-            (paths.config / entry.name).symlink_to(entry)
+    _link_dir_entries(repo_cfg, paths.config, skip={"hypr", "quickshell", "apps", "ui"}, recursive=True)
 
     _link_dir_entries(repo_cfg / "hypr", paths.config / "hypr", skip={"local.lua", "settings.lua", "displays.lua"})
     (paths.config / "hypr/settings.lua").write_text('return { ["misc:disable_watchdog_warning"] = true }\n', encoding="utf-8")
@@ -367,13 +370,16 @@ def _seed_configs(repo: Path, paths: SandboxPaths, wallpaper: str, theme: str | 
     if theme:
         apply_ui = repo_home / ".local/libexec/hal/apply-ui"
         if apply_ui.is_file():
-            subprocess.run(
-                [str(apply_ui), "--theme", theme, "--no-reload"],
+            res = subprocess.run(
+                [str(apply_ui), f"--set=theme.name={theme}", "--no-reload"],
                 env=base_env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
                 check=False,
             )
+            if res.returncode != 0:
+                detail = (res.stderr or res.stdout or "").strip() or f"exit {res.returncode}"
+                raise HalError(f"failed to apply sandbox theme '{theme}': {detail}")
 
     _seed_wallpaper(paths, wallpaper)
 
