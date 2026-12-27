@@ -42,7 +42,8 @@ _hal() {
     'cloud:List, mount, or remove rclone cloud drives'
     'sys:System info, pending updates, battery details & reloads'
     'reload:Reload HAL (Quickshell), Hyprland, or both'
-    'power:Lock, screensaver, suspend, logout, reboot, or poweroff'
+    'power:Inspect blockers, cancel deferred power, or lock/suspend/reboot/poweroff'
+    'run:Run a command while holding a sleep inhibitor'
     'update:Update hal, Arch, Flatpak, firmware, Neovim, uv, and zsh'
     'clean:Clean package caches, orphans, logs, clipboard, and trash'
     'events:Stream live Hyprland socket2 events as NDJSON'
@@ -338,10 +339,22 @@ _hal() {
       ;;
     power)
       if [[ "${words[CURRENT]}" == -* ]]; then
-        compadd -- --confirm -j --json -h --help
+        compadd -- --confirm --when-done --no-lock -j --json -h --help
       elif (( ${#pos} == 1 )); then
-        local -a a=('lock:Lock session' 'screensaver:Start screensaver' 'suspend:Suspend (needs --confirm)' 'logout:Log out (needs --confirm)' 'reboot:Reboot (needs --confirm)' 'poweroff:Power off (needs --confirm)')
+        local -a a=('status:Show pending power action & sleep blockers' 'cancel:Cancel scheduled deferred power action' 'lock:Lock session' 'screensaver:Start screensaver' 'suspend:Suspend (needs --confirm)' 'logout:Log out (needs --confirm)' 'reboot:Reboot (needs --confirm)' 'poweroff:Power off (needs --confirm)')
         _describe 'action' a
+      fi
+      ;;
+    run)
+      if [[ "${words[CURRENT]}" == -* ]] && (( ${#pos} == 1 )); then
+        local -a opts=(
+          '--who[Application or agent name shown in Power menu]:name:'
+          '--why[Reason shown for holding the sleep inhibitor]:reason:'
+          '(-h --help)'{-h,--help}'[Print help]'
+        )
+        _arguments -s $opts
+      else
+        _command_names -e
       fi
       ;;
     screenshot)

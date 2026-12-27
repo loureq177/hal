@@ -496,6 +496,7 @@ PanelWindow {
 	readonly property Item activeTipTarget: trayHovered && !trayMenu.visible ? trayHovered
 		: launcherPill.hovered && Prefs.values.barLauncher && Panels.active !== "launcher" ? launcherPill
 		: recPill.hovered && Modes.recording && !(Panels.active === "actions" && Panels.mode === "record") ? recPill
+		: powerPill.hovered && Commands.pendingPowerAction !== "" ? powerPill
 		: callPill.hovered && Modes.inCall ? callPill
 		: audioPill.hovered && Audio.playing && !(Panels.active === "actions" && Panels.mode === "sound") ? audioPill
 		: weatherPill.hovered && Weather.current !== null && Prefs.values.weather && Panels.active !== "weather" ? weatherPill
@@ -508,6 +509,8 @@ PanelWindow {
 		? (Keybinds.chordFor("Essential: Launcher") ? "Launcher · " + Keybinds.prose(Keybinds.chordFor("Essential: Launcher")) : "Launcher")
 		: activeTipTarget === recPill
 		? "Recording · click for controls · right-click to stop"
+		: activeTipTarget === powerPill
+		? [(Commands.pendingPowerMeta?.pendingLabel ?? "Scheduled power action"), Commands.sleepBlockerSummary !== "" ? "Waiting for " + Commands.sleepBlockerSummary : "Finishing up…", "Click to cancel"].join(" · ")
 		: activeTipTarget === callPill
 		? [Audio.micInUse ? (Audio.inputMuted ? "Mic muted · click to unmute" : "Mic active · click to mute") : "", Modes.camera ? "Camera active" : "", Modes.sharing ? "Screen shared" : ""].filter(t => t !== "").join("\n")
 		: activeTipTarget === audioPill
@@ -1080,6 +1083,19 @@ PanelWindow {
 					font.bold: true
 					color: Theme.critical
 				}
+			}
+
+			Pill {
+				id: powerPill
+				readonly property var meta: Commands.pendingPowerMeta
+				shown: Commands.pendingPowerAction !== ""
+				icon: meta?.icon ?? "hourglass"
+				value: meta?.pendingLabel ?? ""
+				isActive: true
+				tone: (meta?.danger ?? false) ? Theme.critical : Theme.warning
+				textColor: (meta?.danger ?? false) ? Theme.critical : Theme.warning
+				onActivated: Commands.cancelPendingPower(true)
+				onRightClicked: Commands.cancelPendingPower(true)
 			}
 
 			// A call: the microphone, red while it is on, a click mutes it for every app; the camera and the screen while shared.

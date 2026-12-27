@@ -1,6 +1,7 @@
 pragma Singleton
 import Quickshell
 import QtQuick
+import "PowerModel.js" as Power
 import "widgets"
 
 // What the desktop does: { id, name, icon, run } and maybe desc (only what the name does not
@@ -97,34 +98,109 @@ Singleton {
 		}
 	}
 
+	// Active logind sleep block inhibitors and optional deferred power action ("when done").
+	readonly property var _inhibitCmd: ["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "ListInhibitors", "--json=short"]
+	property var _powerState: Power.createState()
+	readonly property var sleepBlockers: _powerState.blockers
+	readonly property bool sleepBlocked: sleepBlockers.length > 0
+	readonly property string sleepBlockerSummary: Power.summarizeBlockers(sleepBlockers)
+	readonly property string pendingPowerAction: _powerState.pendingAction
+	readonly property var pendingPowerMeta: Power.actionMeta(pendingPowerAction)
+
+	CommandRunner {
+		id: inhibitCheck
+		mode: "replace"
+		command: root._inhibitCmd
+	}
+
+	// Polls logind only while a deferred power action is queued (zero idle polling).
+	Timer {
+		id: powerPollTimer
+		interval: Power.POLL_INTERVAL_MS
+		repeat: true
+		running: root.pendingPowerAction !== ""
+		onTriggered: root.refreshSleepBlockers()
+	}
+
+	function _handleInhibitPoll(gen: int, code: int, out: string): void {
+		var parsed = code === 0 ? Power.parseSleepBlockers(out) : { ok: false, blockers: [] };
+		var res = Power.applyPoll(root._powerState, gen, parsed.ok, parsed.blockers);
+		if (res.stale)
+			return;
+		root._powerState = res.state;
+		if (res.fire !== "")
+			root._executePowerAction(res.fire);
+	}
+
+	function _executePowerAction(actionId: string): void {
+		if (actionId === "suspend") {
+			if (Panels.locked) {
+				Quickshell.execDetached(["systemctl", "suspend", "--no-ask-password"]);
+			} else {
+				Panels.lockScreen(false);
+				suspendDelay.restart();
+			}
+		} else if (actionId === "reboot") {
+			shutdown("systemctl reboot --no-wall", "Rebooting…");
+		} else if (actionId === "poweroff") {
+			shutdown("systemctl poweroff --no-wall", "Powering off…");
+		}
+	}
+
+	function refreshSleepBlockers(): void {
+		var gen = root._powerState.generation;
+		inhibitCheck.run(root._inhibitCmd, {
+			done: (code, out) => root._handleInhibitPoll(gen, code, out)
+		});
+	}
+
+	function queuePower(actionId: string, lockNow): bool {
+		var res = Power.queue(root._powerState, actionId);
+		if (!res.ok)
+			return false;
+		inhibitCheck.cancel();
+		root._powerState = res.state;
+		if (lockNow === undefined ? true : !!lockNow)
+			Panels.lockScreen(false);
+		return true;
+	}
+
+	function cancelPendingPower(notify): string {
+		var res = Power.cancel(root._powerState);
+		inhibitCheck.cancel();
+		root._powerState = res.state;
+		if (res.cancelled !== "" && notify) {
+			var meta = Power.actionMeta(res.cancelled);
+			Quickshell.execDetached(["notify-send", "-a", "System", "-u", "low", "Scheduled " + (meta ? meta.verb : res.cancelled) + " cancelled"]);
+		}
+		return res.cancelled;
+	}
+
 	// Checks logind sleep block inhibitors before locking: when free, plays the lock animation
-	// and runs plain `systemctl suspend` (passwordless via polkit); when blocked, tries `-i`
-	// (if a polkit rule allows it) and otherwise stays unlocked and notifies which app blocks sleep.
+	// and suspends immediately; when blocked, queues deferred suspend and locks immediately
+	// unless `forceNow` was explicitly requested (in which case it attempts `-i` or notifies).
 	CommandRunner {
 		id: suspendCheck
 		mode: "replace"
-		command: ["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "ListInhibitors", "--json=short"]
+		property bool forceNow: false
+		command: root._inhibitCmd
 		onFinished: (code, out) => {
-			var blockers = [];
-			if (code === 0) {
-				try {
-					var rows = JSON.parse(out).data?.[0] ?? [];
-					for (var r of rows) {
-						if (r[3] === "block" && String(r[0]).split(":").includes("sleep"))
-							blockers.push(r[2] ? (r[1] + ": " + r[2]) : r[1]);
-					}
-				} catch (e) {}
-			}
+			var parsed = code === 0 ? Power.parseSleepBlockers(out) : { ok: false, blockers: [] };
+			var blockers = parsed.ok ? parsed.blockers : [];
 			if (blockers.length === 0) {
-				if (Panels.locked) {
-					Quickshell.execDetached(["systemctl", "suspend", "--no-ask-password"]);
-				} else {
+				root._executePowerAction("suspend");
+				return;
+			}
+			if (!suspendCheck.forceNow) {
+				var queued = Power.queue(root._powerState, "suspend", blockers);
+				if (queued.ok) {
+					inhibitCheck.cancel();
+					root._powerState = queued.state;
 					Panels.lockScreen(false);
-					suspendDelay.restart();
 				}
 				return;
 			}
-			suspendForce.blockers = blockers;
+			suspendForce.blockers = blockers.map(b => b.label);
 			suspendForce.run();
 		}
 	}
@@ -144,6 +220,12 @@ Singleton {
 	}
 
 	function suspend(): void {
+		suspendCheck.forceNow = false;
+		suspendCheck.run();
+	}
+
+	function suspendNow(): void {
+		suspendCheck.forceNow = true;
 		suspendCheck.run();
 	}
 

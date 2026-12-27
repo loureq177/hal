@@ -165,11 +165,12 @@ def hal_system(
 
 @mcp.tool(annotations=_DESTRUCTIVE)
 def hal_power(
-    action: Literal["lock", "screensaver", "suspend", "logout", "reboot", "poweroff"],
+    action: Literal["status", "cancel", "lock", "screensaver", "suspend", "logout", "reboot", "poweroff"] = "status",
     confirm: bool = False,
+    when_done: bool = False,
 ) -> dict[str, Any]:
-    """Session and power actions. Destructive actions (suspend, logout, reboot, poweroff) require confirm=true."""
-    return _call(system.op_power, action, confirm=confirm)
+    """Session, sleep-inhibitor status, deferred power, and power actions. Destructive actions (suspend, logout, reboot, poweroff) require confirm=true."""
+    return _call(system.op_power, action, confirm=confirm, when_done=when_done)
 
 
 @mcp.tool(annotations=_MUTATING)

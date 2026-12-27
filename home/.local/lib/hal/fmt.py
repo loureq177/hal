@@ -52,6 +52,7 @@ def _active_mode_labels(modes: dict[str, Any]) -> list[str]:
 
 def _fmt_shell_state(shell_data: dict[str, Any], style: Style) -> list[str]:
     panel = shell_data.get("panel") or {}
+    power = shell_data.get("power") or {}
     modes = shell_data.get("modes") or {}
     audio = shell_data.get("audio") or {}
     brightness = shell_data.get("brightness") or {}
@@ -73,6 +74,10 @@ def _fmt_shell_state(shell_data: dict[str, Any], style: Style) -> list[str]:
             f" · mic {audio.get('inputVolume', '?')}%{' (muted)' if audio.get('inputMuted') else ''}"
         ),
     ]
+    if power.get("pending"):
+        summary = power.get("summary") or ""
+        wait_suffix = f" (waiting for {summary})" if summary else ""
+        lines.insert(1, f"{style.literal}power{style.reset}      {style.yellow}{power.get('label') or power.get('pending')}{style.reset}{wait_suffix}")
     if brightness.get("available"):
         lines.append(
             f"{style.literal}display{style.reset}    {style.bar(brightness.get('percent', 0))} "
