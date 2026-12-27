@@ -195,3 +195,31 @@ function applyPoll(state, probeGen, ok, blockers) {
 		}
 	};
 }
+
+// Resolves how to execute a power action given current lock state and whether
+// sleep inhibitors are bypassed (`force`). Always locks before forced suspend
+// so `-i` never skips hypridle's before_sleep_cmd, and executes systemctl
+// directly when locked instead of hiding interactive hyprshutdown behind lock.
+function executionPlan(actionId, locked, force) {
+	var isLocked = !!locked;
+	if (actionId === "suspend") {
+		return {
+			mode: "suspend",
+			lockFirst: !isLocked,
+			command: force
+				? ["systemctl", "suspend", "-i", "--no-ask-password"]
+				: ["systemctl", "suspend", "--no-ask-password"]
+		};
+	}
+	if (actionId === "reboot") {
+		if (isLocked)
+			return { mode: "direct", lockFirst: false, command: ["systemctl", "reboot", "--no-wall"] };
+		return { mode: "hyprshutdown", lockFirst: false, postCmd: "systemctl reboot --no-wall", label: "Rebooting…" };
+	}
+	if (actionId === "poweroff") {
+		if (isLocked)
+			return { mode: "direct", lockFirst: false, command: ["systemctl", "poweroff", "--no-wall"] };
+		return { mode: "hyprshutdown", lockFirst: false, postCmd: "systemctl poweroff --no-wall", label: "Powering off…" };
+	}
+	return null;
+}
