@@ -112,12 +112,11 @@ def toml_value(v):
     return json.dumps(v, ensure_ascii=False)
 
 
-def atomic_write(path, content, *, follow_symlink=True):
+def atomic_write(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
-    target = path.resolve() if follow_symlink and path.is_symlink() else path
-    tmp = target.with_name(f".{target.name}.tmp.{os.getpid()}")
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
     tmp.write_text(content, encoding="utf-8")
-    os.replace(tmp, target)
+    os.replace(tmp, path)
 
 
 def save(choices):
@@ -129,7 +128,7 @@ def save(choices):
     ]
     for item in choices.get("special", []):
         lines += ["", "[[special]]"] + [f"{k} = {toml_value(v)}" for k, v in item.items()]
-    atomic_write(CHOICES, "\n".join(lines) + "\n", follow_symlink=False)
+    atomic_write(CHOICES, "\n".join(lines) + "\n")
     print(f"  {_GREEN}✓{_RESET} Saved: {CHOICES}")
 
 
@@ -221,12 +220,13 @@ def remove_special(catalog, choices, name):
 
 def desktop_dirs():
     data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
-    return (
+    raw = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
+    return tuple(dict.fromkeys((
         data / "applications",
+        *(Path(e) / "applications" for e in raw.split(":") if e),
         data / "flatpak/exports/share/applications",
         Path("/var/lib/flatpak/exports/share/applications"),
-        Path("/usr/share/applications"),
-    )
+    )))
 
 
 def parse_desktop_file(path):
@@ -570,7 +570,7 @@ def render(catalog, choices):
         (APPS_DIR / "apps.json", json.dumps(shell, indent=4, ensure_ascii=False) + "\n"),
         (CONFIG_DIR / "hyprland-mimeapps.list", mime),
     ):
-        atomic_write(path, content, follow_symlink=False)
+        atomic_write(path, content)
         print(f"  {_GREEN}✓{_RESET} Generated: {path}")
 
 

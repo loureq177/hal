@@ -119,11 +119,6 @@ def atomic_write(path, content):
     os.replace(tmp, path)
 
 
-def write(path, content):
-    atomic_write(path, content)
-    print(f"  {_GREEN}✓{_RESET} Generated: {path}")
-
-
 # GTK and the portals read these from dconf. Hyprland sets them again at every
 # start (--gtk): dconf needs the session bus, which install.sh may not have.
 def apply_gtk(cfg):
@@ -578,7 +573,8 @@ def _run_locked(args, reload):
     outputs = {CONFIG_DIR / target: render(template, values) for template, target in TEMPLATES.items()}
     outputs[CONFIG_DIR / "quickshell" / "ui.json"] = json.dumps({**cfg, "derived": derived}, indent=4) + "\n"
     for path, content in outputs.items():
-        write(path, content)
+        atomic_write(path, content)
+        print(f"  {_GREEN}✓{_RESET} Generated: {path}")
     if reload:
         _reload_ui(cfg, values, theme_switched)
 
