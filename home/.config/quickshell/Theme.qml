@@ -102,7 +102,7 @@ Singleton {
 		previewColors = next;
 		var ab = String(next.accent_blue ?? "").replace(/^#/, "");
 		var ap = String(next.accent_purple ?? "").replace(/^#/, "");
-		if (ab.length === 6 && ap.length === 6) {
+		if (/^[0-9a-f]{6}$/i.test(ab) && /^[0-9a-f]{6}$/i.test(ap)) {
 			desktopPreviewActive = true;
 			desktopPreview.run(["hyprctl", "eval",
 				"hl.config({ general = { col = { active_border = { colors = { 'rgba(" + ab + "ee)', 'rgba(" + ap + "ee)' }, angle = 45 } } } })"]);

@@ -24,9 +24,14 @@ def op_net(domain: str = "status", action: str = "status", target: str = "") -> 
     if dom in {"dns", "tailscale", "vpn"}:
         if dom in {"dns", "tailscale"} and (not action or action == "status"):
             return ipc.run_json([ipc.libexec("network"), "status"])
-        if dom == "vpn" and not action:
-            raise HalError("vpn id required")
-        argv = [ipc.libexec("network"), dom, *(["toggle", action] if dom == "vpn" else [action])]
+        if dom == "vpn":
+            if not action:
+                raise HalError("vpn id required")
+            if action == "status":
+                return ipc.run_json([ipc.libexec("network"), "status"])
+            argv = [ipc.libexec("network"), "vpn", *([action, target] if target else ["toggle", action])]
+        else:
+            argv = [ipc.libexec("network"), dom, action]
         txt = ipc.run(argv, check=True).stdout.decode(errors="replace").strip()
         try:
             return json.loads(txt)

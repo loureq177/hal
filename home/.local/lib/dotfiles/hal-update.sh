@@ -155,6 +155,9 @@ hal_swap_home() {
         if ((paused)); then hyprctl reload >/dev/null 2>&1 || true; fi
         return 1
     fi
+    if ((paused)); then
+        hyprctl eval 'hl.config({ misc = { disable_autoreload = false } })' >/dev/null 2>&1 || true
+    fi
 }
 
 _hal_any_changed() {

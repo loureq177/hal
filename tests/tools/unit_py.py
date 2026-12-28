@@ -2594,5 +2594,78 @@ class TestAgentSandbox(unittest.TestCase):
                 self.assertEqual(peek._load_theme_bg(), "#282a36")
 
 
+class Hal286RegressionTests(unittest.TestCase):
+    def test_shell_debug_selector_handles_split_utf8_and_blocking_io(self):
+        import codecs
+        import selectors
+
+        sd = load_module("shell_debug_286", LIBEXEC_DIR / "shell-debug")
+        r_fd, w_fd = os.pipe()
+        os.set_blocking(r_fd, False)
+        r_file = os.fdopen(r_fd, "rb", buffering=0)
+        sel = selectors.DefaultSelector()
+        sel.register(r_file, selectors.EVENT_READ, data="quickshell")
+        buffers = {"quickshell": ""}
+        decoders = {"quickshell": codecs.getincrementaldecoder("utf-8")("replace")}
+        try:
+            # Split multi-byte UTF-8 ("é" = b"\xc3\xa9") + invalid byte b"\xff" across reads.
+            os.write(w_fd, b"err \xc3")
+            self.assertEqual(list(sd._read_selector_lines(sel, buffers, 0.1, decoders)), [])
+            os.write(w_fd, b"\xa9 \xff\n")
+            lines = list(sd._read_selector_lines(sel, buffers, 0.1, decoders))
+            self.assertEqual(lines, [("quickshell", "err é \ufffd")])
+            # BlockingIOError must not unregister the stream.
+            with (
+                mock.patch.object(sd.os, "read", side_effect=BlockingIOError),
+                mock.patch.object(sel, "select", return_value=[(sel.get_key(r_file), selectors.EVENT_READ)]),
+            ):
+                self.assertEqual(list(sd._read_selector_lines(sel, buffers, 0.0, decoders)), [])
+            self.assertIn(r_file.fileno(), sel.get_map())
+        finally:
+            os.close(w_fd)
+            sel.close()
+            r_file.close()
+
+    def test_cli_window_move_braces_bluetooth_alias_vpn_and_completions(self):
+        from hal import cli, hypr, ipc, system
+        from hal import help as hal_help
+
+        dispatched: list[str] = []
+        with (
+            mock.patch.object(hypr, "_resolve_window_address", return_value="address:0x123"),
+            mock.patch.object(ipc, "hypr_dispatch", side_effect=dispatched.append),
+        ):
+            res = hypr.op_window("move", "ws{bar}", "0x123")
+        self.assertEqual(res["workspace"], "ws{bar}")
+        self.assertIn("ws{bar}", dispatched[0])
+
+        calls: list[tuple] = []
+        with mock.patch.object(ipc, "qs_hal", side_effect=lambda *a, **kw: calls.append(a) or {"items": []}):
+            rc = cli.main(["bluetooth", "toggle"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(calls[-1], ("net", "bt", "toggle", ""))
+            hal_help.complete_topic("launcher-cmds")
+            self.assertEqual(calls[-1], ("commands", "list", ""))
+            hal_help.complete_topic("apps")
+            self.assertEqual(calls[-1], ("apps", "list", ""))
+
+        ran: list[list[str]] = []
+        fake_proc = mock.Mock(stdout=b'{"vpns":[]}')
+        with mock.patch.object(ipc, "run", side_effect=lambda argv, **_kw: ran.append(argv) or fake_proc):
+            system.op_net("vpn", "up", "work-vpn")
+            self.assertEqual(ran[-1][-3:], ["vpn", "up", "work-vpn"])
+        with mock.patch.object(ipc, "run_json", side_effect=lambda argv, **_kw: ran.append(argv) or {"vpns": []}):
+            system.op_net("vpn", "status", "")
+            self.assertEqual(ran[-1][-1], "status")
+
+    def test_default_apps_duplicate_keys_and_apply_ui_toml_rollback(self):
+        da = load_module("default_apps_286", LIBEXEC_DIR / "default-apps")
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "mimeapps.list"
+            p.write_text("[Default Applications]\ntext/plain=a.desktop\ntext/plain=b.desktop\n", encoding="utf-8")
+            da.update_mimeapps_file(p, ["text/plain"], "nvim.desktop")
+            self.assertIn("text/plain=nvim.desktop", p.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

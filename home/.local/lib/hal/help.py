@@ -194,8 +194,8 @@ _TOPIC_COMPLETERS: dict[str, Any] = {
     "prefs": lambda: [f"{_esc(key)}:{_esc(str(val))}" for key, val in ipc.qs_hal("prefs", "list", "", "", timeout=1.5).items()],
     "notifs": lambda: [f"{n.get('id')}:{_esc(str(n.get('app')) + ' — ' + str(n.get('summary')))}" for n in (ipc.qs_hal("notifications", "list", "", "", timeout=1.5).get("items") or [])],
     "bt": lambda: [f"{_esc(str(d.get('name') or d.get('address')))}:{_esc(str(d.get('address')))}" for d in (ipc.qs_hal("net", "bt", "list", "", timeout=1.5).get("devices") or [])],
-    "launcher-cmds": lambda: [f"{_esc(str(c.get('id')))}:{_esc(str(c.get('name')))}" for c in (ipc.qs_hal("commands", "list", "", "", timeout=1.5).get("items") or [])],
-    "apps": lambda: [f"{_esc(str(a.get('id')))}:{_esc(str(a.get('name')))}" for a in (ipc.qs_hal("apps", "list", "", "", timeout=1.5).get("items") or [])],
+    "launcher-cmds": lambda: [f"{_esc(str(c.get('id')))}:{_esc(str(c.get('name')))}" for c in (ipc.qs_hal("commands", "list", "", timeout=1.5).get("items") or [])],
+    "apps": lambda: [f"{_esc(str(a.get('id')))}:{_esc(str(a.get('name')))}" for a in (ipc.qs_hal("apps", "list", "", timeout=1.5).get("items") or [])],
 }
 
 
