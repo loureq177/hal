@@ -25,14 +25,14 @@ Item {
 		StyledText {
 			text: Panels.now.toLocaleDateString(Qt.locale(), "dddd, d MMMM")
 			font.family: Theme.fontMono
-			font.pixelSize: Theme.fontSize
+			font.pixelSize: Math.round(Theme.fontSize * 1.25)
 			color: Theme.alpha(Theme.textMain, 0.82)
 		}
 
 		StyledText {
 			text: Qt.formatTime(Panels.now, "HH:mm")
 			font.family: Theme.fontMono
-			font.pixelSize: 88
+			font.pixelSize: 108
 			font.bold: true
 			tabular: true
 			color: Theme.textStrong
