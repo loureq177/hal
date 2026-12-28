@@ -7,6 +7,20 @@ import os
 import sys
 from typing import Any
 
+_ANSI_CODES: dict[str, str] = {
+    "bold": "\033[1m",
+    "dim": "\033[2m",
+    "green": "\033[32m",
+    "yellow": "\033[33m",
+    "red": "\033[31m",
+    "cyan": "\033[36m",
+    "header": "\033[1;32m",
+    "literal": "\033[1;36m",
+    "error": "\033[1;31m",
+    "ok": "\033[1;32m",
+    "reset": "\033[0m",
+}
+
 
 class Style:
     def __init__(self, mode: str = "auto", *, stream: Any = None) -> None:
@@ -18,22 +32,17 @@ class Style:
         else:
             enabled = bool(getattr(target, "isatty", lambda: False)())
         self.enabled = enabled
-        self.bold = "\033[1m" if enabled else ""
-        self.dim = "\033[2m" if enabled else ""
-        self.green = "\033[32m" if enabled else ""
-        self.yellow = "\033[33m" if enabled else ""
-        self.red = "\033[31m" if enabled else ""
-        self.cyan = "\033[36m" if enabled else ""
-        self.header = "\033[1;32m" if enabled else ""
-        self.literal = "\033[1;36m" if enabled else ""
-        self.error = "\033[1;31m" if enabled else ""
-        self.ok = "\033[1;32m" if enabled else ""
-        self.reset = "\033[0m" if enabled else ""
+        for name, code in _ANSI_CODES.items():
+            setattr(self, name, code if enabled else "")
 
     def bar(self, percent: int | float, width: int = 10, *, muted: bool = False) -> str:
         filled = round(max(0, min(100, round(percent))) / 100 * width)
         color = self.dim if muted else self.cyan
         return f"{color}{'━' * filled}{self.dim}{'─' * (width - filled)}{self.reset}"
+
+
+def _row(style: Style, label: str, text: str) -> str:
+    return f"{style.literal}{label}{style.reset}{' ' * max(1, 11 - len(label))}{text}"
 
 
 def _active_mode_labels(modes: dict[str, Any]) -> list[str]:
@@ -54,7 +63,6 @@ def _active_mode_labels(modes: dict[str, Any]) -> list[str]:
 def _fmt_shell_state(shell_data: dict[str, Any], style: Style) -> list[str]:
     panel = shell_data.get("panel") or {}
     power = shell_data.get("power") or {}
-    modes = shell_data.get("modes") or {}
     audio = shell_data.get("audio") or {}
     brightness = shell_data.get("brightness") or {}
     battery = shell_data.get("battery") or {}
@@ -62,63 +70,51 @@ def _fmt_shell_state(shell_data: dict[str, Any], style: Style) -> list[str]:
     look = shell_data.get("look") or {}
     notifs = shell_data.get("notifications") or {}
 
-    active_panel = panel.get("active") or "none"
     mode_suffix = f" ({panel['mode']})" if panel.get("active") and panel.get("mode") else ""
-    active_modes = _active_mode_labels(modes)
+    active_modes = _active_mode_labels(shell_data.get("modes") or {})
     volume = audio.get("volume", 0)
-    lines = [
-        f"{style.literal}panel{style.reset}      {active_panel}{mode_suffix}{' [locked]' if panel.get('locked') else ''}",
-        f"{style.literal}modes{style.reset}      {', '.join(active_modes) if active_modes else 'default'}",
-        (
-            f"{style.literal}audio{style.reset}      {style.bar(volume, muted=bool(audio.get('muted')))} "
-            f"{volume}%{' (muted)' if audio.get('muted') else ''}"
-            f" · mic {audio.get('inputVolume', '?')}%{' (muted)' if audio.get('inputMuted') else ''}"
-        ),
-    ]
+    lines = [_row(style, "panel", f"{panel.get('active') or 'none'}{mode_suffix}{' [locked]' if panel.get('locked') else ''}")]
     if power.get("pending"):
-        summary = power.get("summary") or ""
-        wait_suffix = f" (waiting for {summary})" if summary else ""
-        lines.insert(1, f"{style.literal}power{style.reset}      {style.yellow}{power.get('label') or power.get('pending')}{style.reset}{wait_suffix}")
+        wait_suffix = f" (waiting for {power['summary']})" if power.get("summary") else ""
+        lines.append(_row(style, "power", f"{style.yellow}{power.get('label') or power.get('pending')}{style.reset}{wait_suffix}"))
+    lines.append(_row(style, "modes", ", ".join(active_modes) if active_modes else "default"))
+    lines.append(
+        _row(
+            style,
+            "audio",
+            f"{style.bar(volume, muted=bool(audio.get('muted')))} {volume}%{' (muted)' if audio.get('muted') else ''}"
+            f" · mic {audio.get('inputVolume', '?')}%{' (muted)' if audio.get('inputMuted') else ''}",
+        )
+    )
     if brightness.get("available"):
         lines.append(
-            f"{style.literal}display{style.reset}    {style.bar(brightness.get('percent', 0))} "
-            f"{brightness.get('percent')}% · {style.bold}{look.get('theme') or '?'}{style.reset} · {look.get('wallpaperName') or ''}"
+            _row(
+                style,
+                "display",
+                f"{style.bar(brightness.get('percent', 0))} {brightness.get('percent')}% · {style.bold}{look.get('theme') or '?'}{style.reset} · {look.get('wallpaperName') or ''}",
+            )
         )
     if battery.get("present"):
-        lines.append(
-            f"{style.literal}battery{style.reset}    {style.bar(battery.get('percent', 0))} "
-            f"{battery.get('percent')}% ({battery.get('status')})"
-        )
-    bt = (
-        ", ".join(d.get("name", "") for d in (net.get("btConnected") or []))
-        or net.get("btStatus")
-        or ("on" if net.get("btEnabled") else "off")
-    )
-    lines.append(f"{style.literal}net{style.reset}        wifi {net.get('wifiStatus')} · bt {bt}")
-    lines.append(f"{style.literal}notifs{style.reset}     {notifs.get('count', 0)} in history ({notifs.get('toastsCount', 0)} active)")
+        lines.append(_row(style, "battery", f"{style.bar(battery.get('percent', 0))} {battery.get('percent')}% ({battery.get('status')})"))
+    bt = ", ".join(d.get("name", "") for d in (net.get("btConnected") or [])) or net.get("btStatus") or ("on" if net.get("btEnabled") else "off")
+    lines.append(_row(style, "net", f"wifi {net.get('wifiStatus')} · bt {bt}"))
+    lines.append(_row(style, "notifs", f"{notifs.get('count', 0)} in history ({notifs.get('toastsCount', 0)} active)"))
     return lines
 
 
 def _fmt_state(data: dict[str, Any], style: Style) -> str:
-    shell_data = data.get("shell") or {}
-    hypr_data = data.get("hyprland") or {}
+    shell_data, hypr_data = data.get("shell") or {}, data.get("hyprland") or {}
     lines = _fmt_shell_state(shell_data, style) if isinstance(shell_data, dict) and "error" not in shell_data else []
-
-    active_win = hypr_data.get("activeWindow")
-    if active_win:
+    if active_win := hypr_data.get("activeWindow"):
         title = str(active_win.get("title") or "")[:64]
-        lines.append(
-            f"{style.literal}window{style.reset}     {active_win.get('class')} — {title} "
-            f"{style.dim}[ws {active_win.get('workspace')}]{style.reset}"
-        )
-    monitors = hypr_data.get("monitors") or []
-    if monitors:
+        lines.append(_row(style, "window", f"{active_win.get('class')} — {title} {style.dim}[ws {active_win.get('workspace')}]{style.reset}"))
+    if monitors := hypr_data.get("monitors") or []:
         mon_txt = ", ".join(
             f"{m['name']}@{m['x']}x{m['y']}{'*' if m.get('focused') else ''}{'(off)' if not m.get('dpms') else ''}"
             for m in monitors
         )
         badge = f"{style.green}ok{style.reset}" if (hypr_data.get("monitorLayout") or {}).get("valid") else f"{style.red}invalid{style.reset}"
-        lines.append(f"{style.literal}monitors{style.reset}   {mon_txt} [{badge}]")
+        lines.append(_row(style, "monitors", f"{mon_txt} [{badge}]"))
     return "\n".join(lines)
 
 
@@ -139,9 +135,7 @@ def _fmt_health(data: dict[str, Any], style: Style) -> str:
 def _fmt_val(value: Any, style: Style) -> str:
     if isinstance(value, bool):
         return f"{style.green}on{style.reset}" if value else f"{style.dim}off{style.reset}"
-    if isinstance(value, (dict, list)):
-        return json.dumps(value, ensure_ascii=False)
-    return str(value)
+    return json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value)
 
 
 def _fmt_rows(rows: list[Any], style: Style) -> str:
@@ -149,11 +143,10 @@ def _fmt_rows(rows: list[Any], style: Style) -> str:
         return f"{style.dim}(none){style.reset}"
     if not all(isinstance(row, dict) for row in rows):
         return "\n".join(str(row) for row in rows)
-    lines = []
-    for row in rows:
-        parts = [f"{style.literal}{key}{style.reset}={_fmt_val(val, style)}" for key, val in row.items() if val not in ("", None, [], {})]
-        lines.append("  " + "  ".join(parts))
-    return "\n".join(lines)
+    return "\n".join(
+        "  " + "  ".join(f"{style.literal}{k}{style.reset}={_fmt_val(v, style)}" for k, v in row.items() if v not in ("", None, [], {}))
+        for row in rows
+    )
 
 
 def _fmt_generic(data: Any, style: Style) -> str:
@@ -171,28 +164,24 @@ def _fmt_generic(data: Any, style: Style) -> str:
     lines: list[str] = []
     for key, val in data.items():
         if isinstance(val, list) and val and isinstance(val[0], dict):
-            lines.append(f"{style.header}{key} ({len(val)}){style.reset}")
-            lines.append(_fmt_rows(val, style))
+            lines.extend((f"{style.header}{key} ({len(val)}){style.reset}", _fmt_rows(val, style)))
         else:
             lines.append(f"{style.literal}{key:<{width}}{style.reset}{_fmt_val(val, style)}")
     return "\n".join(lines)
 
 
 def format_alert_line(alert: dict[str, Any]) -> str:
-    sev = str(alert.get("severity") or "error")
-    src = str(alert.get("source") or "shell")
+    sev, src = str(alert.get("severity") or "error"), str(alert.get("source") or "shell")
     loc = f" @ {alert['location']}" if alert.get("location") else ""
     cnt = f" (×{alert['count']})" if int(alert.get("count") or 1) > 1 else ""
-    msg = str(alert.get("message") or "")
-    return f"[{src}:{sev}{loc}] {msg}{cnt}"
+    return f"[{src}:{sev}{loc}] {alert.get('message') or ''}{cnt}"
 
 
 def print_alerts(alerts: list[dict[str, Any]], color_mode: str = "auto") -> None:
     if not alerts:
         return
     style = Style(color_mode, stream=sys.stderr)
-    has_err = any(alert.get("severity") == "error" for alert in alerts)
-    color = style.error if has_err else style.yellow
+    color = style.error if any(alert.get("severity") == "error" for alert in alerts) else style.yellow
     print(f"{color}alert:{style.reset} {len(alerts)} live issue(s) detected:", file=sys.stderr)
     for alert in alerts:
         print(f"  • {format_alert_line(alert)}", file=sys.stderr)
