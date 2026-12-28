@@ -12,6 +12,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -23,11 +24,8 @@ from typing import Any
 
 import gi
 
-gi.require_version("Gdk", "4.0")
-gi.require_version("Gio", "2.0")
-gi.require_version("GLib", "2.0")
-gi.require_version("GLibUnix", "2.0")
-gi.require_version("Gtk", "4.0")
+for _mod, _ver in (("Gdk", "4.0"), ("Gio", "2.0"), ("GLib", "2.0"), ("GLibUnix", "2.0"), ("Gtk", "4.0")):
+    gi.require_version(_mod, _ver)
 
 from gi.repository import Gdk, Gio, GLib, GLibUnix, Gtk  # noqa: E402
 
@@ -36,32 +34,25 @@ WINDOW_TITLE = "Agent Sandbox"
 SPECIAL_FULL = "special:sandbox"
 FRAME_INTERVAL_SEC = 0.08
 IDLE_POLL_SEC = 0.8
+_SANDBOX_ENV_KEYS = (
+    ("runtimeDir", "XDG_RUNTIME_DIR"),
+    ("waylandDisplay", "WAYLAND_DISPLAY"),
+    ("hyprlandSignature", "HYPRLAND_INSTANCE_SIGNATURE"),
+)
 
 
-def _read_ppm_tokens(data: bytes, count: int) -> tuple[list[bytes], int]:
-    n, pos = len(data), 0
-    tokens: list[bytes] = []
-    while len(tokens) < count:
-        while pos < n and data[pos] in b" \t\r\n":
-            pos += 1
-        if pos >= n:
-            raise ValueError("truncated PPM header")
-        if data[pos] == ord("#"):
-            nl = data.find(b"\n", pos)
-            if nl < 0:
-                raise ValueError("unterminated PPM comment")
-            pos = nl + 1
-            continue
-        start = pos
-        while pos < n and data[pos] not in b" \t\r\n#":
-            pos += 1
-        tokens.append(data[start:pos])
-    return tokens, pos
+_PPM_TOKEN_RE = re.compile(rb"(?:[ \t\r\n]+|#[^\n]*\n)*([^\s#]+)")
 
 
 def parse_ppm(data: bytes) -> tuple[int, int, bytes]:
     """Parse a binary P6 PPM image buffer into (width, height, rgb_bytes)."""
-    tokens, pos = _read_ppm_tokens(data, 4)
+    pos, tokens = 0, []
+    for _ in range(4):
+        m = _PPM_TOKEN_RE.match(data, pos)
+        if m is None:
+            raise ValueError("truncated PPM header")
+        tokens.append(m.group(1))
+        pos = m.end()
     if tokens[0] != b"P6":
         raise ValueError(f"unsupported PPM magic: {tokens[0]!r}")
     width, height, maxval = int(tokens[1]), int(tokens[2]), int(tokens[3])
@@ -69,8 +60,7 @@ def parse_ppm(data: bytes) -> tuple[int, int, bytes]:
         raise ValueError(f"invalid PPM dimensions/maxval: {width}x{height} ({maxval})")
     if pos >= len(data) or data[pos] not in b" \t\r\n":
         raise ValueError("missing whitespace after PPM header")
-    pixel_start = pos + 1
-    expected = width * height * 3
+    pixel_start, expected = pos + 1, width * height * 3
     if len(data) - pixel_start < expected:
         raise ValueError("truncated PPM pixel payload")
     return width, height, data[pixel_start : pixel_start + expected]
@@ -84,21 +74,16 @@ def _is_hyprland_alive(pid: int) -> bool:
     except OSError:
         return False
     start, end = stat.find("("), stat.rfind(")")
-    if start < 0 or end <= start:
-        return False
-    return stat[start + 1 : end] == "Hyprland" and not stat[end + 2 :].lstrip().startswith("Z")
+    return start >= 0 and end > start and stat[start + 1 : end] == "Hyprland" and not stat[end + 2 :].lstrip().startswith("Z")
 
 
 def _load_theme_bg() -> str:
     cfg = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "quickshell/ui.json"
-    try:
-        data = json.loads(cfg.read_text(encoding="utf-8"))
-        colors = data.get("colors") or {}
+    with contextlib.suppress(OSError, ValueError):
+        colors = json.loads(cfg.read_text(encoding="utf-8")).get("colors") or {}
         color = str(colors.get("bg_deep") or colors.get("bgDeep") or "")
         if color.startswith("#") and len(color) in {4, 7}:
             return color
-    except (OSError, ValueError):
-        pass
     return "#0d1117"
 
 
@@ -114,8 +99,7 @@ def _query_special_visible() -> bool:
 
 
 def _host_socket2_path() -> Path | None:
-    rt = os.environ.get("XDG_RUNTIME_DIR", "")
-    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+    rt, sig = os.environ.get("XDG_RUNTIME_DIR", ""), os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
     if not rt or not sig:
         return None
     sock = Path(rt) / "hypr" / sig / ".socket2.sock"
@@ -139,32 +123,27 @@ class SandboxPeekApp(Gtk.Application):
         self.frame_scheduled = False
 
     def _read_state(self) -> dict[str, Any]:
-        try:
+        with contextlib.suppress(OSError, ValueError):
             data = json.loads(self.state_path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            return {}
+            if isinstance(data, dict):
+                return data
+        return {}
 
     def _build_sandbox_env(self) -> dict[str, str]:
-        env = dict(os.environ)
-        if self.state.get("runtimeDir"):
-            env["XDG_RUNTIME_DIR"] = str(self.state["runtimeDir"])
-        if self.state.get("waylandDisplay"):
-            env["WAYLAND_DISPLAY"] = str(self.state["waylandDisplay"])
-        if self.state.get("hyprlandSignature"):
-            env["HYPRLAND_INSTANCE_SIGNATURE"] = str(self.state["hyprlandSignature"])
-        return env
+        return {
+            **os.environ,
+            **{env_k: str(self.state[k]) for k, env_k in _SANDBOX_ENV_KEYS if self.state.get(k)},
+        }
 
     def _apply_pending_frame(self) -> bool:
         with self.frame_lock:
-            frame = self.pending_frame
-            self.pending_frame = None
-            self.frame_scheduled = False
+            frame, self.pending_frame, self.frame_scheduled = self.pending_frame, None, False
         if frame is None or self.picture is None:
             return False
         width, height, rgb = frame
-        texture = Gdk.MemoryTexture.new(width, height, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(rgb), width * 3)
-        self.picture.set_paintable(texture)
+        self.picture.set_paintable(
+            Gdk.MemoryTexture.new(width, height, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(rgb), width * 3)
+        )
         if self.placeholder is not None and self.placeholder.get_visible():
             self.placeholder.set_visible(False)
         return False
@@ -178,18 +157,13 @@ class SandboxPeekApp(Gtk.Application):
                 continue
             t0 = time.monotonic()
             self._capture_once()
-            remaining = FRAME_INTERVAL_SEC - (time.monotonic() - t0)
-            if remaining > 0:
+            if (remaining := FRAME_INTERVAL_SEC - (time.monotonic() - t0)) > 0:
                 self.stop_event.wait(timeout=remaining)
 
     def _capture_once(self) -> None:
         try:
             proc = subprocess.run(
-                ["grim", "-t", "ppm", "-"],
-                env=self.sandbox_env,
-                capture_output=True,
-                timeout=2.0,
-                check=False,
+                ["grim", "-t", "ppm", "-"], env=self.sandbox_env, capture_output=True, timeout=2.0, check=False
             )
             if proc.returncode != 0 or not proc.stdout:
                 return
@@ -203,8 +177,7 @@ class SandboxPeekApp(Gtk.Application):
                 GLib.idle_add(self._apply_pending_frame)
 
     def _visibility_loop(self) -> None:
-        sock_path = _host_socket2_path()
-        if sock_path is None:
+        if (sock_path := _host_socket2_path()) is None:
             return
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             try:
@@ -233,8 +206,7 @@ class SandboxPeekApp(Gtk.Application):
     def _handle_hypr_event(self, line: str) -> None:
         if not line.startswith("activespecial>>"):
             return
-        payload = line[len("activespecial>>") :]
-        ws_name = payload.split(",", 1)[0]
+        ws_name = line[len("activespecial>>") :].split(",", 1)[0]
         if ws_name == SPECIAL_FULL:
             self.visible_event.set()
         elif not _query_special_visible():
@@ -249,37 +221,22 @@ class SandboxPeekApp(Gtk.Application):
         if self.sandbox_pid <= 1 or not _is_hyprland_alive(self.sandbox_pid):
             self.quit()
             return
-        bg = _load_theme_bg()
-        css = Gtk.CssProvider()
-        css.load_from_string(f"window {{ background: {bg}; }} label {{ color: #8b949e; font-size: 14px; }}")
-        display = Gdk.Display.get_default()
-        if display is not None:
+        if (display := Gdk.Display.get_default()) is not None:
+            css = Gtk.CssProvider()
+            css.load_from_string(f"window {{ background: {_load_theme_bg()}; }} label {{ color: #8b949e; font-size: 14px; }}")
             Gtk.StyleContext.add_provider_for_display(display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-        win = Gtk.ApplicationWindow(application=self)
-        win.set_title(WINDOW_TITLE)
-        win.set_decorated(False)
+        win = Gtk.ApplicationWindow(application=self, title=WINDOW_TITLE, decorated=False)
         win.set_default_size(1280, 720)
+        pic = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, hexpand=True, vexpand=True)
+        label = Gtk.Label(label="Connecting to agent sandbox…", halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        self.picture, self.placeholder = pic, label
 
-        overlay = Gtk.Overlay()
-        pic = Gtk.Picture()
-        pic.set_content_fit(Gtk.ContentFit.CONTAIN)
-        pic.set_can_shrink(True)
-        pic.set_hexpand(True)
-        pic.set_vexpand(True)
-        self.picture = pic
-        overlay.set_child(pic)
-
-        label = Gtk.Label(label="Connecting to agent sandbox…")
-        label.set_halign(Gtk.Align.CENTER)
-        label.set_valign(Gtk.Align.CENTER)
-        self.placeholder = label
+        overlay = Gtk.Overlay(child=pic)
         overlay.add_overlay(label)
-
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", self._on_key_pressed)
         win.add_controller(keys)
-
         win.set_child(overlay)
         win.connect("close-request", lambda _w: self.stop_event.set() or False)
         win.present()
@@ -308,8 +265,7 @@ class SandboxPeekApp(Gtk.Application):
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Live read-only GTK4 peek viewer for HAL agent sandbox")
     parser.add_argument("--state", type=Path, required=True, help="Path to host hal_sandbox state JSON")
-    args = parser.parse_args(argv)
-    app = SandboxPeekApp(args.state)
+    app = SandboxPeekApp(parser.parse_args(argv).state)
     for sig in (signal.SIGINT, signal.SIGTERM):
         GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, sig, lambda: app.quit() or False)
     return app.run([])

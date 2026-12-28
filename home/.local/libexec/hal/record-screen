@@ -21,7 +21,6 @@ OVERLAY_REQ_FILE="$RUN_DIR/record_overlay_req"
 OVERLAY_ANS_FILE="$RUN_DIR/record_overlay_ans"
 CAM_SAVED_FILE="$RUN_DIR/record_cam_saved"
 CAM_SPAWN_FILE="$RUN_DIR/recording_webcam_spawn"
-
 CAM_PID_FILE="$RUN_DIR/recording_webcam.pid"
 MIX_MODULE_FILE="$RUN_DIR/recording_mix_module"
 AUDIO_LOOP_FILE="$RUN_DIR/recording_audio_loop"
@@ -29,6 +28,7 @@ MIC_LOOP_FILE="$RUN_DIR/recording_mic_loop"
 MIC_SOURCE_FILE="$RUN_DIR/recording_mic_source"
 MIC_WATCH_PID_FILE="$RUN_DIR/recording_mic_watch.pid"
 MIC_UNMUTED="$RUN_DIR/recording_mic_unmuted"
+
 CAM_TITLE="WebcamOverlay"
 CAM_MARGIN=16
 CAM_MIN_SIDE=120
@@ -54,6 +54,29 @@ if [[ -r "$CFG_DIR/quickshell/ui.json" ]]; then
     )
 fi
 
+atomic_write_file() {
+    local dest=$1 tmp="$1.tmp.$$"
+    shift
+    # shellcheck disable=SC2059
+    printf "$@" >"$tmp"
+    mv -f "$tmp" "$dest"
+}
+
+rec_notify() { notify-send --app-name "Screen recording" "$@" 2>/dev/null || true; }
+
+rec_warn() {
+    play_sound dialog-warning
+    rec_notify -t 5000 -i "$1" "$2" "$3"
+}
+
+abs() { echo $(($1 < 0 ? -$1 : $1)); }
+clamp() { echo $(($1 < $2 ? $2 : $1 > $3 ? $3 : $1)); }
+
+cam_client_query() {
+    hyprctl clients -j 2>/dev/null |
+        jq -r --arg t "$CAM_TITLE" "first(.[] | select(.title == \$t) | $1) // empty"
+}
+
 unload_module_file() {
     local f=$1 mod
     [[ -f "$f" ]] || return 0
@@ -62,88 +85,56 @@ unload_module_file() {
     [[ -z "$mod" ]] || pactl unload-module "$mod" 2>/dev/null || true
 }
 
-cam_running() {
-    [[ -f "$CAM_PID_FILE" ]] && kill -0 "$(<"$CAM_PID_FILE")" 2>/dev/null
-}
+cam_running() { [[ -f "$CAM_PID_FILE" ]] && kill -0 "$(<"$CAM_PID_FILE")" 2>/dev/null; }
 
 recorder_running() {
-    if pgrep -f "$GSR_PROC_PATTERN" >/dev/null; then
-        return 0
-    fi
+    pgrep -f "$GSR_PROC_PATTERN" >/dev/null && return 0
     [[ -f "$REC_PID_FILE" ]] && kill -0 "$(<"$REC_PID_FILE")" 2>/dev/null
 }
 
 write_state() {
-    local a=false m=false c=false tmp
+    local a=false m=false c=false
     [[ -f "$AUDIO_LOOP_FILE" ]] && a=true
     [[ -f "$MIC_LOOP_FILE" ]] && m=true
     cam_running && c=true
-    tmp="$STATE_FILE.tmp.$$"
-    printf '{"audio":%s,"mic":%s,"cam":%s}\n' "$a" "$m" "$c" >"$tmp"
-    mv -f "$tmp" "$STATE_FILE"
+    atomic_write_file "$STATE_FILE" '{"audio":%s,"mic":%s,"cam":%s}\n' "$a" "$m" "$c"
 }
 
 # Persist any manual drag or resize of the live webcam window back to Quickshell Prefs.
 save_webcam_geometry() {
-    [[ -f "$CAM_SPAWN_FILE" ]] || return 0
-    cam_running || return 0
+    [[ -f "$CAM_SPAWN_FILE" ]] && cam_running || return 0
     local spawn_x spawn_y spawn_at_x spawn_at_y spawn_w spawn_h req_w req_h ux uy uw uh
     read -r spawn_x spawn_y spawn_at_x spawn_at_y spawn_w spawn_h req_w req_h ux uy uw uh <"$CAM_SPAWN_FILE" || return 0
     local at_x at_y cur_w cur_h
-    read -r at_x at_y cur_w cur_h < <(
-        hyprctl clients -j 2>/dev/null |
-            jq -r --arg t "$CAM_TITLE" 'first(.[] | select(.title == $t) | "\(.at[0]) \(.at[1]) \(.size[0]) \(.size[1])") // empty'
-    ) || return 0
+    read -r at_x at_y cur_w cur_h < <(cam_client_query '"\(.at[0]) \(.at[1]) \(.size[0]) \(.size[1])"') || return 0
     [[ -n "${cur_w:-}" && -n "${cur_h:-}" ]] || return 0
 
-    local dx=$((at_x - spawn_at_x)) dy=$((at_y - spawn_at_y))
-    local dw=$((cur_w - spawn_w)) dh=$((cur_h - spawn_h))
-    ((dx < 0)) && dx=$((-dx))
-    ((dy < 0)) && dy=$((-dy))
-    ((dw < 0)) && dw=$((-dw))
-    ((dh < 0)) && dh=$((-dh))
-
     local moved=false resized=false
-    ((dx > 4 || dy > 4)) && moved=true
-    ((dw > 4 || dh > 4)) && resized=true
-    if ! $moved && ! $resized; then
-        return 0
-    fi
+    (($(abs $((at_x - spawn_at_x))) > 4 || $(abs $((at_y - spawn_at_y))) > 4)) && moved=true
+    (($(abs $((cur_w - spawn_w))) > 4 || $(abs $((cur_h - spawn_h))) > 4)) && resized=true
+    $moved || $resized || return 0
 
-    local save_w=$req_w save_h=$req_h
+    local save_w=$req_w save_h=$req_h save_x=$spawn_x save_y=$spawn_y
     if $resized; then
         save_w=$cur_w
         save_h=$cur_h
     fi
+    local outer_x=$((at_x - BORDER_SIZE)) outer_y=$((at_y - BORDER_SIZE))
+    local span_x=$((uw - cur_w - 2 * BORDER_SIZE - 2 * CAM_MARGIN))
+    local span_y=$((uh - cur_h - 2 * BORDER_SIZE - 2 * CAM_MARGIN))
+    ((span_x > 0)) && save_x=$(clamp $((((outer_x - (ux + CAM_MARGIN)) * 1000 + span_x / 2) / span_x)) 0 1000)
+    ((span_y > 0)) && save_y=$(clamp $((((outer_y - (uy + CAM_MARGIN)) * 1000 + span_y / 2) / span_y)) 0 1000)
 
-    local save_x=$spawn_x save_y=$spawn_y
-    if $moved || $resized; then
-        local outer_x=$((at_x - BORDER_SIZE)) outer_y=$((at_y - BORDER_SIZE))
-        local span_x=$((uw - cur_w - 2 * BORDER_SIZE - 2 * CAM_MARGIN))
-        local span_y=$((uh - cur_h - 2 * BORDER_SIZE - 2 * CAM_MARGIN))
-        if ((span_x > 0)); then
-            save_x=$((((outer_x - (ux + CAM_MARGIN)) * 1000 + span_x / 2) / span_x))
-            ((save_x < 0)) && save_x=0
-            ((save_x > 1000)) && save_x=1000
-        fi
-        if ((span_y > 0)); then
-            save_y=$((((outer_y - (uy + CAM_MARGIN)) * 1000 + span_y / 2) / span_y))
-            ((save_y < 0)) && save_y=0
-            ((save_y > 1000)) && save_y=1000
-        fi
-    fi
-
-    local tmp="$CAM_SAVED_FILE.tmp.$$"
-    printf '%d %d %d %d %s\n' "$save_x" "$save_y" "$save_w" "$save_h" "${EPOCHREALTIME/[.,]/}" >"$tmp"
-    mv -f "$tmp" "$CAM_SAVED_FILE"
+    atomic_write_file "$CAM_SAVED_FILE" '%d %d %d %d %s\n' \
+        "$save_x" "$save_y" "$save_w" "$save_h" "${EPOCHREALTIME/[.,]/}"
 
     if [[ -f "$STATUS_FILE" ]]; then
-        local file geom stmp="$STATUS_FILE.tmp.$$"
+        local file geom
         file=$(sed -n '1p' "$STATUS_FILE")
         geom=$(sed -n '2p' "$STATUS_FILE")
         if [[ -n "$file" && -n "$geom" ]]; then
-            printf '%s\n%s\n%d %d %d %d\n' "$file" "$geom" "$save_x" "$save_y" "$save_w" "$save_h" >"$stmp"
-            mv -f "$stmp" "$STATUS_FILE"
+            atomic_write_file "$STATUS_FILE" '%s\n%s\n%d %d %d %d\n' \
+                "$file" "$geom" "$save_x" "$save_y" "$save_w" "$save_h"
         fi
     fi
 }
@@ -258,9 +249,7 @@ set_mic_audio() {
             return 0
         fi
         source=$(pactl get-default-source 2>/dev/null) || source=""
-        [[ -n "$source" ]] || return 0
-        mic_load_loopback "$source" || return 0
-        mic_watch_start
+        [[ -n "$source" ]] && mic_load_loopback "$source" && mic_watch_start || return 0
     else
         mic_watch_stop
         unload_module_file "$MIC_LOOP_FILE"
@@ -287,9 +276,8 @@ parse_gsr_region() {
 }
 
 last_log_line() {
-    local file=$1
-    [[ -s "$file" ]] || return 0
-    awk 'NF { line = $0 } END { print line }' "$file" 2>/dev/null || true
+    [[ -s "$1" ]] || return 0
+    awk 'NF { line = $0 } END { print line }' "$1" 2>/dev/null || true
 }
 
 # Mix through a dedicated null sink so computer audio and microphone can be
@@ -320,21 +308,18 @@ webcam_device() {
     done
 }
 
-# Focused monitor's logical rect ("x,y WxH"), matching output_rects in capture.sh.
+# Focused monitor's logical rect ("x,y WxH"), reusing output_rects from capture.sh.
 focused_monitor_geom() {
-    timeout 5 hyprctl monitors -j 2>/dev/null | jq -r '
-      (first(.[] | select(.focused)) // .[0]) // empty |
-      (if .transform % 2 == 1 then [.height, .width] else [.width, .height] end) as $s |
-      "\(.x),\(.y) \($s[0] / .scale | floor)x\($s[1] / .scale | floor)"
-    ' 2>/dev/null || true
+    local mons
+    mons=$(timeout 5 hyprctl monitors -j 2>/dev/null || echo "[]")
+    output_rects "$(jq -c '[first(.[] | select(.focused)) // .[0] | select(. != null)]' <<<"$mons" 2>/dev/null || echo "[]")"
 }
 
 # Top edge below the bar for camera placement inside GEOM ("x,y WxH").
 region_safe_top() {
     local x y w h
     IFS=', x' read -r x y w h <<<"$1"
-    local cx=$((x + w / 2)) cy=$((y + h / 2))
-    local mons ws mon_y fs=false
+    local cx=$((x + w / 2)) cy=$((y + h / 2)) mons ws mon_y fs=false
     mons=$(timeout 5 hyprctl monitors -j 2>/dev/null || echo "[]")
     ws=$(timeout 5 hyprctl workspaces -j 2>/dev/null || echo "[]")
     read -r mon_y fs < <(
@@ -360,25 +345,18 @@ region_safe_top() {
 # Clamp requested camera size to the usable region while preserving aspect ratio.
 clamp_cam_size() {
     local req_w=$1 req_h=$2 uw=$3 uh=$4
-    local avail_w=$((uw - 2 * CAM_MARGIN - 2 * BORDER_SIZE))
-    local avail_h=$((uh - 2 * CAM_MARGIN - 2 * BORDER_SIZE))
+    local pad=$((2 * CAM_MARGIN + 2 * BORDER_SIZE))
+    local avail_w=$((uw - pad)) avail_h=$((uh - pad))
     ((avail_w < 64)) && avail_w=64
     ((avail_h < 64)) && avail_h=64
 
-    local max_w=$((uw * 45 / 100)) max_h=$((uh * 45 / 100))
-    ((max_w > CAM_MAX_SIDE)) && max_w=$CAM_MAX_SIDE
-    ((max_h > CAM_MAX_SIDE)) && max_h=$CAM_MAX_SIDE
-    ((max_w > avail_w)) && max_w=$avail_w
-    ((max_h > avail_h)) && max_h=$avail_h
-    local min_w=$CAM_MIN_SIDE min_h=$CAM_MIN_SIDE
-    ((min_w > avail_w)) && min_w=$avail_w
-    ((min_h > avail_h)) && min_h=$avail_h
-    ((max_w < min_w)) && max_w=$min_w
-    ((max_h < min_h)) && max_h=$min_h
+    local min_w=$((CAM_MIN_SIDE < avail_w ? CAM_MIN_SIDE : avail_w))
+    local min_h=$((CAM_MIN_SIDE < avail_h ? CAM_MIN_SIDE : avail_h))
+    local max_w max_h
+    max_w=$(clamp $((uw * 45 / 100)) "$min_w" $((CAM_MAX_SIDE < avail_w ? CAM_MAX_SIDE : avail_w)))
+    max_h=$(clamp $((uh * 45 / 100)) "$min_h" $((CAM_MAX_SIDE < avail_h ? CAM_MAX_SIDE : avail_h)))
 
-    local w=$req_w h=$req_h
-    ((w < min_w)) && w=$min_w
-    ((h < min_h)) && h=$min_h
+    local w=$((req_w < min_w ? min_w : req_w)) h=$((req_h < min_h ? min_h : req_h))
     local scale=1000 sw=1000 sh=1000
     ((w > max_w)) && sw=$((max_w * 1000 / w))
     ((h > max_h)) && sh=$((max_h * 1000 / h))
@@ -397,34 +375,25 @@ clamp_cam_size() {
 # float a resizable, center-cropped camera inside the padded recording region.
 start_webcam() {
     local geom=$1 pos_x=${2:-$CAM_DEFAULT_X} pos_y=${3:-$CAM_DEFAULT_Y} req_w=${4:-$CAM_DEFAULT_W} req_h=${5:-$CAM_DEFAULT_H}
-    if cam_running; then
-        return 0
-    fi
+    cam_running && return 0
     local dev
     dev=$(webcam_device)
     if [[ -z "$dev" ]]; then
-        notify-send --app-name "Screen recording" -i "dialog-warning" "No camera found" "Recording without the camera overlay" 2>/dev/null || true
+        rec_notify -i "dialog-warning" "No camera found" "Recording without the camera overlay"
         return 0
     fi
     local x y w h safe_top ux uy uw uh cam_w cam_h cam_x cam_y addr
     IFS=', x' read -r x y w h <<<"$geom"
     safe_top=$(region_safe_top "$geom")
-    ux=$x
-    uy=$safe_top
-    uw=$w
-    uh=$((y + h - safe_top))
+    ux=$x uy=$safe_top uw=$w uh=$((y + h - safe_top))
     read -r cam_w cam_h < <(clamp_cam_size "$req_w" "$req_h" "$uw" "$uh")
 
-    local outer_w=$((cam_w + 2 * BORDER_SIZE))
-    local outer_h=$((cam_h + 2 * BORDER_SIZE))
-    local span_x=$((uw - outer_w - 2 * CAM_MARGIN))
-    local span_y=$((uh - outer_h - 2 * CAM_MARGIN))
+    local span_x=$((uw - cam_w - 2 * BORDER_SIZE - 2 * CAM_MARGIN))
+    local span_y=$((uh - cam_h - 2 * BORDER_SIZE - 2 * CAM_MARGIN))
     ((span_x < 0)) && span_x=0
     ((span_y < 0)) && span_y=0
-    local outer_x=$((ux + CAM_MARGIN + (span_x * pos_x + 500) / 1000))
-    local outer_y=$((uy + CAM_MARGIN + (span_y * pos_y + 500) / 1000))
-    cam_x=$((outer_x + BORDER_SIZE))
-    cam_y=$((outer_y + BORDER_SIZE))
+    cam_x=$((ux + CAM_MARGIN + (span_x * pos_x + 500) / 1000 + BORDER_SIZE))
+    cam_y=$((uy + CAM_MARGIN + (span_y * pos_y + 500) / 1000 + BORDER_SIZE))
 
     python3 "$WEBCAM_HELPER" "$dev" "$cam_w" "$cam_h" "$CAM_TITLE" 200>&- >/dev/null 2>&1 &
     echo $! >"$CAM_PID_FILE"
@@ -432,7 +401,7 @@ start_webcam() {
 
     addr=""
     for _ in $(seq 1 60); do
-        addr=$(hyprctl clients -j 2>/dev/null | jq -r --arg t "$CAM_TITLE" 'first(.[] | select(.title == $t) | .address) // empty')
+        addr=$(cam_client_query '.address')
         [[ -z "$addr" ]] || break
         sleep 0.05
     done
@@ -444,17 +413,14 @@ start_webcam() {
 }
 
 ask_overlay() {
-    local req=$1 token="${EPOCHREALTIME/[.,]/}_$$" ans="" line_tok="" tmp="$OVERLAY_REQ_FILE.tmp.$$"
+    local req=$1 token="${EPOCHREALTIME/[.,]/}_$$" ans="" line_tok=""
     rm -f "$OVERLAY_ANS_FILE" "$OVERLAY_REQ_FILE"
-    printf '%s %s\n' "$token" "$req" >"$tmp"
-    mv -f "$tmp" "$OVERLAY_REQ_FILE"
+    atomic_write_file "$OVERLAY_REQ_FILE" '%s %s\n' "$token" "$req"
     for _ in $(seq 1 2000); do
         if [[ -s "$OVERLAY_ANS_FILE" ]]; then
             read -r line_tok ans <"$OVERLAY_ANS_FILE" || true
             ans=${ans%$'\r'}
-            if [[ "$line_tok" == "$token" ]]; then
-                break
-            fi
+            [[ "$line_tok" == "$token" ]] && break
             ans=""
         fi
         sleep 0.03
@@ -469,41 +435,27 @@ pick_webcam_placement() {
     ans=$(ask_overlay "place $geom $safe_top")
     read -r status px py w h <<<"$ans" || true
     if [[ "$status" == ok && "$px" =~ ^[0-9]+$ && "$py" =~ ^[0-9]+$ && "$w" =~ ^[0-9]+$ && "$h" =~ ^[0-9]+$ ]]; then
-        CAM_X="$px"
-        CAM_Y="$py"
-        CAM_W="$w"
-        CAM_H="$h"
+        CAM_X="$px" CAM_Y="$py" CAM_W="$w" CAM_H="$h"
         return 0
     fi
     return 1
 }
 
-run_countdown() {
-    local geom=$1 secs=$2 ans
-    ans=$(ask_overlay "countdown $geom $secs")
-    [[ "$ans" == go ]]
-}
+run_countdown() { [[ "$(ask_overlay "countdown $1 $2")" == go ]]; }
 
 read_cam_prefs() {
-    local prefs="$CFG_DIR/quickshell/prefs.json"
+    local prefs="$CFG_DIR/quickshell/prefs.json" vals=() names=(CAM_X CAM_Y CAM_W CAM_H) i
     [[ -r "$prefs" ]] || return 0
-    local x y w h
-    read -r x y w h < <(
+    read -r -a vals < <(
         jq -r '[(.recordCamX // 1000), (.recordCamY // 1000), (.recordCamW // 360), (.recordCamH // 202)] | @tsv' \
             "$prefs" 2>/dev/null || true
     )
-    if [[ -z "$CAM_X" && "${x:-}" =~ ^[0-9]+$ ]]; then
-        CAM_X="$x"
-    fi
-    if [[ -z "$CAM_Y" && "${y:-}" =~ ^[0-9]+$ ]]; then
-        CAM_Y="$y"
-    fi
-    if [[ -z "$CAM_W" && "${w:-}" =~ ^[0-9]+$ ]]; then
-        CAM_W="$w"
-    fi
-    if [[ -z "$CAM_H" && "${h:-}" =~ ^[0-9]+$ ]]; then
-        CAM_H="$h"
-    fi
+    for i in 0 1 2 3; do
+        local -n ref="${names[$i]}"
+        if [[ -z "$ref" && "${vals[$i]:-}" =~ ^[0-9]+$ ]]; then
+            ref="${vals[$i]}"
+        fi
+    done
     return 0
 }
 
@@ -547,32 +499,30 @@ reveal_file() {
 notify_saved() {
     local file=$1 action
     # No timeout: notify-send waits while the center keeps it, so buttons work there too.
-    action=$(notify-send \
-        --app-name "Screen recording" \
-        -i "camera-video" \
-        -A "default=Play" \
-        -A "copy=Copy path" \
-        -A "reveal=Go to file" \
-        "Recording saved" \
-        "$file" 2>/dev/null || true)
-
+    action=$(rec_notify -i "camera-video" \
+        -A "default=Play" -A "copy=Copy path" -A "reveal=Go to file" \
+        "Recording saved" "$file")
     case "$action" in
     default)
         if command -v showtime >/dev/null 2>&1; then
             showtime "$file" >/dev/null 2>&1 &
-            disown
         else
             xdg-open "$file" >/dev/null 2>&1 &
-            disown
         fi
+        disown
         ;;
-    copy)
-        printf '%s' "$file" | wl-copy 2>/dev/null || true
-        ;;
-    reveal)
-        reveal_file "$file"
-        ;;
+    copy) printf '%s' "$file" | wl-copy 2>/dev/null || true ;;
+    reveal) reveal_file "$file" ;;
     esac
+}
+
+finish_recording() {
+    local file=$1 empty_icon=$2 empty_msg=$3
+    if [[ -n "$file" && -s "$file" ]]; then
+        notify_saved "$file"
+    else
+        rec_warn "$empty_icon" "Recording stopped" "$empty_msg"
+    fi
 }
 
 lock_record_ctrl() {
@@ -590,15 +540,12 @@ stop_recording() {
 
     # Prefer GSR's IPC stop when its socket is live (waits until MP4 is finalized),
     # falling back to SIGTERM (unlike SIGINT, never SIG_IGN when backgrounded from bash).
-    if [[ -S "$GSR_IPC_SOCK" ]] && command -v gsr-cli >/dev/null 2>&1; then
-        if timeout 5 gsr-cli -ipc "$GSR_IPC_SOCK" stop >/dev/null 2>&1; then
-            stopped=true
-        fi
-    fi
-    if ! $stopped && [[ -n "$pid" ]] && kill -TERM "$pid" 2>/dev/null; then
+    if [[ -S "$GSR_IPC_SOCK" ]] && command -v gsr-cli >/dev/null 2>&1 &&
+        timeout 5 gsr-cli -ipc "$GSR_IPC_SOCK" stop >/dev/null 2>&1; then
         stopped=true
-    fi
-    if ! $stopped && pkill -TERM -f "$GSR_PROC_PATTERN" 2>/dev/null; then
+    elif [[ -n "$pid" ]] && kill -TERM "$pid" 2>/dev/null; then
+        stopped=true
+    elif pkill -TERM -f "$GSR_PROC_PATTERN" 2>/dev/null; then
         stopped=true
     fi
 
@@ -623,13 +570,7 @@ stop_recording() {
 
     cleanup_extras
     exec 200>&-
-
-    if [[ -n "$file" && -s "$file" ]]; then
-        notify_saved "$file"
-    else
-        play_sound dialog-warning
-        notify-send --app-name "Screen recording" -t 5000 "Recording stopped" -i "camera-video" "No file was saved" 2>/dev/null || true
-    fi
+    finish_recording "$file" "camera-video" "No file was saved"
     exit 0
 }
 
@@ -668,26 +609,14 @@ esac
 # Unified control lock prevents start and stop from overlapping.
 lock_record_ctrl
 mkdir -p "$OUT_DIR"
-
-if recorder_running; then
-    stop_recording
-fi
+recorder_running && stop_recording
 
 # A previous recording that died on its own leaves these behind.
 cleanup_extras
 rm -f "$STATUS_FILE" "$REC_PID_FILE"
 
-MODE="screen"
-REGION_SPEC=""
-AUDIO=true
-MIC=false
-CAM=false
-DELAY=$COUNTDOWN_SEC
-SKIP_PLACE=false
-CAM_X=""
-CAM_Y=""
-CAM_W=""
-CAM_H=""
+MODE="screen" REGION_SPEC="" AUDIO=true MIC=false CAM=false DELAY=$COUNTDOWN_SEC SKIP_PLACE=false
+CAM_X="" CAM_Y="" CAM_W="" CAM_H=""
 for arg in "$@"; do
     case "$arg" in
     --screen) MODE="screen" ;;
@@ -720,10 +649,8 @@ for arg in "$@"; do
 done
 
 read_cam_prefs
-CAM_X="${CAM_X:-$CAM_DEFAULT_X}"
-CAM_Y="${CAM_Y:-$CAM_DEFAULT_Y}"
-CAM_W="${CAM_W:-$CAM_DEFAULT_W}"
-CAM_H="${CAM_H:-$CAM_DEFAULT_H}"
+CAM_X="${CAM_X:-$CAM_DEFAULT_X}" CAM_Y="${CAM_Y:-$CAM_DEFAULT_Y}"
+CAM_W="${CAM_W:-$CAM_DEFAULT_W}" CAM_H="${CAM_H:-$CAM_DEFAULT_H}"
 
 # Clean up setup artifacts if aborted before the recorder is running.
 STARTED=false
@@ -731,9 +658,7 @@ REC_PID=""
 on_exit() {
     rm -f "$OVERLAY_REQ_FILE" "$OVERLAY_ANS_FILE"
     if ! $STARTED; then
-        if [[ -n "$REC_PID" ]]; then
-            kill -TERM "$REC_PID" 2>/dev/null || true
-        fi
+        [[ -z "$REC_PID" ]] || kill -TERM "$REC_PID" 2>/dev/null || true
         rm -f "$STATUS_FILE" "$REC_PID_FILE"
         cleanup_extras
     fi
@@ -748,7 +673,7 @@ screen)
     GEOM=$(focused_monitor_geom)
     [[ -n "$GEOM" ]] || exit 0
     CAPTURE_TARGET=$(focused_output)
-    [[ -n "$CAPTURE_TARGET" ]] || CAPTURE_TARGET="screen"
+    CAPTURE_TARGET="${CAPTURE_TARGET:-screen}"
     ;;
 region)
     if [[ -n "$REGION_SPEC" ]]; then
@@ -777,30 +702,27 @@ if [[ "$MODE" != custom ]]; then
         pick_webcam_placement "$GEOM" || exit 0
     fi
     # Show the live webcam before the countdown so you can see your frame before recording begins.
-    if $CAM; then
-        start_webcam "$GEOM" "$CAM_X" "$CAM_Y" "$CAM_W" "$CAM_H"
-    fi
-    if ((DELAY > 0)); then
-        run_countdown "$GEOM" "$DELAY" || exit 0
-    fi
+    $CAM && start_webcam "$GEOM" "$CAM_X" "$CAM_Y" "$CAM_W" "$CAM_H"
+    ((DELAY > 0)) && { run_countdown "$GEOM" "$DELAY" || exit 0; }
 fi
 
 FILE="$OUT_DIR/$(date +'%Y-%m-%d_%H-%M-%S').mp4"
 rm -f "$REC_LOG_FILE" "$GSR_IPC_SOCK"
 setup_audio_mix
 
-GSR_ARGS=(
-    -w "$CAPTURE_TARGET"
-    -f "$RECORD_FPS"
-    -k h264
-    -fallback-cpu-encoding yes
-    -ipc "$GSR_IPC_SOCK"
-    "${AUDIO_ARGS[@]}"
-    -o "$FILE"
-)
-
-gpu-screen-recorder "${GSR_ARGS[@]}" 200>&- >"$REC_LOG_FILE" 2>&1 &
+gpu-screen-recorder \
+    -w "$CAPTURE_TARGET" -f "$RECORD_FPS" -k h264 -fallback-cpu-encoding yes \
+    -ipc "$GSR_IPC_SOCK" "${AUDIO_ARGS[@]}" -o "$FILE" \
+    200>&- >"$REC_LOG_FILE" 2>&1 &
 REC_PID=$!
+
+fail_startup() {
+    local fallback=$1 err_msg
+    REC_PID=""
+    err_msg=$(last_log_line "$REC_LOG_FILE")
+    rec_warn "dialog-warning" "Recording failed" "${err_msg:-$fallback}"
+    exit 1
+}
 
 if [[ "$MODE" == custom ]]; then
     # Wait for the user to choose a portal target (or cancel) before marking active.
@@ -813,14 +735,8 @@ if [[ "$MODE" == custom ]]; then
     if ! kill -0 "$REC_PID" 2>/dev/null; then
         rec_rc=0
         wait "$REC_PID" || rec_rc=$?
-        REC_PID=""
-        if grep -qi 'canceled by the user' "$REC_LOG_FILE" 2>/dev/null; then
-            exit 0
-        fi
-        err_msg=$(last_log_line "$REC_LOG_FILE")
-        play_sound dialog-warning
-        notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording failed" "${err_msg:-Portal capture failed (exit $rec_rc)}" 2>/dev/null || true
-        exit 1
+        grep -qi 'canceled by the user' "$REC_LOG_FILE" 2>/dev/null && { REC_PID=""; exit 0; }
+        fail_startup "Portal capture failed (exit $rec_rc)"
     fi
     printf '%s\nportal\n' "$FILE" >"$STATUS_FILE"
 else
@@ -828,13 +744,7 @@ else
         kill -0 "$REC_PID" 2>/dev/null || break
         sleep 0.05
     done
-    if ! kill -0 "$REC_PID" 2>/dev/null; then
-        REC_PID=""
-        err_msg=$(last_log_line "$REC_LOG_FILE")
-        play_sound dialog-warning
-        notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording failed" "${err_msg:-gpu-screen-recorder exited right after starting}" 2>/dev/null || true
-        exit 1
-    fi
+    kill -0 "$REC_PID" 2>/dev/null || fail_startup "gpu-screen-recorder exited right after starting"
     printf '%s\n%s\n%d %d %d %d\n' "$FILE" "$GEOM" "$CAM_X" "$CAM_Y" "$CAM_W" "$CAM_H" >"$STATUS_FILE"
 fi
 
@@ -856,12 +766,7 @@ disown "$REC_PID" 2>/dev/null || true
         rm -f "$REC_PID_FILE" "$STATUS_FILE" "$GSR_IPC_SOCK"
         cleanup_extras
         exec 201>&-
-        if [[ -s "$FILE" ]]; then
-            notify_saved "$FILE"
-        else
-            play_sound dialog-warning
-            notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording stopped" "gpu-screen-recorder exited before saving" 2>/dev/null || true
-        fi
+        finish_recording "$FILE" "dialog-warning" "gpu-screen-recorder exited before saving"
     fi
 ) 200>&- >/dev/null 2>&1 &
 disown

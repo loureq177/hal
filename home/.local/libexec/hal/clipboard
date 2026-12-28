@@ -27,13 +27,17 @@ IMAGE_MAGIC = (
 )
 
 
+def _cliphist_decode(entry_id: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(["cliphist", "decode", entry_id], capture_output=True)
+
+
 def snippets(thumb_dir: Path, specs: list[str]) -> dict[str, dict]:
     thumb_dir.mkdir(parents=True, exist_ok=True)
     out: dict[str, dict] = {}
     for spec in specs:
         is_image = spec.startswith("i")
         entry_id = spec[1:] if is_image else spec
-        res = subprocess.run(["cliphist", "decode", entry_id], capture_output=True)
+        res = _cliphist_decode(entry_id)
         if res.returncode != 0:
             out[entry_id] = {"text": "", "lines": 0, "chars": 0}
             continue
@@ -55,7 +59,7 @@ def delete_id(entry_id: str) -> None:
 
 
 def decode_to(entry_id: str, dest: Path) -> int:
-    res = subprocess.run(["cliphist", "decode", entry_id], capture_output=True)
+    res = _cliphist_decode(entry_id)
     if res.returncode != 0:
         return res.returncode
     dest.write_bytes(res.stdout)
@@ -89,21 +93,26 @@ def _paste_active() -> None:
     )
 
 
-def insert(entry_id: str, mime: str = "") -> int:
-    if entry_id == "-":
-        data = sys.stdin.buffer.read()
-    else:
-        res = subprocess.run(["cliphist", "decode", entry_id], capture_output=True)
-        if res.returncode != 0:
-            return res.returncode
-        data = res.stdout
+def _copy_and_paste(data: bytes, mime: str = "", *, quiet: bool = False) -> int:
     cmd = ["wl-copy", "--type", mime] if mime else ["wl-copy"]
-    copy_res = subprocess.run(cmd, input=data)
+    kwargs = {"stderr": subprocess.DEVNULL} if quiet else {}
+    copy_res = subprocess.run(cmd, input=data, **kwargs)
     if copy_res.returncode != 0:
         return copy_res.returncode
     time.sleep(0.05)
     _paste_active()
     return 0
+
+
+def insert(entry_id: str, mime: str = "") -> int:
+    if entry_id == "-":
+        data = sys.stdin.buffer.read()
+    else:
+        res = _cliphist_decode(entry_id)
+        if res.returncode != 0:
+            return res.returncode
+        data = res.stdout
+    return _copy_and_paste(data, mime)
 
 
 def _retained_dir() -> Path:
@@ -113,10 +122,7 @@ def _retained_dir() -> Path:
 def _image_ext(data: bytes) -> str:
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "webp"
-    for prefix, ext in IMAGE_MAGIC:
-        if data.startswith(prefix):
-            return ext
-    return "png"
+    return next((ext for prefix, ext in IMAGE_MAGIC if data.startswith(prefix)), "png")
 
 
 def copy_path(entry_id: str, ext: str = "") -> int:
@@ -127,33 +133,26 @@ def copy_path(entry_id: str, ext: str = "") -> int:
     if clean_ext and not SAFE_EXT_RE.fullmatch(clean_ext):
         print(f"clipboard: invalid extension: {ext!r}", file=sys.stderr)
         return 2
-    res = subprocess.run(["cliphist", "decode", entry_id], capture_output=True)
+    res = _cliphist_decode(entry_id)
     if res.returncode != 0:
         return res.returncode
-    resolved_ext = clean_ext or _image_ext(res.stdout)
     dest_dir = _retained_dir()
     dest_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    dest = dest_dir / f"{entry_id}.{resolved_ext}"
+    dest = dest_dir / f"{entry_id}.{clean_ext or _image_ext(res.stdout)}"
     dest.write_bytes(res.stdout)
-    copy_res = subprocess.run(["wl-copy"], input=str(dest).encode())
-    return copy_res.returncode
+    return subprocess.run(["wl-copy"], input=str(dest).encode()).returncode
 
 
 def type_text(text: str) -> int:
-    if not text:
-        return 0
-    # Copy and paste via shortcut: wtype's virtual-keyboard keymap mangles
-    # non-ASCII / astral-plane Unicode (emojis) in Chromium/Wayland apps.
-    if subprocess.run(["wl-copy"], input=text.encode(), stderr=subprocess.DEVNULL).returncode != 0:
-        return 0
-    time.sleep(0.05)
-    _paste_active()
+    if text:
+        # Copy and paste via shortcut: wtype's virtual-keyboard keymap mangles
+        # non-ASCII / astral-plane Unicode (emojis) in Chromium/Wayland apps.
+        _copy_and_paste(text.encode(), quiet=True)
     return 0
 
 
 def _seen_path() -> Path:
-    base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    return base / "cliphist/seen.json"
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "cliphist/seen.json"
 
 
 def _load_seen(path: Path) -> dict[str, int]:
@@ -194,11 +193,12 @@ def prune(days: float = DEFAULT_PRUNE_DAYS, state_path: Path | None = None, now:
 
     for entry_id, line in _list_entries():
         first_seen = seen.get(entry_id, now_ts)
-        if first_seen < cutoff:
-            res = subprocess.run(["cliphist", "delete"], input=f"{line}\n", text=True, capture_output=True)
-            if res.returncode == 0:
-                pruned += 1
-                continue
+        if (
+            first_seen < cutoff
+            and subprocess.run(["cliphist", "delete"], input=f"{line}\n", text=True, capture_output=True).returncode == 0
+        ):
+            pruned += 1
+            continue
         updated[entry_id] = first_seen
 
     if updated or path.exists():
@@ -225,9 +225,8 @@ def _parse_prune_days(args: list[str]) -> float:
 
 
 def _run_prune(args: list[str]) -> int:
-    days = _parse_prune_days(args)
     try:
-        print(prune(days=days))
+        print(prune(days=_parse_prune_days(args)))
     except RuntimeError as exc:
         print(f"clipboard: {exc}", file=sys.stderr)
         return 1
@@ -238,28 +237,26 @@ def _dispatch(cmd: str, args: list[str]) -> int:
     if cmd == "snippets" and args:
         print(json.dumps(snippets(Path(args[0]), args[1:])))
         return 0
-    if cmd == "decode" and len(args) == 2:
-        return decode_to(args[0], Path(args[1]))
-    if cmd == "replace" and len(args) == 1:
-        return replace_id(args[0], sys.stdin.buffer.read())
-    if cmd == "delete" and len(args) == 1:
-        delete_id(args[0])
-        return 0
-    if cmd == "insert" and len(args) in (1, 2):
-        return insert(args[0], *args[1:])
-    if cmd == "copy-path" and len(args) in (1, 2):
-        return copy_path(*args)
-    if cmd == "type" and len(args) == 1:
-        return type_text(args[0])
     if cmd == "prune":
         return _run_prune(args)
+    table = {
+        ("decode", 2): lambda a: decode_to(a[0], Path(a[1])),
+        ("replace", 1): lambda a: replace_id(a[0], sys.stdin.buffer.read()),
+        ("delete", 1): lambda a: (delete_id(a[0]), 0)[1],
+        ("insert", 1): lambda a: insert(a[0]),
+        ("insert", 2): lambda a: insert(a[0], a[1]),
+        ("copy-path", 1): lambda a: copy_path(a[0]),
+        ("copy-path", 2): lambda a: copy_path(a[0], a[1]),
+        ("type", 1): lambda a: type_text(a[0]),
+    }
+    if fn := table.get((cmd, len(args))):
+        return fn(args)
     sys.exit(f"clipboard: invalid arguments: {[cmd, *args]}")
 
 
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
-        print(USAGE)
-        print("Clipboard and paste helper for Quickshell and dictation.")
+        print(f"{USAGE}\nClipboard and paste helper for Quickshell and dictation.")
         print("  copy-path <id> [ext]  Decode image to retained dir and copy its path")
         return 0
     if len(sys.argv) < 2:

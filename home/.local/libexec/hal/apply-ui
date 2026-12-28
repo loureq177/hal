@@ -60,6 +60,23 @@ BAT_THEMES = {
     "matte-black": "OneHalfDark",
 }
 
+# Ardia dark-mode theme roles grouped by ui.toml palette token.
+_ARDIA_DARK_GROUPS = (
+    ("bg_main", ("panel", "onPrimary")),
+    ("bg_card", ("popoverFill", "popoverTint", "tooltipFill", "toastFill", "groupFill", "urlPill", "control", "field")),
+    ("bg_hover", ("popoverRowPressed", "commandBarHover", "tabSelected", "tabPressed", "toolbarHover", "controlHover", "badgeFill", "progressTrack")),
+    ("border", ("popoverBorder", "tooltipRing", "divider", "panelBorder", "chipBorder", "groupBorder", "toolbarPressed", "controlPressed", "controlBorder", "fieldBorder")),
+    ("text_main", ("tooltipText", "textPrimary", "textTab", "tabSelectedText")),
+    ("text_dim", ("textSecondary",)),
+    ("text_muted", ("textTertiary", "iconDisabled", "placeholder")),
+    ("accent_blue", ("accent", "formAccent", "ringRadioOn")),
+    ("accent_mid", ("formAccentPressed",)),
+    ("selection", ("selection", "rowSelected", "commandBarSelected")),
+    ("critical", ("destructive",)),
+    ("warning", ("warning",)),
+    ("accent_green", ("success",)),
+)
+
 COMMENT = {".lua": "--"}
 
 # Shared bar geometry consumed by both Hyprland (look.lua) and Quickshell (Theme.qml).
@@ -90,8 +107,7 @@ def render(template, values):
         return text.lstrip("#") if match.group(2) else text
 
     text = (CONFIG_DIR / "ui" / "templates" / template).read_text()
-    source = f"templates/{template} or ~/.config/ui/ui.toml"
-    return header(source, Path(template).suffix) + re.sub(r"@([a-z_]+)(:bare)?@", value, text)
+    return header(f"templates/{template} or ~/.config/ui/ui.toml", Path(template).suffix) + re.sub(r"@([a-z_]+)(:bare)?@", value, text)
 
 
 def atomic_write(path, content):
@@ -141,63 +157,13 @@ def apply_gtk(cfg):
 
 
 def ardia_theme_payload(values):
-    return {
-        "dark": {
-            "panel": values["bg_main"],
-            "popoverFill": values["bg_card"],
-            "popoverTint": values["bg_card"],
-            "popoverBorder": values["border"],
-            "popoverRowPressed": values["bg_hover"],
-            "tooltipFill": values["bg_card"],
-            "tooltipRing": values["border"],
-            "tooltipText": values["text_main"],
-            "toastFill": values["bg_card"],
-            "textPrimary": values["text_main"],
-            "textTab": values["text_main"],
-            "textSecondary": values["text_dim"],
-            "textTertiary": values["text_muted"],
-            "iconDisabled": values["text_muted"],
-            "placeholder": values["text_muted"],
-            "divider": values["border"],
-            "panelBorder": values["border"],
-            "chipBorder": values["border"],
-            "groupFill": values["bg_card"],
-            "groupBorder": values["border"],
-            "accent": values["accent_blue"],
-            "formAccent": values["accent_blue"],
-            "formAccentPressed": values["accent_mid"],
-            "ringRadioOn": values["accent_blue"],
-            "onPrimary": values["bg_main"],
-            "selection": values["selection"],
-            "rowSelected": values["selection"],
-            "commandBarSelected": values["selection"],
-            "commandBarHover": values["bg_hover"],
-            "tabSelected": values["bg_hover"],
-            "tabSelectedText": values["text_main"],
-            "tabPressed": values["bg_hover"],
-            "toolbarHover": values["bg_hover"],
-            "toolbarPressed": values["border"],
-            "urlPill": values["bg_card"],
-            "control": values["bg_card"],
-            "controlHover": values["bg_hover"],
-            "controlPressed": values["border"],
-            "controlBorder": values["border"],
-            "field": values["bg_card"],
-            "fieldBorder": values["border"],
-            "badgeFill": values["bg_hover"],
-            "progressTrack": values["bg_hover"],
-            "destructive": values["critical"],
-            "warning": values["warning"],
-            "success": values["accent_green"],
-        }
-    }
+    return {"dark": {role: values[token] for token, roles in _ARDIA_DARK_GROUPS for role in roles}}
 
 
 def _sync_ardia_config(values):
     # Write the theme file before config.json points at it so Ardia's watcher
     # never observes a missing active theme.
-    theme_path = ARDIA_CONFIG_DIR / "themes" / f"{ARDIA_THEME_NAME}.json"
-    atomic_write(theme_path, json.dumps(ardia_theme_payload(values), indent=2) + "\n")
+    atomic_write(ARDIA_CONFIG_DIR / "themes" / f"{ARDIA_THEME_NAME}.json", json.dumps(ardia_theme_payload(values), indent=2) + "\n")
 
     config_path = ARDIA_CONFIG_DIR / "config.json"
     if config_path.exists():
@@ -215,17 +181,21 @@ def _sync_ardia_config(values):
         atomic_write(config_path, json.dumps(config, indent=2) + "\n")
 
 
-def _sync_ardia_profiles(ardia_bin, theme_color):
+def _ardia_call(ardia_bin, method, *extra):
     try:
-        listed = subprocess.run(
-            [ardia_bin, "call", "profiles.list", "--json", "--timeout", str(ARDIA_RPC_TIMEOUT_S)],
+        return subprocess.run(
+            [ardia_bin, "call", method, *extra, "--timeout", str(ARDIA_RPC_TIMEOUT_S)],
             capture_output=True,
             text=True,
             timeout=ARDIA_RPC_TIMEOUT_S + 1,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return False
-    if listed.returncode != 0:
+        return None
+
+
+def _sync_ardia_profiles(ardia_bin, theme_color):
+    listed = _ardia_call(ardia_bin, "profiles.list", "--json")
+    if not listed or listed.returncode != 0:
         return False
     try:
         profiles = json.loads(listed.stdout)
@@ -237,20 +207,10 @@ def _sync_ardia_profiles(ardia_bin, theme_color):
     updated = False
     for profile in profiles:
         profile_id = profile.get("id") if isinstance(profile, dict) else None
-        if not isinstance(profile_id, str) or not profile_id:
-            continue
-        params = json.dumps({"profile": profile_id, "theme": theme_color})
-        try:
-            res = subprocess.run(
-                [ardia_bin, "call", "profiles.setLook", "--timeout", str(ARDIA_RPC_TIMEOUT_S), "--params", params],
-                capture_output=True,
-                text=True,
-                timeout=ARDIA_RPC_TIMEOUT_S + 1,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        if res.returncode == 0:
-            updated = True
+        if isinstance(profile_id, str) and profile_id:
+            params = json.dumps({"profile": profile_id, "theme": theme_color})
+            res = _ardia_call(ardia_bin, "profiles.setLook", "--params", params)
+            updated = updated or (res is not None and res.returncode == 0)
     return updated
 
 
@@ -289,9 +249,6 @@ def save_before(before):
     atomic_write(BEFORE_FILE, json.dumps(before, indent=4) + "\n")
 
 
-# --set section.key=value: changes that one line of ui.toml, keeping its comments and
-# the value's kind; refused when it would not parse or the key is not there. The value
-# it had first is kept in BEFORE_FILE, until it is set back to it.
 # Keys added after initial releases: surfaced with a computed default and inserted on first --set
 # so existing user ui.toml copies keep working without manual edits.
 FALLBACK_KEYS = {
@@ -300,11 +257,9 @@ FALLBACK_KEYS = {
 
 
 def _replace_toml_key(lines, section, key, value):
-    current = None
-    section_line = None
+    current = section_line = None
     for i, line in enumerate(lines):
-        hdr = re.match(r"\s*\[([^\]]+)\]", line)
-        if hdr:
+        if hdr := re.match(r"\s*\[([^\]]+)\]", line):
             current = hdr.group(1).strip()
             if current == section:
                 section_line = i
@@ -315,6 +270,28 @@ def _replace_toml_key(lines, section, key, value):
         lines.insert(section_line + 1, f"{key} = {value}\n")
 
 
+def _format_toml_value(name, section, old, raw):
+    if isinstance(old, bool):
+        return "true" if raw.strip().lower() in ("true", "1", "on", "yes") else "false"
+    if isinstance(old, (int, float)):
+        try:
+            number = float(raw)
+        except ValueError:
+            sys.exit(f"apply-ui: invalid number for {name}: {raw!r}")
+        if not math.isfinite(number):
+            sys.exit(f"apply-ui: non-finite number for {name}: {raw!r}")
+        return str(int(number)) if isinstance(old, int) else repr(number)
+    if section == "colors":
+        cleaned = raw.strip()
+        if not HEX_COLOR_RE.fullmatch(cleaned):
+            sys.exit(f"apply-ui: invalid hex color for {name}: {raw!r} (expected #RRGGBB)")
+        return json.dumps(cleaned)
+    return json.dumps(raw)
+
+
+# --set section.key=value: changes that one line of ui.toml, keeping its comments and
+# the value's kind; refused when it would not parse or the key is not there. The value
+# it had first is kept in BEFORE_FILE, until it is set back to it.
 def set_value(assignment, remember=True):
     path = CONFIG_DIR / "ui" / "ui.toml"
     name, _, raw = assignment.partition("=")
@@ -328,28 +305,12 @@ def set_value(assignment, remember=True):
             old = FALLBACK_KEYS[(section, key)](parsed)
         else:
             sys.exit(f"apply-ui: no {section}.{key} in ui.toml")
-    if isinstance(old, bool):
-        value = "true" if raw.strip().lower() in ("true", "1", "on", "yes") else "false"
-    elif isinstance(old, (int, float)):
-        try:
-            number = float(raw)
-        except ValueError:
-            sys.exit(f"apply-ui: invalid number for {name}: {raw!r}")
-        if not math.isfinite(number):
-            sys.exit(f"apply-ui: non-finite number for {name}: {raw!r}")
-        value = str(int(number)) if isinstance(old, int) else repr(number)
-    elif section == "colors":
-        cleaned = raw.strip()
-        if not HEX_COLOR_RE.fullmatch(cleaned):
-            sys.exit(f"apply-ui: invalid hex color for {name}: {raw!r} (expected #RRGGBB)")
-        value = json.dumps(cleaned)
-    else:
-        value = json.dumps(raw)
     lines = text.splitlines(keepends=True)
-    _replace_toml_key(lines, section, key, value)
+    _replace_toml_key(lines, section, key, _format_toml_value(name, section, old, raw))
     new = "".join(lines)
     now = tomllib.loads(new)[section][key]
     atomic_write(path, new)
+
     before = load_before()
     if remember and name not in before:
         before[name] = old
@@ -368,8 +329,7 @@ def _has_key(cfg, name):
 def reset(names):
     cfg = load_ui()
     before = load_before()
-    stale = [name for name in dict.fromkeys(names) if name in before and not _has_key(cfg, name)]
-    if stale:
+    if stale := [name for name in dict.fromkeys(names) if name in before and not _has_key(cfg, name)]:
         for name in stale:
             del before[name]
         save_before(before)
@@ -388,8 +348,7 @@ def apply_wallpaper(stem):
     if not stem:
         return
     wallpaper_bin = Path(__file__).resolve().with_name("wallpaper")
-    res = subprocess.run([str(wallpaper_bin), "set", stem], capture_output=True)
-    if res.returncode == 0:
+    if subprocess.run([str(wallpaper_bin), "set", stem], capture_output=True).returncode == 0:
         print(f"  {_GREEN}✓{_RESET} Wallpaper: {stem}")
 
 
@@ -411,20 +370,26 @@ def apply_theme(cfg, was):
     save_before({k: v for k, v in load_before().items() if not k.startswith("colors.")})
 
 
+def _value_kind(section, value):
+    if section == "colors":
+        return "color"
+    for typ, name in ((bool, "bool"), (int, "int"), (float, "float")):
+        if isinstance(value, typ):
+            return name
+    return "str"
+
+
 def _dump_values_and_accents(cfg):
     before = load_before()
-    values = []
-    for section, table in cfg.items():
-        for key, value in table.items():
-            kind = "bool" if isinstance(value, bool) else "int" if isinstance(value, int) else "float" if isinstance(value, float) else "str"
-            if section == "colors":
-                kind = "color"
-            values.append({"section": section, "key": key, "value": value, "kind": kind, "before": before.get(f"{section}.{key}")})
+    values = [
+        {"section": section, "key": key, "value": value, "kind": _value_kind(section, value), "before": before.get(f"{section}.{key}")}
+        for section, table in cfg.items()
+        for key, value in table.items()
+    ]
     for (section, key), default_fn in FALLBACK_KEYS.items():
         if section in cfg and key not in cfg[section]:
             value = default_fn(cfg)
-            kind = "bool" if isinstance(value, bool) else "int" if isinstance(value, int) else "float" if isinstance(value, float) else "str"
-            values.append({"section": section, "key": key, "value": value, "kind": kind, "before": before.get(f"{section}.{key}")})
+            values.append({"section": section, "key": key, "value": value, "kind": _value_kind(section, value), "before": before.get(f"{section}.{key}")})
 
     palette = {}
     with contextlib.suppress(OSError, ValueError):
@@ -446,19 +411,17 @@ def dump(values_only=False):
         print(json.dumps({"values": values, "accents": accents}))
         return
 
-    roots = [Path.home() / ".local/share/icons", Path.home() / ".icons", Path("/usr/share/icons")]
     icons, cursors = set(), set()
-    for root in roots:
+    for root in (Path.home() / ".local/share/icons", Path.home() / ".icons", Path("/usr/share/icons")):
         for theme in root.glob("*/index.theme"):
             dirs = {d.name for d in theme.parent.iterdir() if d.is_dir()}
             if "cursors" in dirs:
                 cursors.add(theme.parent.name)
             if dirs - {"cursors", "cursors_scalable", "hyprcursors"}:
                 icons.add(theme.parent.name)
-    gtk = {d.parent.name for root in (Path.home() / ".themes", Path("/usr/share/themes")) for d in root.glob("*/gtk-3.0")}
-    gtk.add("Adwaita")
-    gtk.add("Adwaita-dark")
-
+    gtk = {"Adwaita", "Adwaita-dark"} | {
+        d.parent.name for root in (Path.home() / ".themes", Path("/usr/share/themes")) for d in root.glob("*/gtk-3.0")
+    }
     themes = {}
     for path in sorted(THEMES_DIR.glob("*.toml")):
         with contextlib.suppress(OSError, ValueError):
@@ -495,35 +458,32 @@ def dump(values_only=False):
 
 
 def build_values(cfg):
-    values = {f"{section}_{key}": v for section, table in cfg.items() for key, v in table.items()}
-    values |= cfg["colors"]
+    values = {f"{section}_{key}": v for section, table in cfg.items() for key, v in table.items()} | cfg["colors"]
     c = cfg["colors"]
-    # The terminal's selection (accent over background) and the accents' midpoint.
-    values["selection"] = mix_hex(c["bg_main"], c["accent_blue"], 0.3)
-    values["accent_mid"] = mix_hex(c["accent_blue"], c["accent_purple"], 0.5)
-    # Subtle tinted diff backgrounds so CodeDiff / vimdiff / delta keep syntax highlighting readable.
-    values["diff_add_bg"] = mix_hex(c["bg_main"], c["accent_green"], 0.18)
-    values["diff_del_bg"] = mix_hex(c["bg_main"], c["critical"], 0.18)
-    values["diff_add_emph"] = mix_hex(c["bg_main"], c["accent_green"], 0.36)
-    values["diff_del_emph"] = mix_hex(c["bg_main"], c["critical"], 0.36)
-    values["diff_chg_bg"] = mix_hex(c["bg_main"], c["accent_blue"], 0.14)
-    values["diff_txt_bg"] = mix_hex(c["bg_main"], c["warning"], 0.28)
-    values["bat_theme"] = BAT_THEMES.get(cfg["theme"]["name"], "github-dark")
+    # Terminal selection, accent midpoint, and subtle tinted diff backgrounds.
+    values |= {
+        "selection": mix_hex(c["bg_main"], c["accent_blue"], 0.3),
+        "accent_mid": mix_hex(c["accent_blue"], c["accent_purple"], 0.5),
+        "diff_add_bg": mix_hex(c["bg_main"], c["accent_green"], 0.18),
+        "diff_del_bg": mix_hex(c["bg_main"], c["critical"], 0.18),
+        "diff_add_emph": mix_hex(c["bg_main"], c["accent_green"], 0.36),
+        "diff_del_emph": mix_hex(c["bg_main"], c["critical"], 0.36),
+        "diff_chg_bg": mix_hex(c["bg_main"], c["accent_blue"], 0.14),
+        "diff_txt_bg": mix_hex(c["bg_main"], c["warning"], 0.28),
+        "bat_theme": BAT_THEMES.get(cfg["theme"]["name"], "github-dark"),
+    }
     # "Adwaita Sans 12" as Qt reads a font: "Adwaita Sans,12".
     family, _, size = cfg["font"]["ui"].rpartition(" ")
     values["font_ui_qt"] = f"{family},{size}" if family else size
     # The shell's smaller corners and shared bar geometry (consumed by Theme.qml and look.lua).
     element = max(6, round(cfg["rounding"]["window"] * 2 / 3))
-    subtle = max(3, round(element * 0.6))
-    font_size = max(10, min(22, int(cfg["font"].get("size", 16))))
-    bar_height = max(26, font_size + 14)
+    bar_height = max(26, max(10, min(22, int(cfg["font"].get("size", 16)))) + 14)
     raw_gaps_out = int(cfg["spacing"].get("gaps_out", 0))
-    edge_gaps_on = bool(cfg["spacing"].get("edge_gaps", raw_gaps_out > 0))
-    effective_gaps_out = raw_gaps_out if edge_gaps_on else 0
+    effective_gaps_out = raw_gaps_out if bool(cfg["spacing"].get("edge_gaps", raw_gaps_out > 0)) else 0
     values["spacing_gaps_out"] = effective_gaps_out
     derived = {
         "rounding_element": element,
-        "rounding_subtle": subtle,
+        "rounding_subtle": max(3, round(element * 0.6)),
         "bar_height": bar_height,
         "bar_margin_y": BAR_MARGIN_Y,
         "bar_gap_trim": BAR_GAP_TRIM,
@@ -531,8 +491,21 @@ def build_values(cfg):
         "bar_offset": bar_height + BAR_TOP_GAP,
         "gaps_out": effective_gaps_out,
     }
-    values |= derived
-    return values, derived
+    return values | derived, derived
+
+
+def _signal_live_apps(values, *, verbose=False):
+    uid = str(os.getuid())
+    targets = (
+        ("Ghostty", ["pkill", "-USR2", "-x", "ghostty"]),
+        ("Neovim", ["pkill", "-USR1", "-u", uid, "-x", "nvim"]),
+        ("btop", ["pkill", "-USR2", "-u", uid, "-x", "btop"]),
+    )
+    for label, cmd in targets:
+        if subprocess.run(cmd, capture_output=True).returncode == 0 and verbose:
+            print(f"  {_GREEN}✓{_RESET} {label} reloaded")
+    if apply_ardia(values) and verbose:
+        print(f"  {_GREEN}✓{_RESET} Ardia theme updated")
 
 
 def preview_theme(theme_name, reload=True):
@@ -547,111 +520,88 @@ def preview_theme(theme_name, reload=True):
         return
     c = cfg["colors"]
     if subprocess.run(["pgrep", "-x", "Hyprland"], capture_output=True).returncode == 0:
-        ab = c["accent_blue"].lstrip("#")
-        ap = c["accent_purple"].lstrip("#")
-        bd = c["border"].lstrip("#")
-        sh = c["shadow"].lstrip("#")
+        ab, ap, bd, sh = (c[k].lstrip("#") for k in ("accent_blue", "accent_purple", "border", "shadow"))
         lua = (
             f"hl.config({{ general = {{ col = {{ active_border = {{ colors = {{ 'rgba({ab}ee)', 'rgba({ap}ee)' }}, angle = 45 }}, "
             f"inactive_border = 'rgba({bd}ee)' }} }}, decoration = {{ shadow = {{ color = 'rgba({sh}ee)' }} }} }})"
         )
         subprocess.run(["hyprctl", "eval", lua], capture_output=True)
-    subprocess.run(["pkill", "-USR2", "-x", "ghostty"], capture_output=True)
-    subprocess.run(["pkill", "-USR1", "-u", str(os.getuid()), "-x", "nvim"], capture_output=True)
-    subprocess.run(["pkill", "-USR2", "-u", str(os.getuid()), "-x", "btop"], capture_output=True)
-    apply_ardia(values)
+    _signal_live_apps(values)
 
 
-def main():
-    args = sys.argv[1:]
-    for arg in args:
-        if arg in ("-h", "--help"):
-            print("usage: apply-ui [--dump|--dump-values] [--gtk] [--no-reload] [--preview=NAME|--preview-restore] [--set=section.key=value] [--reset=section.key] [--reset-all]")
-            return
-        if arg not in ("--dump", "--dump-values", "--gtk", "--no-reload", "--reset-all", "--preview-restore") and not arg.startswith(("--set=", "--reset=", "--preview=")):
-            sys.exit(f"apply-ui: unknown option: {arg}")
-
-    if "--dump" in args or "--dump-values" in args:
-        dump(values_only="--dump-values" in args and "--dump" not in args)
-        return
-
-    reload = "--no-reload" not in args
-    lock_path = BEFORE_FILE.parent / "apply-ui.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "w", encoding="utf-8") as lock_file:
-        fcntl.flock(lock_file, fcntl.LOCK_EX)
-        _run_locked(args, reload)
-
-
-def _run_locked(args, reload):
-    if "--preview-restore" in args:
-        preview_theme(None, reload=reload)
-        return
-    for arg in args:
-        if arg.startswith("--preview="):
-            preview_theme(arg[len("--preview="):], reload=reload)
-            return
-
-    was = load_ui()["theme"]["name"]
+def _apply_arg_mutations(args):
     for arg in args:
         if arg.startswith("--set="):
-            set_value(arg[len("--set="):])
+            set_value(arg[len("--set=") :])
         elif arg.startswith("--reset="):
-            reset([arg[len("--reset="):]])
+            reset([arg[len("--reset=") :]])
         elif arg == "--reset-all":
             reset(list(load_before()))
 
-    cfg = load_ui()
-    theme_switched = cfg["theme"]["name"] != was
-    if theme_switched:
-        apply_theme(cfg, was)
-        cfg = load_ui()
 
-    if "--gtk" in args:
-        apply_gtk(cfg)
-        return
-
-    values, derived = build_values(cfg)
-
-    # Everything is rendered before anything is written: a bad template
-    # leaves the old files in place.
-    outputs = {CONFIG_DIR / target: render(template, values) for template, target in TEMPLATES.items()}
-    # The shell reads ui.toml + computed tokens (Theme.qml), and follows them as they change.
-    outputs[CONFIG_DIR / "quickshell" / "ui.json"] = json.dumps({**cfg, "derived": derived}, indent=4) + "\n"
-    for path, content in outputs.items():
-        write(path, content)
-
-    if "--no-reload" in args:
-        return
-
+def _reload_ui(cfg, values, theme_switched):
     print(f"{_BLUE}[INFO]{_RESET} Reloading running UI components...")
     if subprocess.run(["pgrep", "-x", "Hyprland"], capture_output=True).returncode == 0:
         subprocess.run(["hyprctl", "reload"], capture_output=True)
         # The cursor's theme is read once, as Hyprland starts.
         subprocess.run(["hyprctl", "setcursor", cfg["theme"]["cursor"], str(cfg["font"]["size_cursor"])], capture_output=True)
         print(f"  {_GREEN}✓{_RESET} Hyprland reloaded")
-
-    # Ghostty reads its config again on SIGUSR2.
-    if subprocess.run(["pkill", "-USR2", "-x", "ghostty"], capture_output=True).returncode == 0:
-        print(f"  {_GREEN}✓{_RESET} Ghostty reloaded")
-
-    # Neovim reloads after/plugin/ui.lua on SIGUSR1.
-    if subprocess.run(["pkill", "-USR1", "-u", str(os.getuid()), "-x", "nvim"], capture_output=True).returncode == 0:
-        print(f"  {_GREEN}✓{_RESET} Neovim reloaded")
-
-    # btop reloads its active theme on SIGUSR2.
-    if subprocess.run(["pkill", "-USR2", "-u", str(os.getuid()), "-x", "btop"], capture_output=True).returncode == 0:
-        print(f"  {_GREEN}✓{_RESET} btop reloaded")
-
-    if apply_ardia(values):
-        print(f"  {_GREEN}✓{_RESET} Ardia theme updated")
-
+    _signal_live_apps(values, verbose=True)
     if theme_switched:
         with contextlib.suppress(OSError, ValueError):
             apply_wallpaper(load_theme(cfg["theme"]["name"]).get("wallpaper", ""))
-
     apply_gtk(cfg)
     print(f"  {_GREEN}✓{_RESET} GNOME/GTK settings updated")
+
+
+def _run_locked(args, reload):
+    if "--preview-restore" in args:
+        preview_theme(None, reload=reload)
+        return
+    if preview := next((a[len("--preview=") :] for a in args if a.startswith("--preview=")), None):
+        preview_theme(preview, reload=reload)
+        return
+
+    was = load_ui()["theme"]["name"]
+    _apply_arg_mutations(args)
+    cfg = load_ui()
+    theme_switched = cfg["theme"]["name"] != was
+    if theme_switched:
+        apply_theme(cfg, was)
+        cfg = load_ui()
+    if "--gtk" in args:
+        apply_gtk(cfg)
+        return
+
+    values, derived = build_values(cfg)
+    # Render everything before writing so a bad template leaves old files in place.
+    outputs = {CONFIG_DIR / target: render(template, values) for template, target in TEMPLATES.items()}
+    outputs[CONFIG_DIR / "quickshell" / "ui.json"] = json.dumps({**cfg, "derived": derived}, indent=4) + "\n"
+    for path, content in outputs.items():
+        write(path, content)
+    if reload:
+        _reload_ui(cfg, values, theme_switched)
+
+
+def main():
+    args = sys.argv[1:]
+    valid_flags = {"--dump", "--dump-values", "--gtk", "--no-reload", "--reset-all", "--preview-restore"}
+    for arg in args:
+        if arg in ("-h", "--help"):
+            print("usage: apply-ui [--dump|--dump-values] [--gtk] [--no-reload] [--preview=NAME|--preview-restore] [--set=section.key=value] [--reset=section.key] [--reset-all]")
+            return
+        if arg not in valid_flags and not arg.startswith(("--set=", "--reset=", "--preview=")):
+            sys.exit(f"apply-ui: unknown option: {arg}")
+
+    if "--dump" in args or "--dump-values" in args:
+        dump(values_only="--dump-values" in args and "--dump" not in args)
+        return
+
+    lock_path = BEFORE_FILE.parent / "apply-ui.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "w", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        _run_locked(args, "--no-reload" not in args)
 
 
 if __name__ == "__main__":
