@@ -293,6 +293,17 @@ function canStep(e) {
 	return stepped(e, 1) !== undefined || stepped(e, -1) !== undefined;
 }
 
+function hasSlider(e) {
+	if (!e || e.readOnly)
+		return false;
+	if (e.slider && Array.isArray(e.choices) && e.choices.length > 1)
+		return true;
+	return (e.kind === "int" || e.kind === "float")
+		&& e.min !== null && e.min !== undefined
+		&& e.max !== null && e.max !== undefined
+		&& e.max > e.min;
+}
+
 // --- 2D monitor arrangement geometry -----------------------------------------
 
 function overlaps(a, b) {
