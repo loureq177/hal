@@ -428,3 +428,130 @@ listed_packages() {
     assert_status 0
     [[ "$output" == "hal $ver" ]] || fail "hal --version ($output) != hal $ver"
 }
+
+@test "cross-boundary CLI flags to apply-ui and apply-apps are valid" {
+    run python3 -B - "$REPO" <<'EOF'
+import re, subprocess, sys
+from pathlib import Path
+
+repo = Path(sys.argv[1]).resolve()
+ui_src = (repo / "home/.local/libexec/hal/apply-ui").read_text(encoding="utf-8")
+apps_src = (repo / "home/.local/libexec/hal/apply-apps").read_text(encoding="utf-8")
+
+# Extract accepted --flags directly from apply-ui's option validator and apply-apps's parser.
+ui_val = ui_src.split("def main():", 1)[1].split("unknown option:", 1)[0]
+ui_flags = {f.rstrip("=") for f in re.findall(r'"(--[a-z0-9-]+=?)"', ui_val)}
+ui_flags.update({"--help", "-h"})
+
+apps_flags = set(re.findall(r'add_argument\([^)]*"(--[a-z0-9-]+)"', apps_src))
+apps_flags.update({"--help", "-h"})
+
+valid = {"apply-ui": ui_flags, "apply-apps": apps_flags}
+files = subprocess.check_output(["git", "-C", str(repo), "ls-files", "home", "install"], text=True).splitlines()
+errors = []
+
+for rel in files:
+    p = repo / rel
+    if not p.is_file() or rel.endswith((".md", ".txt", ".json", ".toml", ".css", ".png", ".jpg", ".webp", ".qsb")):
+        continue
+    if rel in ("home/.local/libexec/hal/apply-ui", "home/.local/libexec/hal/apply-apps"):
+        continue
+    try:
+        txt = p.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        continue
+    for lineno, line in enumerate(txt.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith(("#", "//", "/*", "*")):
+            continue
+        for tool in ("apply-ui", "apply-apps"):
+            if tool not in line:
+                continue
+            after = line.split(tool, 1)[1]
+            for flag in re.findall(r'(?:["\'\s,])(--[a-z0-9-]+)', after):
+                if flag not in valid[tool]:
+                    errors.append(f"{rel}:{lineno}: passes unknown flag {flag!r} to {tool} (valid: {sorted(valid[tool])})")
+
+if errors:
+    sys.exit("\n".join(errors))
+EOF
+    assert_status 0
+}
+
+@test "ui.json keys read in Theme.qml and Python consumers exist in rendered ui.json" {
+    export HOME="$BATS_TEST_TMPDIR/home"
+    export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/config"
+    export XDG_STATE_HOME="$BATS_TEST_TMPDIR/state"
+    mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME"
+    cp -r "$REPO/home/.config/ui" "$XDG_CONFIG_HOME/ui"
+    run python3 "$REPO/home/.local/libexec/hal/apply-ui" --no-reload
+    assert_status 0
+
+    run python3 -B - "$REPO" "$XDG_CONFIG_HOME/quickshell/ui.json" <<'EOF'
+import json, re, subprocess, sys
+from pathlib import Path
+
+repo = Path(sys.argv[1]).resolve()
+ui = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+errors = []
+
+# 1. Theme.qml: every ui?.<section>?.<key> or ui.<section>.<key> must exist in ui.json.
+theme = (repo / "home/.config/quickshell/Theme.qml").read_text(encoding="utf-8")
+for lineno, line in enumerate(theme.splitlines(), 1):
+    for sec, key in re.findall(r'\bui\??\.([a-z_]+)\??\.([a-zA-Z0-9_]+)\b', line):
+        if sec not in ui:
+            errors.append(f"Theme.qml:{lineno}: unknown ui.json section {sec!r}")
+        elif isinstance(ui[sec], dict) and key not in ui[sec]:
+            errors.append(f"Theme.qml:{lineno}: unknown ui.json key {sec}.{key}")
+
+# 2. Python consumers that read ui.json: check .get("<key>") on colors/derived/font/opacity/border dicts.
+files = subprocess.check_output(["git", "-C", str(repo), "ls-files", "home/.local"], text=True).splitlines()
+for rel in files:
+    p = repo / rel
+    if not p.is_file():
+        continue
+    try:
+        txt = p.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        continue
+    if "ui.json" not in txt:
+        continue
+    for lineno, line in enumerate(txt.splitlines(), 1):
+        for sec, key in re.findall(r'\.get\(["\'](colors|derived|font|opacity|border|theme)["\'][^)]*\)\.get\(["\']([a-zA-Z0-9_]+)["\']', line):
+            if isinstance(ui.get(sec), dict) and key not in ui[sec]:
+                errors.append(f"{rel}:{lineno}: unknown ui.json key {sec}.{key}")
+
+if errors:
+    sys.exit("\n".join(errors))
+EOF
+    assert_status 0
+}
+
+@test "hyprctl dispatch calls use Lua syntax rather than legacy hyprlang keywords" {
+    run python3 -B - "$REPO" <<'EOF'
+import re, subprocess, sys
+from pathlib import Path
+
+repo = Path(sys.argv[1]).resolve()
+files = subprocess.check_output(["git", "-C", str(repo), "ls-files", "home", "install"], text=True).splitlines()
+bad_legacy = re.compile(r'hyprctl["\']?\s*,?\s*["\']?dispatch["\']?\s*,?\s*["\']?\s*(exit|exec|dpms|killactive|movetoworkspace|workspace|swapwindow|togglefloating|fullscreen)\b')
+errors = []
+for rel in files:
+    p = repo / rel
+    if not p.is_file() or rel.endswith((".md", ".txt", ".json", ".toml", ".png", ".jpg", ".webp", ".qsb")):
+        continue
+    try:
+        txt = p.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        continue
+    for lineno, line in enumerate(txt.splitlines(), 1):
+        s = line.strip()
+        if s.startswith(("#", "//", "--")):
+            continue
+        if bad_legacy.search(line):
+            errors.append(f"{rel}:{lineno}: legacy hyprlang hyprctl dispatch syntax (must use hl.dsp.*): {s}")
+if errors:
+    sys.exit("\n".join(errors))
+EOF
+    assert_status 0
+}
