@@ -23,6 +23,8 @@ Drawer {
 	property string dragId: ""
 
 	onEditInAvailableChanged: {
+		if (dragId !== "")
+			return;
 		if (editInAvailable)
 			mainFlick.contentY = Math.max(0, mainFlick.contentHeight - mainFlick.height);
 		else
@@ -1040,6 +1042,7 @@ Drawer {
 				anchors.left: parent.left
 				anchors.right: parent.right
 				spacing: 10
+				readonly property bool showAvailableSection: win.editing && (win.inactiveTileSpecs.length > 0 || (win.dragId !== "" && win.activeTileSpecs.length > 1))
 
 				GridLayout {
 					id: tileGrid
@@ -1071,19 +1074,36 @@ Drawer {
 
 				// Available tiles shelf shown directly below the active grid during live edit.
 				Rectangle {
-					visible: win.editing && win.inactiveTileSpecs.length > 0
+					visible: editCol.showAvailableSection
 					Layout.fillWidth: true
 					Layout.preferredHeight: 1
 					color: Theme.border
 				}
 
 				StyledText {
-					visible: win.editing && win.inactiveTileSpecs.length > 0
+					visible: editCol.showAvailableSection
 					text: "AVAILABLE"
 					font.pixelSize: Theme.fontSizeTiny
 					font.bold: true
 					font.letterSpacing: 0.8
 					color: Theme.textMuted
+				}
+
+				Rectangle {
+					visible: editCol.showAvailableSection && win.inactiveTileSpecs.length === 0
+					Layout.fillWidth: true
+					Layout.preferredHeight: 46
+					radius: Theme.roundingElement
+					color: Theme.alpha(Theme.accentBlue, 0.08)
+					border.color: Theme.tileBorderHover
+					border.width: Theme.hairline
+
+					StyledText {
+						anchors.centerIn: parent
+						text: "Drop here to hide"
+						font.pixelSize: Theme.fontSizeSmall
+						color: Theme.textMuted
+					}
 				}
 
 				GridLayout {
@@ -1177,6 +1197,8 @@ Drawer {
 				readonly property real cellStrideX: cellW + 8
 				readonly property real cellStrideY: win.tileHeight + 8
 				readonly property real availStrideY: 46 + 6
+				// Derived from activeTileSpecs so crossing thresholds update before async GridLayout polish.
+				readonly property real activeGridBottom: Math.ceil(win.activeTileSpecs.length / 2) * cellStrideY - 8
 
 				function cellAt(px: real, py: real): int {
 					var col = px >= cellStrideX ? 1 : 0;
@@ -1280,13 +1302,20 @@ Drawer {
 					dragGhost.x = Math.max(-8, Math.min(gridHost.width - dragGhost.width + 8, mouse.x - grabOffX));
 					dragGhost.y = Math.max(-8, Math.min(gridHost.height - dragGhost.height + 8, mouse.y - grabOffY));
 					if (pressFromAvailable) {
-						if (mouse.y <= tileGrid.height + 16) {
+						if (mouse.y <= activeGridBottom + 8) {
 							var insertAt = Math.max(0, Math.min(win.activeTileSpecs.length, cellAt(mouse.x, mouse.y)));
 							win.insertActiveTile(dragSpec.id, insertAt);
 							pressFromAvailable = false;
 							win.editInAvailable = false;
 							win.editIndex = insertAt;
 						}
+						return;
+					}
+					if (win.activeTileSpecs.length > 1 && mouse.y > activeGridBottom + 16) {
+						win.removeActiveTile(dragSpec.id);
+						pressFromAvailable = true;
+						win.editInAvailable = true;
+						win.editIndex = Math.max(0, win.inactiveTileSpecs.findIndex(t => t.id === dragSpec.id));
 						return;
 					}
 					var target = Math.max(0, Math.min(win.activeTileSpecs.length - 1, cellAt(mouse.x, mouse.y)));
