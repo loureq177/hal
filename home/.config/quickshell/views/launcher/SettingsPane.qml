@@ -113,10 +113,10 @@ LauncherPane {
 			return "←→ adjust · Ctrl+E " + (current.kind === "enum" ? "list" : "type") + resetSuffix;
 		if (current.kind === "bool")
 			return "Enter / ←→ toggle" + resetSuffix;
+		if (current.kind === "shortcut")
+			return "Enter rebind" + (current.stepCustom ? " · ←→ switch app" : "") + (current.remove ? " · Del×2 remove" : "");
 		if (Settings.canStep(current))
 			return "←→ cycle · Enter " + (current.kind === "enum" ? "list" : "type") + resetSuffix;
-		if (current.kind === "shortcut")
-			return "Enter rebind" + (current.remove ? " · Del×2 remove" : "");
 		if (current.kind === "arrange")
 			return "Enter arrange" + resetSuffix;
 		if (current.kind === "text" || current.kind === "color")
@@ -633,12 +633,14 @@ LauncherPane {
 						? baseChoices.concat([{ label: liveEditing.customLabel ? liveEditing.customLabel(typed) : String(typed), value: typed }])
 						: baseChoices;
 					var ranked = Search.rank(choices, c => typed !== undefined && c.value === typed ? -1000
-						: Search.matchScore([[String(c.label), 0]], pane.q));
+						: Search.matchScore([[String(c.label), 0], [c.subtitle ?? "", 4], [c.keywords ?? "", 8]], pane.q));
 					return ranked.map(c => {
 						var active = c.active !== undefined ? !!c.active : c.value === activeVal;
 						return {
 							label: String(c.label),
+							subtitle: c.subtitle ?? "",
 							heading: pane.q !== "" ? "" : (c.heading ?? ""),
+							icon: c.appIcon ?? "",
 							lineIcon: c.lineIcon ? c.lineIcon : active ? "check" : "",
 							confirm: c.confirm,
 							run: () => {

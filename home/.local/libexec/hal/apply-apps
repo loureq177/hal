@@ -540,8 +540,7 @@ def user_has_pdf_default():
     return bool(cp.get("Default Applications", "application/pdf", fallback="").strip())
 
 
-def render(catalog, choices):
-    browser = by_id(catalog, choices["browser"])
+def resolve_specials(choices):
     raw_specials = choices.get("special", [])
     desktop_index = _scan_desktop_index() if any("exec" in s for s in raw_specials) else []
     specials = []
@@ -553,6 +552,12 @@ def render(catalog, choices):
             specials.append(merged)
         else:
             specials.append(s)
+    return specials
+
+
+def render(catalog, choices):
+    browser = by_id(catalog, choices["browser"])
+    specials = resolve_specials(choices)
     hypr_specials = {s["name"]: hypr_special(s) for s in specials}
 
     hypr = {"browser": {"exec": browser["exec"]}, "specials": hypr_specials}
@@ -610,7 +615,7 @@ def _hypr_clients():
 
 
 def swap(choices, before):
-    now = {s["name"]: s for s in choices.get("special", [])}
+    now = {s["name"]: s for s in resolve_specials(choices)}
     changed = [name for name, exe in before.items() if name not in now or hypr_special(now[name])["exe"] != exe]
     if not changed:
         return
