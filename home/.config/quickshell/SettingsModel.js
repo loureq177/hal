@@ -123,17 +123,35 @@ function isLayoutKey(key) {
 // 10%/25% steps above 200%, plus standard thirds/sixths (67%, 83%, 133%, 167%, 233%, 267%).
 // Every value is an exact N/120 multiple so clients and Hyprland stay on the same fractional grid
 // (paired with debug.disable_scale_checks in hyprland.lua so Hyprland accepts non-divisor steps).
-var SCALE_NUMERATORS = (function() {
+var SCALES = (function() {
 	var ks = [80, 100, 160, 200, 270, 280, 320, 330];
 	for (var k = 60; k <= 240; k += 6)
 		ks.push(k);
 	for (var k2 = 252; k2 <= 360; k2 += 12)
 		ks.push(k2);
-	return ks.sort((a, b) => a - b);
+	return ks.sort((a, b) => a - b).map(n => n / 120);
 })();
 
 function scales() {
-	return SCALE_NUMERATORS.map(k => k / 120);
+	return SCALES.slice();
+}
+
+function deleteDisplayFields(savedDisplays, outputs, fields, dropKeys) {
+	var kept = Object.assign({}, savedDisplays);
+	for (const k of (dropKeys || []))
+		delete kept[k];
+	for (const o of outputs) {
+		if (!kept[o])
+			continue;
+		var d = Object.assign({}, kept[o]);
+		for (const f of fields)
+			delete d[f];
+		if (Object.keys(d).length === 0)
+			delete kept[o];
+		else
+			kept[o] = d;
+	}
+	return kept;
 }
 
 // Match Hyprland's wp_fractional_scale_v1 (N/120) rounding for 2-decimal IPC scales like 1.33.
@@ -358,6 +376,30 @@ function canPlace(draft, i, x, y) {
 	return !apart(next);
 }
 
+function edgeStops(oStart, oLen, sLen) {
+	return [oStart - sLen, oStart, oStart + oLen - sLen, oStart + oLen];
+}
+
+function alignAnchors(oStart, oLen, sLen) {
+	return [oStart, oStart + oLen - sLen, Math.round(oStart + (oLen - sLen) / 2)];
+}
+
+function snapInto(placed, item) {
+	var trial = placed.concat([item]);
+	if (!canPlace(trial, placed.length, item.x, item.y)) {
+		var p = snapped(trial, placed.length, item.x, item.y, 14);
+		item.x = p.x;
+		item.y = p.y;
+	}
+	placed.push(item);
+}
+
+function shiftAxis(peerOrig, ancOrig, ancOld, ancPos, ancNew) {
+	return peerOrig >= ancOrig + ancOld - 1
+		? peerOrig + (ancPos + ancNew) - (ancOrig + ancOld)
+		: ancPos + (peerOrig - ancOrig);
+}
+
 function moveStop(draft, selected, dx, dy) {
 	var s = draft[selected];
 	if (!s || draft.length < 2)
@@ -370,8 +412,7 @@ function moveStop(draft, selected, dx, dy) {
 	for (const o of draft) {
 		if (o === s)
 			continue;
-		var start = horizontal ? o.x : o.y, length = horizontal ? o.w : o.h;
-		stops.push(start - size, start, start + length - size, start + length);
+		stops = stops.concat(edgeStops(horizontal ? o.x : o.y, horizontal ? o.w : o.h, size));
 	}
 	stops = stops.filter(v => dir > 0 ? v > at : v < at).sort((a, b) => dir > 0 ? a - b : b - a);
 	for (const v of stops) {
@@ -390,8 +431,7 @@ function moveStop(draft, selected, dx, dy) {
 		var pDist = Math.abs(target - at);
 		var oStart = horizontal ? o.y : o.x, oLen = horizontal ? o.h : o.w;
 		var sStart = horizontal ? s.y : s.x, sLen = horizontal ? s.h : s.w;
-		var candidates = [oStart, oStart + oLen - sLen, Math.round(oStart + (oLen - sLen) / 2)];
-		for (const sec of candidates) {
+		for (const sec of alignAnchors(oStart, oLen, sLen)) {
 			var cx = horizontal ? target : sec;
 			var cy = horizontal ? sec : target;
 			if (!canPlace(draft, selected, cx, cy))
@@ -414,10 +454,10 @@ function snapped(draft, i, x, y, reach) {
 	for (const o of draft) {
 		if (o === s)
 			continue;
-		for (const v of [o.x - s.w, o.x, o.x + o.w - s.w, o.x + o.w])
+		for (const v of edgeStops(o.x, o.w, s.w))
 			if (Math.abs(v - x) < reach && (bestX === null || Math.abs(v - x) < Math.abs(bestX - x)))
 				bestX = v;
-		for (const v of [o.y - s.h, o.y, o.y + o.h - s.h, o.y + o.h])
+		for (const v of edgeStops(o.y, o.h, s.h))
 			if (Math.abs(v - y) < reach && (bestY === null || Math.abs(v - y) < Math.abs(bestY - y)))
 				bestY = v;
 	}
@@ -440,10 +480,8 @@ function snapped(draft, i, x, y, reach) {
 	for (const o of draft) {
 		if (o === s)
 			continue;
-		var yAnchors = [o.y, o.y + o.h - s.h, Math.round(o.y + (o.h - s.h) / 2)];
-		var xAnchors = [o.x, o.x + o.w - s.w, Math.round(o.x + (o.w - s.w) / 2)];
-		var cy = snapCoord(ry, o.y - s.h + 1, o.y + o.h - 1, yAnchors);
-		var cx = snapCoord(rx, o.x - s.w + 1, o.x + o.w - 1, xAnchors);
+		var cy = snapCoord(ry, o.y - s.h + 1, o.y + o.h - 1, alignAnchors(o.y, o.h, s.h));
+		var cx = snapCoord(rx, o.x - s.w + 1, o.x + o.w - 1, alignAnchors(o.x, o.w, s.w));
 		for (const p of [
 			{ x: o.x - s.w, y: cy },
 			{ x: o.x + o.w, y: cy },
@@ -472,15 +510,8 @@ function commitDrag(draft, i, x, y) {
 		var anchored = [next[i]];
 		var rest = next.filter((_, j) => j !== i)
 			.sort((a, b) => Math.hypot(a.x - next[i].x, a.y - next[i].y) - Math.hypot(b.x - next[i].x, b.y - next[i].y));
-		for (const r of rest) {
-			var trial = anchored.concat([r]);
-			if (!canPlace(trial, anchored.length, r.x, r.y)) {
-				var p = snapped(trial, anchored.length, r.x, r.y, 14);
-				r.x = p.x;
-				r.y = p.y;
-			}
-			anchored.push(r);
-		}
+		for (const r of rest)
+			snapInto(anchored, r);
 	}
 	if (!layoutValid(next))
 		return null;
@@ -508,17 +539,7 @@ function reflowLayout(monitors, targetOutput, change) {
 		var out = displayOutput(m);
 		var oldSz = logicalSize(m);
 		var newSz = out === targetOutput ? logicalSize(m, change) : oldSz;
-		return {
-			output: out,
-			x: m.x,
-			y: m.y,
-			w: newSz.w,
-			h: newSz.h,
-			origX: m.x,
-			origY: m.y,
-			oldW: oldSz.w,
-			oldH: oldSz.h
-		};
+		return { output: out, x: m.x, y: m.y, w: newSz.w, h: newSz.h, origX: m.x, origY: m.y, oldW: oldSz.w, oldH: oldSz.h };
 	});
 	var target = rects.find(r => r.output === targetOutput);
 	if (!target || (target.w === target.oldW && target.h === target.oldH))
@@ -533,70 +554,36 @@ function reflowLayout(monitors, targetOutput, change) {
 	while (remaining.length > 0) {
 		// Prefer the closest peer that originally touched an already-placed monitor so
 		// multi-monitor chains (including L-shaped 3+ layouts) propagate cleanly.
-		var bestIdx = -1, bestAnchor = null, bestDist = Infinity;
+		var bestIdx = -1, bestAnchor = null, bestTouched = false, bestDist = Infinity;
 		for (var i = 0; i < remaining.length; i++) {
 			var p = remaining[i];
 			for (const a of placed) {
-				if (!touching(origBox(p), origBox(a)))
+				var touches = touching(origBox(p), origBox(a));
+				if (bestTouched && !touches)
 					continue;
 				var d = centerDist(p, a);
-				if (d < bestDist) {
+				if ((touches && !bestTouched) || d < bestDist) {
+					bestTouched = touches;
 					bestDist = d;
 					bestIdx = i;
 					bestAnchor = a;
 				}
 			}
 		}
-		if (bestIdx < 0) {
-			for (var j = 0; j < remaining.length; j++) {
-				for (const a of placed) {
-					var d2 = centerDist(remaining[j], a);
-					if (d2 < bestDist) {
-						bestDist = d2;
-						bestIdx = j;
-						bestAnchor = a;
-					}
-				}
-			}
-		}
 		var peer = remaining.splice(bestIdx, 1)[0];
-		var sx = peer.origX >= bestAnchor.origX + bestAnchor.oldW - 1
-			? peer.origX + (bestAnchor.x + bestAnchor.w) - (bestAnchor.origX + bestAnchor.oldW)
-			: peer.origX + peer.oldW <= bestAnchor.origX + 1
-				? peer.origX + (bestAnchor.x - bestAnchor.origX)
-				: bestAnchor.x + (peer.origX - bestAnchor.origX);
-		var sy = peer.origY >= bestAnchor.origY + bestAnchor.oldH - 1
-			? peer.origY + (bestAnchor.y + bestAnchor.h) - (bestAnchor.origY + bestAnchor.oldH)
-			: peer.origY + peer.oldH <= bestAnchor.origY + 1
-				? peer.origY + (bestAnchor.y - bestAnchor.origY)
-				: bestAnchor.y + (peer.origY - bestAnchor.origY);
-		var next = Object.assign({}, peer, { x: sx, y: sy });
-		var trial = placed.concat([next]);
-		if (!canPlace(trial, placed.length, sx, sy)) {
-			var snap = snapped(trial, placed.length, sx, sy, 14);
-			next.x = snap.x;
-			next.y = snap.y;
-		}
-		placed.push(next);
+		var sx = shiftAxis(peer.origX, bestAnchor.origX, bestAnchor.oldW, bestAnchor.x, bestAnchor.w);
+		var sy = shiftAxis(peer.origY, bestAnchor.origY, bestAnchor.oldH, bestAnchor.y, bestAnchor.h);
+		snapInto(placed, Object.assign({}, peer, { x: sx, y: sy }));
 	}
 	return layoutValid(placed) ? normalizePlaces(placed) : null;
 }
 
 function applyPlaces(savedDisplays, places) {
-	var next = Object.assign({}, savedDisplays);
 	var keys = Object.keys(places).sort();
 	var layout = {};
-	for (const o of keys) {
+	for (const o of keys)
 		layout[o] = places[o];
-		if (next[o] && next[o].position !== undefined) {
-			var d = Object.assign({}, next[o]);
-			delete d.position;
-			if (Object.keys(d).length === 0)
-				delete next[o];
-			else
-				next[o] = d;
-		}
-	}
+	var next = deleteDisplayFields(savedDisplays, keys, ["position"]);
 	next[layoutKey(keys)] = layout;
 	return next;
 }
@@ -625,6 +612,13 @@ function quickAppKeyConflict(data, name, key) {
 	return taken ? "Used by " + taken.title : "";
 }
 
+function updateFreeKeys(freeKeys, addKey, removeKey) {
+	var free = (freeKeys ?? []).filter(k => k !== removeKey);
+	if (addKey && addKey !== removeKey && !free.includes(addKey))
+		free.push(addKey);
+	return free.sort();
+}
+
 function quickAppWithKey(data, name, nextKey) {
 	if (!data || !Array.isArray(data.specials))
 		return data;
@@ -636,11 +630,7 @@ function quickAppWithKey(data, name, nextKey) {
 		oldKey = String(s.key || "").toUpperCase();
 		return Object.assign({}, s, { key: norm });
 	});
-	var free = (data.freeKeys ?? []).filter(k => k !== norm);
-	if (oldKey && oldKey !== norm && !free.includes(oldKey))
-		free.push(oldKey);
-	free.sort();
-	return Object.assign({}, data, { specials: specials, freeKeys: free });
+	return Object.assign({}, data, { specials: specials, freeKeys: updateFreeKeys(data.freeKeys, oldKey, norm) });
 }
 
 function quickAppWithout(data, name) {
@@ -649,13 +639,9 @@ function quickAppWithout(data, name) {
 	var removed = data.specials.find(s => s.name === name);
 	if (!removed)
 		return data;
-	var free = (data.freeKeys ?? []).slice();
 	var oldKey = String(removed.key || "").toUpperCase();
-	if (oldKey && !free.includes(oldKey))
-		free.push(oldKey);
-	free.sort();
 	return Object.assign({}, data, {
 		specials: data.specials.filter(s => s.name !== name),
-		freeKeys: free
+		freeKeys: updateFreeKeys(data.freeKeys, oldKey, "")
 	});
 }

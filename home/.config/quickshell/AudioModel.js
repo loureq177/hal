@@ -4,23 +4,8 @@
 // Separates real media/games/calls from transient app notification sounds (e.g. Electron/Chromium
 // chimes played without media.role="notification" that linger corked or silent in PipeWire).
 
-var IGNORED_ROLES = {
-	event: true,
-	notification: true,
-	alert: true,
-	test: true,
-	accessibility: true
-};
-
-var MEDIA_ROLES = {
-	music: true,
-	video: true,
-	movie: true,
-	game: true,
-	communication: true,
-	phone: true,
-	production: true
-};
+var IGNORED_ROLES = { event: true, notification: true, alert: true, test: true, accessibility: true };
+var MEDIA_ROLES = { music: true, video: true, movie: true, game: true, communication: true, phone: true, production: true };
 
 var IGNORED_NAME_RE = /^(pw-play|canberra|libcanberra|quickshell|record_mix|paplay|aplay|speech-dispatcher|spd-say|espeak|orca)|loopback/i;
 var IGNORED_MEDIA_NAME_RE = /^(notification|alert|event|bell|chime|ding|ring|sound[- ]?effect|ui[- ]?sound|system[- ]?sound)\b/i;
@@ -104,15 +89,19 @@ function isRealSinkLink(link, streamIds) {
 	return !!(target && target.isSink && !target.isStream && target.name !== "record_mix");
 }
 
+function streamIdentity(node) {
+	var props = streamProps(node);
+	return {
+		pid: String(props["application.process.id"] || "").trim(),
+		app: String(props["application.name"] || "").trim().toLowerCase(),
+		bin: String(props["application.process.binary"] || "").trim().toLowerCase()
+	};
+}
+
 // Active non-system microphone capture stream nodes (voice calls).
 function micCaptureNodes(linkGroups) {
-	var out = [];
-	for (var i = 0; i < (linkGroups || []).length; i++) {
-		var target = linkGroups[i] ? linkGroups[i].target : null;
-		if (target && target.isStream && !MIC_IGNORED_RE.test(String(target.name || "")))
-			out.push(target);
-	}
-	return out;
+	return (linkGroups || []).map(g => g ? g.target : null)
+		.filter(t => t && t.isStream && !MIC_IGNORED_RE.test(String(t.name || "")));
 }
 
 // Builds a lookup of active non-system microphone capture apps (PIDs and normalized app/binary
@@ -121,19 +110,15 @@ function collectMicKeys(nodes) {
 	var pids = {};
 	var names = {};
 	for (var i = 0; i < (nodes || []).length; i++) {
-		var target = nodes[i];
-		if (!target)
+		if (!nodes[i])
 			continue;
-		var props = streamProps(target);
-		var pid = String(props["application.process.id"] || "").trim();
-		var app = String(props["application.name"] || "").trim().toLowerCase();
-		var bin = String(props["application.process.binary"] || "").trim().toLowerCase();
-		if (pid !== "")
-			pids[pid] = true;
-		if (app !== "")
-			names[app] = true;
-		if (bin !== "")
-			names[bin] = true;
+		var id = streamIdentity(nodes[i]);
+		if (id.pid !== "")
+			pids[id.pid] = true;
+		if (id.app !== "")
+			names[id.app] = true;
+		if (id.bin !== "")
+			names[id.bin] = true;
 	}
 	return { pids: pids, names: names };
 }
@@ -141,13 +126,10 @@ function collectMicKeys(nodes) {
 function matchesMicKeys(node, micKeys) {
 	if (!node || !micKeys)
 		return false;
-	var props = streamProps(node);
-	var pid = String(props["application.process.id"] || "").trim();
-	if (pid !== "" && micKeys.pids[pid])
-		return true;
-	var app = String(props["application.name"] || "").trim().toLowerCase();
-	var bin = String(props["application.process.binary"] || "").trim().toLowerCase();
-	return (app !== "" && !!micKeys.names[app]) || (bin !== "" && !!micKeys.names[bin]);
+	var id = streamIdentity(node);
+	return (id.pid !== "" && !!micKeys.pids[id.pid])
+		|| (id.app !== "" && !!micKeys.names[id.app])
+		|| (id.bin !== "" && !!micKeys.names[id.bin]);
 }
 
 // True when a ready, non-ignored playback stream should be surfaced in Sound & Bar:
@@ -156,30 +138,23 @@ function matchesMicKeys(node, micKeys) {
 function isQualifiedStream(node, hasMpris, micKeys, qualifiedIds) {
 	if (!node || !node.ready || isHardIgnored(node))
 		return false;
-	if (qualifiedIds && qualifiedIds[node.id])
-		return true;
-	if (hasIntrinsicMediaRole(node))
-		return true;
-	if (hasMpris)
-		return true;
-	if (matchesMicKeys(node, micKeys))
-		return true;
-	return false;
+	return !!(qualifiedIds && qualifiedIds[node.id])
+		|| hasIntrinsicMediaRole(node)
+		|| !!hasMpris
+		|| matchesMicKeys(node, micKeys);
 }
 
 // Keeps only qualified IDs whose PipeWire node still exists, avoiding stale entries if PipeWire
 // later recycles a node ID.
 function pruneQualifiedIds(qualifiedIds, liveNodes) {
 	var live = {};
-	for (var i = 0; i < (liveNodes || []).length; i++) {
-		if (liveNodes[i])
-			live[liveNodes[i].id] = true;
+	for (const n of (liveNodes || [])) {
+		if (n)
+			live[n.id] = true;
 	}
 	var next = {};
 	var changed = false;
-	var keys = Object.keys(qualifiedIds || {});
-	for (var j = 0; j < keys.length; j++) {
-		var k = keys[j];
+	for (const k of Object.keys(qualifiedIds || {})) {
 		if (live[k])
 			next[k] = true;
 		else
@@ -212,56 +187,41 @@ function streamRawTitle(node) {
 function streamMatchesPlayer(node, player) {
 	if (!node || !player)
 		return false;
-	var props = streamProps(node);
-	var pid = String(props["application.process.id"] || "").trim();
+	var ident = streamIdentity(node);
 	var dbusName = String(player.dbusName || "");
-	if (pid !== "" && dbusName.endsWith(".instance" + pid))
+	if (ident.pid !== "" && dbusName.endsWith(".instance" + ident.pid))
 		return true;
 	var title = streamRawTitle(node).toLowerCase();
-	var bin = String(props["application.process.binary"] || "").trim().toLowerCase();
 	var id = String(player.identity || "").trim().toLowerCase();
 	var de = String(player.desktopEntry || "").trim().toLowerCase().replace(/\.desktop$/, "");
 	if (title !== "" && id !== "" && (id === title || title.includes(id) || id.includes(title)))
 		return true;
-	if (bin !== "" && de !== "" && (de === bin || de.includes(bin) || bin.includes(de)))
+	if (ident.bin !== "" && de !== "" && (de === ident.bin || de.includes(ident.bin) || ident.bin.includes(de)))
 		return true;
 	var service = dbusName.replace(/^org\.mpris\.MediaPlayer2\./i, "").replace(/\.instance\d+$/i, "").toLowerCase();
-	return service !== "" && (service === bin || service === title);
+	return service !== "" && (service === ident.bin || service === title);
 }
 
 // Matches a PipeWire playback node to its MPRIS player, prioritizing exact PID instance matches.
 function findMprisForStream(node, players) {
 	if (!node || !players || players.length === 0)
 		return null;
-	var props = streamProps(node);
-	var pid = String(props["application.process.id"] || "").trim();
+	var pid = streamIdentity(node).pid;
 	if (pid !== "") {
-		for (var i = 0; i < players.length; i++) {
-			if (players[i] && String(players[i].dbusName || "").endsWith(".instance" + pid))
-				return players[i];
-		}
+		var byPid = players.find(p => p && String(p.dbusName || "").endsWith(".instance" + pid));
+		if (byPid)
+			return byPid;
 	}
-	for (var j = 0; j < players.length; j++) {
-		if (streamMatchesPlayer(node, players[j]))
-			return players[j];
-	}
-	return null;
+	return players.find(p => streamMatchesPlayer(node, p)) || null;
 }
 
 function createSingletonState() {
-	return {
-		initialized: false,
-		playingMpris: {},
-		playingExternalStreams: {},
-		pausedAt: {}
-	};
+	return { initialized: false, playingMpris: {}, playingExternalStreams: {}, pausedAt: {} };
 }
 
 function prunePausedAt(pausedAt, prevPlayingMpris, nextPlayingMpris, nowMs) {
 	var next = {};
-	var keys = Object.keys(pausedAt || {});
-	for (var i = 0; i < keys.length; i++) {
-		var dbus = keys[i];
+	for (const dbus of Object.keys(pausedAt || {})) {
 		var ts = pausedAt[dbus];
 		// Clear as soon as the player stops so restarting it within the window pauses the other player.
 		if (prevPlayingMpris[dbus] && nextPlayingMpris[dbus] && nowMs >= ts && nowMs - ts < SINGLETON_PAUSE_COOLDOWN_MS)
@@ -271,14 +231,8 @@ function prunePausedAt(pausedAt, prevPlayingMpris, nextPlayingMpris, nowMs) {
 }
 
 var MEDIA_ACTIONS = {
-	play: "play",
-	pause: "pause",
-	"play-pause": "play-pause",
-	toggle: "play-pause",
-	next: "next",
-	prev: "previous",
-	previous: "previous",
-	seek: "seek"
+	play: "play", pause: "pause", "play-pause": "play-pause", toggle: "play-pause",
+	next: "next", prev: "previous", previous: "previous", seek: "seek"
 };
 
 function normalizeMediaAction(action) {
@@ -333,74 +287,40 @@ function reconcileSingletonPlayback(state, players, externalStreams, nowMs, seed
 	}
 
 	var nextPausedAt = prunePausedAt(prev.pausedAt, prevPlayingMpris, nextPlayingMpris, now);
-	if (locked) {
-		var lockToPause = [];
+	function finish(toPause) {
+		return {
+			toPause: toPause,
+			nextState: {
+				initialized: true,
+				playingMpris: nextPlayingMpris,
+				playingExternalStreams: nextPlayingExternal,
+				pausedAt: nextPausedAt
+			}
+		};
+	}
+	function pauseMatching(pred) {
+		var list = [];
 		for (var k = 0; k < playingPlayers.length; k++) {
-			var activeLocked = playingPlayers[k];
-			if (activeLocked.canPause && nextPausedAt[activeLocked.dbusName] === undefined) {
-				lockToPause.push(activeLocked);
-				nextPausedAt[activeLocked.dbusName] = now;
+			var p = playingPlayers[k];
+			if (p.canPause && nextPausedAt[p.dbusName] === undefined && (!pred || pred(p))) {
+				list.push(p);
+				nextPausedAt[p.dbusName] = now;
 			}
 		}
-		return {
-			toPause: lockToPause,
-			nextState: {
-				initialized: true,
-				playingMpris: nextPlayingMpris,
-				playingExternalStreams: nextPlayingExternal,
-				pausedAt: nextPausedAt
-			}
-		};
+		return list;
 	}
 
-	if (!prev.initialized || seedOnly) {
-		return {
-			toPause: [],
-			nextState: {
-				initialized: true,
-				playingMpris: nextPlayingMpris,
-				playingExternalStreams: nextPlayingExternal,
-				pausedAt: nextPausedAt
-			}
-		};
-	}
+	if (locked)
+		return finish(pauseMatching(null));
+	if (!prev.initialized || seedOnly)
+		return finish([]);
 
-	var newMpris = [];
-	for (var m = 0; m < playingPlayers.length; m++) {
-		var candidate = playingPlayers[m];
-		if (!prevPlayingMpris[candidate.dbusName])
-			newMpris.push(candidate);
-	}
-
-	var toPause = [];
-	if (newMpris.length > 0) {
-		var winnerDbus = newMpris[0].dbusName;
-		for (var a = 0; a < playingPlayers.length; a++) {
-			var other = playingPlayers[a];
-			if (other.dbusName !== winnerDbus && other.canPause && nextPausedAt[other.dbusName] === undefined) {
-				toPause.push(other);
-				nextPausedAt[other.dbusName] = now;
-			}
-		}
-	} else if (newExternalIds.length > 0) {
-		for (var b = 0; b < playingPlayers.length; b++) {
-			var active = playingPlayers[b];
-			if (active.canPause && nextPausedAt[active.dbusName] === undefined) {
-				toPause.push(active);
-				nextPausedAt[active.dbusName] = now;
-			}
-		}
-	}
-
-	return {
-		toPause: toPause,
-		nextState: {
-			initialized: true,
-			playingMpris: nextPlayingMpris,
-			playingExternalStreams: nextPlayingExternal,
-			pausedAt: nextPausedAt
-		}
-	};
+	var newcomer = playingPlayers.find(p => !prevPlayingMpris[p.dbusName]);
+	if (newcomer)
+		return finish(pauseMatching(p => p.dbusName !== newcomer.dbusName));
+	if (newExternalIds.length > 0)
+		return finish(pauseMatching(null));
+	return finish([]);
 }
 
 function isSourceAvailable(node, metaMap, currentId) {
@@ -471,21 +391,16 @@ function hiddenEchoCancelSourceIds(nodes, links, deviceMeta, currentId) {
 function visibleDevices(nodes, links, deviceMeta, sinks, currentId) {
 	var metaMap = deviceMeta || {};
 	var hiddenSources = sinks ? {} : hiddenEchoCancelSourceIds(nodes, links, metaMap, currentId);
-	var out = [];
-	for (var i = 0; i < (nodes || []).length; i++) {
-		var n = nodes[i];
+	return (nodes || []).filter(n => {
 		if (!n || !n.audio || n.isStream || n.isSink !== sinks || n.name === "record_mix")
-			continue;
+			return false;
 		if (!sinks && hiddenSources[n.id])
-			continue;
+			return false;
 		var meta = metaMap[n.name];
-		if (n.id !== currentId && meta && meta.available === false)
-			continue;
-		out.push({
-			label: n.description || n.nickname || n.name,
-			value: n.id,
-			icon: (meta && meta.icon) || (sinks ? "speaker" : "mic")
-		});
-	}
-	return out;
+		return n.id === currentId || !meta || meta.available !== false;
+	}).map(n => ({
+		label: n.description || n.nickname || n.name,
+		value: n.id,
+		icon: (metaMap[n.name] && metaMap[n.name].icon) || (sinks ? "speaker" : "mic")
+	}));
 }

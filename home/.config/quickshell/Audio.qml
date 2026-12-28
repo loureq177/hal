@@ -65,6 +65,35 @@ Singleton {
 	// Media transport key pressed (play, pause, next, previous): drives Media OSD.
 	signal mediaTriggered(string action, string label)
 
+	function _clampVol(percent: real): real {
+		return Math.max(0, Math.min(100, Math.round(percent))) / 100;
+	}
+
+	function _patchMap(map: var, key, val): var {
+		var next = Object.assign({}, map);
+		if (val === undefined)
+			delete next[key];
+		else
+			next[key] = val;
+		return next;
+	}
+
+	function _idSet(list: var): var {
+		var ids = {};
+		for (var item of (list ?? []))
+			ids[item.id] = true;
+		return ids;
+	}
+
+	function _activeLinkIds(links: var): var {
+		var ids = {};
+		for (var l of (links ?? [])) {
+			if (l.state === PwLinkState.Active && l.source)
+				ids[l.source.id] = true;
+		}
+		return ids;
+	}
+
 	function playClick(): void {
 		if (!root.muted)
 			Quickshell.execDetached(["pw-play", "/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga"]);
@@ -78,14 +107,14 @@ Singleton {
 			atLimit(Math.sign(delta));
 			return;
 		}
-		sink.audio.volume = Math.max(0, Math.min(100, volume + delta)) / 100;
+		sink.audio.volume = _clampVol(volume + delta);
 		playClick();
 	}
 
 	function setVolume(percent: real): void {
 		if (!sink?.audio)
 			return;
-		sink.audio.volume = Math.max(0, Math.min(100, Math.round(percent))) / 100;
+		sink.audio.volume = _clampVol(percent);
 		volumeSound.restart();
 	}
 
@@ -98,7 +127,7 @@ Singleton {
 
 	function setInputVolume(percent: real): void {
 		if (source?.audio)
-			source.audio.volume = Math.max(0, Math.min(100, Math.round(percent))) / 100;
+			source.audio.volume = _clampVol(percent);
 	}
 
 	function toggleInputMute(): void {
@@ -160,9 +189,7 @@ Singleton {
 	// Links from tracked playback streams to real output sinks (excludes record_mix & peak monitors).
 	// Keyed on trackedStreams (not rawStreams) so PwObjectTracker never depends on bound properties.
 	readonly property var trackedStreamLinks: {
-		var ids = {};
-		for (var s of (root.trackedStreams ?? []))
-			ids[s.id] = true;
+		var ids = _idSet(root.trackedStreams);
 		return (Pipewire.links.values ?? []).filter(l => AudioModel.isRealSinkLink(l, ids));
 	}
 
@@ -171,11 +198,8 @@ Singleton {
 	property var qualifiedStreamIds: ({})
 
 	function markStreamQualified(id: int): void {
-		if (qualifiedStreamIds[id])
-			return;
-		var next = Object.assign({}, qualifiedStreamIds);
-		next[id] = true;
-		qualifiedStreamIds = next;
+		if (!qualifiedStreamIds[id])
+			qualifiedStreamIds = _patchMap(qualifiedStreamIds, id, true);
 	}
 
 	onRawStreamsChanged: {
@@ -200,11 +224,7 @@ Singleton {
 	// Unlabeled non-MPRIS streams currently linked Active to a real sink; monitored briefly so
 	// real media/games qualify after sustained audio while short notification chimes are dropped.
 	readonly property var candidateStreams: {
-		var activeIds = {};
-		for (var l of (root.trackedStreamLinks ?? [])) {
-			if (l.state === PwLinkState.Active && l.source)
-				activeIds[l.source.id] = true;
-		}
+		var activeIds = _activeLinkIds(root.trackedStreamLinks);
 		return (root.rawStreams ?? []).filter(n =>
 			n.ready
 			&& activeIds[n.id]
@@ -215,19 +235,13 @@ Singleton {
 
 	// Links from qualified playback streams to real output sinks.
 	readonly property var streamLinks: {
-		var ids = {};
-		for (var s of (root.streams ?? []))
-			ids[s.id] = true;
+		var ids = _idSet(root.streams);
 		return (root.trackedStreamLinks ?? []).filter(l => l.source && ids[l.source.id]);
 	}
 
 	// Non-system playback streams with an Active PipeWire link and not per-app muted.
 	readonly property var linkActiveStreams: {
-		var activeIds = {};
-		for (var l of (root.streamLinks ?? [])) {
-			if (l.state === PwLinkState.Active && l.source)
-				activeIds[l.source.id] = true;
-		}
+		var activeIds = _activeLinkIds(root.streamLinks);
 		return (root.streams ?? []).filter(n => activeIds[n.id] && !(n.audio?.muted ?? false));
 	}
 
@@ -240,9 +254,7 @@ Singleton {
 		if (!dbusName)
 			return;
 		playerSeq += 1;
-		var next = Object.assign({}, playerLastActive);
-		next[dbusName] = playerSeq;
-		playerLastActive = next;
+		playerLastActive = _patchMap(playerLastActive, dbusName, playerSeq);
 	}
 
 	// All active/usable MPRIS players (excluding playerctld, ignored system utilities, and idle
@@ -265,16 +277,9 @@ Singleton {
 	property bool singletonReady: false
 
 	function setExternalStreamAudible(id: int, audible: bool): void {
-		if (id < 0)
+		if (id < 0 || !!audibleExternalStreamIds[id] === audible)
 			return;
-		if (!!audibleExternalStreamIds[id] === audible)
-			return;
-		var next = Object.assign({}, audibleExternalStreamIds);
-		if (audible)
-			next[id] = true;
-		else
-			delete next[id];
-		audibleExternalStreamIds = next;
+		audibleExternalStreamIds = _patchMap(audibleExternalStreamIds, id, audible ? true : undefined);
 		reconcileSingletonPlayback();
 	}
 
@@ -356,24 +361,41 @@ Singleton {
 		icon: streamIcon(s)
 	}))
 
+	function _findDesktopIcon(ids: var, name: string): string {
+		var lowerName = String(name || "").toLowerCase();
+		var needles = ids.map(s => String(s || "").toLowerCase()).filter(s => s !== "");
+		var entry = (DesktopEntries.applications.values ?? []).find(e => {
+			var eid = (e.id || "").toLowerCase();
+			var ename = (e.name || "").toLowerCase();
+			return needles.some(n => eid === n || eid.endsWith("." + n))
+				|| (lowerName !== "" && (ename === lowerName || eid === lowerName || eid.endsWith("." + lowerName)));
+		});
+		return entry?.icon ? Commands.iconSource(entry.icon) : "";
+	}
+
+	function _findSpecialFor(app: string, bin: string, desktop: string): var {
+		var a = String(app || "").toLowerCase();
+		var b = String(bin || "").toLowerCase();
+		var d = String(desktop || "").toLowerCase().replace(/\.desktop$/, "");
+		return Prefs.specials.find(s => {
+			var n = String(s.name || "").toLowerCase();
+			var t = String(s.title || "").toLowerCase();
+			var p = String(s.player || "").toLowerCase();
+			var sd = String(s.desktop || "").toLowerCase().replace(/\.desktop$/, "");
+			return (sd !== "" && d !== "" && d === sd)
+				|| (p !== "" && ((a !== "" && a.includes(p)) || (b !== "" && b.includes(p)) || (d !== "" && d.includes(p))))
+				|| (t !== "" && t === a)
+				|| (n !== "" && ((a !== "" && a === n) || (b !== "" && b === n)));
+		}) ?? null;
+	}
+
 	function playerIcon(player: var): string {
 		if (!player)
 			return "";
-		var de = String(player.desktopEntry || "").toLowerCase();
-		var id = String(player.identity || "").toLowerCase();
-		var entry = (DesktopEntries.applications.values ?? []).find(e => {
-			var eid = (e.id || "").toLowerCase();
-			var name = (e.name || "").toLowerCase();
-			return (de !== "" && (eid === de || eid.endsWith("." + de)))
-				|| (id !== "" && (name === id || eid === id || eid.endsWith("." + id)));
-		});
-		if (entry?.icon)
-			return Commands.iconSource(entry.icon);
-		var sp = Prefs.specials.find(s => {
-			var p = String(s.player || "").toLowerCase();
-			var t = String(s.title || "").toLowerCase();
-			return (p !== "" && (id.includes(p) || de.includes(p))) || (t !== "" && t === id);
-		});
+		var icon = _findDesktopIcon([player.desktopEntry], player.identity);
+		if (icon !== "")
+			return icon;
+		var sp = _findSpecialFor(player.identity, "", player.desktopEntry);
 		return sp?.appIcon ? Commands.iconSource(sp.appIcon) : "";
 	}
 
@@ -392,18 +414,10 @@ Singleton {
 	function togglePrimaryPlayback(): void {
 		if (Panels.locked)
 			return;
-		var live = mprisPlayers.find(p => p.isPlaying);
-		var p = live ?? null;
-		if (!p) {
-			for (var s of playingStreams) {
-				var m = mprisFor(s);
-				if (m) {
-					p = m;
-					break;
-				}
-			}
-		}
-		p = p ?? mprisPlayers[0] ?? null;
+		var p = mprisPlayers.find(x => x.isPlaying)
+			?? playingStreams.map(s => mprisFor(s)).find(Boolean)
+			?? mprisPlayers[0]
+			?? null;
 		if (p && p.canTogglePlaying)
 			p.togglePlaying();
 		else
@@ -421,16 +435,7 @@ Singleton {
 		var props = node.properties ?? ({});
 		var bin = String(props["application.process.binary"] || "");
 		var app = streamTitle(node);
-		var sp = Prefs.specials.find(s => {
-			var n = String(s.name || "").toLowerCase();
-			var t = String(s.title || "").toLowerCase();
-			var p = String(s.player || "").toLowerCase();
-			var a = app.toLowerCase();
-			var b = bin.toLowerCase();
-			return (p !== "" && (a.includes(p) || b.includes(p)))
-				|| (t !== "" && t === a)
-				|| (n !== "" && (a === n || b === n));
-		});
+		var sp = _findSpecialFor(app, bin, "");
 		if (sp) {
 			Hypr.showSpecial(sp.name);
 			return;
@@ -446,13 +451,7 @@ Singleton {
 	function focusPlayer(player: var): void {
 		if (!player)
 			return;
-		var id = String(player.identity || "").toLowerCase();
-		var de = String(player.desktopEntry || "").toLowerCase().replace(/\.desktop$/, "");
-		var sp = Prefs.specials.find(s => {
-			var p = String(s.player || "").toLowerCase();
-			var sd = String(s.desktop || "").toLowerCase().replace(/\.desktop$/, "");
-			return (sd !== "" && de === sd) || (p !== "" && (id.includes(p) || de.includes(p)));
-		});
+		var sp = _findSpecialFor(player.identity, "", player.desktopEntry);
 		if (sp) {
 			Hypr.showSpecial(sp.name);
 			return;
@@ -517,17 +516,7 @@ Singleton {
 			if (resolved !== "")
 				return resolved;
 		}
-		var bin = String(props["application.process.binary"] || "").toLowerCase();
-		var app = streamTitle(node).toLowerCase();
-		var mprisDe = String(mprisFor(node)?.desktopEntry || "").toLowerCase();
-		var entry = (DesktopEntries.applications.values ?? []).find(e => {
-			var id = (e.id || "").toLowerCase();
-			var name = (e.name || "").toLowerCase();
-			return (bin !== "" && (id === bin || id.endsWith("." + bin)))
-				|| (mprisDe !== "" && (id === mprisDe || id.endsWith("." + mprisDe)))
-				|| name === app;
-		});
-		return entry?.icon ? Commands.iconSource(entry.icon) : "";
+		return _findDesktopIcon([props["application.process.binary"], mprisFor(node)?.desktopEntry], streamTitle(node));
 	}
 
 	function streamVolume(node: var): int {
@@ -536,7 +525,7 @@ Singleton {
 
 	function setStreamVolume(node: var, percent: real): void {
 		if (node?.audio)
-			node.audio.volume = Math.max(0, Math.min(100, Math.round(percent))) / 100;
+			node.audio.volume = _clampVol(percent);
 	}
 
 	function toggleStreamMute(node: var): void {
@@ -559,7 +548,12 @@ Singleton {
 	Component.onCompleted: refreshDevices()
 
 	function refreshDevices(): void {
-		deviceMetaProc.run(["python3", Quickshell.env("HOME") + "/.local/lib/dotfiles/audio-devices.py"]);
+		deviceMetaProc.runJson(["python3", Quickshell.env("HOME") + "/.local/lib/dotfiles/audio-devices.py"], {
+			onOk: parsed => {
+				if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+					root.deviceMeta = parsed;
+			}
+		});
 	}
 
 	Timer {
@@ -571,15 +565,6 @@ Singleton {
 	CommandRunner {
 		id: deviceMetaProc
 		mode: "replace"
-		onFinished: (code, out) => {
-			if (code !== 0 || out.trim() === "")
-				return;
-			try {
-				var parsed = JSON.parse(out);
-				if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
-					root.deviceMeta = parsed;
-			} catch (e) {}
-		}
 	}
 
 	// Track MPRIS playback transitions so MRU ordering and singleton playback stay accurate
@@ -620,56 +605,73 @@ Singleton {
 		objects: [root.sink, root.source].concat(root.trackedStreams ?? [], root.trackedStreamLinks ?? [], root.micCaptureNodes ?? []).filter(n => n)
 	}
 
+	component StreamPeakWatcher: QtObject {
+		id: w
+		required property PwNode modelData
+		property int qualifyMs: 0
+		property int silenceMs: 0
+		property bool active: false
+		signal becameAudible(int streamId)
+		signal becameSilent(int streamId)
+
+		readonly property int streamId: modelData?.id ?? -1
+		readonly property bool canPeak: AudioModel.supportsStereoPeak(modelData, PwAudioChannel.FrontLeft, PwAudioChannel.FrontRight)
+		readonly property bool mono: !canPeak && streamId >= 0 && (modelData?.ready ?? false)
+		readonly property bool loud: peakMonitor.peak > AudioModel.AUDIBLE_PEAK_THRESHOLD
+
+		function _onAudible(): void {
+			silenceTimer.stop();
+			if (qualifyMs > 0) {
+				if (!qualifyTimer.running)
+					qualifyTimer.start();
+			} else if (streamId >= 0) {
+				becameAudible(streamId);
+			}
+		}
+
+		onMonoChanged: if (mono) _onAudible()
+		Component.onCompleted: if (mono) _onAudible()
+
+		readonly property PwNodePeakMonitor peakMonitor: PwNodePeakMonitor {
+			node: w.modelData
+			enabled: w.canPeak
+			onPeakChanged: {
+				if (w.loud)
+					w._onAudible();
+				else if ((w.qualifyMs > 0 ? w.qualifyTimer.running : w.active) && !w.silenceTimer.running)
+					w.silenceTimer.start();
+			}
+		}
+
+		readonly property Timer qualifyTimer: Timer {
+			interval: Math.max(1, w.qualifyMs)
+			onTriggered: {
+				if (w.streamId >= 0 && (w.mono || w.loud))
+					w.becameAudible(w.streamId);
+			}
+		}
+
+		readonly property Timer silenceTimer: Timer {
+			interval: Math.max(1, w.silenceMs)
+			onTriggered: {
+				if (w.mono || w.loud)
+					return;
+				if (w.qualifyMs > 0)
+					w.qualifyTimer.stop();
+				else
+					w.becameSilent(w.streamId);
+			}
+		}
+	}
+
 	// Monitor only unqualified active-link streams until they either sustain audible audio for
 	// QUALIFY_MS (and get promoted to root.streams) or go silent/corked (notification chime).
 	Variants {
 		model: root.candidateStreams
-
-		QtObject {
-			id: cand
-			required property PwNode modelData
-			readonly property int streamId: modelData?.id ?? -1
-			readonly property bool canPeak: AudioModel.supportsStereoPeak(modelData, PwAudioChannel.FrontLeft, PwAudioChannel.FrontRight)
-			readonly property bool monoCandidate: !canPeak && streamId >= 0 && (modelData?.ready ?? false)
-
-			onMonoCandidateChanged: {
-				if (monoCandidate && !qualifyTimer.running)
-					qualifyTimer.start();
-			}
-			Component.onCompleted: {
-				if (monoCandidate && !qualifyTimer.running)
-					qualifyTimer.start();
-			}
-
-			readonly property PwNodePeakMonitor peakMonitor: PwNodePeakMonitor {
-				node: cand.modelData
-				enabled: cand.canPeak
-				onPeakChanged: {
-					if (peak > AudioModel.AUDIBLE_PEAK_THRESHOLD) {
-						cand.silenceGrace.stop();
-						if (!cand.qualifyTimer.running)
-							cand.qualifyTimer.start();
-					} else if (cand.qualifyTimer.running && !cand.silenceGrace.running) {
-						cand.silenceGrace.start();
-					}
-				}
-			}
-
-			readonly property Timer qualifyTimer: Timer {
-				interval: AudioModel.QUALIFY_MS
-				onTriggered: {
-					if (cand.streamId >= 0 && (cand.monoCandidate || cand.peakMonitor.peak > AudioModel.AUDIBLE_PEAK_THRESHOLD))
-						root.markStreamQualified(cand.streamId);
-				}
-			}
-
-			readonly property Timer silenceGrace: Timer {
-				interval: AudioModel.SILENCE_GRACE_MS
-				onTriggered: {
-					if (!cand.monoCandidate && !(cand.peakMonitor.peak > AudioModel.AUDIBLE_PEAK_THRESHOLD))
-						cand.qualifyTimer.stop();
-				}
-			}
+		StreamPeakWatcher {
+			qualifyMs: AudioModel.QUALIFY_MS
+			silenceMs: AudioModel.SILENCE_GRACE_MS
+			onBecameAudible: id => root.markStreamQualified(id)
 		}
 	}
 
@@ -677,43 +679,11 @@ Singleton {
 	// pause playing MPRIS players without false pauses from silent lingering Active links.
 	Variants {
 		model: root.externalActiveStreams
-
-		QtObject {
-			id: ext
-			required property PwNode modelData
-			readonly property int streamId: modelData?.id ?? -1
-			readonly property bool canPeak: AudioModel.supportsStereoPeak(modelData, PwAudioChannel.FrontLeft, PwAudioChannel.FrontRight)
-			readonly property bool monoActive: !canPeak && streamId >= 0 && (modelData?.ready ?? false)
-
-			onMonoActiveChanged: {
-				if (monoActive)
-					root.setExternalStreamAudible(streamId, true);
-			}
-			Component.onCompleted: {
-				if (monoActive)
-					root.setExternalStreamAudible(streamId, true);
-			}
-
-			readonly property PwNodePeakMonitor peakMonitor: PwNodePeakMonitor {
-				node: ext.modelData
-				enabled: ext.canPeak
-				onPeakChanged: {
-					if (peak > AudioModel.AUDIBLE_PEAK_THRESHOLD) {
-						ext.silenceTimer.stop();
-						root.setExternalStreamAudible(ext.streamId, true);
-					} else if (root.audibleExternalStreamIds[ext.streamId] && !ext.silenceTimer.running) {
-						ext.silenceTimer.start();
-					}
-				}
-			}
-
-			readonly property Timer silenceTimer: Timer {
-				interval: AudioModel.EXTERNAL_SILENCE_MS
-				onTriggered: {
-					if (!ext.monoActive && !(ext.peakMonitor.peak > AudioModel.AUDIBLE_PEAK_THRESHOLD))
-						root.setExternalStreamAudible(ext.streamId, false);
-				}
-			}
+		StreamPeakWatcher {
+			silenceMs: AudioModel.EXTERNAL_SILENCE_MS
+			active: !!root.audibleExternalStreamIds[streamId]
+			onBecameAudible: id => root.setExternalStreamAudible(id, true)
+			onBecameSilent: id => root.setExternalStreamAudible(id, false)
 		}
 	}
 
@@ -780,60 +750,53 @@ Singleton {
 		return String(player.identity || "").trim();
 	}
 
-	function normalizeMediaAction(action: string): string {
-		return AudioModel.normalizeMediaAction(action);
-	}
+	readonly property var _mediaOps: ({
+		"play-pause": { ok: p => p.canTogglePlaying, run: p => p.togglePlaying(), label: p => p.isPlaying ? "pause" : "play" },
+		play: { ok: p => !p.isPlaying && p.canPlay, run: p => p.play() },
+		pause: { ok: p => p.isPlaying && p.canPause, run: p => p.pause() },
+		next: { ok: p => p.canGoNext, run: p => p.next(), delayed: true },
+		previous: { ok: p => p.canGoPrevious, run: p => p.previous(), delayed: true }
+	})
 
-	function canRunMediaAction(action: string): bool {
-		return AudioModel.canRunMediaAction(action, Panels.locked);
-	}
-
-	function mediaControl(action: string): void {
+	function mediaControl(action: string, value): var {
 		var norm = AudioModel.normalizeMediaAction(action);
+		if (norm === "")
+			return { error: "unknown media action: " + action };
 		if (!AudioModel.canRunMediaAction(norm, Panels.locked)) {
 			mediaOsdDelay.stop();
-			return;
+			return { error: "media playback is blocked while shell is locked" };
 		}
 		var players = mprisPlayers;
-		var p = norm === "pause"
-			? (players.find(x => x.isPlaying) ?? null)
-			: (players[0] ?? null);
-		if (!p)
-			return;
-		var shownAction = norm;
-		if (norm === "play-pause") {
-			if (!p.canTogglePlaying)
-				return;
-			shownAction = p.isPlaying ? "pause" : "play";
-			p.togglePlaying();
-		} else if (norm === "play") {
-			if (p.isPlaying || !p.canPlay)
-				return;
-			p.play();
-		} else if (norm === "pause") {
-			if (!p.isPlaying || !p.canPause)
-				return;
-			p.pause();
-		} else if (norm === "next") {
-			if (!p.canGoNext)
-				return;
-			p.next();
-		} else if (norm === "previous") {
-			if (!p.canGoPrevious)
-				return;
-			p.previous();
-		} else {
-			return;
+		var p = norm === "pause" ? (players.find(x => x.isPlaying) ?? null) : (players[0] ?? null);
+		if (norm === "seek") {
+			if (!p)
+				return { error: "no active media player" };
+			if (!p.canSeek)
+				return { error: "player does not support seeking" };
+			var rawSec = String(value ?? "").trim();
+			var sec = parseFloat(rawSec);
+			if (isNaN(sec))
+				return { error: "invalid seek seconds: " + value };
+			var dest = (rawSec.startsWith("+") || rawSec.startsWith("-")) ? ((p.position || 0) + sec) : sec;
+			var maxLen = p.length || 0;
+			p.position = maxLen > 0 ? Math.max(0, Math.min(maxLen, dest)) : Math.max(0, dest);
+			return { data: { identity: String(p.identity ?? ""), position: Math.round(p.position || 0), length: Math.round(maxLen) } };
 		}
-		touchPlayer(p.dbusName);
-		if (norm === "next" || norm === "previous") {
-			mediaOsdDelay.action = shownAction;
-			mediaOsdDelay.dbusName = p.dbusName;
-			mediaOsdDelay.restart();
-		} else {
-			mediaOsdDelay.stop();
-			mediaTriggered(shownAction, mediaLabelFor(p));
+		var op = _mediaOps[norm];
+		if (p && op && op.ok(p)) {
+			var shownAction = op.label ? op.label(p) : norm;
+			op.run(p);
+			touchPlayer(p.dbusName);
+			if (op.delayed) {
+				mediaOsdDelay.action = shownAction;
+				mediaOsdDelay.dbusName = p.dbusName;
+				mediaOsdDelay.restart();
+			} else {
+				mediaOsdDelay.stop();
+				mediaTriggered(shownAction, mediaLabelFor(p));
+			}
 		}
+		return { data: { action: norm } };
 	}
 
 	// Brief settle after Next/Prev so MPRIS reports the new track title in the OSD.
