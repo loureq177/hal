@@ -197,8 +197,13 @@ function M.focus_pid(pid, title_hint)
 	end
 end
 
--- Closes every window on special workspace `name`, removing it.
+-- Closes every window on special workspace `name`, removing it (and stops the agent sandbox).
 function M.close_special(name)
+	if name == "sandbox" then
+		local home = os.getenv("HOME") or ""
+		hl.exec_cmd(string.format("%q sandbox stop", home .. "/.local/bin/hal"))
+		return
+	end
 	for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name })) do
 		hl.dispatch(hl.dsp.window.close({ window = w }))
 	end

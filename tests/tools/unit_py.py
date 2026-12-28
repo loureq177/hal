@@ -2593,6 +2593,29 @@ class TestAgentSandbox(unittest.TestCase):
             with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp}):
                 self.assertEqual(peek._load_theme_bg(), "#282a36")
 
+    def test_peek_close_request_stops_live_sandbox_and_pid_check_guards_comm(self):
+        peek = load_module("sandbox_peek", LIB_DIR / "sandbox-peek.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "hal_sandbox"
+            state_path.write_text(json.dumps({"hyprlandPid": 4242}), encoding="utf-8")
+            app = peek.SandboxPeekApp(state_path)
+            spawned: list[list[str]] = []
+            with (
+                mock.patch.object(peek, "_is_hyprland_alive", return_value=True),
+                mock.patch.object(peek.subprocess, "Popen", side_effect=lambda cmd, **_kw: spawned.append(cmd)),
+            ):
+                self.assertFalse(app._on_close_request(None))
+            self.assertTrue(app.stop_event.is_set())
+            self.assertEqual(len(spawned), 1)
+            self.assertEqual(spawned[0][-2:], ["sandbox", "stop"])
+
+        # PID reuse guard: is_pid_alive rejects recycled PIDs whose comm does not match.
+        with mock.patch.object(self.sb.ipc, "read_proc_stat", return_value=("bash", "S")):
+            self.assertFalse(self.sb.is_pid_alive(9999, self.sb._PEEK_COMMS))
+            self.assertFalse(self.sb.is_pid_alive(9999, self.sb._QS_COMMS))
+        with mock.patch.object(self.sb.ipc, "read_proc_stat", return_value=("quickshell", "S")):
+            self.assertTrue(self.sb.is_pid_alive(9999, self.sb._QS_COMMS))
+
 
 class Hal286RegressionTests(unittest.TestCase):
     def test_shell_debug_selector_handles_split_utf8_and_blocking_io(self):

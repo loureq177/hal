@@ -243,15 +243,15 @@ local function toggle(name, monitor_name)
 	local ws = hl.get_active_workspace()
 	local opening = showing == nil or name_of(showing) ~= name
 	if name == "sandbox" and opening and not has_special_window(name) then
-		local marker = sandbox_marker_path()
-		if marker == nil then
+		if sandbox_marker_path() == nil then
 			return
 		end
 		if launching[name] == nil then
 			mark_launching(name)
 			local home = os.getenv("HOME") or ""
-			hl.exec_cmd(string.format("python3 %q --state %q", home .. "/.local/lib/dotfiles/sandbox-peek.py", marker))
+			hl.exec_cmd(string.format("%q sandbox peek", home .. "/.local/bin/hal"))
 		end
+		return
 	end
 	if opening and not has_special_window(name) then
 		local existing = find_regular_window(name)
