@@ -10,29 +10,17 @@ from pathlib import Path
 
 DNS_PRESETS = {
     "auto": {"label": "Auto", "v4": "", "v6": ""},
-    "cloudflare": {
-        "label": "Cloudflare",
-        "v4": "1.1.1.1 1.0.0.1",
-        "v6": "2606:4700:4700::1111 2606:4700:4700::1001",
-    },
-    "quad9": {
-        "label": "Quad9",
-        "v4": "9.9.9.9 149.112.112.112",
-        "v6": "2620:fe::fe 2620:fe::9",
-    },
-    "mullvad": {
-        "label": "Mullvad",
-        "v4": "194.242.2.2",
-        "v6": "2a07:e340::2",
-    },
-    "google": {
-        "label": "Google",
-        "v4": "8.8.8.8 8.8.4.4",
-        "v6": "2001:4860:4860::8888 2001:4860:4860::8844",
-    },
+    "cloudflare": {"label": "Cloudflare", "v4": "1.1.1.1 1.0.0.1", "v6": "2606:4700:4700::1111 2606:4700:4700::1001"},
+    "quad9": {"label": "Quad9", "v4": "9.9.9.9 149.112.112.112", "v6": "2620:fe::fe 2620:fe::9"},
+    "mullvad": {"label": "Mullvad", "v4": "194.242.2.2", "v6": "2a07:e340::2"},
+    "google": {"label": "Google", "v4": "8.8.8.8 8.8.4.4", "v6": "2001:4860:4860::8888 2001:4860:4860::8844"},
 }
 
 TAILSCALE_ADMIN_URL = "https://login.tailscale.com/admin/machines"
+USAGE = (
+    "usage: network status | dns <auto|cloudflare|quad9|mullvad|google> | "
+    "tailscale <up|down|toggle|admin> | vpn <up|down|toggle <id>|import <file>>"
+)
 
 
 def _run(argv, timeout=15):
@@ -61,20 +49,14 @@ def parse_connections(text):
     """Parse `nmcli -t -f UUID,NAME,TYPE,ACTIVE,DEVICE connection show` lines."""
     rows = []
     for line in text.splitlines():
-        if not line.strip():
-            continue
-        parts = _split_nmcli_line(line)
-        if len(parts) < 5:
-            continue
-        rows.append(
-            {
+        if line.strip() and len(parts := _split_nmcli_line(line)) >= 5:
+            rows.append({
                 "uuid": parts[0],
                 "name": parts[1],
                 "type": parts[2],
                 "active": parts[3] == "yes",
                 "device": parts[4],
-            }
-        )
+            })
     return rows
 
 
@@ -86,11 +68,12 @@ def detect_dns_preset(ignore_auto, configured_v4):
     if not servers:
         return "auto"
     joined = " ".join(servers)
-    for key, spec in DNS_PRESETS.items():
-        if key != "auto" and spec["v4"] == joined:
+    custom = [(k, s["v4"]) for k, s in DNS_PRESETS.items() if k != "auto"]
+    for key, v4 in custom:
+        if v4 == joined:
             return key
-    for key, spec in DNS_PRESETS.items():
-        if key != "auto" and servers[0] in spec["v4"].split():
+    for key, v4 in custom:
+        if servers[0] in v4.split():
             return key
     return "custom"
 
@@ -98,9 +81,8 @@ def detect_dns_preset(ignore_auto, configured_v4):
 def active_primary_connection(conns):
     """Pick the active wired or Wi-Fi connection (preferring Wi-Fi/Ethernet over tun/lo)."""
     for want in ("802-11-wireless", "802-3-ethernet"):
-        for c in conns:
-            if c["active"] and c["type"] == want:
-                return c
+        if hit := next((c for c in conns if c["active"] and c["type"] == want), None):
+            return hit
     return None
 
 
@@ -110,13 +92,11 @@ def list_connections():
 
 
 def dns_status(conns=None):
-    conns = list_connections() if conns is None else conns
-    primary = active_primary_connection(conns)
+    primary = active_primary_connection(list_connections() if conns is None else conns)
     if primary is None:
         return {"connection": "", "uuid": "", "device": "", "preset": "auto", "servers": []}
 
-    uuid = primary["uuid"]
-    device = primary["device"]
+    uuid, device = primary["uuid"], primary["device"]
     r_cfg = _run(["nmcli", "-g", "ipv4.ignore-auto-dns,ipv4.dns", "connection", "show", uuid])
     lines = r_cfg.stdout.splitlines() if r_cfg.returncode == 0 else []
     ignore_auto = len(lines) >= 1 and lines[0].strip().lower() == "yes"
@@ -126,11 +106,7 @@ def dns_status(conns=None):
     if device:
         r_dev = _run(["nmcli", "-t", "-f", "IP4.DNS", "device", "show", device])
         if r_dev.returncode == 0:
-            for line in r_dev.stdout.splitlines():
-                _, _, val = line.partition(":")
-                val = val.strip()
-                if val:
-                    servers.append(val)
+            servers = [val for line in r_dev.stdout.splitlines() if (val := line.partition(":")[2].strip())]
 
     return {
         "connection": primary["name"],
@@ -148,47 +124,41 @@ def set_dns(preset):
     if primary is None:
         sys.exit("network: no active Wi-Fi or Ethernet connection")
     spec = DNS_PRESETS[preset]
-    if preset == "auto":
-        cmd = [
-            "nmcli", "connection", "modify", primary["uuid"],
-            "ipv4.ignore-auto-dns", "no", "ipv4.dns", "",
-            "ipv6.ignore-auto-dns", "no", "ipv6.dns", "",
-        ]
-    else:
-        cmd = [
-            "nmcli", "connection", "modify", primary["uuid"],
-            "ipv4.ignore-auto-dns", "yes", "ipv4.dns", spec["v4"],
-            "ipv6.ignore-auto-dns", "yes", "ipv6.dns", spec["v6"],
-        ]
-    r = _run(cmd)
+    ignore = "no" if preset == "auto" else "yes"
+    r = _run([
+        "nmcli", "connection", "modify", primary["uuid"],
+        "ipv4.ignore-auto-dns", ignore, "ipv4.dns", spec["v4"],
+        "ipv6.ignore-auto-dns", ignore, "ipv6.dns", spec["v6"],
+    ])
     if r.returncode != 0:
         sys.exit((r.stderr or r.stdout or "network: failed to update DNS").strip())
-    if primary["device"]:
-        reapply = _run(["nmcli", "device", "reapply", primary["device"]])
-        if reapply.returncode != 0:
-            _run(["nmcli", "connection", "up", primary["uuid"]])
+    if primary["device"] and _run(["nmcli", "device", "reapply", primary["device"]]).returncode != 0:
+        _run(["nmcli", "connection", "up", primary["uuid"]])
+
+
+def _ts_payload(*, installed=True, connected=False, ip="", dns_name="", backend_state=""):
+    return {"installed": installed, "connected": connected, "ip": ip, "dnsName": dns_name, "backendState": backend_state}
 
 
 def tailscale_status():
     if shutil.which("tailscale") is None:
-        return {"installed": False, "connected": False, "ip": "", "dnsName": "", "backendState": ""}
+        return _ts_payload(installed=False)
     r = _run(["tailscale", "status", "--json"], timeout=5)
     if r.returncode != 0 and not r.stdout.strip():
-        return {"installed": True, "connected": False, "ip": "", "dnsName": "", "backendState": "Stopped"}
+        return _ts_payload(backend_state="Stopped")
     try:
         data = json.loads(r.stdout)
     except ValueError:
-        return {"installed": True, "connected": False, "ip": "", "dnsName": "", "backendState": "Unknown"}
+        return _ts_payload(backend_state="Unknown")
     state = str(data.get("BackendState", ""))
     self_info = data.get("Self") or {}
     ips = self_info.get("TailscaleIPs") or []
-    return {
-        "installed": True,
-        "connected": state == "Running",
-        "ip": str(ips[0]) if ips else "",
-        "dnsName": str(self_info.get("DNSName", "")).rstrip("."),
-        "backendState": state,
-    }
+    return _ts_payload(
+        connected=state == "Running",
+        ip=str(ips[0]) if ips else "",
+        dns_name=str(self_info.get("DNSName", "")).rstrip("."),
+        backend_state=state,
+    )
 
 
 def tailscale_action(action):
@@ -204,43 +174,47 @@ def tailscale_action(action):
     r = _run(["tailscale", action], timeout=20)
     if r.returncode != 0:
         msg = (r.stderr or r.stdout or "tailscale failed").strip()
-        if "operator" in msg.lower() or "access denied" in msg.lower() or "permission" in msg.lower():
-            user = os.environ.get("USER", "$USER")
-            sys.exit(f"Run once: sudo tailscale set --operator={user}")
+        if any(tok in msg.lower() for tok in ("operator", "access denied", "permission")):
+            sys.exit(f"Run once: sudo tailscale set --operator={os.environ.get('USER', '$USER')}")
         sys.exit(msg.splitlines()[0])
 
 
 def list_vpns(conns=None):
     """List NetworkManager VPN/WireGuard profiles plus any active non-Tailscale tunnel."""
     conns = list_connections() if conns is None else conns
-    vpns = []
-    seen_names = set()
-    for c in conns:
-        if c["type"] in ("vpn", "wireguard"):
-            vpns.append(
-                {
-                    "id": c["uuid"],
-                    "name": c["name"],
-                    "type": "WireGuard" if c["type"] == "wireguard" else "VPN",
-                    "active": c["active"],
-                    "source": "nm",
-                }
-            )
-            seen_names.add(c["name"])
+    nm_vpns = [
+        {
+            "id": c["uuid"],
+            "name": c["name"],
+            "type": "WireGuard" if c["type"] == "wireguard" else "VPN",
+            "active": c["active"],
+            "source": "nm",
+        }
+        for c in conns
+        if c["type"] in ("vpn", "wireguard")
+    ]
+    seen_names = {v["name"] for v in nm_vpns}
     # Also surface unmanaged active tunnels (e.g. standalone ProtonVPN/OpenVPN/WireGuard clients).
-    for c in conns:
-        if c["active"] and c["type"] == "tun" and c["device"] != "tailscale0" and c["name"] not in seen_names:
-            vpns.append(
-                {
-                    "id": c["uuid"],
-                    "name": c["name"],
-                    "type": "Tunnel",
-                    "active": True,
-                    "source": "external",
-                }
-            )
-    vpns.sort(key=lambda v: (not v["active"], v["source"] != "nm", v["name"].lower()))
-    return vpns
+    external = [
+        {"id": c["uuid"], "name": c["name"], "type": "Tunnel", "active": True, "source": "external"}
+        for c in conns
+        if c["active"] and c["type"] == "tun" and c["device"] != "tailscale0" and c["name"] not in seen_names
+    ]
+    return sorted([*nm_vpns, *external], key=lambda v: (not v["active"], v["source"] != "nm", v["name"].lower()))
+
+
+def _vpn_import(args):
+    if len(args) < 2:
+        sys.exit("usage: network vpn import <file.conf|.ovpn>")
+    path = Path(args[1]).expanduser()
+    if not path.is_file():
+        sys.exit(f"network: file not found: {path}")
+    vtype = {".conf": "wireguard", ".ovpn": "openvpn"}.get(path.suffix.lower())
+    if not vtype:
+        sys.exit("network: import supports WireGuard (.conf) or OpenVPN (.ovpn) files")
+    r = _run(["nmcli", "connection", "import", "type", vtype, "file", str(path)])
+    if r.returncode != 0:
+        sys.exit((r.stderr or r.stdout or "network: VPN import failed").strip())
 
 
 def vpn_action(args):
@@ -248,17 +222,7 @@ def vpn_action(args):
         sys.exit("usage: network vpn up|down|toggle <id> | network vpn import <file.conf|.ovpn>")
     sub = args[0]
     if sub == "import":
-        if len(args) < 2:
-            sys.exit("usage: network vpn import <file.conf|.ovpn>")
-        path = Path(args[1]).expanduser()
-        if not path.is_file():
-            sys.exit(f"network: file not found: {path}")
-        vtype = "wireguard" if path.suffix.lower() == ".conf" else "openvpn" if path.suffix.lower() == ".ovpn" else ""
-        if not vtype:
-            sys.exit("network: import supports WireGuard (.conf) or OpenVPN (.ovpn) files")
-        r = _run(["nmcli", "connection", "import", "type", vtype, "file", str(path)])
-        if r.returncode != 0:
-            sys.exit((r.stderr or r.stdout or "network: VPN import failed").strip())
+        _vpn_import(args)
         return
     if sub not in ("up", "down", "toggle") or len(args) < 2:
         sys.exit("usage: network vpn up|down|toggle <id>")
@@ -278,23 +242,12 @@ def vpn_action(args):
 def main():
     args = sys.argv[1:]
     if not args or args[0] in ("-h", "--help"):
-        print(
-            "usage: network status | dns <auto|cloudflare|quad9|mullvad|google> | "
-            "tailscale <up|down|toggle|admin> | vpn <up|down|toggle <id>|import <file>>"
-        )
+        print(USAGE)
         return
     cmd = args[0]
     if cmd == "status":
         conns = list_connections()
-        print(
-            json.dumps(
-                {
-                    "dns": dns_status(conns),
-                    "tailscale": tailscale_status(),
-                    "vpns": list_vpns(conns),
-                }
-            )
-        )
+        print(json.dumps({"dns": dns_status(conns), "tailscale": tailscale_status(), "vpns": list_vpns(conns)}))
     elif cmd == "dns":
         if len(args) < 2 or args[1] == "status":
             print(json.dumps(dns_status()))

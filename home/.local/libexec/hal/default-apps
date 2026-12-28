@@ -16,72 +16,48 @@ HYPR_MIMEAPPS = CONFIG_DIR / "hyprland-mimeapps.list"
 
 ROLES = {
     "browser": {
-        "label": "Web browser",
-        "icon": "globe",
-        "desc": "Opens links and HTML pages",
-        "mimes": ["x-scheme-handler/http", "x-scheme-handler/https", "text/html"],
-        "sync_hypr": True,
+        "label": "Web browser", "icon": "globe", "desc": "Opens links and HTML pages",
+        "mimes": ["x-scheme-handler/http", "x-scheme-handler/https", "text/html"], "sync_hypr": True,
     },
     "files": {
-        "label": "File manager",
-        "icon": "folder",
-        "desc": "Opens folders from apps and the desktop",
+        "label": "File manager", "icon": "folder", "desc": "Opens folders from apps and the desktop",
         "mimes": ["inode/directory"],
-        "sync_hypr": False,
     },
     "editor": {
-        "label": "Text editor",
-        "icon": "code",
-        "desc": "Opens plain text, Markdown, code and config files",
-        "mimes": [
-            "text/plain",
-            "text/markdown",
-            "text/x-python",
-            "text/x-script.python",
-            "text/x-shellscript",
-            "application/json",
-            "application/xml",
-        ],
-        "sync_hypr": False,
+        "label": "Text editor", "icon": "code", "desc": "Opens plain text, Markdown, code and config files",
+        "mimes": ["text/plain", "text/markdown", "text/x-python", "text/x-script.python", "text/x-shellscript", "application/json", "application/xml"],
     },
     "pdf": {
-        "label": "PDF viewer",
-        "icon": "text",
-        "desc": "Opens PDF documents",
-        "mimes": ["application/pdf"],
-        "sync_hypr": True,
+        "label": "PDF viewer", "icon": "text", "desc": "Opens PDF documents",
+        "mimes": ["application/pdf"], "sync_hypr": True,
     },
     "image": {
-        "label": "Image viewer",
-        "icon": "image",
-        "desc": "Opens PNG, JPEG, WebP, GIF and SVG images",
+        "label": "Image viewer", "icon": "image", "desc": "Opens PNG, JPEG, WebP, GIF and SVG images",
         "mimes": ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"],
-        "sync_hypr": False,
     },
     "video": {
-        "label": "Video player",
-        "icon": "video",
-        "desc": "Opens MP4, WebM, MKV and Ogg videos",
+        "label": "Video player", "icon": "video", "desc": "Opens MP4, WebM, MKV and Ogg videos",
         "mimes": ["video/mp4", "video/webm", "video/x-matroska", "video/ogg"],
-        "sync_hypr": False,
     },
     "audio": {
-        "label": "Audio player",
-        "icon": "music",
-        "desc": "Opens MP3, FLAC, Ogg and WAV audio files",
+        "label": "Audio player", "icon": "music", "desc": "Opens MP3, FLAC, Ogg and WAV audio files",
         "mimes": ["audio/mpeg", "audio/flac", "audio/ogg", "audio/wav"],
-        "sync_hypr": False,
     },
 }
+
+
+def _atomic_write(path, content):
+    """Write atomically without following symlinks (keeps repo dotfiles clean)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    tmp.write_text(content, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def application_dirs():
     data_home = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
     raw = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
-    dirs = [data_home / "applications"]
-    for entry in raw.split(":"):
-        if entry:
-            dirs.append(Path(entry) / "applications")
+    dirs = [data_home / "applications", *(Path(e) / "applications" for e in raw.split(":") if e)]
     for flatpak in (
         data_home / "flatpak/exports/share/applications",
         Path("/var/lib/flatpak/exports/share/applications"),
@@ -93,14 +69,12 @@ def application_dirs():
 
 def parse_desktop_file(path):
     """Extract Name, MimeType list, and Hidden/NoDisplay flags from a .desktop entry."""
-    in_entry = False
-    name = ""
-    mimes = []
-    hidden = False
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
+    in_entry = hidden = False
+    name, mimes = "", []
     for line in text.splitlines():
         s = line.strip()
         if not s or s.startswith("#"):
@@ -118,9 +92,7 @@ def parse_desktop_file(path):
             mimes = [m.strip() for m in v.split(";") if m.strip()]
         elif k in ("Hidden", "NoDisplay") and v.lower() == "true":
             hidden = True
-    if hidden or not name:
-        return None
-    return {"id": path.name, "name": name, "mimes": mimes}
+    return None if (hidden or not name) else {"id": path.name, "name": name, "mimes": mimes}
 
 
 def scan_desktop_entries(dirs=None):
@@ -134,10 +106,7 @@ def scan_desktop_entries(dirs=None):
         except OSError:
             continue
         for p in paths:
-            if p.name in found:
-                continue
-            info = parse_desktop_file(p)
-            if info is not None:
+            if p.name not in found and (info := parse_desktop_file(p)) is not None:
                 found[p.name] = info
     return found
 
@@ -158,18 +127,11 @@ def _read_mimeapps(path):
 
 
 def _write_mimeapps(path, cp):
-    """Write atomically without following symlinks (keeps repo mimeapps.list clean)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lines = []
-    for section in cp.sections():
-        lines.append(f"[{section}]")
-        for k, v in cp.items(section):
-            lines.append(f"{k}={v}")
-        lines.append("")
-    content = "\n".join(lines).rstrip("\n") + "\n"
-    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
-    tmp.write_text(content, encoding="utf-8")
-    os.replace(tmp, path)
+    blocks = [
+        f"[{section}]\n" + "\n".join(f"{k}={v}" for k, v in cp.items(section))
+        for section in cp.sections()
+    ]
+    _atomic_write(path, "\n\n".join(blocks).rstrip("\n") + "\n")
 
 
 def update_mimeapps_file(path, mimes, desktop_id):
@@ -183,28 +145,14 @@ def dump_roles(entries=None, query_fn=query_default):
     entries = scan_desktop_entries() if entries is None else entries
     out = []
     for key, spec in ROLES.items():
-        primary_mime = spec["mimes"][0]
-        current = query_fn(primary_mime)
+        current = query_fn(spec["mimes"][0])
         mime_set = set(spec["mimes"])
-        choices = [
-            {"label": e["name"], "value": e["id"]}
-            for e in entries.values()
-            if mime_set.intersection(e["mimes"])
-        ]
+        choices = [{"label": e["name"], "value": e["id"]} for e in entries.values() if mime_set.intersection(e["mimes"])]
         if current and not any(c["value"] == current for c in choices):
             label = entries[current]["name"] if current in entries else current.removesuffix(".desktop")
             choices.append({"label": label, "value": current})
         choices.sort(key=lambda c: c["label"].lower())
-        out.append(
-            {
-                "role": key,
-                "label": spec["label"],
-                "icon": spec["icon"],
-                "desc": spec["desc"],
-                "value": current,
-                "choices": choices,
-            }
-        )
+        out.append({"role": key, "label": spec["label"], "icon": spec["icon"], "desc": spec["desc"], "value": current, "choices": choices})
     return out
 
 
@@ -221,9 +169,7 @@ def _sync_apps_toml_browser(desktop_id):
         text = apps_toml.read_text(encoding="utf-8")
         updated, count = re.subn(r'^(browser\s*=\s*)"[^"]*"', rf'\1"{match}"', text, count=1, flags=re.M)
         if count and updated != text:
-            tmp = apps_toml.with_name(f".{apps_toml.name}.tmp.{os.getpid()}")
-            tmp.write_text(updated, encoding="utf-8")
-            os.replace(tmp, apps_toml)
+            _atomic_write(apps_toml, updated)
     except (OSError, tomllib.TOMLDecodeError) as err:
         print(f"default-apps: failed to sync browser in {apps_toml}: {err}", file=sys.stderr)
 
@@ -234,10 +180,9 @@ def set_role(role, desktop_id, mimeapps_path=None, hypr_mimeapps_path=None):
     if not desktop_id.endswith(".desktop"):
         sys.exit(f"default-apps: expected a .desktop id, got {desktop_id!r}")
     spec = ROLES[role]
-    target = MIMEAPPS if mimeapps_path is None else Path(mimeapps_path)
-    update_mimeapps_file(target, spec["mimes"], desktop_id)
+    update_mimeapps_file(MIMEAPPS if mimeapps_path is None else Path(mimeapps_path), spec["mimes"], desktop_id)
     hypr_target = HYPR_MIMEAPPS if hypr_mimeapps_path is None else Path(hypr_mimeapps_path)
-    if spec["sync_hypr"] and hypr_target.is_file():
+    if spec.get("sync_hypr") and hypr_target.is_file():
         update_mimeapps_file(hypr_target, spec["mimes"], desktop_id)
     if role == "browser" and mimeapps_path is None:
         _sync_apps_toml_browser(desktop_id)

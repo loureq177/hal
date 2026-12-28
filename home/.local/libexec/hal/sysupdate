@@ -32,10 +32,7 @@ PACMAN_LOG=${PACMAN_LOG:-/var/log/pacman.log}
 PACMAN_DB_LOCK=${PACMAN_DB_LOCK:-/var/lib/pacman/db.lck}
 ATTENTION=()
 
-queue() {
-    command -v "$2" >/dev/null 2>&1 || return 0
-    task "$1" "$3"
-}
+queue() { command -v "$2" >/dev/null 2>&1 && task "$1" "$3" || return 0; }
 
 notify() {
     command -v notify-send >/dev/null 2>&1 || return 0
@@ -54,6 +51,30 @@ detail_rows() {
     for i in "${!names[@]}"; do
         task_detail "$(printf '    %-*s  %s%s%s' "$width" "${names[i]}" "$_C_DIM" "${rest[i]}" "$_C_NC")"
     done
+}
+
+finish_step() {
+    local rows=$1 fallback=${2:-Up to date} count=0
+    [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
+    if ((count > 0)); then
+        detail_rows <<<"$rows"
+        echo "$count updated"
+    else
+        echo "$fallback"
+    fi
+}
+
+_report_counts() {
+    local updated=$1 failed=$2
+    if ((failed > 0 && updated > 0)); then
+        echo "⚠ $updated updated, $failed failed"
+    elif ((failed > 0)); then
+        echo "⚠ $failed failed"
+    elif ((updated > 0)); then
+        echo "$updated updated"
+    else
+        echo "Up to date"
+    fi
 }
 
 step_pacman() {
@@ -82,74 +103,50 @@ step_pacman() {
 
     command -v bat >/dev/null 2>&1 && bat cache --build >/dev/null 2>&1 || true
 
-    local changes="" count=0
+    local changes=""
     if [[ -f "$PACMAN_LOG" ]] && ((pacman_log_start > 0)); then
         changes=$(tail -n "+$((pacman_log_start + 1))" "$PACMAN_LOG" 2>/dev/null |
             awk '/\[ALPM\] (upgraded|installed|removed) / {
-                op=$3; pkg=$4;
-                sub(/.*\[ALPM\] (upgraded|installed|removed) [^ ]+ /, "");
-                gsub(/^\(|\)$/, ""); gsub(/ -> /, " → ");
-                if (op == "upgraded") print pkg "\t" $0;
-                else print pkg "\t" op " " $0;
+                op=$3; pkg=$4
+                sub(/.*\[ALPM\] (upgraded|installed|removed) [^ ]+ /, "")
+                gsub(/^\(|\)$/, ""); gsub(/ -> /, " → ")
+                print pkg "\t" (op == "upgraded" ? $0 : op " " $0)
             }' || true)
-        [[ -z "$changes" ]] || count=$(grep -c . <<<"$changes" || true)
     fi
-    if ((count > 0)); then
-        detail_rows <<<"$changes"
-        echo "$count updated"
-    else
-        echo "Up to date"
-    fi
+    finish_step "$changes"
 }
 
 step_flatpak() {
     task_status "Checking apps"
-    local out rows="" count=0
+    local out rows=""
     out=$(flatpak update -y --noninteractive 2>&1)
     printf '%s\n' "$out"
     rows=$(awk '
         /^[[:space:]]*[0-9]+\.[[:space:]]+/ {
-            line = $0
-            sub(/^[[:space:]]*[0-9]+\.[[:space:]]+/, "", line)
-            sub(/^\[[^]]*\][[:space:]]+/, "", line)
-            n = split(line, f, /[[:space:]]+/)
-            if (n >= 1 && f[1] != "") {
-                rest = ""
-                for (i = 2; i <= n; i++) rest = rest (i > 2 ? " " : "") f[i]
-                print f[1] "\t" (rest != "" ? rest : "updated")
+            sub(/^[[:space:]]*[0-9]+\.[[:space:]]+(\[[^]]*\][[:space:]]+)?/, "")
+            if (NF >= 1) {
+                pkg = $1; $1 = ""; sub(/^[[:space:]]+/, "")
+                print pkg "\t" ($0 != "" ? $0 : "updated")
             }
         }
     ' <<<"$out" || true)
-    [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
-    if ((count > 0)); then
-        detail_rows <<<"$rows"
-        echo "$count updated"
-    else
-        echo "Up to date"
-    fi
+    finish_step "$rows"
 }
 
 step_firmware() {
     task_status "Refreshing metadata"
     fwupdmgr refresh >/dev/null 2>&1 || true
-    if fwupdmgr get-updates --no-unreported-check >/dev/null 2>&1; then
-        task_status "Installing firmware"
-        local out rows="" count=0
-        out=$(fwupdmgr update -y 2>&1)
-        printf '%s\n' "$out"
-        rows=$(awk '
-            /Successfully installed firmware|Updating / {
-                line = $0
-                gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
-                print "firmware\t" line
-            }
-        ' <<<"$out" || true)
-        [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
-        ((count > 0)) && detail_rows <<<"$rows"
-        echo "Updated"
-    else
+    if ! fwupdmgr get-updates --no-unreported-check >/dev/null 2>&1; then
         echo "Up to date"
+        return 0
     fi
+    task_status "Installing firmware"
+    local out rows=""
+    out=$(fwupdmgr update -y 2>&1)
+    printf '%s\n' "$out"
+    rows=$(awk '/Successfully installed firmware|Updating / { gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print "firmware\t" $0 }' <<<"$out" || true)
+    [[ -z "$rows" ]] || detail_rows <<<"$rows"
+    echo "Updated"
 }
 
 step_zsh() {
@@ -158,7 +155,7 @@ step_zsh() {
     [[ -f "$zinit/zinit.zsh" ]] || { echo "Skipped"; return 0; }
     task_status "Updating plugins"
     local -A before_rev=()
-    local repo rev label out clean rows="" count=0
+    local repo rev label out clean rows=""
     shopt -s nullglob
     for repo in "$zinit" "$zinit_root/plugins"/* "$zinit_root/snippets"/*; do
         [[ -d "$repo/.git" ]] || continue
@@ -173,88 +170,58 @@ step_zsh() {
         [[ -d "$repo/.git" ]] || continue
         rev=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || true)
         [[ -n "$rev" && -n "${before_rev[$repo]:-}" && "${before_rev[$repo]}" != "$rev" ]] || continue
-        if [[ "$repo" == "$zinit" ]]; then
-            label="zinit"
-        else
+        label="zinit"
+        if [[ "$repo" != "$zinit" ]]; then
             label="${repo##*/}"
             label="${label//---//}"
         fi
         rows+="${rows:+$'\n'}${label}"$'\t'"${before_rev[$repo]} → ${rev}"
     done
     shopt -u nullglob
-    clean=$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g' <<<"$out")
+    clean=$(strip_ansi <<<"$out")
     if [[ -z "$rows" ]]; then
         rows=$(awk '
             /^[[:space:]]*Updating[[:space:]]+[0-9a-f]{7,}\.\.[0-9a-f]{7,}/ { next }
             /^[[:space:]]*Updating[[:space:]]+/ {
-                sub(/^[[:space:]]*Updating[[:space:]]+/, "")
-                sub(/[[:space:]]*\.\.\.[[:space:]]*$/, "")
+                sub(/^[[:space:]]*Updating[[:space:]]+/, ""); sub(/[[:space:]]*\.\.\.[[:space:]]*$/, "")
                 if ($0 != "") cur = $0
             }
-            /Fast-forward/ && cur != "" {
-                if (!seen[cur]++) print cur "\tupdated"
-                cur = ""
-            }
+            /Fast-forward/ && cur != "" { if (!seen[cur]++) print cur "\tupdated"; cur = "" }
             /[0-9a-f]{7,}\.\.[0-9a-f]{7,}/ {
                 match($0, /[0-9a-f]{7,}\.\.[0-9a-f]{7,}/)
-                rev = substr($0, RSTART, RLENGTH)
-                gsub(/\.\./, " → ", rev)
+                rev = substr($0, RSTART, RLENGTH); gsub(/\.\./, " → ", rev)
                 name = (cur != "" ? cur : "zinit")
                 if (!seen[name]++) print name "\t" rev
                 cur = ""
             }
         ' <<<"$clean" || true)
     fi
-    [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
-    if ((count > 0)); then
-        detail_rows <<<"$rows"
-        echo "$count updated"
-    elif grep -qiE 'Updating |Fast-forward|Compiling ' <<<"$clean"; then
-        echo "Updated"
-    else
-        echo "Up to date"
-    fi
+    local fallback="Up to date"
+    grep -qiE 'Updating |Fast-forward|Compiling ' <<<"$clean" && fallback="Updated"
+    finish_step "$rows" "$fallback"
 }
 
 step_nvim() {
     task_status "Syncing Lazy plugins"
-    local out clean rows="" count=0
+    local out clean rows=""
     out=$(nvim --headless "+Lazy! sync" +qa 2>&1)
     printf '%s\n' "$out"
-    clean=$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g' <<<"$out")
+    clean=$(strip_ansi <<<"$out")
     rows=$(awk '
-        /^\[[^]]+\][[:space:]]+checkout[[:space:]]+\|/ {
-            name = $0
-            sub(/^\[/, "", name)
-            sub(/\].*/, "", name)
+        /^\[[^]]+\][[:space:]]+(checkout|clone)[[:space:]]+\|/ {
+            name = $0; sub(/^\[/, "", name); sub(/\].*/, "", name)
             if ($0 ~ /Previous HEAD position was /) {
-                old = $0
-                sub(/.*Previous HEAD position was /, "", old)
-                sub(/[[:space:]].*/, "", old)
+                old = $0; sub(/.*Previous HEAD position was /, "", old); sub(/[[:space:]].*/, "", old)
                 prev[name] = old
             } else if ($0 ~ /HEAD is now at / && (name in prev)) {
-                cur = $0
-                sub(/.*HEAD is now at /, "", cur)
-                sub(/[[:space:]].*/, "", cur)
-                if (prev[name] != cur && !seen[name]++) {
-                    print name "\t" prev[name] " → " cur
-                }
+                cur = $0; sub(/.*HEAD is now at /, "", cur); sub(/[[:space:]].*/, "", cur)
+                if (prev[name] != cur && !seen[name]++) print name "\t" prev[name] " → " cur
+            } else if ($0 ~ /clone[[:space:]]+\|[[:space:]]+Finished/ && !seen[name]++) {
+                print name "\tinstalled"
             }
         }
-        /^\[[^]]+\][[:space:]]+clone[[:space:]]+\|[[:space:]]+Finished/ {
-            name = $0
-            sub(/^\[/, "", name)
-            sub(/\].*/, "", name)
-            if (!seen[name]++) print name "\tinstalled"
-        }
     ' <<<"$clean" || true)
-    [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
-    if ((count > 0)); then
-        detail_rows <<<"$rows"
-        echo "$count updated"
-    else
-        echo "Up to date"
-    fi
+    finish_step "$rows"
 }
 
 step_uv() {
@@ -262,55 +229,27 @@ step_uv() {
     local out clean rows="" up_count=0 err_count=0 rc=0
     out=$(uv tool upgrade --all 2>&1) || rc=$?
     printf '%s\n' "$out"
-    clean=$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g' <<<"$out")
+    clean=$(strip_ansi <<<"$out")
     rows=$(awk '
         /^Updated / {
-            line = $0
-            sub(/^Updated /, "", line)
-            pkg = line
-            sub(/[[:space:]].*/, "", pkg)
-            rest = line
-            sub(/^[^[:space:]]+[[:space:]]*/, "", rest)
-            gsub(/ -> /, " → ", rest)
-            print pkg "\t" (rest != "" ? rest : "updated")
-        }
-        /^error: Failed to upgrade / {
-            pkg = $0
-            sub(/^error: Failed to upgrade /, "", pkg)
-            failed = pkg
+            sub(/^Updated /, "")
+            pkg = $1; $1 = ""; sub(/^[[:space:]]+/, ""); gsub(/ -> /, " → ")
+            print pkg "\t" ($0 != "" ? $0 : "updated")
             next
         }
+        /^error: Failed to upgrade / { sub(/^error: Failed to upgrade /, ""); failed = $0; next }
         failed != "" && /^[[:space:]]*cause:[[:space:]]*/ {
-            cause = $0
-            sub(/^[[:space:]]*cause:[[:space:]]*/, "", cause)
-            print failed "\tfailed: " cause
-            failed = ""
-            next
+            sub(/^[[:space:]]*cause:[[:space:]]*/, "")
+            print failed "\tfailed: " $0; failed = ""; next
         }
-        failed != "" {
-            print failed "\tfailed"
-            failed = ""
-        }
-        END {
-            if (failed != "") print failed "\tfailed"
-        }
+        failed != "" { print failed "\tfailed"; failed = "" }
+        END { if (failed != "") print failed "\tfailed" }
     ' <<<"$clean" || true)
     up_count=$(grep -cE '^Updated ' <<<"$clean" || true)
     err_count=$(grep -cE '^error: Failed to upgrade ' <<<"$clean" || true)
     [[ -z "$rows" ]] || detail_rows <<<"$rows"
-    if ((err_count > 0)); then
-        if ((up_count > 0)); then
-            echo "⚠ $up_count updated, $err_count failed"
-        else
-            echo "⚠ $err_count failed"
-        fi
-    elif ((rc != 0)); then
-        return "$rc"
-    elif ((up_count > 0)); then
-        echo "$up_count updated"
-    else
-        echo "Up to date"
-    fi
+    ((err_count == 0 && rc != 0)) && return "$rc"
+    _report_counts "$up_count" "$err_count"
 }
 
 step_tldr() {
@@ -318,33 +257,35 @@ step_tldr() {
     local out
     out=$(tldr --update 2>&1)
     printf '%s\n' "$out"
-    if grep -qiE 'already up to date|no update' <<<"$out"; then
-        echo "Up to date"
-    else
-        echo "Updated"
-    fi
+    grep -qiE 'already up to date|no update' <<<"$out" && echo "Up to date" || echo "Updated"
+}
+
+_podman_stack_images() {
+    local project=$1 name img
+    local -n dest=$2
+    dest=()
+    while IFS='|' read -r name img; do
+        # shellcheck disable=SC2034  # populated via nameref for caller
+        [[ -n "$name" ]] && dest["$name"]=$img
+    done < <(podman ps --filter "label=com.docker.compose.project=$project" --format '{{.Names}}|{{.ImageID}}' 2>/dev/null)
 }
 
 step_containers() {
     task_status "Checking stacks"
-    local project dir cfg_files name img old rows="" updated=0 failed=0
-    local -A before after
+    local project dir cfg_files name old rows="" updated=0 failed=0
+    local -A before=() after=()
     local -a compose_args=() cfg_list=()
     while IFS='|' read -r project dir cfg_files; do
         [[ -n "$project" && -n "$dir" && -d "$dir" ]] || continue
-        before=()
-        after=()
         compose_args=()
         if [[ -n "$cfg_files" ]]; then
             IFS=',' read -ra cfg_list <<<"$cfg_files"
             local cfg
             for cfg in "${cfg_list[@]}"; do
-                [[ -n "$cfg" ]] && { [[ -f "$cfg" || -f "$dir/$cfg" ]] && compose_args+=(-f "$cfg"); }
+                [[ -n "$cfg" && (-f "$cfg" || -f "$dir/$cfg") ]] && compose_args+=(-f "$cfg")
             done
         fi
-        while IFS='|' read -r name img; do
-            [[ -n "$name" ]] && before["$name"]=$img
-        done < <(podman ps --filter "label=com.docker.compose.project=$project" --format '{{.Names}}|{{.ImageID}}' 2>/dev/null)
+        _podman_stack_images "$project" before
 
         task_status "Updating $project"
         if ! (cd "$dir" && podman-compose "${compose_args[@]}" pull && podman-compose "${compose_args[@]}" up -d); then
@@ -353,16 +294,12 @@ step_containers() {
             continue
         fi
 
-        while IFS='|' read -r name img; do
-            [[ -n "$name" ]] && after["$name"]=$img
-        done < <(podman ps --filter "label=com.docker.compose.project=$project" --format '{{.Names}}|{{.ImageID}}' 2>/dev/null)
-
+        _podman_stack_images "$project" after
         for name in "${!after[@]}"; do
             old=${before[$name]:-}
             if [[ "$old" != "${after[$name]}" ]]; then
-                local prev="(new)"
-                [[ -n "$old" ]] && prev=${old:0:12}
-                rows+="${name}"$'\t'"${prev} → ${after[$name]:0:12}"$'\n'
+                local prev=${old:0:12}
+                rows+="${name}"$'\t'"${prev:-(new)} → ${after[$name]:0:12}"$'\n'
                 updated=$((updated + 1))
             fi
         done
@@ -370,15 +307,7 @@ step_containers() {
         --format '{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}|{{.Label "com.docker.compose.project.config_files"}}' 2>/dev/null | sort -u)
 
     [[ -z "$rows" ]] || detail_rows <<<"$rows"
-    if ((failed > 0 && updated > 0)); then
-        echo "⚠ $updated updated, $failed failed"
-    elif ((failed > 0)); then
-        echo "⚠ $failed failed"
-    elif ((updated > 0)); then
-        echo "$updated updated"
-    else
-        echo "Up to date"
-    fi
+    _report_counts "$updated" "$failed"
 }
 
 check_pacnew() {
@@ -413,9 +342,7 @@ main() {
         exit 1
     fi
 
-    if ((HAL_ONLY == 0)) && [[ -t 0 ]]; then
-        sudo -v || exit 1
-    fi
+    ((HAL_ONLY == 0)) && [[ -t 0 ]] && { sudo -v || exit 1; }
     RUN_START=${EPOCHREALTIME/[.,]/}
 
     local hal_failed=0
