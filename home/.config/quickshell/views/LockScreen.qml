@@ -958,10 +958,10 @@ Scope {
 					id: fieldWrap
 					anchors.centerIn: parent
 
-					readonly property real dotSize: 16
-					readonly property real dotStride: 23
-					readonly property real padX: 28
-					readonly property real minWidth: 180
+					readonly property real dotSize: 19
+					readonly property real dotStride: 28
+					readonly property real padX: 34
+					readonly property real minWidth: 220
 					readonly property real maxWidth: Math.max(minWidth, surface.width - 96)
 					readonly property real dotSpan: root.activeDots > 0
 						? dotSize + (root.activeDots - 1) * dotStride
@@ -969,7 +969,7 @@ Scope {
 					readonly property real targetWidth: Math.min(maxWidth, Math.max(minWidth, dotSpan + padX * 2))
 
 					width: targetWidth
-					height: 58
+					height: 70
 					visible: opacity > 0.005
 					opacity: stage.inputReveal * root.uiFade
 					scale: root.unlocking
@@ -1026,7 +1026,7 @@ Scope {
 						readonly property bool shown: root.inputRevealed && root.activeDots === 0 && !root.checking && !root.unlocking && root.errorText === ""
 						anchors.centerIn: parent
 						width: 2
-						height: 22
+						height: 28
 						radius: 1
 						color: root.capsLock ? Theme.warning : Theme.textDim
 						visible: shown
@@ -1040,7 +1040,7 @@ Scope {
 						}
 					}
 
-					// Center-anchored dot stage: fixed 16 px dots, 23 px stride, relaxed spring enter,
+					// Center-anchored dot stage: fixed 19 px dots, 28 px stride, relaxed spring enter,
 					// easeOutQuint glide, calm dim while checking, clean shrink on backspace/error.
 					Item {
 						id: dotField
@@ -1140,7 +1140,7 @@ Scope {
 				Item {
 					id: statusBox
 					anchors.horizontalCenter: parent.horizontalCenter
-					y: Math.round(surface.height / 2 + 43)
+					y: Math.round(surface.height / 2 + 50)
 					width: Math.min(480, surface.width - 96)
 					height: 24
 					opacity: root.uiFade
@@ -1161,7 +1161,7 @@ Scope {
 						opacity: statusBox.statusText !== "" ? 1 : 0
 						text: statusBox.statusText
 						font.family: Theme.fontMono
-						font.pixelSize: Theme.fontSizeSmall
+						font.pixelSize: Theme.fontSize
 						color: root.errorText !== "" ? Theme.critical : Theme.warning
 
 						Behavior on opacity { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }

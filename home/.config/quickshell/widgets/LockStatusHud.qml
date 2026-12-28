@@ -49,7 +49,7 @@ Column {
 	anchors.right: parent.right
 	anchors.bottom: parent.bottom
 	anchors.rightMargin: 60
-	anchors.bottomMargin: 56
+	anchors.bottomMargin: 60
 	spacing: 10
 
 	visible: (hasAnyChip || showCaps || hasPendingPower) && opacity > 0.005
@@ -65,8 +65,8 @@ Column {
 		property color toneColor: Theme.accentBlue
 		default property alias content: innerRow.data
 
-		implicitWidth: innerRow.implicitWidth + 22
-		implicitHeight: 30
+		implicitWidth: innerRow.implicitWidth + 28
+		implicitHeight: 38
 		width: implicitWidth
 		height: implicitHeight
 
@@ -85,7 +85,7 @@ Column {
 		Row {
 			id: innerRow
 			anchors.centerIn: parent
-			spacing: 6
+			spacing: 8
 		}
 	}
 
@@ -106,7 +106,7 @@ Column {
 			id: pendingPowerText
 			text: root.pendingPowerLabel
 			font.family: Theme.fontMono
-			font.pixelSize: Theme.fontSizeSmall
+			font.pixelSize: Theme.fontSize
 			color: root.pendingPowerDanger ? Theme.critical : Theme.warning
 		}
 	}
@@ -128,7 +128,7 @@ Column {
 			id: capsLabel
 			text: "Caps Lock"
 			font.family: Theme.fontMono
-			font.pixelSize: Theme.fontSizeSmall
+			font.pixelSize: Theme.fontSize
 			color: Theme.warning
 		}
 	}
@@ -136,7 +136,7 @@ Column {
 	Row {
 		anchors.right: parent.right
 		visible: root.hasAnyChip
-		spacing: 8
+		spacing: 10
 
 		// Active sleep-blocking task / agent chip.
 		StatusChip {
@@ -145,9 +145,9 @@ Column {
 			Rectangle {
 				id: workDot
 				anchors.verticalCenter: parent.verticalCenter
-				width: 6
-				height: 6
-				radius: 3
+				width: 8
+				height: 8
+				radius: 4
 				color: Theme.accentGreen
 				opacity: 0.9
 
@@ -163,7 +163,7 @@ Column {
 				anchors.verticalCenter: parent.verticalCenter
 				text: root.workingLabel
 				mono: true
-				font.pixelSize: Theme.fontSizeSmall
+				font.pixelSize: Theme.fontSize
 				color: Theme.textMain
 			}
 		}
@@ -175,7 +175,7 @@ Column {
 			LineIcon {
 				anchors.verticalCenter: parent.verticalCenter
 				name: "bell"
-				size: 14
+				size: 18
 				color: Theme.accentBlue
 			}
 
@@ -184,7 +184,7 @@ Column {
 				text: root.unreadText
 				mono: true
 				tabular: true
-				font.pixelSize: Theme.fontSizeSmall
+				font.pixelSize: Theme.fontSize
 				color: Theme.textStrong
 			}
 		}
@@ -196,7 +196,7 @@ Column {
 			LineIcon {
 				anchors.verticalCenter: parent.verticalCenter
 				name: "keyboard"
-				size: 14
+				size: 18
 				color: Theme.textDim
 			}
 
@@ -205,7 +205,7 @@ Column {
 				text: root.layoutCode
 				mono: true
 				font.bold: true
-				font.pixelSize: Theme.fontSizeSmall
+				font.pixelSize: Theme.fontSize
 				color: Theme.textMain
 			}
 		}
@@ -219,7 +219,7 @@ Column {
 			LineIcon {
 				anchors.verticalCenter: parent.verticalCenter
 				name: root.batteryInfo ? root.batteryInfo.icon : ""
-				size: 14
+				size: 18
 				color: root.batteryIconColor
 			}
 
@@ -228,7 +228,7 @@ Column {
 				text: root.batteryInfo ? root.batteryInfo.label : ""
 				mono: true
 				tabular: true
-				font.pixelSize: Theme.fontSizeSmall
+				font.pixelSize: Theme.fontSize
 				color: root.batteryColor
 			}
 		}
