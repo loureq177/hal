@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -160,15 +160,6 @@ def _make_event(
     }
 
 
-def _severity_tag(severity: str) -> str:
-    return "ERR " if severity == "error" else "WARN"
-
-
-def clean_quickshell_message(line: str) -> str:
-    msg = re.sub(r"^\s*(?:WARN|ERROR|CRITICAL)(?:\s+scene)?:\s*", "", line).strip()
-    return re.sub(r"^@[^\s\[]+\[\d+:-?\d+\]:\s*", "", msg).strip()
-
-
 def parse_quickshell_line(line: str) -> dict[str, Any] | None:
     stripped = strip_ansi(line).strip()
     if not stripped or QS_NOISE_RE.search(stripped):
@@ -181,11 +172,9 @@ def parse_quickshell_line(line: str) -> dict[str, Any] | None:
         return None
     m = QS_LOC_RE.search(stripped)
     location = f"{m.group(1)}:{m.group(2)}" if m else "quickshell"
-    return _make_event("quickshell", severity, location, clean_quickshell_message(stripped), raw=stripped)
-
-
-def is_quickshell_reload_ok(line: str) -> bool:
-    return bool(QS_CONFIG_LOADED_RE.search(strip_ansi(line)))
+    msg = re.sub(r"^\s*(?:WARN|ERROR|CRITICAL)(?:\s+scene)?:\s*", "", stripped).strip()
+    msg = re.sub(r"^@[^\s\[]+\[\d+:-?\d+\]:\s*", "", msg).strip()
+    return _make_event("quickshell", severity, location, msg, raw=stripped)
 
 
 def is_reload_error_event(ev: dict[str, Any]) -> bool:
@@ -255,7 +244,7 @@ class QuickshellLogAssembler:
             if fin := self._finalize():
                 emitted.append(fin)
 
-        if is_quickshell_reload_ok(stripped):
+        if QS_CONFIG_LOADED_RE.search(stripped):
             self._last_reload_ok_at = t
             return emitted, True
 
@@ -341,6 +330,41 @@ def parse_systemd_journal_entry(entry: dict[str, Any]) -> dict[str, Any] | None:
 # --- Storage & summary -------------------------------------------------------
 
 
+def _ingest_into(grouped: OrderedDict[str, dict[str, Any]], ev: dict[str, Any], *, newest_first: bool = False) -> int:
+    fp = str(ev.get("fingerprint") or "")
+    if not fp:
+        fp = make_fingerprint(str(ev.get("source", "")), str(ev.get("location", "")), str(ev.get("message", "")))
+        ev["fingerprint"] = fp
+    ts = ev.get("ts", now_iso())
+    if existing := grouped.get(fp):
+        existing["count"] += 1
+        existing["last_seen"] = ts
+        existing["message"] = ev.get("message", existing["message"])
+        if newest_first:
+            grouped.move_to_end(fp, last=False)
+        return int(existing["count"])
+    grouped[fp] = {
+        "fingerprint": fp,
+        "source": ev.get("source", "unknown"),
+        "severity": ev.get("severity", "warn"),
+        "location": ev.get("location", ""),
+        "message": ev.get("message", ""),
+        "count": 1,
+        "first_seen": ts,
+        "last_seen": ts,
+    }
+    if newest_first:
+        grouped.move_to_end(fp, last=False)
+    return 1
+
+
+def group_events(events: Iterable[dict[str, Any]], *, newest_first: bool = False) -> OrderedDict[str, dict[str, Any]]:
+    grouped: OrderedDict[str, dict[str, Any]] = OrderedDict()
+    for ev in events:
+        _ingest_into(grouped, ev, newest_first=newest_first)
+    return grouped
+
+
 class EventStore:
     def __init__(self, directory: Path, cooldown_sec: float = DEFAULT_COOLDOWN_SEC) -> None:
         self.dir = directory
@@ -351,13 +375,24 @@ class EventStore:
         self._by_fp: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._last_notified: dict[str, float] = {}
         self._total = self._errors = self._warnings = self._last_log_size = 0
-        self._load_existing()
+        self._rebuild(self._iter_jsonl(self.log_path))
 
-    def _reset_counters(self, *, clear_cooldowns: bool = False) -> None:
-        self._by_fp.clear()
-        self._total = self._errors = self._warnings = 0
+    def _rebuild(
+        self,
+        events: Iterable[dict[str, Any]],
+        *,
+        clear_cooldowns: bool = False,
+        prune_cooldowns: bool = False,
+    ) -> None:
+        self._by_fp = group_events(events, newest_first=True)
+        self._errors = sum(r["count"] for r in self._by_fp.values() if r["severity"] == "error")
+        self._warnings = sum(r["count"] for r in self._by_fp.values() if r["severity"] != "error")
+        self._total = self._errors + self._warnings
+        self._last_log_size = self._current_log_size()
         if clear_cooldowns:
             self._last_notified.clear()
+        elif prune_cooldowns:
+            self._last_notified = {fp: ts for fp, ts in self._last_notified.items() if fp in self._by_fp}
 
     @staticmethod
     def _iter_jsonl(path: Path) -> Iterator[dict[str, Any]]:
@@ -398,48 +433,15 @@ class EventStore:
         """Reset in-memory counters if another process (e.g. `shell-debug clear`) truncated the log."""
         size = self._current_log_size()
         if size < self._last_log_size:
-            self._reset_counters(clear_cooldowns=True)
-            self._last_log_size = 0
-            if size > 0:
-                self._load_existing()
-
-    def _load_existing(self) -> None:
-        for ev in self._iter_jsonl(self.log_path):
-            self._ingest_memory(ev)
-        self._last_log_size = self._current_log_size()
+            self._rebuild(self._iter_jsonl(self.log_path) if size > 0 else (), clear_cooldowns=True)
 
     def _ingest_memory(self, ev: dict[str, Any]) -> int:
-        fp = str(ev.get("fingerprint") or "")
-        if not fp:
-            fp = make_fingerprint(str(ev.get("source", "")), str(ev.get("location", "")), str(ev.get("message", "")))
-            ev["fingerprint"] = fp
-
         self._total += 1
         if ev.get("severity") == "error":
             self._errors += 1
         else:
             self._warnings += 1
-
-        ts = ev.get("ts", now_iso())
-        if existing := self._by_fp.get(fp):
-            existing["count"] += 1
-            existing["last_seen"] = ts
-            existing["message"] = ev.get("message", existing["message"])
-            self._by_fp.move_to_end(fp, last=False)
-            return int(existing["count"])
-
-        self._by_fp[fp] = {
-            "fingerprint": fp,
-            "source": ev.get("source", "unknown"),
-            "severity": ev.get("severity", "warn"),
-            "location": ev.get("location", ""),
-            "message": ev.get("message", ""),
-            "count": 1,
-            "first_seen": ts,
-            "last_seen": ts,
-        }
-        self._by_fp.move_to_end(fp, last=False)
-        return 1
+        return _ingest_into(self._by_fp, ev, newest_first=True)
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -496,23 +498,17 @@ class EventStore:
             removed = len(all_events) - len(kept_events)
             if removed == 0:
                 return 0
-
-            self._reset_counters()
-            for ev in kept_events:
-                self._ingest_memory(ev)
-            # Drop cooldowns for cleared reload errors so a future failure notifies immediately.
-            self._last_notified = {fp: ts for fp, ts in self._last_notified.items() if fp in self._by_fp}
             content = "\n".join(json.dumps(ev, ensure_ascii=False) for ev in kept_events)
             self._atomic_write(self.log_path, f"{content}\n" if content else "")
-            self._last_log_size = self._current_log_size()
+            # Drop cooldowns for cleared reload errors so a future failure notifies immediately.
+            self._rebuild(kept_events, prune_cooldowns=True)
             self._write_summary_unlocked()
             return removed
 
     def clear(self) -> None:
         with self._locked():
-            self._reset_counters(clear_cooldowns=True)
             self._atomic_write(self.log_path, "")
-            self._last_log_size = 0
+            self._rebuild((), clear_cooldowns=True)
             self._write_summary_unlocked()
 
 
@@ -646,11 +642,6 @@ def _dispatch_notification(urgency: str, title: str, body: str, snippet: str) ->
                 )
 
     threading.Thread(target=_dispatch, daemon=True).start()
-
-
-def send_batch_notification(items: list[tuple[dict[str, Any], int]], log_path: Path) -> None:
-    if items:
-        _dispatch_notification(*format_batch_notification(items, log_path))
 
 
 # --- Hyprland log & configerrors helpers -------------------------------------
@@ -788,11 +779,6 @@ def cmd_status(as_json: bool) -> int:
     return 0
 
 
-def cmd_clear() -> int:
-    EventStore(state_dir()).clear()
-    return 0
-
-
 def cmd_log(limit: int, raw: bool, as_json: bool) -> int:
     store = EventStore(state_dir())
     if raw:
@@ -816,31 +802,36 @@ def cmd_log(limit: int, raw: bool, as_json: bool) -> int:
         return 0
     print("")
     for r in rows:
+        tag = "ERR " if r["severity"] == "error" else "WARN"
         cnt = f"×{r['count']}"
-        print(f"[{_severity_tag(r['severity'])}] {cnt:>4}  {r['source']:<10}  {r['location']}")
+        print(f"[{tag}] {cnt:>4}  {r['source']:<10}  {r['location']}")
         print(f"             {r['message']}")
         print(f"             last seen: {r['last_seen']}")
     return 0
+
+
+_JOURNAL_STREAMS: dict[str, tuple[str, ...]] = {
+    "quickshell": ("-u", "quickshell.service", "-o", "cat"),
+    "systemd": ("-p", "err", "-o", "json"),
+}
+
+
+def _journal_cmd(tag: str, *extra: str) -> list[str]:
+    return ["journalctl", "--user", *extra, *_JOURNAL_STREAMS[tag]]
 
 
 def _scan_journal_events(since: str) -> list[dict[str, Any]]:
     if not shutil.which("journalctl"):
         return []
     events: list[dict[str, Any]] = []
-    qs = subprocess.run(
-        ["journalctl", "--user", "-u", "quickshell.service", "--since", since, "--no-pager", "-o", "cat"],
-        capture_output=True, text=True, check=False,
-    )
+    qs = subprocess.run(_journal_cmd("quickshell", "--since", since, "--no-pager"), capture_output=True, text=True, check=False)
     qs_assembler = QuickshellLogAssembler()
     for line in qs.stdout.splitlines():
         emitted, _ = qs_assembler.feed(line)
         events.extend(emitted)
     events.extend(qs_assembler.flush(force=True))
 
-    sys_res = subprocess.run(
-        ["journalctl", "--user", "-p", "err", "--since", since, "--no-pager", "-o", "json"],
-        capture_output=True, text=True, check=False,
-    )
+    sys_res = subprocess.run(_journal_cmd("systemd", "--since", since, "--no-pager"), capture_output=True, text=True, check=False)
     for line in sys_res.stdout.splitlines():
         with contextlib.suppress(json.JSONDecodeError):
             if ev := parse_systemd_journal_entry(json.loads(line)):
@@ -875,26 +866,19 @@ def cmd_scan(since: str, as_json: bool, record: bool, fail_on_error: bool) -> in
     events.extend(check_hypr_configerrors())
     events.extend(_scan_failed_units())
 
-    grouped: OrderedDict[str, dict[str, Any]] = OrderedDict()
-    for ev in events:
-        fp = ev["fingerprint"]
-        if fp in grouped:
-            grouped[fp]["count"] += 1
-        else:
-            grouped[fp] = {**ev, "count": 1}
-
     if record and events:
         store = EventStore(state_dir())
         for ev in events:
             store.record(ev)
 
-    rows = list(grouped.values())
+    rows = list(group_events(events).values())
     if as_json:
         print(json.dumps({"since": since, "unique": len(rows), "total": len(events), "items": rows}, indent=2))
     else:
         print(f"Runtime scan (since {since}): {len(events)} matches, {len(rows)} unique")
         for r in rows:
-            print(f"[{_severity_tag(r['severity'])}] ×{r['count']:<3} {r['source']:<10} {r['location']} — {r['message']}")
+            tag = "ERR " if r["severity"] == "error" else "WARN"
+            print(f"[{tag}] ×{r['count']:<3} {r['source']:<10} {r['location']} — {r['message']}")
 
     return 1 if fail_on_error and any(r["severity"] == "error" for r in rows) else 0
 
@@ -955,7 +939,7 @@ class _LogWatcher:
 
     def _flush_notifications(self, *, force: bool = False) -> None:
         if (batch := self.batcher.pop_ready(force=force)) and not self.no_notify:
-            send_batch_notification(batch, self.store.log_path)
+            _dispatch_notification(*format_batch_notification(batch, self.store.log_path))
 
     def _handle_stream_line(self, tag: str, line: str) -> None:
         if tag == "quickshell":
@@ -985,8 +969,8 @@ class _LogWatcher:
 
         signal.signal(signal.SIGTERM, _on_signal)
         signal.signal(signal.SIGINT, _on_signal)
-        self._spawn("quickshell", ["journalctl", "--user", "-u", "quickshell.service", "-f", "-n", "0", "-o", "cat"])
-        self._spawn("systemd", ["journalctl", "--user", "-p", "err", "-f", "-n", "0", "-o", "json"])
+        for tag in _JOURNAL_STREAMS:
+            self._spawn(tag, _journal_cmd(tag, "-f", "-n", "0"))
         self._poll_configerrors()
 
         last_cfg_check = last_hypr_poll = time.monotonic()
@@ -1025,20 +1009,19 @@ class _LogWatcher:
         marker.unlink(missing_ok=True)
 
 
-def cmd_watch(no_notify: bool) -> int:
-    return _LogWatcher(no_notify).run()
-
-
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="shell-debug",
         description="Track Quickshell, Hyprland, and user systemd runtime errors.",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("on", help="Enable and start Error watcher")
-    sub.add_parser("off", help="Stop and disable Error watcher")
-    sub.add_parser("toggle", help="Toggle Error watcher on or off")
-    sub.add_parser("clear", help="Clear recorded errors and reset counts")
+    for name, desc in (
+        ("on", "Enable and start Error watcher"),
+        ("off", "Stop and disable Error watcher"),
+        ("toggle", "Toggle Error watcher on or off"),
+        ("clear", "Clear recorded errors and reset counts"),
+    ):
+        sub.add_parser(name, help=desc)
 
     st = sub.add_parser("status", help="Show Error watcher status and error counts")
     st.add_argument("--json", action="store_true", help="Output JSON")
@@ -1061,17 +1044,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    dispatch = {
-        "on": lambda: cmd_toggle_or_set("on"),
-        "off": lambda: cmd_toggle_or_set("off"),
-        "toggle": lambda: cmd_toggle_or_set("toggle"),
-        "clear": cmd_clear,
-        "status": lambda: cmd_status(args.json),
-        "watch": lambda: cmd_watch(args.no_notify),
-        "log": lambda: cmd_log(args.limit, args.raw, args.json),
-        "scan": lambda: cmd_scan(args.since, args.json, args.record, args.fail_on_error),
-    }
-    return dispatch[args.cmd]()
+    if args.cmd in ("on", "off", "toggle"):
+        return cmd_toggle_or_set(args.cmd)
+    if args.cmd == "clear":
+        EventStore(state_dir()).clear()
+        return 0
+    if args.cmd == "status":
+        return cmd_status(args.json)
+    if args.cmd == "watch":
+        return _LogWatcher(args.no_notify).run()
+    if args.cmd == "log":
+        return cmd_log(args.limit, args.raw, args.json)
+    return cmd_scan(args.since, args.json, args.record, args.fail_on_error)
 
 
 if __name__ == "__main__":

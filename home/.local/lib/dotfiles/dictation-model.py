@@ -161,24 +161,16 @@ def wav_data_offset(buf: bytes) -> int | None:
     return None
 
 
-def _goertzel_mags(samples: array.array | list[int], rate: int = SAMPLE_RATE) -> list[float]:
+def _goertzel_mags(samples: array.array | list[int]) -> list[float]:
     """Raw Hann-windowed Goertzel magnitudes for BAND_FREQS (rejects DC and sub-100 Hz rumble)."""
-    n = len(samples)
-    if n < 32:
+    if len(samples) < SPECTRUM_WINDOW:
         return [0.0] * len(BAND_FREQS)
-    if n > SPECTRUM_WINDOW:
-        samples, n = samples[-SPECTRUM_WINDOW:], SPECTRUM_WINDOW
-    mean = sum(samples) / n
-    hann = _HANN if n == SPECTRUM_WINDOW else tuple(
-        0.5 * (1.0 - math.cos(2.0 * math.pi * i / max(1, n - 1))) for i in range(n)
-    )
-    windowed = [(samples[i] - mean) * hann[i] / 32768.0 for i in range(n)]
-    coeffs = _GOERTZEL_COEFFS if rate == SAMPLE_RATE else tuple(
-        2.0 * math.cos(2.0 * math.pi * f / rate) for f in BAND_FREQS
-    )
-    scale = 2.0 / n
+    window = samples[-SPECTRUM_WINDOW:]
+    mean = sum(window) / SPECTRUM_WINDOW
+    windowed = [(window[i] - mean) * _HANN[i] / 32768.0 for i in range(SPECTRUM_WINDOW)]
+    scale = 2.0 / SPECTRUM_WINDOW
     mags: list[float] = []
-    for coeff in coeffs:
+    for coeff in _GOERTZEL_COEFFS:
         s0 = s1 = 0.0
         for x in windowed:
             s0, s1 = x + coeff * s0 - s1, s0

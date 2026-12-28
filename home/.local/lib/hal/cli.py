@@ -25,7 +25,6 @@ from hal.help import (
 )
 
 _VALUE_FLAGS = {"--geom", "--monitor", "--output", "--lang", "--count", "--color"}
-_INLINE_PREFIXES = tuple(f"{flag}=" for flag in (*sorted(_VALUE_FLAGS), "--window"))
 _ALERT_SKIP_COMMANDS = {"health", "debug", "state", "reload"}
 
 # Declarative positional command dispatch: cmd -> (module, op_attr, arg_defaults).
@@ -61,6 +60,18 @@ class ParsedArgs:
     options: dict[str, str] = field(default_factory=dict)
 
 
+def _read_opt(argv: list[str], idx: int, flags: set[str], *, require_value: bool = True) -> tuple[str, str, int] | None:
+    tok = argv[idx]
+    if tok in flags:
+        if idx + 1 >= len(argv):
+            if require_value:
+                raise HalError(f"option '{tok}' requires a value", code=2)
+            return None
+        return tok[2:], argv[idx + 1], 2
+    flag, eq, val = tok.partition("=")
+    return (flag[2:], val, 1) if eq and flag in flags else None
+
+
 def _consume_flag(argv: list[str], idx: int, parsed: ParsedArgs) -> int | None:
     arg = argv[idx]
     if arg in {"-j", "--json"}:
@@ -76,15 +87,9 @@ def _consume_flag(argv: list[str], idx: int, parsed: ParsedArgs) -> int | None:
         has_val = idx + 1 < len(argv) and not argv[idx + 1].startswith("-")
         parsed.options["window"] = argv[idx + 1] if has_val else ""
         return 2 if has_val else 1
-    if arg in _VALUE_FLAGS:
-        if idx + 1 >= len(argv):
-            raise HalError(f"option '{arg}' requires a value", code=2)
-        parsed.options[arg[2:]] = argv[idx + 1]
-        return 2
-    if arg.startswith(_INLINE_PREFIXES):
-        key, val = arg[2:].split("=", 1)
-        parsed.options[key] = val
-        return 1
+    if (opt := _read_opt(argv, idx, _VALUE_FLAGS | {"--window"})) is not None:
+        parsed.options[opt[0]] = opt[1]
+        return opt[2]
     return None
 
 
@@ -135,17 +140,11 @@ def _scan_leading_globals(argv: list[str]) -> tuple[bool, str, bool, list[str]]:
     while idx < len(argv):
         arg = argv[idx]
         if arg in {"-j", "--json"}:
-            as_json = True
-            idx += 1
+            as_json, idx = True, idx + 1
         elif arg in {"-h", "--help"}:
-            want_help = True
-            idx += 1
-        elif arg == "--color" and idx + 1 < len(argv):
-            color_mode = argv[idx + 1]
-            idx += 2
-        elif arg.startswith("--color="):
-            color_mode = arg.split("=", 1)[1]
-            idx += 1
+            want_help, idx = True, idx + 1
+        elif (opt := _read_opt(argv, idx, {"--color"}, require_value=False)) is not None:
+            color_mode, idx = opt[1], idx + opt[2]
         else:
             break
     return as_json, color_mode, want_help, argv[idx:]
@@ -160,15 +159,8 @@ def _parse_run_options(rest: list[str]) -> tuple[bool, str | None, str | None, l
             return False, opts["who"], opts["why"], rest[pos + 1 :]
         if tok in {"-h", "--help"}:
             return True, None, None, []
-        if tok in {"--who", "--why"}:
-            if pos + 1 >= len(rest):
-                raise HalError(f"option '{tok}' requires a value", code=2)
-            opts[tok[2:]] = rest[pos + 1]
-            pos += 2
-        elif tok.startswith(("--who=", "--why=")):
-            key, val = tok[2:].split("=", 1)
-            opts[key] = val
-            pos += 1
+        if (opt := _read_opt(rest, pos, {"--who", "--why"})) is not None:
+            opts[opt[0]], pos = opt[1], pos + opt[2]
         elif tok.startswith("-"):
             raise HalError(f"unknown option '{tok}' for 'hal run' (put '--' before the command)", code=2)
         else:
@@ -193,9 +185,9 @@ def _run_sandbox_cli(as_json: bool, color_mode: str, want_help: bool, sub_args: 
     if want_help or not sub_args or sub_args[0] in {"-h", "--help"}:
         return _print_help("sandbox", color_mode)
     if sub_args[0].lower() != "exec":
-        if any(tok in {"-j", "--json"} for tok in sub_args):
-            as_json = True
-        sub_args = [tok for tok in sub_args if tok not in {"-j", "--json"}]
+        filtered = [tok for tok in sub_args if tok not in {"-j", "--json"}]
+        as_json = as_json or len(filtered) != len(sub_args)
+        sub_args = filtered
     try:
         result, raw_rc = sandbox.op_sandbox(sub_args)
     except SystemExit as exc:

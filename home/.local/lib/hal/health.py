@@ -8,6 +8,7 @@ import os
 import socket
 import time
 from collections import OrderedDict
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
@@ -68,34 +69,33 @@ def _parse_jsonl(lines: list[str]) -> list[dict[str, Any]]:
     return records
 
 
-def _group_alerts(records: list[dict[str, Any]], *, default_severity: str = "warning") -> list[dict[str, Any]]:
-    grouped: OrderedDict[str, dict[str, Any]] = OrderedDict()
+def _dedup_alerts(
+    records: Iterable[dict[str, Any]],
+    *,
+    default_severity: str = "warning",
+    by_fingerprint: bool = False,
+) -> list[dict[str, Any]]:
+    grouped: OrderedDict[Any, dict[str, Any]] = OrderedDict()
     for raw in records:
         alert = _normalize_alert(raw, default_severity=default_severity)
-        fp = str(raw.get("fingerprint") or f"{alert['source']}:{alert['location']}:{alert['message']}")
-        if fp in grouped:
-            grouped[fp]["count"] += alert["count"]
+        key: Any = (
+            str(raw.get("fingerprint") or f"{alert['source']}:{alert['location']}:{alert['message']}")
+            if by_fingerprint
+            else (alert["source"], alert["location"], alert["message"])
+        )
+        if existing := grouped.get(key):
+            existing["count"] = existing["count"] + alert["count"] if by_fingerprint else max(existing["count"], alert["count"])
             if alert["severity"] == "error":
-                grouped[fp]["severity"] = "error"
-            grouped.move_to_end(fp)
+                existing["severity"] = "error"
+            if by_fingerprint:
+                grouped.move_to_end(key)
         else:
-            grouped[fp] = alert
+            grouped[key] = alert
     return list(grouped.values())
 
 
 def merge_alerts(*groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    merged: OrderedDict[tuple[str, str, str], dict[str, Any]] = OrderedDict()
-    for group in groups:
-        for raw in group:
-            alert = _normalize_alert(raw)
-            key = (alert["source"], alert["location"], alert["message"])
-            if key in merged:
-                if alert["severity"] == "error":
-                    merged[key]["severity"] = "error"
-                merged[key]["count"] = max(merged[key]["count"], alert["count"])
-            else:
-                merged[key] = alert
-    return list(merged.values())
+    return _dedup_alerts(item for group in groups for item in group)
 
 
 def has_error_alerts(alerts: list[dict[str, Any]]) -> bool:
@@ -143,7 +143,7 @@ class AlertCursor:
             return []
         complete = raw[: last_nl + 1]
         self.offset = start + len(complete)
-        return _group_alerts(_parse_jsonl(complete.decode("utf-8", errors="replace").splitlines()))
+        return _dedup_alerts(_parse_jsonl(complete.decode("utf-8", errors="replace").splitlines()), by_fingerprint=True)
 
 
 def op_state() -> dict[str, Any]:
@@ -231,7 +231,7 @@ def _read_daemon_errors(state_root: Path) -> tuple[dict[str, Any] | None, list[d
         lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines() if log_path.is_file() else []
     except OSError:
         lines = []
-    return summary, _select_recent_runtime_items(_group_alerts(_parse_jsonl(lines), default_severity="error"))
+    return summary, _select_recent_runtime_items(_dedup_alerts(_parse_jsonl(lines), default_severity="error", by_fingerprint=True))
 
 
 def _scan_runtime_errors(watcher_active: bool) -> dict[str, Any]:
@@ -280,27 +280,28 @@ def _collect_runtime_errors() -> tuple[dict[str, Any] | None, dict[str, Any]]:
     return summary, _scan_runtime_errors(active)
 
 
+def _nonempty_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.strip()]
+
+
 def _run_lines(argv: list[str], *, timeout: float = 4.0, include_error: bool = False, check_rc: bool = False) -> list[str]:
     try:
         proc = ipc.run(argv, timeout=timeout)
     except HalError as exc:
         return [str(exc)] if include_error else []
-    if check_rc and proc.returncode != 0:
-        return []
-    return [line for line in proc.stdout.decode(errors="replace").splitlines() if line.strip()]
+    return [] if check_rc and proc.returncode != 0 else _nonempty_lines(proc.stdout.decode(errors="replace"))
 
 
 def _parse_lua_errors(raw: str) -> list[str]:
-    if _LUA_CALLBACK_ERRS_MARKER not in raw:
-        return []
-    return [line for line in raw.split(_LUA_CALLBACK_ERRS_MARKER, 1)[1].strip().splitlines() if line.strip()]
+    return _nonempty_lines(raw.split(_LUA_CALLBACK_ERRS_MARKER, 1)[1]) if _LUA_CALLBACK_ERRS_MARKER in raw else []
 
 
 def _query_hypr_errors(*, use_socket: bool, include_error: bool = False) -> tuple[list[str], list[str]]:
     if use_socket:
-        raw_cfg = ipc.hypr_socket_query("/configerrors") or ""
-        raw_lua = ipc.hypr_socket_query(f"/eval {_LUA_CALLBACK_ERRS_CODE}") or ""
-        return [line for line in raw_cfg.splitlines() if line.strip()], _parse_lua_errors(raw_lua)
+        return (
+            _nonempty_lines(ipc.hypr_socket_query("/configerrors") or ""),
+            _parse_lua_errors(ipc.hypr_socket_query(f"/eval {_LUA_CALLBACK_ERRS_CODE}") or ""),
+        )
     try:
         hyprctl = ipc.find_bin("hyprctl")
     except HalError as exc:
@@ -344,9 +345,9 @@ def _check_systemd_failed() -> list[str]:
     return [line.split()[0] for line in proc.stdout.decode(errors="replace").splitlines() if line.strip()]
 
 
-def _check_qs() -> bool:
+def _check_qs(timeout: float = 6.0) -> bool:
     try:
-        ipc.qs_hal("panel", "status", "", "")
+        ipc.qs_hal("panel", "status", "", "", timeout=timeout)
         return True
     except HalError:
         return False
@@ -597,14 +598,7 @@ def op_debug(action: str = "status") -> Any:
 
 
 def _wait_hal_ipc(timeout: float = 5.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            ipc.qs_hal("panel", "status", "", "", timeout=1.0)
-            return True
-        except HalError:
-            time.sleep(0.15)
-    return False
+    return bool(ipc.wait_until(timeout, 0.15, lambda: _check_qs(1.0)))
 
 
 def op_reload(target: str = "quickshell", *, settle_sec: float = RELOAD_SETTLE_SEC) -> dict[str, Any]:

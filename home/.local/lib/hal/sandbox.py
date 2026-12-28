@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from hal import HalError, ipc
+from hal import HalError, ipc, system
 
 DEFAULT_MONITORS = "1920x1080"
 DEFAULT_WALLPAPER = "dark-waters.jpg"
@@ -138,15 +138,6 @@ class SandboxState:
             return None
 
 
-def _wait_until(timeout: float, interval: float, pred: Callable[[], Any]) -> Any:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if result := pred():
-            return result
-        time.sleep(interval)
-    return None
-
-
 def _find_wayland_socket(runtime_dir: Path) -> Path | None:
     return next(
         (p for p in sorted(runtime_dir.glob("wayland-*")) if not p.name.endswith(".lock") and p.is_socket()),
@@ -252,15 +243,8 @@ def _resolve_host_hypr_env(host_runtime: Path) -> dict[str, str]:
     wl = _resolve_host_wayland(host_runtime)
     env = dict(os.environ, XDG_RUNTIME_DIR=str(host_runtime), WAYLAND_DISPLAY=wl.name if wl.parent == host_runtime else str(wl))
     sig = env.get("HYPRLAND_INSTANCE_SIGNATURE", "")
-    hypr_dir = host_runtime / "hypr"
-    if (not sig or not (hypr_dir / sig / ".socket.sock").is_socket()) and hypr_dir.is_dir():
-        candidates = sorted(
-            (d for d in hypr_dir.iterdir() if (d / ".socket.sock").is_socket()),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        if candidates:
-            env["HYPRLAND_INSTANCE_SIGNATURE"] = candidates[0].name
+    if (not sig or not (host_runtime / "hypr" / sig / ".socket.sock").is_socket()) and (found := ipc.latest_hypr_signature(host_runtime)):
+        env["HYPRLAND_INSTANCE_SIGNATURE"] = found
     return env
 
 
@@ -385,23 +369,20 @@ def _start_private_dbus(socket_path: Path) -> tuple[subprocess.Popen[bytes], str
             raise HalError(f"private dbus-daemon exited early ({proc.returncode})")
         return socket_path.is_socket()
 
-    if not _wait_until(5.0, 0.05, ready):
+    if not ipc.wait_until(5.0, 0.05, ready):
         proc.terminate()
         raise HalError("timed out waiting for private dbus-daemon")
     return proc, addr
 
 
 def _wait_hyprland(runtime_dir: Path, proc: subprocess.Popen[bytes]) -> tuple[str, str]:
-    hypr_dir = runtime_dir / "hypr"
-
     def ready() -> tuple[str, str] | None:
         if proc.poll() is not None:
             raise HalError(f"sandbox Hyprland exited early (code {proc.returncode})")
-        sig = next((e.name for e in hypr_dir.iterdir() if (e / ".socket.sock").is_socket()), "") if hypr_dir.is_dir() else ""
-        sock = _find_wayland_socket(runtime_dir)
+        sig, sock = ipc.latest_hypr_signature(runtime_dir), _find_wayland_socket(runtime_dir)
         return (sig, sock.name) if sig and sock else None
 
-    result = _wait_until(READY_TIMEOUT_SEC, 0.1, ready)
+    result = ipc.wait_until(READY_TIMEOUT_SEC, 0.1, ready)
     if not result:
         raise HalError("timed out waiting for sandbox Hyprland socket")
     return result
@@ -431,7 +412,7 @@ def _wait_quickshell(env: dict[str, str], proc: subprocess.Popen[bytes]) -> None
             raise HalError(f"sandbox Quickshell exited early (code {proc.returncode})")
         return ipc.run([qs_bin, "ipc", "call", "hal", "state"], env=env, timeout=3.0).returncode == 0
 
-    if not _wait_until(READY_TIMEOUT_SEC, 0.15, ready):
+    if not ipc.wait_until(READY_TIMEOUT_SEC, 0.15, ready):
         raise HalError("timed out waiting for sandbox Quickshell IPC")
 
 
@@ -449,7 +430,7 @@ def _signal_pid(pid: int | None, expected_comm: str | None, sig: int) -> None:
 def _stop_pids(targets: list[tuple[int | None, str | None]]) -> None:
     for pid, comm in targets:
         _signal_pid(pid, comm, signal.SIGTERM)
-    if not _wait_until(2.0, 0.05, lambda: not any(is_pid_alive(pid, comm) for pid, comm in targets)):
+    if not ipc.wait_until(2.0, 0.05, lambda: not any(is_pid_alive(pid, comm) for pid, comm in targets)):
         for pid, comm in targets:
             _signal_pid(pid, comm, signal.SIGKILL)
 
@@ -460,7 +441,7 @@ def _cleanup_state(state: SandboxState | None, host_runtime: Path) -> None:
         # Hyprland 0.57.x segfaults inside Lua teardown (~CHLWorkspace) on SIGTERM/exit and triggers
         # systemd-coredump; once all sandbox clients and D-Bus have exited, SIGKILL avoids spurious cores.
         _signal_pid(state.hyprland_pid, "Hyprland", signal.SIGKILL)
-        _wait_until(2.0, 0.05, lambda: not is_pid_alive(state.hyprland_pid, "Hyprland"))
+        ipc.wait_until(2.0, 0.05, lambda: not is_pid_alive(state.hyprland_pid, "Hyprland"))
         if state.root and Path(state.root).name.startswith("hs-"):
             shutil.rmtree(state.root, ignore_errors=True)
     _marker_path(host_runtime).unlink(missing_ok=True)
@@ -595,12 +576,7 @@ def _capture_sandbox(args: argparse.Namespace) -> dict[str, Any]:
     state = _require_live_state(ipc.runtime_dir())
     output = Path(args.output or f"/tmp/hal-sandbox-{int(time.time())}.png").expanduser()
     output.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [ipc.find_bin("grim")]
-    if args.monitor:
-        cmd.extend(["-o", args.monitor])
-    if args.geom:
-        cmd.extend(["-g", args.geom])
-    cmd.append(str(output))
+    cmd = system._grim_args([ipc.find_bin("grim")], args.geom, args.monitor, str(output))
     ipc.run(cmd, env=state.env, timeout=10.0, check=True)
     return {"path": str(output), "bytes": output.stat().st_size, "monitor": args.monitor or "all"}
 
@@ -631,7 +607,7 @@ def _wait_peek_window(host_env: dict[str, str], proc: subprocess.Popen[bytes]) -
             return "exited"
         return _has_mapped_peek(host_env)
 
-    return _wait_until(PEEK_MAP_TIMEOUT_SEC, 0.08, check) is True
+    return ipc.wait_until(PEEK_MAP_TIMEOUT_SEC, 0.08, check) is True
 
 
 def _peek_sandbox(close_only: bool) -> dict[str, Any]:

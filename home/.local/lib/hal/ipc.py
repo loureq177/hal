@@ -7,6 +7,8 @@ import os
 import shutil
 import socket
 import subprocess
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -105,6 +107,27 @@ def qs_hal(fn: str, *args: str, timeout: float = 6.0) -> Any:
     if not payload.get("ok"):
         raise HalError(str(payload.get("error") or f"hal.{fn} failed"))
     return payload.get("data")
+
+
+def wait_until(timeout: float, interval: float, pred: Callable[[], Any]) -> Any:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if result := pred():
+            return result
+        time.sleep(interval)
+    return None
+
+
+def latest_hypr_signature(run_dir: Path | None = None) -> str | None:
+    hypr_dir = (run_dir if run_dir is not None else runtime_dir()) / "hypr"
+    if not hypr_dir.is_dir():
+        return None
+    candidates = sorted(
+        (d for d in hypr_dir.iterdir() if (d / ".socket.sock").is_socket()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    return candidates[0].name if candidates else None
 
 
 def hypr_socket_path() -> Path | None:

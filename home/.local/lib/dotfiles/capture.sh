@@ -200,3 +200,16 @@ mic_restore() {
 focused_output() {
     timeout 5 hyprctl monitors -j 2>/dev/null | jq -r '.[] | select(.focused) | .name' 2>/dev/null || true
 }
+
+# Stop the PID stored in FILE (optional signal, default TERM; optional 20ms poll count).
+stop_pid_file() {
+    local file=$1 sig=${2:-TERM} polls=${3:-0} pid=""
+    [[ -f "$file" ]] || return 0
+    read -r pid <"$file" 2>/dev/null || true
+    rm -f "$file"
+    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null || return 0
+    kill -s "$sig" "$pid" 2>/dev/null || true
+    while ((polls-- > 0)) && kill -0 "$pid" 2>/dev/null; do
+        sleep 0.02
+    done
+}
