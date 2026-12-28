@@ -477,6 +477,12 @@ test("SettingsModel formats, parses, clamps, steps, and describes settings entri
 	assert.equal(SettingsModel.canStep({ kind: "arrange", value: "eDP-1" }), false);
 	assert.equal(SettingsModel.canStep({ kind: "shortcut", stepless: true, value: "B" }), false);
 	assert.equal(SettingsModel.canStep(null), false);
+
+	// hasSlider distinguishes inline slider controls (bounded numbers + slider enums) from plain text/enum/unbounded inputs.
+	assert.equal(SettingsModel.hasSlider({ kind: "int", min: 0, max: 24, step: 1, value: 12 }), true);
+	assert.equal(SettingsModel.hasSlider({ kind: "enum", slider: true, value: 1, choices: scaleChoices }), true);
+	assert.equal(SettingsModel.hasSlider({ kind: "int", min: null, max: null, step: 1, value: 5 }), false);
+	assert.equal(SettingsModel.hasSlider({ kind: "int", readOnly: true, min: 0, max: 10, value: 5 }), false);
 });
 
 test("SettingsModel handles 2D monitor arrangement overlap, touching, gaps, stops, magnetic snapping, and normalization", () => {

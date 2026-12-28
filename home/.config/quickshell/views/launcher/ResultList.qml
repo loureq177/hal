@@ -15,6 +15,10 @@ SelectList {
 	property var items: []
 	property string emptyText: ""
 	property string emptyIcon: "search"
+	// False hides the sliding highlight and active-row chrome (e.g. while a sibling category rail has focus).
+	property bool focused: true
+	// Stack label and description on two lines inside each row so descriptions never squeeze sliders.
+	property bool stackedDesc: false
 	// The row asking for a second press, by its armId, and what it says: no new list.
 	property string armedId: ""
 	property string armedText: ""
@@ -87,6 +91,7 @@ SelectList {
 	}
 
 	wrap: true
+	slidingHighlight: focused
 	// Rows stay as the items change, only their count follows: making every row again
 	// was most of a keypress.
 	model: ListModel {
@@ -198,6 +203,7 @@ SelectList {
 		id: svRoot
 		required property var setting
 		property bool selected: false
+		property int maxDisplayWidth: 340
 		signal stepRequested(int delta)
 		signal valueSet(var value)
 
@@ -205,24 +211,22 @@ SelectList {
 		readonly property bool changed: !!setting?.changed
 		readonly property bool steppable: kind === "enum" && !setting?.stepless
 		readonly property color tint: changed ? Theme.accentBlue : selected ? Theme.textMain : Theme.textDim
-		readonly property bool choiceSlider: !!setting?.slider && Array.isArray(setting?.choices) && setting.choices.length > 1
+		readonly property bool choiceSlider: !!setting?.hasSlider && kind === "enum" && Array.isArray(setting?.choices) && setting.choices.length > 1
 		readonly property real fraction: {
-			if (!setting)
+			if (!setting?.hasSlider)
 				return -1;
-			if (choiceSlider && Array.isArray(setting.choices) && setting.choices.length > 1) {
+			if (choiceSlider) {
 				var idx = setting.choices.findIndex(c => c.value === setting.value);
 				return idx >= 0 ? idx / (setting.choices.length - 1) : 0;
 			}
-			if ((kind === "int" || kind === "float") && setting.min !== null && setting.max !== null && setting.max > setting.min)
-				return Math.max(0, Math.min(1, (Number(setting.value) - setting.min) / (setting.max - setting.min)));
-			return -1;
+			return Math.max(0, Math.min(1, (Number(setting.value) - setting.min) / (setting.max - setting.min)));
 		}
 
 		function scrub(x: real, w: real): void {
 			if (!setting || w <= 0)
 				return;
 			var t = Math.max(0, Math.min(1, x / w));
-			if (choiceSlider && Array.isArray(setting.choices) && setting.choices.length > 1) {
+			if (choiceSlider) {
 				var i = Math.round(t * (setting.choices.length - 1));
 				svRoot.valueSet(setting.choices[i].value);
 				return;
@@ -265,7 +269,7 @@ SelectList {
 		StyledText {
 			visible: svRoot.kind !== "bool"
 			anchors.verticalCenter: parent.verticalCenter
-			width: Math.min(implicitWidth, 340)
+			width: Math.min(implicitWidth, svRoot.maxDisplayWidth)
 			elide: Text.ElideRight
 			textFormat: Text.PlainText
 			text: svRoot.setting?.display ?? ""
@@ -316,11 +320,19 @@ SelectList {
 		// Blank for a row on its way out.
 		readonly property var modelData: list.items[index] ?? ({ label: "" })
 		readonly property string heading: list.headingAt(index)
+		readonly property bool activeSelected: selected && list.focused
 		readonly property bool armed: modelData.confirm !== undefined && confirm.armed === modelData.label
 		readonly property bool armedOutside: list.armedId !== "" && modelData.armId === list.armedId
 		readonly property color tint: modelData.accent ? Theme.accentBlue
 			: armed || armedOutside ? Theme.warning
-			: selected ? Theme.textMain : Theme.textDim
+			: activeSelected ? Theme.textMain : Theme.textDim
+		readonly property string rawDesc: activeSelected || modelData.alwaysDesc === true
+			? (typeof modelData.desc === "function" ? modelData.desc() : (modelData.desc ?? ""))
+			: ""
+		readonly property string detailLine: armedOutside ? list.armedText
+			: armed && confirm.byPointer ? "Click again to " + modelData.confirm
+			: armed ? (modelData.chord ? Keybinds.prose(modelData.chord) + " or " : "") + "Enter again to " + modelData.confirm
+			: rawDesc
 
 		readonly property var tiles: modelData.tiles ?? null
 		readonly property real tileWidth: width / list.tilesPerRow
@@ -464,7 +476,49 @@ SelectList {
 				}
 			}
 
+			ColumnLayout {
+				visible: list.stackedDesc
+				Layout.fillWidth: true
+				Layout.alignment: Qt.AlignVCenter
+				spacing: 2
+
+				RowLayout {
+					Layout.fillWidth: true
+					spacing: 8
+
+					StyledText {
+						Layout.fillWidth: (row.modelData.subtitle ?? "") === ""
+						font.bold: row.modelData.accent ?? false
+						color: row.modelData.accent ? Theme.accentBlue : Theme.textMain
+						elide: Text.ElideRight
+						textFormat: Text.PlainText
+						text: row.modelData.label
+					}
+
+					StyledText {
+						visible: (row.modelData.subtitle ?? "") !== ""
+						Layout.fillWidth: true
+						font.pixelSize: Theme.fontSizeTiny
+						color: Theme.textMuted
+						elide: Text.ElideRight
+						textFormat: Text.PlainText
+						text: row.modelData.subtitle ?? ""
+					}
+				}
+
+				StyledText {
+					visible: row.detailLine !== ""
+					Layout.fillWidth: true
+					font.pixelSize: Theme.fontSizeTiny
+					color: row.armed || row.armedOutside ? Theme.warning : Theme.textDim
+					elide: Text.ElideRight
+					textFormat: Text.PlainText
+					text: row.detailLine
+				}
+			}
+
 			StyledText {
+				visible: !list.stackedDesc
 				Layout.maximumWidth: row.width * 0.55
 				font.bold: row.modelData.accent ?? false
 				color: row.modelData.accent ? Theme.accentBlue : Theme.textMain
@@ -475,11 +529,11 @@ SelectList {
 
 			// A field to fill, as the search field shows it once picked: something to type after the name.
 			Rectangle {
-				visible: (row.modelData.argument ?? "") !== ""
+				visible: !list.stackedDesc && (row.modelData.argument ?? "") !== ""
 				Layout.preferredWidth: argumentLabel.implicitWidth + 16
 				Layout.preferredHeight: 24
 				radius: Theme.roundingSubtle
-				color: Theme.alpha(Theme.accentBlue, row.selected ? 0.14 : 0.08)
+				color: Theme.alpha(Theme.accentBlue, row.activeSelected ? 0.14 : 0.08)
 				border.color: Theme.alpha(Theme.accentBlue, 0.45)
 				border.width: 1
 
@@ -493,33 +547,33 @@ SelectList {
 			}
 
 			StyledText {
-				// Settings show their subtitle on every row; other lists keep unselected rows quiet.
-				readonly property string desc: row.selected || row.modelData.alwaysDesc === true
-					? (typeof row.modelData.desc === "function" ? row.modelData.desc() : (row.modelData.desc ?? ""))
-					: ""
+				visible: !list.stackedDesc
 				Layout.fillWidth: true
 				font.pixelSize: Theme.fontSizeSmall
 				color: row.armed || row.armedOutside ? Theme.warning : Theme.textDim
 				elide: Text.ElideRight
-				text: row.armedOutside ? list.armedText
-					: row.armed && confirm.byPointer ? "Click again to " + row.modelData.confirm
-					: row.armed ? (row.modelData.chord ? Keybinds.prose(row.modelData.chord) + " or " : "") + "Enter again to " + row.modelData.confirm
-					: [row.modelData.subtitle ?? "", desc].filter(t => t !== "").join(" · ")
+				text: row.armed || row.armedOutside ? row.detailLine
+					: [row.modelData.subtitle ?? "", row.rawDesc].filter(t => t !== "").join(" · ")
 			}
 
 			SettingValue {
 				visible: row.modelData.setting !== undefined
 				setting: row.modelData.setting ?? null
-				selected: row.selected
+				selected: row.activeSelected
+				maxDisplayWidth: list.stackedDesc ? Math.max(120, Math.round(row.width * 0.36)) : 340
 				onStepRequested: delta => {
 					var s = row.modelData.setting;
-					if (s?.stepBy)
-						list.keepIndex(() => s.stepBy(delta));
+					if (!s?.stepBy)
+						return;
+					list.pickByPointer(row.index);
+					list.keepIndex(() => s.stepBy(delta));
 				}
 				onValueSet: val => {
 					var s = row.modelData.setting;
-					if (s?.setValue)
-						list.keepIndex(() => s.setValue(val));
+					if (!s?.setValue)
+						return;
+					list.pickByPointer(row.index);
+					list.keepIndex(() => s.setValue(val));
 				}
 			}
 
@@ -527,12 +581,12 @@ SelectList {
 				visible: row.modelData.chevron === true
 				text: "›"
 				font.bold: true
-				color: row.selected ? Theme.textMain : Theme.textDim
+				color: row.activeSelected ? Theme.textMain : Theme.textDim
 			}
 
 			KeyCaps {
 				chord: row.modelData.chord ?? ""
-				highlighted: row.selected
+				highlighted: row.activeSelected
 			}
 		}
 	}

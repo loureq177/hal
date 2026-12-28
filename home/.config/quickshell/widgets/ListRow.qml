@@ -47,7 +47,10 @@ Rectangle {
 			onClicked: {
 				if (!row.view)
 					return;
-				row.view.currentIndex = row.index;
+				if (row.view.pickByPointer)
+					row.view.pickByPointer(row.index);
+				else
+					row.view.currentIndex = row.index;
 				if (row.view.byPointer !== undefined)
 					row.view.byPointer = true;
 				row.view.activated(row.index);
