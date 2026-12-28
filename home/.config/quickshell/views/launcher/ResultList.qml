@@ -1,13 +1,12 @@
 import "../.."
 import "../../widgets"
 import "../../widgets/Input.js" as ListNav
-import Quickshell.Widgets
 import QtQuick
 import QtQuick.Layouts
 
 // Rows of the launcher's lists: { label, subtitle, icon, lineIcon, run } and maybe chord,
 // changed (the chord in blue), editing (the subtitle in blue), desc (said beside the name of the
-// picked row only), argument (what to type after it), swatch (a colour), accent,
+// picked row only), argument (what to type after it), accent,
 // heading, confirm, setting, armId, usage (Prefs's usage key); run returning false keeps the launcher.
 // A row of `tiles` (items too) shows them side by side: Left and Right pick among them.
 SelectList {
@@ -374,21 +373,13 @@ SelectList {
 						}
 					}
 
-					IconImage {
-						readonly property string name: tile.modelData.icon ?? ""
-						visible: name !== ""
+					AppIcon {
 						anchors.horizontalCenter: parent.horizontalCenter
 						y: Math.round((list.tileHeight - 6 - list.tileContent) / 2)
-						implicitSize: list.tileIcon
-						source: Commands.iconSource(name)
-						asynchronous: true
-					}
-
-					LineIcon {
-						anchors.horizontalCenter: parent.horizontalCenter
-						y: Math.round((list.tileHeight - 6 - list.tileContent) / 2 + (list.tileIcon - size) / 2)
-						name: tile.modelData.icon ? "" : (tile.modelData.lineIcon ?? "")
-						size: 24
+						source: tile.modelData.icon ? Commands.iconSource(tile.modelData.icon) : ""
+						lineIcon: tile.modelData.lineIcon ?? ""
+						iconSize: list.tileIcon
+						lineSize: 24
 						color: Theme.textMain
 					}
 
@@ -428,36 +419,14 @@ SelectList {
 			anchors.rightMargin: 12
 			spacing: 12
 
-			Item {
+			AppIcon {
 				Layout.preferredWidth: Theme.rowIcon
 				Layout.preferredHeight: Theme.rowIcon
-
-				Rectangle {
-					visible: !!row.modelData.swatch
-					anchors.centerIn: parent
-					width: 20
-					height: 20
-					radius: 10
-					color: row.modelData.swatch ?? "transparent"
-					border.color: Theme.tileBorderHover
-					border.width: 1
-				}
-
-				IconImage {
-					readonly property string name: row.modelData.icon ?? ""
-					visible: name !== ""
-					anchors.fill: parent
-					implicitSize: Theme.rowIcon
-					source: Commands.iconSource(name)
-					asynchronous: true
-				}
-
-				LineIcon {
-					anchors.centerIn: parent
-					name: row.modelData.icon ? "" : (row.modelData.lineIcon ?? "")
-					size: 22
-					color: row.tint
-				}
+				source: row.modelData.icon ? Commands.iconSource(row.modelData.icon) : ""
+				lineIcon: row.modelData.lineIcon ?? ""
+				iconSize: Theme.rowIcon
+				lineSize: 22
+				color: row.tint
 			}
 
 			ColumnLayout {

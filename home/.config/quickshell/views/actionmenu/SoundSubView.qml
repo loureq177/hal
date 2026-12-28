@@ -2,7 +2,6 @@ import "../.."
 import "../../widgets"
 import "../../widgets/Input.js" as ListNav
 import "."
-import Quickshell.Widgets
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
@@ -106,20 +105,28 @@ SubViewPage {
 		Audio.focusPlayer(root.selectedPlayer);
 	}
 
-	function itemForRow(r: int): Item {
-		if (r === tabsRow || r === seekRow || r === transportRow)
-			return heroCard;
+	function rowTarget(r: int): var {
+		if (r === tabsRow)
+			return { kind: "tabs", item: heroCard };
+		if (r === seekRow)
+			return { kind: "seek", item: heroCard };
+		if (r === transportRow)
+			return { kind: "transport", item: heroCard };
 		if (r >= appsStart && r < outRow)
-			return appRepeater.itemAt(r - appsStart);
+			return { kind: "app", item: appRepeater.itemAt(r - appsStart), stream: streams[r - appsStart] };
 		if (r === outRow)
-			return outSlider;
+			return { kind: "out", item: outSlider };
 		if (r >= outputsStart && r < micRow)
-			return outRepeater.itemAt(r - outputsStart);
+			return { kind: "output", item: outRepeater.itemAt(r - outputsStart), device: outputs[r - outputsStart] };
 		if (r === micRow)
-			return micSlider;
+			return { kind: "mic", item: micSlider };
 		if (r > micRow)
-			return inRepeater.itemAt(r - micRow - 1);
+			return { kind: "input", item: inRepeater.itemAt(r - micRow - 1), device: inputs[r - micRow - 1] };
 		return null;
+	}
+
+	function itemForRow(r: int): Item {
+		return rowTarget(r)?.item ?? null;
 	}
 
 	function ensureRowVisible(): void {
@@ -147,32 +154,26 @@ SubViewPage {
 	}
 
 	function pick(i: int, spaceKey: bool): void {
-		if (i === tabsRow || i === seekRow) {
-			if (selectedPlayer && selectedPlayer.canTogglePlaying)
+		var t = rowTarget(i);
+		if (!t)
+			return;
+		if (t.kind === "tabs" || t.kind === "seek") {
+			if (selectedPlayer?.canTogglePlaying)
 				selectedPlayer.togglePlaying();
-		} else if (i === transportRow) {
+		} else if (t.kind === "transport") {
 			triggerTransport(transportCol);
-		} else if (i >= appsStart && i < outRow) {
-			var st = streams[i - appsStart];
-			if (!st)
-				return;
-			var p = Audio.streamPeers(st).length === 1 ? Audio.mprisFor(st) : null;
-			if (spaceKey && p && p.canTogglePlaying)
+		} else if (t.kind === "app" && t.stream) {
+			var p = Audio.streamPeers(t.stream).length === 1 ? Audio.mprisFor(t.stream) : null;
+			if (spaceKey && p?.canTogglePlaying)
 				p.togglePlaying();
 			else
-				Audio.toggleStreamMute(st);
-		} else if (i === outRow) {
+				Audio.toggleStreamMute(t.stream);
+		} else if (t.kind === "out") {
 			Audio.toggleMute();
-		} else if (i >= outputsStart && i < micRow) {
-			var outDev = outputs[i - outputsStart];
-			if (outDev)
-				Audio.choose(outDev.value);
-		} else if (i === micRow) {
+		} else if (t.kind === "mic") {
 			Audio.toggleInputMute();
-		} else if (i > micRow) {
-			var inDev = inputs[i - micRow - 1];
-			if (inDev)
-				Audio.choose(inDev.value);
+		} else if ((t.kind === "output" || t.kind === "input") && t.device) {
+			Audio.choose(t.device.value);
 		}
 	}
 
@@ -228,38 +229,33 @@ SubViewPage {
 		var key = event.key;
 		var row = ListNav.step(event, rowCount, navRow);
 		var side = key === Qt.Key_H || key === Qt.Key_Left ? -1 : key === Qt.Key_L || key === Qt.Key_Right ? 1 : 0;
+		var target = rowTarget(navRow);
 		if (row >= 0) {
 			navRow = row;
 		} else if (side !== 0) {
-			if (navRow === tabsRow) {
+			if (target?.kind === "tabs") {
 				stepPlayer(side);
-			} else if (navRow === seekRow) {
-				var stepSec = (event.modifiers & Qt.ShiftModifier) ? 15 : 5;
-				seekTo(livePosition + stepSec * side);
-			} else if (navRow === transportRow) {
+			} else if (target?.kind === "seek") {
+				seekTo(livePosition + ((event.modifiers & Qt.ShiftModifier) ? 15 : 5) * side);
+			} else if (target?.kind === "transport") {
 				transportCol = Math.max(0, Math.min(2, transportCol + side));
-			} else if (navRow >= appsStart && navRow < outRow) {
-				var st = streams[navRow - appsStart];
-				if (st)
-					Audio.setStreamVolume(st, Audio.streamVolume(st) + 2 * side);
-			} else if (navRow === outRow) {
+			} else if (target?.kind === "app" && target.stream) {
+				Audio.setStreamVolume(target.stream, Audio.streamVolume(target.stream) + 2 * side);
+			} else if (target?.kind === "out") {
 				Audio.step(2 * side);
-			} else if (navRow === micRow) {
+			} else if (target?.kind === "mic") {
 				Audio.setInputVolume(Audio.inputVolume + 2 * side);
 			} else {
 				return;
 			}
-		} else if (key === Qt.Key_Space) {
-			event.isAutoRepeat || pick(navRow, true);
-		} else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
-			event.isAutoRepeat || pick(navRow, false);
-		} else if (key === Qt.Key_O && navRow >= 0 && navRow < appsStart) {
-			if (!event.isAutoRepeat && root.selectedPlayer)
-				root.openHeroSource();
-		} else if (key === Qt.Key_O && navRow >= appsStart && navRow < outRow) {
-			if (!event.isAutoRepeat && streams[navRow - appsStart]) {
+		} else if (key === Qt.Key_Space || key === Qt.Key_Return || key === Qt.Key_Enter) {
+			event.isAutoRepeat || pick(navRow, key === Qt.Key_Space);
+		} else if (key === Qt.Key_O && (target?.kind === "tabs" || target?.kind === "seek" || target?.kind === "transport")) {
+			event.isAutoRepeat || root.openHeroSource();
+		} else if (key === Qt.Key_O && target?.kind === "app" && target.stream) {
+			if (!event.isAutoRepeat) {
 				Panels.close("actions");
-				Audio.focusStream(streams[navRow - appsStart]);
+				Audio.focusStream(target.stream);
 			}
 		} else if (key === Qt.Key_P || key === Qt.Key_BracketLeft) {
 			if (!event.isAutoRepeat && selectedPlayer && selectedPlayer.canGoPrevious)
@@ -334,7 +330,7 @@ SubViewPage {
 		}
 	}
 
-	component AppRow: Rectangle {
+	component AppRow: ActionRow {
 		id: appRow
 
 		required property var modelData
@@ -348,166 +344,145 @@ SubViewPage {
 		readonly property string subtitle: Audio.streamSubtitle(modelData)
 		readonly property string appIcon: Audio.streamIcon(modelData)
 		readonly property var player: Audio.streamPeers(modelData).length === 1 ? Audio.mprisFor(modelData) : null
-		readonly property bool selected: root.navRow === rowIdx
 
-		Layout.fillWidth: true
-		Layout.preferredHeight: 58
-		radius: Theme.roundingElement
-		color: Theme.raised
-		border.color: live ? Theme.tintBorder(Theme.accentGreen) : Theme.tileBorder
-		border.width: Theme.hairline
+		filled: true
+		hoverHighlight: false
+		rowHeight: 58
+		leftMargin: 8
+		rightMargin: 10
+		borderColor: live ? Theme.tintBorder(Theme.accentGreen) : Theme.tileBorder
+		selected: root.navRow === rowIdx
+		onSelectRequested: root.navRow = rowIdx
+		onClicked: root.navRow = rowIdx
 
-		Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+		Rectangle {
+			id: muteBadge
+			Layout.preferredWidth: 40
+			Layout.preferredHeight: 40
+			radius: Theme.roundingSubtle
+			color: muteArea.containsMouse ? Theme.hoverBg : "transparent"
+			border.color: muteArea.containsMouse ? Theme.tileBorderHover : Theme.tileBorder
+			border.width: Theme.hairline
+			opacity: appRow.ready ? 1.0 : 0.4
 
-		ListHighlight { selected: appRow.selected }
-		HoverSelect { onSelected: root.navRow = appRow.rowIdx }
+			Behavior on color { ColorAnimation { duration: Theme.animFast } }
+			Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
-		MouseArea {
-			anchors.fill: parent
-			onClicked: root.navRow = appRow.rowIdx
-		}
-
-		RowLayout {
-			anchors.fill: parent
-			anchors.leftMargin: 8
-			anchors.rightMargin: 10
-			spacing: 10
-			z: 1
+			AppIcon {
+				anchors.centerIn: parent
+				source: appRow.appIcon
+				preferLineIcon: appRow.muted
+				lineIcon: appRow.muted ? "volume-x" : appRow.vol <= 1 ? "volume" : appRow.vol <= 50 ? "volume-1" : "volume-2"
+				iconSize: 24
+				lineSize: 20
+				color: appRow.muted ? Theme.textDim : appRow.live ? Theme.accentGreen : Theme.accentBlue
+			}
 
 			Rectangle {
-				id: muteBadge
-				Layout.preferredWidth: 40
-				Layout.preferredHeight: 40
-				radius: Theme.roundingSubtle
-				color: muteArea.containsMouse ? Theme.hoverBg : "transparent"
-				border.color: muteArea.containsMouse ? Theme.tileBorderHover : Theme.tileBorder
-				border.width: Theme.hairline
-				opacity: appRow.ready ? 1.0 : 0.4
-
-				Behavior on color { ColorAnimation { duration: Theme.animFast } }
-				Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
-
-				IconImage {
-					anchors.centerIn: parent
-					visible: appRow.appIcon !== "" && !appRow.muted
-					implicitSize: 24
-					source: appRow.appIcon
-					asynchronous: true
-				}
-
-				LineIcon {
-					anchors.centerIn: parent
-					visible: appRow.appIcon === "" || appRow.muted
-					name: appRow.muted ? "volume-x" : appRow.vol <= 1 ? "volume" : appRow.vol <= 50 ? "volume-1" : "volume-2"
-					size: 20
-					color: appRow.muted ? Theme.textDim : appRow.live ? Theme.accentGreen : Theme.accentBlue
-				}
-
-				Rectangle {
-					visible: appRow.live && !appRow.muted
-					anchors.right: parent.right
-					anchors.top: parent.top
-					anchors.margins: 4
-					width: 6
-					height: 6
-					radius: 3
-					color: Theme.accentGreen
-				}
-
-				MouseArea {
-					id: muteArea
-					anchors.fill: parent
-					enabled: appRow.ready
-					hoverEnabled: true
-					cursorShape: Qt.PointingHandCursor
-					onClicked: {
-						root.navRow = appRow.rowIdx;
-						Audio.toggleStreamMute(appRow.modelData);
-					}
-				}
+				visible: appRow.live && !appRow.muted
+				anchors.right: parent.right
+				anchors.top: parent.top
+				anchors.margins: 4
+				width: 6
+				height: 6
+				radius: 3
+				color: Theme.accentGreen
 			}
 
-			ColumnLayout {
+			MouseArea {
+				id: muteArea
+				anchors.fill: parent
+				enabled: appRow.ready
+				hoverEnabled: true
+				cursorShape: Qt.PointingHandCursor
+				onClicked: {
+					root.navRow = appRow.rowIdx;
+					Audio.toggleStreamMute(appRow.modelData);
+				}
+			}
+		}
+
+		ColumnLayout {
+			Layout.fillWidth: true
+			spacing: 6
+			opacity: appRow.ready ? 1.0 : 0.4
+
+			RowLayout {
 				Layout.fillWidth: true
 				spacing: 6
-				opacity: appRow.ready ? 1.0 : 0.4
 
-				RowLayout {
-					Layout.fillWidth: true
-					spacing: 6
+				StyledText {
+					text: appRow.title
+					font.pixelSize: Theme.fontSizeSmall
+					font.bold: true
+					color: focusArea.containsMouse ? Theme.accentBlue : (appRow.muted ? Theme.textDim : Theme.textMain)
+					elide: Text.ElideRight
+					Layout.maximumWidth: appRow.subtitle !== "" ? 160 : 280
 
-					StyledText {
-						text: appRow.title
-						font.pixelSize: Theme.fontSizeSmall
-						font.bold: true
-						color: focusArea.containsMouse ? Theme.accentBlue : (appRow.muted ? Theme.textDim : Theme.textMain)
-						elide: Text.ElideRight
-						Layout.maximumWidth: appRow.subtitle !== "" ? 160 : 280
-
-						MouseArea {
-							id: focusArea
-							anchors.fill: parent
-							hoverEnabled: true
-							cursorShape: Qt.PointingHandCursor
-							onClicked: {
-								Panels.close("actions");
-								Audio.focusStream(appRow.modelData);
-							}
+					MouseArea {
+						id: focusArea
+						anchors.fill: parent
+						hoverEnabled: true
+						cursorShape: Qt.PointingHandCursor
+						onClicked: {
+							Panels.close("actions");
+							Audio.focusStream(appRow.modelData);
 						}
 					}
-
-					StyledText {
-						visible: appRow.subtitle !== ""
-						Layout.fillWidth: true
-						text: "· " + appRow.subtitle
-						font.pixelSize: Theme.fontSizeTiny
-						color: Theme.textDim
-						elide: Text.ElideRight
-					}
-
-					Item {
-						visible: appRow.subtitle === ""
-						Layout.fillWidth: true
-					}
-
-					StyledText {
-						text: !appRow.ready ? "…" : appRow.muted ? "Muted" : appRow.vol + "%"
-						tabular: true
-						font.pixelSize: Theme.fontSizeSmall
-						font.bold: true
-						color: appRow.muted ? Theme.textDim : Theme.textMain
-					}
 				}
 
-				ScrubSlider {
+				StyledText {
+					visible: appRow.subtitle !== ""
 					Layout.fillWidth: true
-					Layout.preferredHeight: 30
-					enabled: appRow.ready
-					fraction: Math.max(0, Math.min(100, appRow.vol)) / 100
-					accentColor: appRow.muted ? Theme.textDim : appRow.live ? Theme.accentGreen : Theme.accentBlue
-					trackHeight: 10
-					thumbSize: 15
-					bordered: true
-					hitPaddingY: 6
-					onScrubStarted: root.navRow = appRow.rowIdx
-					onScrubbed: f => Audio.setStreamVolume(appRow.modelData, f * 100)
+					text: "· " + appRow.subtitle
+					font.pixelSize: Theme.fontSizeTiny
+					color: Theme.textDim
+					elide: Text.ElideRight
+				}
+
+				Item {
+					visible: appRow.subtitle === ""
+					Layout.fillWidth: true
+				}
+
+				StyledText {
+					text: !appRow.ready ? "…" : appRow.muted ? "Muted" : appRow.vol + "%"
+					tabular: true
+					font.pixelSize: Theme.fontSizeSmall
+					font.bold: true
+					color: appRow.muted ? Theme.textDim : Theme.textMain
 				}
 			}
 
-			// Inline play/pause only when a single stream unambiguously maps to one MPRIS player.
-			IconButton {
-				visible: appRow.player !== null && (appRow.player?.canTogglePlaying ?? false)
-				Layout.preferredWidth: 40
-				Layout.preferredHeight: 40
-				radius: 20
-				icon: (appRow.player?.isPlaying ?? false) ? "pause" : "play"
-				iconSize: 15
-				iconColor: (appRow.player?.isPlaying ?? false) ? Theme.accentGreen : Theme.textMain
-				onClicked: appRow.player?.togglePlaying()
+			ScrubSlider {
+				Layout.fillWidth: true
+				Layout.preferredHeight: 30
+				enabled: appRow.ready
+				fraction: Math.max(0, Math.min(100, appRow.vol)) / 100
+				accentColor: appRow.muted ? Theme.textDim : appRow.live ? Theme.accentGreen : Theme.accentBlue
+				trackHeight: 10
+				thumbSize: 15
+				bordered: true
+				hitPaddingY: 6
+				onScrubStarted: root.navRow = appRow.rowIdx
+				onScrubbed: f => Audio.setStreamVolume(appRow.modelData, f * 100)
 			}
+		}
+
+		// Inline play/pause only when a single stream unambiguously maps to one MPRIS player.
+		IconButton {
+			visible: appRow.player !== null && (appRow.player?.canTogglePlaying ?? false)
+			Layout.preferredWidth: 40
+			Layout.preferredHeight: 40
+			radius: 20
+			icon: (appRow.player?.isPlaying ?? false) ? "pause" : "play"
+			iconSize: 15
+			iconColor: (appRow.player?.isPlaying ?? false) ? Theme.accentGreen : Theme.textMain
+			onClicked: appRow.player?.togglePlaying()
 		}
 
 		WheelSteps {
+			parent: appRow
 			z: 1
 			onStepped: delta => {
 				if (appRow.ready) {
@@ -650,16 +625,14 @@ SubViewPage {
 
 							// Minimal inline player switcher (Tab or H/L when focused): quiet ghost pills, no heavy tab box.
 							Rectangle {
+								id: tabsWrap
 								visible: root.hasPlayerTabs
 								Layout.fillWidth: true
 								Layout.preferredHeight: 26
 								radius: Theme.roundingSubtle
-								color: root.navRow === root.tabsRow ? Theme.selectionBg : "transparent"
-								border.color: root.navRow === root.tabsRow ? Theme.selectionBorder : "transparent"
-								border.width: Theme.hairline
+								color: "transparent"
 
-								Behavior on color { ColorAnimation { duration: Theme.animFast } }
-								Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+								ListHighlight { selected: root.navRow === root.tabsRow }
 
 								HoverSelect {
 									enabled: root.hasPlayerTabs
@@ -703,21 +676,14 @@ SubViewPage {
 												anchors.centerIn: parent
 												spacing: 5
 
-												IconImage {
+												AppIcon {
 													anchors.verticalCenter: parent.verticalCenter
-													visible: pChip.pIcon !== ""
-													implicitSize: 13
 													source: pChip.pIcon
-													asynchronous: true
-													opacity: pChip.active || pChip.playing ? 1 : 0.65
-												}
-
-												LineIcon {
-													anchors.verticalCenter: parent.verticalCenter
-													visible: pChip.pIcon === ""
-													name: "music"
-													size: 12
+													lineIcon: "music"
+													iconSize: 13
+													lineSize: 12
 													color: pChip.active ? Theme.accentBlue : Theme.textDim
+													opacity: pChip.pIcon === "" || pChip.active || pChip.playing ? 1 : 0.65
 												}
 
 												StyledText {
@@ -811,12 +777,9 @@ SubViewPage {
 						Layout.fillWidth: true
 						Layout.preferredHeight: seekCol.implicitHeight + 8
 						radius: Theme.roundingSubtle
-						color: root.navRow === root.seekRow ? Theme.selectionBg : "transparent"
-						border.color: root.navRow === root.seekRow ? Theme.selectionBorder : "transparent"
-						border.width: Theme.hairline
+						color: "transparent"
 
-						Behavior on color { ColorAnimation { duration: Theme.animFast } }
-						Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+						ListHighlight { selected: root.navRow === root.seekRow }
 
 						HoverSelect {
 							enabled: root.hasProgress

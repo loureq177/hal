@@ -108,43 +108,23 @@ function truncateBlockerName(name) {
 	return name.slice(0, MAX_BLOCKER_NAME_CHARS - 1).trim() + "…";
 }
 
-// Parses `busctl call org.freedesktop.login1 /org/freedesktop/login1
-// org.freedesktop.login1.Manager ListInhibitors --json=short` output and returns
-// the active sleep-block summary, ignoring delay locks and non-sleep (e.g. awake idle) locks.
-function parseSleepBlockInhibitors(rawJson) {
-	var parsed = parseJsonSafe(rawJson);
-	if (!parsed)
-		return null;
-	var rows = Array.isArray(parsed) ? parsed
-		: (parsed.data && Array.isArray(parsed.data[0]) ? parsed.data[0] : []);
+// Formats active logind sleep-block inhibitors (from PowerModel.parseSleepBlockers)
+// into a concise lock-HUD working label with case-insensitive deduplication.
+function formatWorkingLabel(blockers) {
+	if (!Array.isArray(blockers) || blockers.length === 0)
+		return "";
 	var seen = {};
 	var names = [];
-	for (var i = 0; i < rows.length; i++) {
-		var row = rows[i];
-		if (!Array.isArray(row) || row.length < 4)
-			continue;
-		var whatTokens = String(row[0] || "").split(":");
-		var mode = String(row[3] || "").trim();
-		if (mode !== "block" || whatTokens.indexOf("sleep") < 0)
-			continue;
-		var who = String(row[1] || "").trim() || "Task";
+	for (var i = 0; i < blockers.length; i++) {
+		var who = String((blockers[i] && blockers[i].who) || "").trim() || "Task";
 		var key = who.toLowerCase();
 		if (seen[key])
 			continue;
 		seen[key] = true;
 		names.push(who);
 	}
-	if (names.length === 0)
-		return null;
 	var primary = truncateBlockerName(names[0]);
-	var label = names.length > 1
-		? (primary + " +" + (names.length - 1) + " working")
-		: (primary + " working");
-	return {
-		label: label,
-		who: primary,
-		count: names.length
-	};
+	return names.length > 1 ? (primary + " +" + (names.length - 1) + " working") : (primary + " working");
 }
 
 function normalizeLayoutBase(code) {

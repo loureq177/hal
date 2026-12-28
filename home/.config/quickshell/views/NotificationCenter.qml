@@ -74,12 +74,59 @@ Drawer {
 		notifById = next;
 	}
 
-	function findGroupIndex(appName: string): int {
-		for (var i = 0; i < groupsModel.count; i++) {
-			if (groupsModel.get(i).appName === appName)
+	function findInModel(model: var, prop: string, val: var): int {
+		for (var i = 0; i < model.count; i++) {
+			if (model.get(i)[prop] === val)
 				return i;
 		}
 		return -1;
+	}
+
+	function sumTargetHeight(repeater: var): real {
+		var total = 0;
+		for (var i = 0; i < repeater.count; i++) {
+			var item = repeater.itemAt(i);
+			if (item)
+				total += item.targetHeight;
+		}
+		return total;
+	}
+
+	function reconcileLeaving(model: var, desiredKeys: var, keyProp: string, hooks: var): void {
+		var want = {};
+		for (var w = 0; w < desiredKeys.length; w++)
+			want[desiredKeys[w]] = true;
+
+		// 1. Mark missing items as leaving (top-to-bottom for stagger order) or queue immediate removal.
+		var toRemove = [];
+		for (var i = 0; i < model.count; i++) {
+			var cur = model.get(i);
+			if (!want[cur[keyProp]] && hooks.onRemove(i, cur))
+				toRemove.push(i);
+		}
+		for (var r = toRemove.length - 1; r >= 0; r--)
+			model.remove(toRemove[r]);
+
+		// 2. Insert, reorder, and update live items while leaving items stay in place visually.
+		var pos = 0;
+		for (var k = 0; k < desiredKeys.length; k++) {
+			var key = desiredKeys[k];
+			while (pos < model.count && model.get(pos).leaving && !want[model.get(pos)[keyProp]])
+				pos++;
+			var found = findInModel(model, keyProp, key);
+			if (found < 0) {
+				model.insert(pos, hooks.makeRow(key, k, pos));
+			} else {
+				if (found !== pos)
+					model.move(found, pos, 1);
+				var existing = model.get(pos);
+				if (existing.leaving)
+					model.setProperty(pos, "leaving", false);
+				if (hooks.onUpdate)
+					hooks.onUpdate(pos, key, existing);
+			}
+			pos++;
+		}
 	}
 
 	function visibleCards(): var {
@@ -165,13 +212,7 @@ Drawer {
 	}
 
 	function recalcTargetHeight(): void {
-		var total = 0;
-		for (var g = 0; g < groupRepeater.count; g++) {
-			var gd = groupRepeater.itemAt(g);
-			if (gd)
-				total += gd.targetHeight;
-		}
-		targetContentHeight = total;
+		targetContentHeight = sumTargetHeight(groupRepeater);
 	}
 
 	function queueSync(): void {
@@ -246,79 +287,61 @@ Drawer {
 
 		// Track global stagger order across all newly-leaving visible cards (for Clear all / Group X).
 		var leaveCursor = { count: 0 };
-
-		// 1. Handle groups that no longer have any live notifications (top-to-bottom for stagger order).
-		var removeGroups = [];
-		for (var g = 0; g < groupsModel.count; g++) {
-			var gm = groupsModel.get(g);
-			if (byApp[gm.appName])
-				continue;
-			var gd = groupRepeater.itemAt(g);
-			if (!animate || !gd) {
-				removeGroups.push(g);
-				continue;
-			}
-			if (!gm.leaving) {
-				var headerDelay = Math.min(leaveCursor.count, 8) * 35;
-				groupsModel.setProperty(g, "leaving", true);
-				groupsModel.setProperty(g, "liveCount", 0);
-				gd.syncItems([], true, leaveCursor);
-				if (!gd.hasLeavingCards())
-					removeGroups.push(g);
-				else
-					gd.startGroupLeave(headerDelay);
-			}
-		}
-		for (var rg = removeGroups.length - 1; rg >= 0; rg--)
-			groupsModel.remove(removeGroups[rg]);
-
-		// 2. Insert, reorder, and update live groups.
 		if (order.length > 0 && win.closeWhenCleared)
 			win.closeWhenCleared = false;
-		animateNewGroups = animate;
-		var targetPos = 0;
-		for (var k = 0; k < order.length; k++) {
-			var appName = order[k];
-			var nids = byApp[appName];
-			var head = nextById[nids[0]];
-			// Keep already-leaving groups in place visually while live groups order cleanly.
-			while (targetPos < groupsModel.count && groupsModel.get(targetPos).leaving)
-				targetPos++;
 
-			var cur = findGroupIndex(appName);
-			if (cur < 0) {
-				groupsModel.insert(targetPos, {
-					appName: appName,
-					desktopEntry: head.desktopEntry,
-					appIcon: head.appIcon,
-					liveCount: nids.length,
-					expanded: false,
-					leaving: false,
-					isFirstLive: false,
-					hasTopGap: targetPos > 0
-				});
-			} else {
-				if (cur !== targetPos)
-					groupsModel.move(cur, targetPos, 1);
-				var existing = groupsModel.get(targetPos);
-				if (existing.leaving)
-					groupsModel.setProperty(targetPos, "leaving", false);
-				if (existing.liveCount !== nids.length)
-					groupsModel.setProperty(targetPos, "liveCount", nids.length);
-				if (existing.desktopEntry !== head.desktopEntry)
-					groupsModel.setProperty(targetPos, "desktopEntry", head.desktopEntry);
-				if (existing.appIcon !== head.appIcon)
-					groupsModel.setProperty(targetPos, "appIcon", head.appIcon);
-				// Sync items before collapsing expanded so dismissed rows past maxPerApp still animate out.
-				var liveGd = groupRepeater.itemAt(targetPos);
-				if (liveGd)
-					liveGd.syncItems(nids, animate, leaveCursor);
-				if (nids.length <= win.maxPerApp && existing.expanded)
-					groupsModel.setProperty(targetPos, "expanded", false);
-			}
-			targetPos++;
+		animateNewGroups = animate;
+		try {
+			reconcileLeaving(groupsModel, order, "appName", {
+				onRemove: (g, gm) => {
+					var gd = groupRepeater.itemAt(g);
+					if (!animate || !gd)
+						return true;
+					if (gm.leaving)
+						return false;
+					var headerDelay = Math.min(leaveCursor.count, 8) * 35;
+					groupsModel.setProperty(g, "leaving", true);
+					groupsModel.setProperty(g, "liveCount", 0);
+					gd.syncItems([], true, leaveCursor);
+					if (!gd.hasLeavingCards())
+						return true;
+					gd.startGroupLeave(headerDelay);
+					return false;
+				},
+				makeRow: (appName, _k, pos) => {
+					var nids = byApp[appName];
+					var head = nextById[nids[0]];
+					return {
+						appName: appName,
+						desktopEntry: head.desktopEntry,
+						appIcon: head.appIcon,
+						liveCount: nids.length,
+						expanded: false,
+						leaving: false,
+						isFirstLive: false,
+						hasTopGap: pos > 0
+					};
+				},
+				onUpdate: (pos, appName, existing) => {
+					var nids = byApp[appName];
+					var head = nextById[nids[0]];
+					if (existing.liveCount !== nids.length)
+						groupsModel.setProperty(pos, "liveCount", nids.length);
+					if (existing.desktopEntry !== head.desktopEntry)
+						groupsModel.setProperty(pos, "desktopEntry", head.desktopEntry);
+					if (existing.appIcon !== head.appIcon)
+						groupsModel.setProperty(pos, "appIcon", head.appIcon);
+					// Sync items before collapsing expanded so dismissed rows past maxPerApp still animate out.
+					var liveGd = groupRepeater.itemAt(pos);
+					if (liveGd)
+						liveGd.syncItems(nids, animate, leaveCursor);
+					if (nids.length <= win.maxPerApp && existing.expanded)
+						groupsModel.setProperty(pos, "expanded", false);
+				}
+			});
+		} finally {
+			animateNewGroups = false;
 		}
-		animateNewGroups = false;
 
 		refreshGroupFlags();
 		recalcTargetHeight();
@@ -343,7 +366,7 @@ Drawer {
 			Panels.close("notifications");
 			return;
 		}
-		var idx = findGroupIndex(appName);
+		var idx = findInModel(groupsModel, "appName", appName);
 		if (idx >= 0 && groupsModel.get(idx).leaving)
 			groupsModel.remove(idx);
 		refreshGroupFlags();
@@ -354,7 +377,7 @@ Drawer {
 	}
 
 	function toggleApp(appName: string): void {
-		var idx = findGroupIndex(appName);
+		var idx = findInModel(groupsModel, "appName", appName);
 		if (idx < 0)
 			return;
 		var gm = groupsModel.get(idx);
@@ -362,24 +385,11 @@ Drawer {
 			return;
 		var nextExpanded = !gm.expanded;
 		groupsModel.setProperty(idx, "expanded", nextExpanded);
-		var gd = groupRepeater.itemAt(idx);
-		if (!nextExpanded && gd) {
+		if (!nextExpanded && selectedApp === appName) {
 			// If selection was on a card that just folded away, land on the last still-visible card of this group.
-			var lastShownNid = 0;
-			var selHidden = false;
-			var seen = 0;
-			for (var i = 0; i < gd.itemsModel.count; i++) {
-				var it = gd.itemsModel.get(i);
-				if (it.leaving)
-					continue;
-				if (seen < win.maxPerApp)
-					lastShownNid = it.nid;
-				else if (it.nid === selectedNid)
-					selHidden = true;
-				seen++;
-			}
-			if (selHidden && lastShownNid !== 0)
-				selectedNid = lastShownNid;
+			var groupVis = visibleCards().filter(v => v.appName === appName);
+			if (groupVis.length > 0 && !groupVis.some(v => v.nid === selectedNid))
+				selectedNid = groupVis[groupVis.length - 1].nid;
 		}
 		recalcTargetHeight();
 	}
@@ -412,9 +422,8 @@ Drawer {
 		syncAll(false);
 		flick.scroller.stop();
 		flick.contentY = 0;
-		var vis = visibleCards();
-		selectedNid = vis.length > 0 ? vis[0].nid : 0;
-		selectedApp = vis.length > 0 ? vis[0].appName : "";
+		selectedNid = 0;
+		syncSelection(0);
 		suppressAnim = false;
 		keyScope.forceActiveFocus();
 	}
@@ -460,13 +469,7 @@ Drawer {
 			if (vis.length === 0)
 				return;
 
-			var curIdx = 0;
-			for (var i = 0; i < vis.length; i++) {
-				if (vis[i].nid === win.selectedNid) {
-					curIdx = i;
-					break;
-				}
-			}
+			var curIdx = Math.max(0, vis.findIndex(v => v.nid === win.selectedNid));
 			var nextIdx = ListNav.step(event, vis.length, curIdx);
 			if (nextIdx >= 0) {
 				win.selectedNid = vis[nextIdx].nid;
@@ -589,13 +592,7 @@ Drawer {
 						}
 
 						function recalcCardsTarget(): void {
-							var sum = 0;
-							for (var i = 0; i < cardRepeater.count; i++) {
-								var s = cardRepeater.itemAt(i);
-								if (s)
-									sum += s.targetHeight;
-							}
-							cardsTargetHeight = sum;
+							cardsTargetHeight = win.sumTargetHeight(cardRepeater);
 						}
 
 						function hasLeavingCards(): bool {
@@ -627,63 +624,30 @@ Drawer {
 						}
 
 						function syncItems(nids: var, animate: bool, leaveCursor: var): void {
-							var wantIds = {};
-							for (var w = 0; w < nids.length; w++)
-								wantIds[nids[w]] = true;
-
-							// 1. Mark removed items as leaving (if visible) or drop them immediately (if hidden/off-screen).
-							var newlyLeaving = [];
-							for (var j = itemsModel.count - 1; j >= 0; j--) {
-								var cur = itemsModel.get(j);
-								if (wantIds[cur.nid] || cur.leaving)
-									continue;
-								var wasShown = cur.liveIndex >= 0 && (cur.liveIndex < win.maxPerApp || groupDelegate.expanded);
-								if (!animate || !wasShown)
-									itemsModel.remove(j);
-								else
-									newlyLeaving.unshift(j);
-							}
-							for (var l = 0; l < newlyLeaving.length; l++) {
-								var li = newlyLeaving[l];
-								var delay = Math.min(leaveCursor.count, 8) * 35;
-								leaveCursor.count++;
-								itemsModel.setProperty(li, "liveIndex", -1);
-								itemsModel.setProperty(li, "leaveDelay", delay);
-								itemsModel.setProperty(li, "leaveDone", false);
-								itemsModel.setProperty(li, "leaving", true);
-							}
-
-							// 2. Insert or reorder live lifecycle slots in place (payload lives in win.notifById).
-							var pos = 0;
-							for (var k = 0; k < nids.length; k++) {
-								var nid = nids[k];
-								while (pos < itemsModel.count && itemsModel.get(pos).leaving)
-									pos++;
-								var found = -1;
-								for (var m = pos; m < itemsModel.count; m++) {
-									if (itemsModel.get(m).nid === nid) {
-										found = m;
-										break;
-									}
-								}
-								if (found < 0) {
-									itemsModel.insert(pos, {
-										nid: nid,
-										liveIndex: k,
-										leaving: false,
-										leaveDelay: 0,
-										leaveDone: false,
-										entering: animate && (k < win.maxPerApp || groupDelegate.expanded)
-									});
-								} else {
-									if (found !== pos)
-										itemsModel.move(found, pos, 1);
-									if (itemsModel.get(pos).leaving)
-										itemsModel.setProperty(pos, "leaving", false);
-								}
-								pos++;
-							}
-
+							win.reconcileLeaving(itemsModel, nids, "nid", {
+								onRemove: (i, cur) => {
+									if (cur.leaving)
+										return false;
+									var wasShown = cur.liveIndex >= 0 && (cur.liveIndex < win.maxPerApp || groupDelegate.expanded);
+									if (!animate || !wasShown)
+										return true;
+									var delay = Math.min(leaveCursor.count, 8) * 35;
+									leaveCursor.count++;
+									itemsModel.setProperty(i, "liveIndex", -1);
+									itemsModel.setProperty(i, "leaveDelay", delay);
+									itemsModel.setProperty(i, "leaveDone", false);
+									itemsModel.setProperty(i, "leaving", true);
+									return false;
+								},
+								makeRow: (nid, k) => ({
+									nid: nid,
+									liveIndex: k,
+									leaving: false,
+									leaveDelay: 0,
+									leaveDone: false,
+									entering: animate && (k < win.maxPerApp || groupDelegate.expanded)
+								})
+							});
 							recomputeLiveIndices();
 							recalcCardsTarget();
 						}
@@ -711,22 +675,15 @@ Drawer {
 						}
 
 						function finishCardLeave(nid: int): void {
+							var idx = win.findInModel(itemsModel, "nid", nid);
 							if (groupDelegate.leaving) {
-								for (var j = 0; j < itemsModel.count; j++) {
-									if (itemsModel.get(j).nid === nid) {
-										itemsModel.setProperty(j, "leaveDone", true);
-										break;
-									}
-								}
+								if (idx >= 0)
+									itemsModel.setProperty(idx, "leaveDone", true);
 								checkGroupLeaveDone();
 								return;
 							}
-							for (var i = 0; i < itemsModel.count; i++) {
-								if (itemsModel.get(i).nid === nid && itemsModel.get(i).leaving) {
-									itemsModel.remove(i);
-									break;
-								}
-							}
+							if (idx >= 0 && itemsModel.get(idx).leaving)
+								itemsModel.remove(idx);
 							recomputeLiveIndices();
 							recalcCardsTarget();
 							win.pruneNotifCache();
@@ -823,12 +780,9 @@ Drawer {
 									}
 
 									IconButton {
-										implicitWidth: Theme.controlHeightSmall
-										implicitHeight: Theme.controlHeightSmall
+										compact: true
 										hitPadding: 6
 										icon: "x"
-										iconSize: 14
-										outlined: false
 										onClicked: win.dismissGroup(groupDelegate.appName, groupDelegate.liveCount)
 									}
 								}

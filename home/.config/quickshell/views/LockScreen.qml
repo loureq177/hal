@@ -37,7 +37,7 @@ Scope {
 	property bool inputRevealed: false
 	property bool timedOut: false
 	property int hudProbeGen: 0
-	property string workingLabel: ""
+	readonly property string workingLabel: LockHudModel.formatWorkingLabel(Commands.sleepBlockers)
 	property string keyboardLayoutCode: ""
 	readonly property int inhibitorPollMs: 4000
 	readonly property int batteryDpmsDelayMs: 15000
@@ -62,15 +62,7 @@ Scope {
 	function refreshInhibitors(): void {
 		if (!root.lockActive || root.unlocking || Commands.pendingPowerAction !== "")
 			return;
-		var gen = root.hudProbeGen;
-		inhibitorProc.run(null, {
-			done: (code, out) => {
-				if (gen !== root.hudProbeGen || !root.lockActive || root.unlocking)
-					return;
-				var info = code === 0 ? LockHudModel.parseSleepBlockInhibitors(out) : null;
-				root.workingLabel = info ? info.label : "";
-			}
-		});
+		Commands.refreshSleepBlockers();
 	}
 
 	function refreshKeyboardLayout(): void {
@@ -90,12 +82,9 @@ Scope {
 	function stopHudProbes(clearState: bool): void {
 		root.hudProbeGen += 1;
 		inhibitorPoll.stop();
-		inhibitorProc.cancel();
 		layoutProc.cancel();
-		if (clearState) {
-			root.workingLabel = "";
+		if (clearState)
 			root.keyboardLayoutCode = "";
-		}
 	}
 
 	function clearDots(): void {
@@ -547,12 +536,6 @@ Scope {
 	}
 
 	CommandRunner {
-		id: inhibitorProc
-		mode: "replace"
-		command: ["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "ListInhibitors", "--json=short"]
-	}
-
-	CommandRunner {
 		id: layoutProc
 		mode: "latest"
 		command: ["hyprctl", "devices", "-j"]
@@ -623,12 +606,6 @@ Scope {
 		property color startColor: Theme.border
 		property color endColor: Theme.border
 
-		readonly property real rOuter: Math.max(0, Math.min(radius, width / 2, height / 2))
-		readonly property real kOuter: Theme.squircleHandle(rOuter, power)
-		readonly property real bw: Math.max(0, Math.min(borderWidth, width / 2, height / 2))
-		readonly property real rInner: Math.max(0, Math.min(radius - bw, (width - 2 * bw) / 2, (height - 2 * bw) / 2))
-		readonly property real kInner: Theme.squircleHandle(rInner, power)
-
 		Behavior on startColor { ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
 		Behavior on endColor { ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
 
@@ -647,57 +624,11 @@ Scope {
 				GradientStop { position: 1.0; color: ring.endColor }
 			}
 
-			startX: ring.rOuter
-			startY: 0
-			PathLine { x: ring.width - ring.rOuter; y: 0 }
-			PathCubic {
-				x: ring.width; y: ring.rOuter
-				control1X: ring.width - ring.kOuter; control1Y: 0
-				control2X: ring.width; control2Y: ring.kOuter
-			}
-			PathLine { x: ring.width; y: ring.height - ring.rOuter }
-			PathCubic {
-				x: ring.width - ring.rOuter; y: ring.height
-				control1X: ring.width; control1Y: ring.height - ring.kOuter
-				control2X: ring.width - ring.kOuter; control2Y: ring.height
-			}
-			PathLine { x: ring.rOuter; y: ring.height }
-			PathCubic {
-				x: 0; y: ring.height - ring.rOuter
-				control1X: ring.kOuter; control1Y: ring.height
-				control2X: 0; control2Y: ring.height - ring.kOuter
-			}
-			PathLine { x: 0; y: ring.rOuter }
-			PathCubic {
-				x: ring.rOuter; y: 0
-				control1X: 0; control1Y: ring.kOuter
-				control2X: ring.kOuter; control2Y: 0
-			}
-
-			PathMove { x: ring.bw + ring.rInner; y: ring.bw }
-			PathLine { x: ring.width - ring.bw - ring.rInner; y: ring.bw }
-			PathCubic {
-				x: ring.width - ring.bw; y: ring.bw + ring.rInner
-				control1X: ring.width - ring.bw - ring.kInner; control1Y: ring.bw
-				control2X: ring.width - ring.bw; control2Y: ring.bw + ring.kInner
-			}
-			PathLine { x: ring.width - ring.bw; y: ring.height - ring.bw - ring.rInner }
-			PathCubic {
-				x: ring.width - ring.bw - ring.rInner; y: ring.height - ring.bw
-				control1X: ring.width - ring.bw; control1Y: ring.height - ring.bw - ring.kInner
-				control2X: ring.width - ring.bw - ring.kInner; control2Y: ring.height - ring.bw
-			}
-			PathLine { x: ring.bw + ring.rInner; y: ring.height - ring.bw }
-			PathCubic {
-				x: ring.bw; y: ring.height - ring.bw - ring.rInner
-				control1X: ring.bw + ring.kInner; control1Y: ring.height - ring.bw
-				control2X: ring.bw; control2Y: ring.height - ring.bw - ring.kInner
-			}
-			PathLine { x: ring.bw; y: ring.bw + ring.rInner }
-			PathCubic {
-				x: ring.bw + ring.rInner; y: ring.bw
-				control1X: ring.bw; control1Y: ring.bw + ring.kInner
-				control2X: ring.bw + ring.kInner; control2Y: ring.bw
+			PathSvg {
+				path: ring.width > 0 && ring.height > 0
+					? Theme.squirclePath(ring.width, ring.height, ring.radius, ring.power, 0)
+						+ " " + Theme.squirclePath(ring.width, ring.height, ring.radius, ring.power, ring.borderWidth)
+					: ""
 			}
 		}
 	}

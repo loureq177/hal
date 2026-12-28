@@ -629,7 +629,6 @@ PanelWindow {
 
 	Item {
 		id: strip
-		readonly property real ratio: Math.max(1, QsWindow.window?.devicePixelRatio ?? Screen.devicePixelRatio)
 		x: Theme.barMarginX
 		y: bar.bottom
 			? parent.height - Theme.barHeight - Theme.barMarginY + (1 - bar.shown) * bar.bandHeight
@@ -1183,31 +1182,15 @@ PanelWindow {
 						Repeater {
 							model: Audio.playingIcons
 
-							delegate: Item {
-								id: srcBadge
+							delegate: AppIcon {
 								required property var modelData
 								anchors.verticalCenter: parent.verticalCenter
-								width: 15
-								height: 15
-
-								IconImage {
-									anchors.centerIn: parent
-									visible: srcBadge.modelData.icon !== ""
-									implicitSize: 15
-									backer.sourceSize: actualSize > 0
-										? Qt.size(Math.ceil(actualSize * strip.ratio), Math.ceil(actualSize * strip.ratio))
-										: Qt.size(0, 0)
-									source: srcBadge.modelData.icon
-									asynchronous: true
-								}
-
-								LineIcon {
-									anchors.centerIn: parent
-									visible: srcBadge.modelData.icon === ""
-									name: "music"
-									size: 14
-									color: audioPill.textColor
-								}
+								source: modelData.icon
+								lineIcon: "music"
+								iconSize: 15
+								lineSize: 14
+								color: audioPill.textColor
+								hiDpi: true
 							}
 						}
 

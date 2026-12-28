@@ -308,12 +308,9 @@ Rectangle {
 		anchors.right: parent.right
 		anchors.topMargin: root.hasHeader ? Theme.notifPadV - 4 : Theme.notifPadV - 2
 		anchors.rightMargin: Theme.notifPadH - 5
-		implicitWidth: Theme.controlHeightSmall
-		implicitHeight: Theme.controlHeightSmall
+		compact: true
 		hitPadding: 8
 		icon: "x"
-		iconSize: 14
-		outlined: false
 		onClicked: root.dismissed()
 	}
 }

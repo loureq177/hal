@@ -5,9 +5,10 @@ import QtQuick
 Rectangle {
 	id: button
 
+	property bool compact: false
 	property string icon: ""
-	property int iconSize: 16
-	property bool outlined: true
+	property int iconSize: compact ? 14 : 16
+	property bool outlined: !compact
 	property bool danger: false
 	property int hitPadding: 0
 	readonly property bool hovered: button.enabled && area.containsMouse
@@ -21,8 +22,8 @@ Rectangle {
 
 	signal clicked()
 
-	implicitWidth: Theme.controlHeight
-	implicitHeight: Theme.controlHeight
+	implicitWidth: compact ? Theme.controlHeightSmall : Theme.controlHeight
+	implicitHeight: compact ? Theme.controlHeightSmall : Theme.controlHeight
 	radius: Theme.roundingSubtle
 	// Without the windows' border an outlined one is filled instead.
 	color: outlined && Theme.hairline === 0 ? (hovered ? Theme.raisedBg : Theme.hoverBg) : hovered ? Theme.hoverBg : "transparent"

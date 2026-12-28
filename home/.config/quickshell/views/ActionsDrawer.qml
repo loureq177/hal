@@ -168,6 +168,59 @@ Drawer {
 		mainPage.forceActiveFocus();
 	}
 
+	function resetQuickActions(): void {
+		if (!Prefs.changed("quickActions"))
+			return;
+		Prefs.reset("quickActions");
+		editInAvailable = false;
+		editIndex = Math.min(editIndex, activeTileSpecs.length - 1);
+	}
+
+	function handleEditKey(key: int, shifted: bool, dx: int, dy: int): bool {
+		if (dx !== 0 || dy !== 0) {
+			if (!shifted) {
+				stepEditGrid(dx, dy);
+			} else if (editInAvailable) {
+				var pullSpec = dy < 0 ? inactiveTileSpecs[editIndex] : null;
+				if (pullSpec) {
+					addAvailableTile(pullSpec.id);
+					editInAvailable = false;
+					editIndex = Math.max(0, activeTileSpecs.findIndex(t => t.id === pullSpec.id));
+				} else {
+					stepEditGrid(dx, dy);
+				}
+			} else if (dy > 0 && Math.floor(editIndex / 2) === Math.floor((activeTileSpecs.length - 1) / 2)) {
+				var pushSpec = activeTileSpecs[editIndex];
+				if (pushSpec && activeTileSpecs.length > 1) {
+					removeActiveTile(pushSpec.id);
+					editInAvailable = true;
+					editIndex = Math.max(0, inactiveTileSpecs.findIndex(t => t.id === pushSpec.id));
+				}
+			} else {
+				var nextEdit = Math.max(0, Math.min(activeTileSpecs.length - 1, editIndex + (dx !== 0 ? dx : dy * 2)));
+				moveActiveTile(editIndex, nextEdit);
+				editIndex = nextEdit;
+			}
+			return true;
+		}
+		if (key === Qt.Key_Escape || key === Qt.Key_Q || key === Qt.Key_E) {
+			exitEdit();
+		} else if (key === Qt.Key_R) {
+			resetQuickActions();
+		} else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) {
+			var spec = (editInAvailable ? inactiveTileSpecs : activeTileSpecs)[editIndex];
+			if (spec)
+				editInAvailable ? addAvailableTile(spec.id) : removeActiveTile(spec.id);
+		} else if ((key === Qt.Key_Delete || key === Qt.Key_Backspace) && !editInAvailable) {
+			var delSpec = activeTileSpecs[editIndex];
+			if (delSpec)
+				removeActiveTile(delSpec.id);
+		} else {
+			return false;
+		}
+		return true;
+	}
+
 	function removeActiveTile(id: string): void {
 		var ids = updateQuickActions(list => {
 			var idx = list.indexOf(id);
@@ -714,50 +767,8 @@ Drawer {
 				return;
 
 			if (win.editing) {
-				if (dx !== 0 || dy !== 0) {
-					if (!shifted) {
-						win.stepEditGrid(dx, dy);
-					} else if (win.editInAvailable) {
-						var pullSpec = dy < 0 ? win.inactiveTileSpecs[win.editIndex] : null;
-						if (pullSpec) {
-							win.addAvailableTile(pullSpec.id);
-							win.editInAvailable = false;
-							win.editIndex = Math.max(0, win.activeTileSpecs.findIndex(t => t.id === pullSpec.id));
-						} else {
-							win.stepEditGrid(dx, dy);
-						}
-					} else if (dy > 0 && Math.floor(win.editIndex / 2) === Math.floor((win.activeTileSpecs.length - 1) / 2)) {
-						var pushSpec = win.activeTileSpecs[win.editIndex];
-						if (pushSpec && win.activeTileSpecs.length > 1) {
-							win.removeActiveTile(pushSpec.id);
-							win.editInAvailable = true;
-							win.editIndex = Math.max(0, win.inactiveTileSpecs.findIndex(t => t.id === pushSpec.id));
-						}
-					} else {
-						var nextEdit = Math.max(0, Math.min(win.activeTileSpecs.length - 1, win.editIndex + (dx !== 0 ? dx : dy * 2)));
-						win.moveActiveTile(win.editIndex, nextEdit);
-						win.editIndex = nextEdit;
-					}
-				} else if (key === Qt.Key_Escape || key === Qt.Key_Q || key === Qt.Key_E) {
-					win.exitEdit();
-				} else if (key === Qt.Key_R) {
-					if (Prefs.changed("quickActions")) {
-						Prefs.reset("quickActions");
-						win.editInAvailable = false;
-						win.editIndex = Math.min(win.editIndex, win.activeTileSpecs.length - 1);
-					}
-				} else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) {
-					var spec = (win.editInAvailable ? win.inactiveTileSpecs : win.activeTileSpecs)[win.editIndex];
-					if (spec)
-						win.editInAvailable ? win.addAvailableTile(spec.id) : win.removeActiveTile(spec.id);
-				} else if ((key === Qt.Key_Delete || key === Qt.Key_Backspace) && !win.editInAvailable) {
-					var delSpec = win.activeTileSpecs[win.editIndex];
-					if (delSpec)
-						win.removeActiveTile(delSpec.id);
-				} else {
-					return;
-				}
-				event.accepted = true;
+				if (win.handleEditKey(key, shifted, dx, dy))
+					event.accepted = true;
 				return;
 			}
 
@@ -892,11 +903,7 @@ Drawer {
 
 			Status {
 				visible: Prefs.changed("quickActions")
-				run: () => {
-					Prefs.reset("quickActions");
-					win.editInAvailable = false;
-					win.editIndex = Math.min(win.editIndex, win.activeTileSpecs.length - 1);
-				}
+				run: () => win.resetQuickActions()
 				key: "R"
 				icon: "rotate-ccw"
 				iconSize: 14
@@ -1088,13 +1095,31 @@ Drawer {
 					return row * 2 + col;
 				}
 
-				function availCellAt(px: real, py: real): int {
+				function hitCell(px: real, py: real): var {
+					if (py <= tileGrid.height) {
+						var idx = cellAt(px, py);
+						if (idx < 0 || idx >= win.activeTileSpecs.length)
+							return null;
+						return {
+							inAvailable: false,
+							index: idx,
+							spec: win.activeTileSpecs[idx],
+							offX: px - (idx % 2) * cellStrideX,
+							offY: py - Math.floor(idx / 2) * cellStrideY
+						};
+					}
 					if (!availGrid.visible || py < availGrid.y || py > availGrid.y + availGrid.height)
-						return -1;
-					var col = px >= cellStrideX ? 1 : 0;
-					var row = Math.max(0, Math.floor((py - availGrid.y) / availStrideY));
-					var idx = row * 2 + col;
-					return idx >= 0 && idx < win.inactiveTileSpecs.length ? idx : -1;
+						return null;
+					var aIdx = Math.max(0, Math.floor((py - availGrid.y) / availStrideY)) * 2 + (px >= cellStrideX ? 1 : 0);
+					if (aIdx < 0 || aIdx >= win.inactiveTileSpecs.length)
+						return null;
+					return {
+						inAvailable: true,
+						index: aIdx,
+						spec: win.inactiveTileSpecs[aIdx],
+						offX: px - (aIdx % 2) * cellStrideX,
+						offY: Math.min(win.tileHeight / 2, Math.max(0, py - (availGrid.y + Math.floor(aIdx / 2) * availStrideY)))
+					};
 				}
 
 				function isOnRemove(px: real, py: real, idx: int): bool {
@@ -1116,61 +1141,30 @@ Drawer {
 				}
 
 				onPressed: mouse => {
-					if (mouse.y <= tileGrid.height) {
-						var idx = cellAt(mouse.x, mouse.y);
-						if (idx < 0 || idx >= win.activeTileSpecs.length) {
-							resetDrag();
-							return;
-						}
-						win.editInAvailable = false;
-						win.editIndex = idx;
-						pressIdx = idx;
-						pressFromAvailable = false;
-						pressX = mouse.x;
-						pressY = mouse.y;
-						var col = idx % 2;
-						var row = Math.floor(idx / 2);
-						grabOffX = mouse.x - col * cellStrideX;
-						grabOffY = mouse.y - row * cellStrideY;
-						hitRemove = isOnRemove(mouse.x, mouse.y, idx);
-						dragSpec = win.activeTileSpecs[idx];
-						mainPage.forceActiveFocus();
-						return;
-					}
-					var availIdx = availCellAt(mouse.x, mouse.y);
-					if (availIdx < 0) {
+					var hit = hitCell(mouse.x, mouse.y);
+					if (!hit) {
 						resetDrag();
 						return;
 					}
-					win.editInAvailable = true;
-					win.editIndex = availIdx;
-					pressIdx = availIdx;
-					pressFromAvailable = true;
+					win.editInAvailable = hit.inAvailable;
+					win.editIndex = hit.index;
+					pressIdx = hit.index;
+					pressFromAvailable = hit.inAvailable;
 					pressX = mouse.x;
 					pressY = mouse.y;
-					var aCol = availIdx % 2;
-					var aRow = Math.floor(availIdx / 2);
-					grabOffX = mouse.x - aCol * cellStrideX;
-					grabOffY = Math.min(win.tileHeight / 2, Math.max(0, mouse.y - (availGrid.y + aRow * availStrideY)));
-					hitRemove = false;
-					dragSpec = win.inactiveTileSpecs[availIdx];
+					grabOffX = hit.offX;
+					grabOffY = hit.offY;
+					hitRemove = !hit.inAvailable && isOnRemove(mouse.x, mouse.y, hit.index);
+					dragSpec = hit.spec;
 					mainPage.forceActiveFocus();
 				}
 
 				onPositionChanged: mouse => {
 					if (pressIdx < 0) {
-						if (mouse.y <= tileGrid.height) {
-							var hoverIdx = cellAt(mouse.x, mouse.y);
-							if (hoverIdx >= 0 && hoverIdx < win.activeTileSpecs.length) {
-								win.editInAvailable = false;
-								win.editIndex = hoverIdx;
-							}
-						} else {
-							var availHover = availCellAt(mouse.x, mouse.y);
-							if (availHover >= 0) {
-								win.editInAvailable = true;
-								win.editIndex = availHover;
-							}
+						var hover = hitCell(mouse.x, mouse.y);
+						if (hover) {
+							win.editInAvailable = hover.inAvailable;
+							win.editIndex = hover.index;
 						}
 						return;
 					}
