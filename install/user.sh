@@ -29,11 +29,25 @@ fi
 # What the chosen browser and specials need from one source (pacman or flatpak).
 picked() { home/.local/libexec/hal/apply-apps --packages | awk -v source="$1" '$1 == source { print $2 }'; }
 enable_user_unit() {
-    if [[ "$1" == *.timer || "$1" == *.path ]]; then
-        systemctl --user enable --now "$1" 2>/dev/null || _log_warn "Failed to enable $1."
-    else
-        systemctl --user enable "$1" 2>/dev/null || _log_warn "Failed to enable $1."
-    fi
+    local flag=()
+    [[ "$1" == *.timer || "$1" == *.path ]] && flag=(--now)
+    systemctl --user enable "${flag[@]}" "$1" 2>/dev/null || _log_warn "Failed to enable $1."
+}
+hf_fetch() {
+    local repo="$1" rev="$2" dest="$3" warn="$4"
+    shift 4
+    mkdir -p "$dest"
+    local f
+    for f in "$@"; do
+        [ -s "$dest/$f" ] && continue
+        if curl -fL --retry 2 -o "$dest/$f.part" "https://huggingface.co/$repo/resolve/$rev/$f"; then
+            mv "$dest/$f.part" "$dest/$f"
+        else
+            rm -f "$dest/$f.part"
+            _log_warn "Could not download $f - $warn"
+            return 1
+        fi
+    done
 }
 
 if command -v flatpak &>/dev/null; then
@@ -108,36 +122,18 @@ fi
 
 # Dictation: Parakeet through onnx-asr on uv's own Python, so a system Python update leaves it
 # alone; it and the model are pinned, an update changes nothing until this file does.
-speech_dir="${XDG_DATA_HOME:-$HOME/.local/share}/parakeet/parakeet-tdt-0.6b-v3-onnx"
-speech_rev=8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce
+parakeet_root="${XDG_DATA_HOME:-$HOME/.local/share}/parakeet"
 _log_info "Installing dictation (onnx-asr and the speech model)..."
 uv tool install --managed-python --python 3.14 'onnx-asr[cpu]==0.12.0' --with 'onnxruntime==1.31.1' ||
     _log_warn "Could not install onnx-asr - dictation stays off."
-mkdir -p "$speech_dir"
-for f in config.json vocab.txt nemo128.onnx decoder_joint-model.int8.onnx encoder-model.int8.onnx; do
-    [ -s "$speech_dir/$f" ] && continue
-    if curl -fL --retry 2 -o "$speech_dir/$f.part" "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/$speech_rev/$f"; then
-        mv "$speech_dir/$f.part" "$speech_dir/$f"
-    else
-        rm -f "$speech_dir/$f.part"
-        _log_warn "Could not download $f - dictation stays off until it is there."
-        break
-    fi
-done
+hf_fetch istupakov/parakeet-tdt-0.6b-v3-onnx 8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce \
+    "$parakeet_root/parakeet-tdt-0.6b-v3-onnx" "dictation stays off until it is there." \
+    config.json vocab.txt nemo128.onnx decoder_joint-model.int8.onnx encoder-model.int8.onnx || true
 # Silero VAD trims silence before Parakeet decodes, cutting hallucinations and splitting long pauses.
-vad_dir="${XDG_DATA_HOME:-$HOME/.local/share}/parakeet/silero-vad"
-vad_rev=3f6fc3744b9720716e2db68232fedb082c5d03dc
-mkdir -p "$vad_dir"
-if [ ! -s "$vad_dir/silero_vad.onnx" ]; then
-    if curl -fL --retry 2 -o "$vad_dir/silero_vad.onnx.part" "https://huggingface.co/istupakov/silero-vad-onnx/resolve/$vad_rev/silero_vad.onnx"; then
-        mv "$vad_dir/silero_vad.onnx.part" "$vad_dir/silero_vad.onnx"
-    else
-        rm -f "$vad_dir/silero_vad.onnx.part"
-        _log_warn "Could not download silero_vad.onnx - dictation will run without VAD."
-    fi
-fi
+hf_fetch istupakov/silero-vad-onnx 3f6fc3744b9720716e2db68232fedb082c5d03dc \
+    "$parakeet_root/silero-vad" "dictation will run without VAD." silero_vad.onnx || true
 # The whisper.cpp model this replaced.
-rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/parakeet/ggml-parakeet-tdt-0.6b-v3-q8_0.bin"
+rm -f "$parakeet_root/ggml-parakeet-tdt-0.6b-v3-q8_0.bin"
 
 systemctl --user daemon-reload 2>/dev/null || true
 # Every unit of this repo that can be enabled, and only those: other
