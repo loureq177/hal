@@ -15,6 +15,8 @@ Singleton {
 	property var specials: []
 	// Visible special workspace name per monitor (updated live from activespecial events).
 	property var activeSpecials: ({})
+	// Special workspaces currently hosting a fullscreen window, keyed by name.
+	property var specialFullscreen: ({})
 	// The other workspaces, { id, monitor, hasFullscreen, tiled } by id.
 	property var workspaces: []
 	signal monitorsChanged()
@@ -23,12 +25,16 @@ Singleton {
 	function visibleSpecialOn(screen): string {
 		var name = screen?.name ?? "";
 		var live = activeSpecials[name];
-		var raw = live !== undefined ? live : (Hyprland.monitorFor(screen)?.lastIpcObject?.specialWorkspace?.name ?? "");
+		var mon = screen?.lastIpcObject !== undefined ? screen : Hyprland.monitorFor(screen);
+		var raw = live !== undefined ? live : (mon?.lastIpcObject?.specialWorkspace?.name ?? "");
 		return String(raw).replace(/^special:/, "");
 	}
 
-	// A fullscreen window on that screen's workspace, as far as is known yet.
+	// A fullscreen window on that screen's active (special or regular) workspace.
 	function fullscreenOn(screen): bool {
+		var sp = visibleSpecialOn(screen);
+		if (sp !== "")
+			return !!specialFullscreen[sp];
 		// Quickshell's own id of the focused one is right, and at once.
 		var id = Hyprland.monitorFor(screen)?.activeWorkspace?.id ?? -1;
 		return workspaces.find(w => w.id === id)?.hasFullscreen ?? false;
@@ -207,12 +213,25 @@ Singleton {
 			}
 			if (["createworkspacev2", "destroyworkspacev2", "changeworkspaceid", "moveworkspacev2", "openwindow", "closewindow", "movewindowv2", "fullscreen", "changefloatingmode"].includes(ev.name))
 				root.askWorkspaces();
-			// At once on the focused workspace, so the bar slides with the window; the ask confirms it.
+			// At once on the focused workspace (special or regular), so the bar slides with the window; the ask confirms it.
 			if (ev.name === "fullscreen") {
-				var id = Hyprland.focusedMonitor?.activeWorkspace?.id ?? -1;
+				var mon = Hyprland.focusedMonitor;
 				var on = ev.data === "1";
-				if (root.workspaces.some(w => w.id === id && w.hasFullscreen !== on))
-					root.workspaces = root.workspaces.map(w => w.id === id ? Object.assign({}, w, { hasFullscreen: on }) : w);
+				var sp = root.visibleSpecialOn(mon);
+				if (sp !== "") {
+					if (!!root.specialFullscreen[sp] !== on) {
+						var nextSp = Object.assign({}, root.specialFullscreen);
+						if (on)
+							nextSp[sp] = true;
+						else
+							delete nextSp[sp];
+						root.specialFullscreen = nextSp;
+					}
+				} else {
+					var id = mon?.activeWorkspace?.id ?? -1;
+					if (root.workspaces.some(w => w.id === id && w.hasFullscreen !== on))
+						root.workspaces = root.workspaces.map(w => w.id === id ? Object.assign({}, w, { hasFullscreen: on }) : w);
+				}
 			}
 			// Quickshell keeps the old id of the workspace on a monitor until it is asked again.
 			if (ev.name === "changeworkspaceid") {
@@ -252,9 +271,16 @@ Singleton {
 				if (c.mapped && !c.hidden && !c.floating && c.workspace)
 					tiled[c.workspace.id] = (tiled[c.workspace.id] ?? 0) + 1;
 			var special = w => String(w.name).startsWith("special:");
-			var names = all.filter(special).map(w => w.name.slice(8));
+			var spList = all.filter(special);
+			var names = spList.map(w => w.name.slice(8));
 			if (names.join("\n") !== root.specials.join("\n"))
 				root.specials = names;
+			var spFs = {};
+			for (const w of spList)
+				if (w.hasfullscreen)
+					spFs[w.name.slice(8)] = true;
+			if (JSON.stringify(spFs) !== JSON.stringify(root.specialFullscreen))
+				root.specialFullscreen = spFs;
 			var normal = all.filter(w => !special(w)).map(w => ({ id: w.id, monitor: w.monitor, hasFullscreen: w.hasfullscreen, tiled: tiled[w.id] ?? 0 })).sort((a, b) => a.id - b.id);
 			if (JSON.stringify(normal) !== JSON.stringify(root.workspaces))
 				root.workspaces = normal;

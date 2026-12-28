@@ -63,7 +63,7 @@ os.getenv = function(name)
 	return orig_getenv(name)
 end
 
-local state = { binds = {}, window_rules = {}, configs = {}, events = {}, dispatches = {} }
+local state = { binds = {}, window_rules = {}, configs = {}, events = {}, dispatches = {}, timers = {} }
 
 local function make_dsp_proxy(prefix)
 	return setmetatable({}, {
@@ -131,6 +131,7 @@ _G.hl = {
 	end,
 	timer = function(fn, opts)
 		local t = { fn = fn, opts = opts or {}, enabled = true }
+		table.insert(state.timers, t)
 		function t:enable() self.enabled = true end
 		function t:disable() self.enabled = false end
 		function t:set_enabled(v) self.enabled = not not v end
@@ -1165,6 +1166,26 @@ do
 	local disp_sb = #state.dispatches
 	require("hyprland.specials").toggle("sandbox")
 	expect(#state.dispatches == disp_sb, "specials.toggle('sandbox') unexpectedly dispatched when no sandbox marker exists")
+
+	-- Regression test (HAL-277): bar-peek timer triggers when cursor rests at bar edge over a fullscreen special workspace.
+	local fs_special = { name = "special:terminal", special = true, has_fullscreen = true }
+	local normal_ws = { id = 1, name = "1", special = false, has_fullscreen = false }
+	local mon = { name = "DP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, active_workspace = normal_ws, active_special_workspace = fs_special }
+	local orig_cursor, orig_mon_cur, orig_workspaces = hl.get_cursor_pos, hl.get_monitor_at_cursor, hl.get_workspaces
+	hl.get_cursor_pos = function() return { x = 500, y = 0 } end
+	hl.get_monitor_at_cursor = function() return mon end
+	hl.get_workspaces = function() return { normal_ws, fs_special } end
+	local peek_before = #state.dispatches
+	for _, t in ipairs(state.timers) do t.enabled = false end
+	for _, fn in ipairs(state.events["window.fullscreen"] or {}) do fn() end
+	local watch_timer = lookup_by(state.timers, "enabled", true)
+	expect(watch_timer ~= nil, "HAL-277: window.fullscreen did not enable bar-peek timer")
+	watch_timer.fn()
+	watch_timer.fn()
+	hl.get_cursor_pos, hl.get_monitor_at_cursor, hl.get_workspaces = orig_cursor, orig_mon_cur, orig_workspaces
+	local last_disp = state.dispatches[#state.dispatches]
+	expect(#state.dispatches == peek_before + 1 and type(last_disp) == "table" and last_disp.kind == "global" and last_disp.args[1] == "shell:bar-peek",
+		"HAL-277: bar-peek did not trigger over a fullscreen special workspace")
 end
 
 print(string.format("hyprland.lua ok: %d binds, %d window rules, %d configs", #state.binds, #state.window_rules, #state.configs))

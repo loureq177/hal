@@ -69,10 +69,24 @@ ShellRoot {
 				Theme, Prefs, Panels, Hypr, Audio, Battery, Brightness,
 				Modes, Notifications, Settings, Commands, Keybinds, System, Weather
 			];
+			// Regression check (HAL-277): fullscreenOn follows the visible special workspace.
+			var scr = Quickshell.screens[0] ?? null;
+			var monName = scr?.name ?? "";
+			var origActive = Hypr.activeSpecials;
+			var origFs = Hypr.specialFullscreen;
+			Hypr.activeSpecials = { [monName]: "special:terminal" };
+			Hypr.specialFullscreen = { "terminal": true };
+			var specialFsOn = Hypr.fullscreenOn(scr);
+			Hypr.activeSpecials = { [monName]: "" };
+			var specialFsHidden = Hypr.fullscreenOn(scr);
+			Hypr.activeSpecials = origActive;
+			Hypr.specialFullscreen = origFs;
 			return JSON.stringify({
 				ok: true,
 				singletonCount: singletons.length,
 				widgetCount: widgetStage.children.length,
+				specialFsOn: specialFsOn,
+				specialFsHidden: specialFsHidden,
 				themeBgMain: String(Theme.bgMain),
 				themeTextMain: String(Theme.textMain),
 				specialsCount: Prefs.specials.length,
