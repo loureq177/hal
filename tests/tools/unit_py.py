@@ -1039,6 +1039,16 @@ def require_or_skip(test: unittest.TestCase, reason: str) -> None:
     test.skipTest(reason)
 
 
+def _mcp_python(test: unittest.TestCase) -> Path:
+    mcp_py = Path(
+        os.environ.get("HAL_MCP_PYTHON")
+        or (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "hal/mcp-venv/bin/python")
+    )
+    if not mcp_py.is_file():
+        require_or_skip(test, "FastMCP venv not installed in this environment")
+    return mcp_py
+
+
 class TestBtAgent(unittest.TestCase):
     def test_rejects_pairing_when_adapter_not_pairable_and_locks_adapter(self):
         try:
@@ -1950,109 +1960,109 @@ class TestHal(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertFalse(json.loads(out)["healthy"])
 
-    def test_op_health_folds_shell_debug_live_errors_from_daemon_and_scan_fallback(self):
-        fake_mon = {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
-        fake_bind = {"modmask": 64, "key": "B", "has_description": True, "description": "Essential: Browser", "dispatcher": "HL.Dispatcher(exec_cmd)"}
-        fake_qs_proc = [self.health._ProcInfo(pid=101, ppid=1, comm="quickshell", argv=("/usr/bin/quickshell", "--no-duplicate"))]
-        fake_hypr = {"monitors": [fake_mon], "binds": [fake_bind]}
+    _NORMAL_MON = {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0, "solitaryBlockedBy": ["WINDOWED", "CANDIDATE"]}
+    _NORMAL_BINDS = [
+        {"modmask": 0, "key": "switch:on:Lid Switch", "has_description": False, "description": "", "dispatcher": "function: 0x1"},
+        {"modmask": 64, "key": "B", "has_description": True, "description": "Essential: Browser", "dispatcher": "HL.Dispatcher(exec_cmd)"},
+        {"modmask": 64, "key": "Q", "has_description": True, "description": "Windows: Close window", "dispatcher": "HL.Dispatcher(close)"},
+        {"modmask": 64, "key": "M", "has_description": True, "description": "Windows: Toggle floating", "dispatcher": "function: 0x2"},
+    ]
+
+    @staticmethod
+    def _cp(argv, rc: int = 0, stdout: bytes = b"", stderr: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(argv, rc, stdout=stdout, stderr=stderr)
+
+    def _run_health(
+        self, *, monitors=None, binds=None, procs=None, summary=None, errors=None, run_fn=None, live_shell=None, use_daemon=True
+    ) -> dict:
+        hypr_map = {"monitors": [self._NORMAL_MON] if monitors is None else monitors, "binds": self._NORMAL_BINDS if binds is None else binds}
+        ps = [self.health._ProcInfo(pid=101, ppid=1, comm="quickshell", argv=("/usr/bin/quickshell", "--no-duplicate"))] if procs is None else procs
         with tempfile.TemporaryDirectory(prefix="test-hal-health-") as td:
-            sd_dir = Path(td) / "shell-debug"
-            sd_dir.mkdir(parents=True)
-            (sd_dir / "summary.json").write_text(json.dumps({"errors": 2, "warnings": 1, "unique": 2}), encoding="utf-8")
-            (sd_dir / "errors.jsonl").write_text(
-                "\n".join(
-                    json.dumps(e)
-                    for e in [
-                        {"fingerprint": "fp1", "severity": "error", "source": "quickshell", "location": "Audio.qml:42", "message": "TypeError: boom"},
-                        {"fingerprint": "fp1", "severity": "error", "source": "quickshell", "location": "Audio.qml:42", "message": "TypeError: boom"},
-                        {"fingerprint": "fp2", "severity": "warning", "source": "quickshell", "location": "Bar.qml:10", "message": "Binding loop"},
-                        {"fingerprint": "fp3", "severity": "error", "source": "systemd", "location": "foo.service", "message": "unit failed"},
-                    ]
-                )
-                + "\n",
-                encoding="utf-8",
-            )
+            state = Path(td) if use_daemon else Path(td) / "missing"
+            if use_daemon:
+                sd_dir = state / "shell-debug"
+                sd_dir.mkdir()
+                (sd_dir / "summary.json").write_text(json.dumps(summary or {"errors": 0, "warnings": 0, "unique": 0}), encoding="utf-8")
+                if errors:
+                    (sd_dir / "errors.jsonl").write_text("\n".join(json.dumps(e) for e in errors) + "\n", encoding="utf-8")
+            live_ctx = mock.patch.object(self.health, "_live_shell_qml", return_value=live_shell) if live_shell is not None else contextlib.nullcontext()
+            with mock.patch.multiple(
+                self.ipc,
+                state_dir=mock.Mock(return_value=state),
+                run=mock.Mock(side_effect=run_fn or (lambda argv, **_kw: self._cp(argv))),
+                find_bin=mock.Mock(side_effect=lambda n: n),
+                libexec=mock.Mock(return_value="shell-debug"),
+                qs_hal=mock.Mock(return_value={"active": ""}),
+                hypr_json=mock.Mock(side_effect=hypr_map.get),
+            ), mock.patch.object(self.health, "_iter_user_processes", return_value=ps), live_ctx:
+                return self.health.op_health()
 
-            def fake_run(argv, **_kw):
+    def _run_reload(self, td: Path, argv: list[str], *, run_fn=None, socket_path=None, socket_query=None) -> tuple[int, str, str]:
+        ipc_kw = {
+            "state_dir": mock.Mock(return_value=td),
+            "hypr_socket_path": mock.Mock(return_value=socket_path),
+            "find_bin": mock.Mock(side_effect=lambda n: n),
+            "run": mock.Mock(side_effect=run_fn or (lambda a, **_kw: self._cp(a))),
+        }
+        if socket_query is not None:
+            ipc_kw["hypr_socket_query"] = mock.Mock(return_value=socket_query)
+        with mock.patch.multiple(self.ipc, **ipc_kw), \
+             mock.patch.multiple(self.health, _wait_hal_ipc=mock.Mock(return_value=True), RELOAD_SETTLE_SEC=0.0), \
+             mock.patch.object(self.health.time, "sleep"):
+            return self._run_cli(argv)
+
+    def test_op_health_folds_shell_debug_live_errors_from_daemon_and_scan_fallback(self):
+        events = [
+            {"fingerprint": "fp1", "severity": "error", "source": "quickshell", "location": "Audio.qml:42", "message": "TypeError: boom"},
+            {"fingerprint": "fp1", "severity": "error", "source": "quickshell", "location": "Audio.qml:42", "message": "TypeError: boom"},
+            {"fingerprint": "fp2", "severity": "warning", "source": "quickshell", "location": "Bar.qml:10", "message": "Binding loop"},
+            {"fingerprint": "fp3", "severity": "error", "source": "systemd", "location": "foo.service", "message": "unit failed"},
+        ]
+
+        def fake_run(argv, **_kw):
+            if argv[:3] == ["systemctl", "--user", "--failed"]:
+                return self._cp(argv, stdout=b"foo.service loaded failed\n")
+            return self._cp(argv)
+
+        res = self._run_health(summary={"errors": 2, "warnings": 1, "unique": 2}, errors=events, run_fn=fake_run)
+        self.assertFalse(res["healthy"])
+        self.assertEqual(res["runtimeErrors"]["source"], "daemon")
+        self.assertTrue(any("Audio.qml:42" in i and "×2" in i for i in res["issues"]), res["issues"])
+        # Failed systemd unit is reported once (not duplicated via runtimeErrors).
+        self.assertEqual(sum("foo.service" in i for i in res["issues"]), 1)
+
+        # Fallback to `shell-debug scan --json` when daemon is inactive, even with >15 prior warnings.
+        warnings = [
+            {"severity": "warning", "source": "quickshell", "location": f"W{i}.qml:1", "message": "warn", "count": 1}
+            for i in range(20)
+        ]
+        scan_payload = json.dumps(
+            {"items": warnings + [{"severity": "error", "source": "quickshell", "location": "LookView.qml:9", "message": "ReferenceError: x", "count": 1}]}
+        ).encode("utf-8")
+
+        def make_scan_run(scan_result: subprocess.CompletedProcess[bytes]):
+            def _run(argv, **_kw):
                 if argv[:3] == ["systemctl", "--user", "is-active"]:
-                    return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
-                if argv[:3] == ["systemctl", "--user", "--failed"]:
-                    return subprocess.CompletedProcess(argv, 0, stdout=b"foo.service loaded failed\n", stderr=b"")
-                return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
-
-            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td)), \
-                 mock.patch.object(self.ipc, "run", side_effect=fake_run), \
-                 mock.patch.object(self.ipc, "find_bin", side_effect=lambda n: n), \
-                 mock.patch.object(self.ipc, "qs_hal", return_value={"active": ""}), \
-                 mock.patch.object(self.ipc, "hypr_json", side_effect=fake_hypr.get), \
-                 mock.patch.object(self.health, "_iter_user_processes", return_value=fake_qs_proc):
-                res = self.health.op_health()
-
-            self.assertFalse(res["healthy"])
-            self.assertEqual(res["runtimeErrors"]["source"], "daemon")
-            self.assertTrue(any("Audio.qml:42" in i and "×2" in i for i in res["issues"]), res["issues"])
-            # Failed systemd unit is reported once (not duplicated via runtimeErrors).
-            self.assertEqual(sum("foo.service" in i for i in res["issues"]), 1)
-
-            # Fallback to `shell-debug scan --json` when daemon is inactive, even with >15 prior warnings.
-            warnings = [
-                {"severity": "warning", "source": "quickshell", "location": f"W{i}.qml:1", "message": "warn", "count": 1}
-                for i in range(20)
-            ]
-            scan_payload = json.dumps({
-                "items": warnings + [{"severity": "error", "source": "quickshell", "location": "LookView.qml:9", "message": "ReferenceError: x", "count": 1}]
-            }).encode("utf-8")
-
-            def fake_run_scan(argv, **_kw):
-                if argv[:3] == ["systemctl", "--user", "is-active"]:
-                    return subprocess.CompletedProcess(argv, 3, stdout=b"", stderr=b"")
+                    return self._cp(argv, rc=3)
                 if len(argv) >= 2 and argv[1] == "scan":
-                    return subprocess.CompletedProcess(argv, 0, stdout=scan_payload, stderr=b"")
-                return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+                    return scan_result
+                return self._cp(argv)
 
-            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td) / "missing"), \
-                 mock.patch.object(self.ipc, "run", side_effect=fake_run_scan), \
-                 mock.patch.object(self.ipc, "find_bin", side_effect=lambda n: n), \
-                 mock.patch.object(self.ipc, "libexec", return_value="shell-debug"), \
-                 mock.patch.object(self.ipc, "qs_hal", return_value={"active": ""}), \
-                 mock.patch.object(self.ipc, "hypr_json", side_effect=fake_hypr.get), \
-                 mock.patch.object(self.health, "_iter_user_processes", return_value=fake_qs_proc):
-                res_scan = self.health.op_health()
+            return _run
 
-            self.assertFalse(res_scan["healthy"])
-            self.assertEqual(res_scan["runtimeErrors"]["source"], "scan")
-            self.assertTrue(any("LookView.qml:9" in i for i in res_scan["issues"]))
+        res_scan = self._run_health(use_daemon=False, run_fn=make_scan_run(self._cp(["shell-debug", "scan"], stdout=scan_payload)))
+        self.assertFalse(res_scan["healthy"])
+        self.assertEqual(res_scan["runtimeErrors"]["source"], "scan")
+        self.assertTrue(any("LookView.qml:9" in i for i in res_scan["issues"]))
 
-            # Scan failures must surface as unhealthy rather than silently green.
-            def fake_run_scan_fail(argv, **_kw):
-                if argv[:3] == ["systemctl", "--user", "is-active"]:
-                    return subprocess.CompletedProcess(argv, 3, stdout=b"", stderr=b"")
-                if len(argv) >= 2 and argv[1] == "scan":
-                    return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=b"journalctl failed")
-                return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
-
-            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td) / "missing"), \
-                 mock.patch.object(self.ipc, "run", side_effect=fake_run_scan_fail), \
-                 mock.patch.object(self.ipc, "find_bin", side_effect=lambda n: n), \
-                 mock.patch.object(self.ipc, "libexec", return_value="shell-debug"), \
-                 mock.patch.object(self.ipc, "qs_hal", return_value={"active": ""}), \
-                 mock.patch.object(self.ipc, "hypr_json", side_effect=fake_hypr.get), \
-                 mock.patch.object(self.health, "_iter_user_processes", return_value=fake_qs_proc):
-                res_fail = self.health.op_health()
-
-            self.assertFalse(res_fail["healthy"])
-            self.assertEqual(res_fail["runtimeErrors"]["source"], "error")
-            self.assertTrue(any("shell-debug scan failed" in i for i in res_fail["issues"]))
+        # Scan failures must surface as unhealthy rather than silently green.
+        res_fail = self._run_health(use_daemon=False, run_fn=make_scan_run(self._cp(["shell-debug", "scan"], rc=1, stderr=b"journalctl failed")))
+        self.assertFalse(res_fail["healthy"])
+        self.assertEqual(res_fail["runtimeErrors"]["source"], "error")
+        self.assertTrue(any("shell-debug scan failed" in i for i in res_fail["issues"]))
 
     def test_op_health_detects_configerror_and_emergency_mode(self):
-        normal_mon = {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0, "solitaryBlockedBy": ["WINDOWED", "CANDIDATE"]}
-        cfg_err_mon = {**normal_mon, "solitaryBlockedBy": ["WINDOWED", "CONFIGERROR"]}
-        normal_binds = [
-            {"modmask": 0, "key": "switch:on:Lid Switch", "has_description": False, "description": "", "dispatcher": "function: 0x1"},
-            {"modmask": 64, "key": "B", "has_description": True, "description": "Essential: Browser", "dispatcher": "HL.Dispatcher(exec_cmd)"},
-            {"modmask": 64, "key": "Q", "has_description": True, "description": "Windows: Close window", "dispatcher": "HL.Dispatcher(close)"},
-            {"modmask": 64, "key": "M", "has_description": True, "description": "Windows: Toggle floating", "dispatcher": "function: 0x2"},
-        ]
+        cfg_err_mon = {**self._NORMAL_MON, "solitaryBlockedBy": ["WINDOWED", "CONFIGERROR"]}
         emergency_binds = [
             {"modmask": 64, "key": "Q", "has_description": False, "description": "", "dispatcher": "function: 0x1"},
             {"modmask": 64, "key": "R", "has_description": False, "description": "", "dispatcher": "HL.Dispatcher(exec_cmd)"},
@@ -2064,84 +2074,38 @@ class TestHal(unittest.TestCase):
             self.health._ProcInfo(pid=103, ppid=50, comm="journalctl", argv=("journalctl", "--user", "-u", "quickshell.service", "-f")),
         ]
 
-        with tempfile.TemporaryDirectory(prefix="test-hal-health-emg-") as td:
-            sd_dir = Path(td) / "shell-debug"
-            sd_dir.mkdir(parents=True)
-            (sd_dir / "summary.json").write_text(json.dumps({"errors": 0, "warnings": 0, "unique": 0}), encoding="utf-8")
+        ok = self._run_health(procs=healthy_procs)
+        self.assertTrue(ok["healthy"], ok["issues"])
+        self.assertEqual(ok["monitorConfigErrors"], [])
+        self.assertFalse(ok["emergencyMode"]["active"])
 
-            def run_health(monitors, binds):
-                def fake_run(argv, **_kw):
-                    if argv[:3] == ["systemctl", "--user", "is-active"]:
-                        return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
-                    return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+        res_cfg = self._run_health(monitors=[cfg_err_mon], procs=healthy_procs)
+        self.assertFalse(res_cfg["healthy"])
+        self.assertEqual(res_cfg["monitorConfigErrors"], ["eDP-1"])
+        self.assertTrue(any("CONFIGERROR" in i and "eDP-1" in i for i in res_cfg["issues"]), res_cfg["issues"])
 
-                with mock.patch.object(self.ipc, "state_dir", return_value=Path(td)), \
-                     mock.patch.object(self.ipc, "run", side_effect=fake_run), \
-                     mock.patch.object(self.ipc, "find_bin", side_effect=lambda n: n), \
-                     mock.patch.object(self.ipc, "qs_hal", return_value={"active": ""}), \
-                     mock.patch.object(self.ipc, "hypr_json", side_effect=lambda c, **_kw: monitors if c == "monitors" else binds), \
-                     mock.patch.object(self.health, "_iter_user_processes", return_value=healthy_procs):
-                    return self.health.op_health()
+        res_emg = self._run_health(binds=emergency_binds, procs=healthy_procs)
+        self.assertFalse(res_emg["healthy"])
+        self.assertTrue(res_emg["emergencyMode"]["active"])
+        self.assertTrue(any("emergency mode" in i.lower() for i in res_emg["issues"]), res_emg["issues"])
 
-            ok = run_health([normal_mon], normal_binds)
-            self.assertTrue(ok["healthy"], ok["issues"])
-            self.assertEqual(ok["monitorConfigErrors"], [])
-            self.assertFalse(ok["emergencyMode"]["active"])
-
-            res_cfg = run_health([cfg_err_mon], normal_binds)
-            self.assertFalse(res_cfg["healthy"])
-            self.assertEqual(res_cfg["monitorConfigErrors"], ["eDP-1"])
-            self.assertTrue(any("CONFIGERROR" in i and "eDP-1" in i for i in res_cfg["issues"]), res_cfg["issues"])
-
-            res_emg = run_health([normal_mon], emergency_binds)
-            self.assertFalse(res_emg["healthy"])
-            self.assertTrue(res_emg["emergencyMode"]["active"])
-            self.assertTrue(any("emergency mode" in i.lower() for i in res_emg["issues"]), res_emg["issues"])
-
-            res_empty = run_health([normal_mon], [])
-            self.assertFalse(res_empty["healthy"])
-            self.assertTrue(res_empty["emergencyMode"]["active"])
-            self.assertTrue(any("no keybinds" in i.lower() for i in res_empty["issues"]), res_empty["issues"])
+        res_empty = self._run_health(binds=[], procs=healthy_procs)
+        self.assertFalse(res_empty["healthy"])
+        self.assertTrue(res_empty["emergencyMode"]["active"])
+        self.assertTrue(any("no keybinds" in i.lower() for i in res_empty["issues"]), res_empty["issues"])
 
     def test_op_health_flags_runtime_warnings(self):
-        normal_mon = {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
-        normal_binds = [
-            {"modmask": 64, "key": "B", "has_description": True, "description": "Essential: Browser", "dispatcher": "HL.Dispatcher(exec_cmd)"},
-        ]
-        healthy_procs = [self.health._ProcInfo(pid=101, ppid=1, comm="quickshell", argv=("/usr/bin/quickshell", "--no-duplicate"))]
-        with tempfile.TemporaryDirectory(prefix="test-hal-health-warn-") as td:
-            sd = Path(td) / "shell-debug"
-            sd.mkdir()
-            (sd / "summary.json").write_text(json.dumps({"errors": 0, "warnings": 3, "unique": 1}), encoding="utf-8")
-            (sd / "errors.jsonl").write_text(
-                json.dumps({"severity": "warn", "source": "quickshell", "location": "IconImage.qml:59", "message": "Cannot open icon", "fingerprint": "w1"}) + "\n",
-                encoding="utf-8",
-            )
-            def fake_run(argv, **_kw):
-                if argv[:3] == ["systemctl", "--user", "is-active"]:
-                    return subprocess.CompletedProcess(argv, 0, b"", b"")
-                return subprocess.CompletedProcess(argv, 0, b"", b"")
-            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td)), \
-                 mock.patch.object(self.ipc, "run", side_effect=fake_run), \
-                 mock.patch.object(self.ipc, "find_bin", side_effect=lambda n: n), \
-                 mock.patch.object(self.ipc, "qs_hal", return_value={"active": ""}), \
-                 mock.patch.object(self.ipc, "hypr_json", side_effect=lambda c, **_kw: [normal_mon] if c == "monitors" else normal_binds), \
-                 mock.patch.object(self.health, "_iter_user_processes", return_value=healthy_procs):
-                res = self.health.op_health()
-            self.assertFalse(res["healthy"])
-            self.assertTrue(any("runtime warn" in i and "IconImage.qml:59" in i for i in res["issues"]), res["issues"])
+        res = self._run_health(
+            summary={"errors": 0, "warnings": 3, "unique": 1},
+            errors=[{"severity": "warn", "source": "quickshell", "location": "IconImage.qml:59", "message": "Cannot open icon", "fingerprint": "w1"}],
+        )
+        self.assertFalse(res["healthy"])
+        self.assertTrue(any("runtime warn" in i and "IconImage.qml:59" in i for i in res["issues"]), res["issues"])
 
     def test_op_health_detects_duplicate_and_stale_quickshell_processes(self):
-        normal_mon = {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
-        normal_binds = [{"modmask": 64, "key": "B", "has_description": True, "description": "Essential: Browser", "dispatcher": "HL.Dispatcher(exec_cmd)"}]
         Proc = self.health._ProcInfo
-
         with tempfile.TemporaryDirectory(prefix="test-hal-health-qs-") as td:
             root = Path(td)
-            sd_dir = root / "state/shell-debug"
-            sd_dir.mkdir(parents=True)
-            (sd_dir / "summary.json").write_text(json.dumps({"errors": 0, "warnings": 0, "unique": 0}), encoding="utf-8")
-
             live_shell = root / "live/home/.config/quickshell/shell.qml"
             live_shell.parent.mkdir(parents=True)
             live_shell.write_text("// live\n", encoding="utf-8")
@@ -2151,19 +2115,7 @@ class TestHal(unittest.TestCase):
             deleted_shell = root / "deleted/home/.config/quickshell/shell.qml"
 
             def run_with_procs(procs):
-                def fake_run(argv, **_kw):
-                    if argv[:3] == ["systemctl", "--user", "is-active"]:
-                        return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
-                    return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
-
-                with mock.patch.object(self.ipc, "state_dir", return_value=root / "state"), \
-                     mock.patch.object(self.ipc, "run", side_effect=fake_run), \
-                     mock.patch.object(self.ipc, "find_bin", side_effect=lambda n: n), \
-                     mock.patch.object(self.ipc, "qs_hal", return_value={"active": ""}), \
-                     mock.patch.object(self.ipc, "hypr_json", side_effect=lambda c, **_kw: [normal_mon] if c == "monitors" else normal_binds), \
-                     mock.patch.object(self.health, "_iter_user_processes", return_value=procs), \
-                     mock.patch.object(self.health, "_live_shell_qml", return_value=live_shell.resolve()):
-                    return self.health.op_health()
+                return self._run_health(procs=procs, live_shell=live_shell.resolve())
 
             # Normal systemd service + concurrent IPC call + journalctl + child helper: zero false positives.
             clean = run_with_procs([
@@ -2177,9 +2129,7 @@ class TestHal(unittest.TestCase):
             self.assertEqual(clean["quickshellProcesses"]["count"], 1)
 
             # Explicit -p pointing at the live checkout directory stays healthy.
-            live_dir = run_with_procs([
-                Proc(pid=210, ppid=1, comm="qs", argv=("qs", "-p", str(live_shell.parent))),
-            ])
+            live_dir = run_with_procs([Proc(pid=210, ppid=1, comm="qs", argv=("qs", "-p", str(live_shell.parent)))])
             self.assertTrue(live_dir["healthy"], live_dir["issues"])
 
             # Duplicate Quickshell instances in the same session fail health.
@@ -2201,9 +2151,7 @@ class TestHal(unittest.TestCase):
             self.assertEqual(scoped["quickshellProcesses"]["count"], 1)
 
             # Stray qs -p pointing at a deleted path fails health.
-            deleted = run_with_procs([
-                Proc(pid=401, ppid=1, comm="qs", argv=("qs", "-p", str(deleted_shell))),
-            ])
+            deleted = run_with_procs([Proc(pid=401, ppid=1, comm="qs", argv=("qs", "-p", str(deleted_shell)))])
             self.assertFalse(deleted["healthy"])
             self.assertTrue(any("401" in i and "deleted or missing" in i for i in deleted["issues"]), deleted["issues"])
 
@@ -2215,9 +2163,7 @@ class TestHal(unittest.TestCase):
             self.assertTrue(any("501" in i and "non-live checkout" in i for i in non_live["issues"]), non_live["issues"])
 
     def test_fastmcp_server_instructions_schemas_annotations_and_dispatch(self):
-        mcp_py = Path(os.environ.get("HAL_MCP_PYTHON") or (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "hal/mcp-venv/bin/python"))
-        if not mcp_py.is_file():
-            require_or_skip(self, "FastMCP venv not installed in this environment")
+        mcp_py = _mcp_python(self)
         probe = r"""
 import asyncio, json, sys
 from pathlib import Path
@@ -2482,19 +2428,14 @@ asyncio.run(run())
 
     def test_reload_surfaces_config_and_runtime_errors_with_nonzero_exit(self):
         with tempfile.TemporaryDirectory(prefix="test-hal-reload-") as td:
-            sd_dir = Path(td) / "shell-debug"
+            root = Path(td)
+            sd_dir = root / "shell-debug"
             sd_dir.mkdir(parents=True)
             log_path = sd_dir / "errors.jsonl"
             log_path.write_text("", encoding="utf-8")
 
             # Clean quickshell reload -> exit 0, healthy=True, no alerts key, empty stderr.
-            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td)), \
-                 mock.patch.object(self.ipc, "hypr_socket_path", return_value=None), \
-                 mock.patch.object(self.ipc, "run", return_value=subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")), \
-                 mock.patch.object(self.health, "_wait_hal_ipc", return_value=True), \
-                 mock.patch.object(self.health, "RELOAD_SETTLE_SEC", 0.0), \
-                 mock.patch.object(self.health.time, "sleep"):
-                rc_ok, out_ok, err_ok = self._run_cli(["reload", "quickshell", "--json"])
+            rc_ok, out_ok, err_ok = self._run_reload(root, ["reload", "quickshell", "--json"])
             self.assertEqual(rc_ok, 0, err_ok)
             parsed_ok = json.loads(out_ok)
             self.assertTrue(parsed_ok["healthy"])
@@ -2507,14 +2448,9 @@ asyncio.run(run())
                     ev = {"fingerprint": "qs1", "source": "quickshell", "severity": "error", "location": "Panel.qml:9", "message": "ReferenceError: bad"}
                     with log_path.open("a", encoding="utf-8") as fh:
                         fh.write(json.dumps(ev) + "\n")
-                return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+                return self._cp(argv)
 
-            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td)), \
-                 mock.patch.object(self.ipc, "hypr_socket_path", return_value=None), \
-                 mock.patch.object(self.ipc, "run", side_effect=restart_emits_error), \
-                 mock.patch.object(self.health, "_wait_hal_ipc", return_value=True), \
-                 mock.patch.object(self.health.time, "sleep"):
-                rc_bad, out_bad, err_bad = self._run_cli(["reload", "quickshell", "--json"])
+            rc_bad, out_bad, err_bad = self._run_reload(root, ["reload", "quickshell", "--json"], run_fn=restart_emits_error)
             self.assertEqual(rc_bad, 1)
             parsed_bad = json.loads(out_bad)
             self.assertFalse(parsed_bad["healthy"])
@@ -2523,29 +2459,22 @@ asyncio.run(run())
             self.assertIn("Panel.qml:9", err_bad)
 
             # Quickshell reload ignores unrelated pre-existing Hyprland config errors.
-            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td)), \
-                 mock.patch.object(self.ipc, "hypr_socket_path", return_value=Path(td) / "sock"), \
-                 mock.patch.object(self.ipc, "hypr_socket_query", return_value="Config error: unrelated\n"), \
-                 mock.patch.object(self.ipc, "run", return_value=subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")), \
-                 mock.patch.object(self.health, "_wait_hal_ipc", return_value=True), \
-                 mock.patch.object(self.health, "RELOAD_SETTLE_SEC", 0.0), \
-                 mock.patch.object(self.health.time, "sleep"):
-                rc_qs_iso, out_qs_iso, _ = self._run_cli(["reload", "quickshell", "--json"])
+            rc_qs_iso, out_qs_iso, _ = self._run_reload(
+                root,
+                ["reload", "quickshell", "--json"],
+                socket_path=root / "sock",
+                socket_query="Config error: unrelated\n",
+            )
             self.assertEqual(rc_qs_iso, 0)
             self.assertTrue(json.loads(out_qs_iso)["healthy"])
 
             # Hyprland reload with active configerror -> exit 1 in human mode + alert on stderr.
             def hypr_cfg_err(argv, **_kw):
                 if len(argv) >= 2 and argv[1] == "configerrors":
-                    return subprocess.CompletedProcess(argv, 0, stdout=b"Config error in hyprland.lua: bad option\n", stderr=b"")
-                return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+                    return self._cp(argv, stdout=b"Config error in hyprland.lua: bad option\n")
+                return self._cp(argv)
 
-            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td)), \
-                 mock.patch.object(self.ipc, "hypr_socket_path", return_value=None), \
-                 mock.patch.object(self.ipc, "find_bin", side_effect=lambda n: n), \
-                 mock.patch.object(self.ipc, "run", side_effect=hypr_cfg_err), \
-                 mock.patch.object(self.health.time, "sleep"):
-                rc_h, _, err_h = self._run_cli(["--color=never", "reload", "hyprland"])
+            rc_h, _, err_h = self._run_reload(root, ["--color=never", "reload", "hyprland"], run_fn=hypr_cfg_err)
             self.assertEqual(rc_h, 1)
             self.assertIn("alert:", err_h)
             self.assertIn("bad option", err_h)
@@ -2575,9 +2504,7 @@ asyncio.run(run())
             self.assertIn("Launcher.qml:22", err)
 
     def test_mcp_stdio_automatically_surfaces_new_alerts_and_omits_when_clean(self):
-        mcp_py = Path(os.environ.get("HAL_MCP_PYTHON") or (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "hal/mcp-venv/bin/python"))
-        if not mcp_py.is_file():
-            require_or_skip(self, "FastMCP venv not installed in this environment")
+        mcp_py = _mcp_python(self)
         with tempfile.TemporaryDirectory(prefix="test-hal-mcp-alerts-") as td:
             state_dir = Path(td) / "state"
             sd_dir = state_dir / "shell-debug"

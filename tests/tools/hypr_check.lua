@@ -464,6 +464,46 @@ end
 
 local ws_mod = require("hyprland.workspaces")
 
+local function mk_mon(o)
+	local m = { id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	for k, v in pairs(o or {}) do m[k] = v end
+	return m
+end
+
+local function rule_pos(fake, out)
+	local pos = {}
+	for _, r in ipairs(fake.monitor_rules) do
+		pos[r.output] = r.position
+	end
+	return out and pos[out] or pos
+end
+
+local function with_fields(tbl, overrides, fn)
+	local saved = {}
+	for k, v in pairs(overrides) do
+		saved[k] = tbl[k]
+		tbl[k] = v
+	end
+	local ok, err = pcall(fn)
+	for k in pairs(overrides) do
+		tbl[k] = saved[k]
+	end
+	if not ok then error(err, 0) end
+end
+
+local function with_hl(overrides, fn)
+	return with_fields(_G.hl, overrides, fn)
+end
+
+local function spy_timer(get_list)
+	local base = _G.hl.timer
+	return function(fn, opts)
+		local t = base(fn, opts)
+		table.insert(get_list(), t)
+		return t
+	end
+end
+
 if mode == "--bench" then
 	local budget_ms = tonumber(arg[3]) or 20
 	local specials_mod = require("hyprland.specials")
@@ -749,10 +789,7 @@ end
 -- 3c. displays.lua positions are scoped per monitor set, overlapping positions are rejected,
 --     and the parked lid_watch timer wakes eDP-1 even if libinput drops switch:off:Lid Switch.
 do
-	local panel = "desc:Panel A"
-	local desk_a = "desc:Monitor A"
-	local desk_b1 = "desc:Monitor B1"
-	local desk_b2 = "desc:Monitor B2"
+	local panel, desk_a, desk_b1, desk_b2 = "desc:Panel A", "desc:Monitor A", "desc:Monitor B1", "desc:Monitor B2"
 	local machine_cfg = {
 		laptop = { output = panel },
 		monitors = {
@@ -761,25 +798,29 @@ do
 			{ output = desk_b2, position = "1920x0" },
 		},
 	}
+	local function mk_eng(monitors, displays, opts)
+		opts = opts or {}
+		local fake = make_fake_hl({ monitors = monitors, disabled_monitors = opts.disabled, workspaces = {} })
+		local eng = ws_mod.create({
+			hl = fake.hl,
+			machine = opts.machine or machine_cfg,
+			lid_closed = opts.lid_closed,
+			load_displays = displays and function() return displays end or nil,
+		})
+		return fake, eng
+	end
 
 	-- A: Stale legacy flat displays.lua saved on desk A must NOT override laptop position
 	--    onto DP-6 (0x0) when plugged into desk B's dual monitors.
-	local edp = { id = 0, name = "eDP-1", description = "Panel A", x = -20000, y = -20000, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true, dpms_status = false }
-	local dp6 = { id = 2, name = "DP-6", description = "Monitor B1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true, dpms_status = true }
-	local dp5 = { id = 1, name = "DP-5", description = "Monitor B2", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true, dpms_status = true }
+	local edp = mk_mon({ description = "Panel A", x = -20000, y = -20000, dpms_status = false })
+	local dp6 = mk_mon({ id = 2, name = "DP-6", description = "Monitor B1", dpms_status = true })
+	local dp5 = mk_mon({ id = 1, name = "DP-5", description = "Monitor B2", x = 1920, dpms_status = true })
 	local lid_state = true
-	local fake = make_fake_hl({ monitors = { edp, dp5, dp6 }, workspaces = {} })
-	local eng = ws_mod.create({
-		hl = fake.hl,
-		machine = machine_cfg,
-		lid_closed = function() return lid_state end,
-		load_displays = function()
-			return {
-				[panel] = { position = "0x360" },
-				[desk_a] = { position = "1920x0" },
-			}
-		end,
-	})
+	local fake, eng = mk_eng(
+		{ edp, dp5, dp6 },
+		{ [panel] = { position = "0x360" }, [desk_a] = { position = "1920x0" } },
+		{ lid_closed = function() return lid_state end }
+	)
 	eng.init_rules()
 	eng.place(true)
 	local lid_watch = fake.timers[1]
@@ -793,45 +834,23 @@ do
 	if eng.is_parked() ~= nil or fake.dpms["eDP-1"] ~= "on" or lid_watch.enabled then
 		die("lid_watch did not wake parked panel and disarm itself when ACPI lid opened")
 	end
-	local panel_pos = nil
-	for _, r in ipairs(fake.monitor_rules) do
-		if r.output == panel then panel_pos = r.position end
-	end
+	local panel_pos = rule_pos(fake, panel)
 	if panel_pos ~= "-1920x0" then
 		die("stale displays.lua leaked across desks: expected eDP-1 at -1920x0, got " .. tostring(panel_pos))
 	end
 
 	-- B: Keyed layout matching the connected monitor set (panel + desk_a) applies both positions cleanly.
-	local edp_i = { id = 0, name = "eDP-1", description = "Panel A", x = -20000, y = -20000, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
-	local mon_i = { id = 1, name = "DP-3", description = "Monitor A", x = 0, y = 0, width = 2560, height = 1440, scale = 1, transform = 0, enabled = true }
-	local fake_i = make_fake_hl({ monitors = { edp_i, mon_i }, workspaces = {} })
-	local eng_i = ws_mod.create({
-		hl = fake_i.hl,
-		machine = machine_cfg,
-		load_displays = function()
-			return {
-				["layout:" .. desk_a .. "|" .. panel] = { [panel] = "0x360", [desk_a] = "1920x0" },
-			}
-		end,
-	})
+	local edp_i = mk_mon({ description = "Panel A", x = -20000, y = -20000 })
+	local mon_i = mk_mon({ id = 1, name = "DP-3", description = "Monitor A", width = 2560, height = 1440 })
+	local fake_i, eng_i = mk_eng({ edp_i, mon_i }, { ["layout:" .. desk_a .. "|" .. panel] = { [panel] = "0x360", [desk_a] = "1920x0" } })
 	eng_i.place(false)
-	local pos_by_out = {}
-	for _, r in ipairs(fake_i.monitor_rules) do
-		pos_by_out[r.output] = r.position
-	end
+	local pos_by_out = rule_pos(fake_i)
 	if pos_by_out[panel] ~= "0x360" or pos_by_out[desk_a] ~= "1920x0" then
 		die(string.format("matching keyed layout not applied: panel=%s desk_a=%s", tostring(pos_by_out[panel]), tostring(pos_by_out[desk_a])))
 	end
 
 	-- B2: Disabled monitor in displays.lua gets disabled=true rule and is excluded from layout validation.
-	local fake_dis = make_fake_hl({ monitors = { edp, dp6 }, workspaces = {} })
-	local eng_dis = ws_mod.create({
-		hl = fake_dis.hl,
-		machine = machine_cfg,
-		load_displays = function()
-			return { [desk_b1] = { disabled = true } }
-		end,
-	})
+	local fake_dis, eng_dis = mk_eng({ edp, dp6 }, { [desk_b1] = { disabled = true } })
 	eng_dis.init_rules()
 	local dis_rule = nil
 	for _, r in ipairs(fake_dis.monitor_rules) do
@@ -842,153 +861,80 @@ do
 	end
 
 	-- B3: init_rules validates saved layouts using planned (saved) scale instead of pre-rule scale=1.0.
-	local ext_l = { id = 1, name = "DP-8", description = "Desk L", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
-	local ext_r = { id = 2, name = "DP-7", description = "Desk R", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
-	local fake_sc = make_fake_hl({ monitors = { ext_l, ext_r }, workspaces = {} })
-	local eng_sc = ws_mod.create({
-		hl = fake_sc.hl,
-		machine = machine_cfg,
-		load_displays = function()
-			return {
-				["desc:Desk L"] = { scale = 0.9 },
-				["desc:Desk R"] = { scale = 0.9 },
-				["layout:desc:Desk L|desc:Desk R"] = { ["desc:Desk L"] = "0x0", ["desc:Desk R"] = "2133x0" },
-			}
-		end,
+	local ext_l = mk_mon({ id = 1, name = "DP-8", description = "Desk L" })
+	local ext_r = mk_mon({ id = 2, name = "DP-7", description = "Desk R", x = 1920 })
+	local fake_sc, eng_sc = mk_eng({ ext_l, ext_r }, {
+		["desc:Desk L"] = { scale = 0.9 },
+		["desc:Desk R"] = { scale = 0.9 },
+		["layout:desc:Desk L|desc:Desk R"] = { ["desc:Desk L"] = "0x0", ["desc:Desk R"] = "2133x0" },
 	})
 	eng_sc.init_rules()
-	local sc_pos = {}
-	for _, r in ipairs(fake_sc.monitor_rules) do
-		sc_pos[r.output] = r.position
-	end
+	local sc_pos = rule_pos(fake_sc)
 	if sc_pos["desc:Desk L"] ~= "0x0" or sc_pos["desc:Desk R"] ~= "2133x0" then
 		die(string.format("init_rules dropped scaled layout: L=%s R=%s", tostring(sc_pos["desc:Desk L"]), tostring(sc_pos["desc:Desk R"])))
 	end
 
 	-- B4: init_rules validates scale+transform changes and default resets (ignoring stale live scale/transform).
-	local rot_l = { id = 1, name = "DP-8", description = "Desk L", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
-	local rot_r = { id = 2, name = "DP-7", description = "Desk R", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
-	local fake_rot = make_fake_hl({ monitors = { rot_l, rot_r }, workspaces = {} })
-	local eng_rot = ws_mod.create({
-		hl = fake_rot.hl,
-		machine = machine_cfg,
-		load_displays = function()
-			return {
-				["desc:Desk L"] = { scale = 1.25, transform = 1 },
-				["desc:Desk R"] = { scale = 1, transform = 0 },
-				["layout:desc:Desk L|desc:Desk R"] = { ["desc:Desk L"] = "0x0", ["desc:Desk R"] = "864x0" },
-			}
-		end,
+	local rot_l = mk_mon({ id = 1, name = "DP-8", description = "Desk L" })
+	local rot_r = mk_mon({ id = 2, name = "DP-7", description = "Desk R", x = 1920 })
+	local fake_rot, eng_rot = mk_eng({ rot_l, rot_r }, {
+		["desc:Desk L"] = { scale = 1.25, transform = 1 },
+		["desc:Desk R"] = { scale = 1, transform = 0 },
+		["layout:desc:Desk L|desc:Desk R"] = { ["desc:Desk L"] = "0x0", ["desc:Desk R"] = "864x0" },
 	})
 	eng_rot.init_rules()
-	local rot_pos = {}
-	for _, r in ipairs(fake_rot.monitor_rules) do
-		rot_pos[r.output] = r.position
-	end
+	local rot_pos = rule_pos(fake_rot)
 	if rot_pos["desc:Desk L"] ~= "0x0" or rot_pos["desc:Desk R"] ~= "864x0" then
 		die(string.format("init_rules dropped rotated/scaled layout: L=%s R=%s", tostring(rot_pos["desc:Desk L"]), tostring(rot_pos["desc:Desk R"])))
 	end
 
 	-- Stale live scale=1.25/transform=1 while displays.lua omits per-monitor overrides (back to default 1.0/0).
-	local stale_l = { id = 1, name = "DP-8", description = "Desk L", x = 0, y = 0, width = 1920, height = 1080, scale = 1.25, transform = 1, enabled = true }
-	local stale_r = { id = 2, name = "DP-7", description = "Desk R", x = 864, y = 0, width = 1920, height = 1080, scale = 1.25, transform = 0, enabled = true }
-	local fake_rst = make_fake_hl({ monitors = { stale_l, stale_r }, workspaces = {} })
-	local eng_rst = ws_mod.create({
-		hl = fake_rst.hl,
-		machine = machine_cfg,
-		load_displays = function()
-			return {
-				["layout:desc:Desk L|desc:Desk R"] = { ["desc:Desk L"] = "0x0", ["desc:Desk R"] = "1920x0" },
-			}
-		end,
+	local stale_l = mk_mon({ id = 1, name = "DP-8", description = "Desk L", scale = 1.25, transform = 1 })
+	local stale_r = mk_mon({ id = 2, name = "DP-7", description = "Desk R", x = 864, scale = 1.25 })
+	local fake_rst, eng_rst = mk_eng({ stale_l, stale_r }, {
+		["layout:desc:Desk L|desc:Desk R"] = { ["desc:Desk L"] = "0x0", ["desc:Desk R"] = "1920x0" },
 	})
 	eng_rst.init_rules()
-	local rst_pos = {}
-	for _, r in ipairs(fake_rst.monitor_rules) do
-		rst_pos[r.output] = r.position
-	end
+	local rst_pos = rule_pos(fake_rst)
 	if rst_pos["desc:Desk L"] ~= "0x0" or rst_pos["desc:Desk R"] ~= "1920x0" then
 		die(string.format("init_rules used stale live scale/transform on default reset: L=%s R=%s", tostring(rst_pos["desc:Desk L"]), tostring(rst_pos["desc:Desk R"])))
 	end
 
 	-- C: Hard overlap guard rejects even a matching layout if it overlaps a peer monitor.
-	local fake_ov = make_fake_hl({ monitors = { edp, dp6 }, workspaces = {} })
-	local eng_ov = ws_mod.create({
-		hl = fake_ov.hl,
-		machine = machine_cfg,
-		load_displays = function()
-			return {
-				["layout:" .. desk_b1 .. "|" .. panel] = { [panel] = "0x360", [desk_b1] = "0x0" },
-			}
-		end,
-	})
+	local fake_ov, eng_ov = mk_eng({ edp, dp6 }, { ["layout:" .. desk_b1 .. "|" .. panel] = { [panel] = "0x360", [desk_b1] = "0x0" } })
 	eng_ov.place(false)
-	local ov_panel = nil
-	for _, r in ipairs(fake_ov.monitor_rules) do
-		if r.output == panel then ov_panel = r.position end
-	end
+	local ov_panel = rule_pos(fake_ov, panel)
 	if ov_panel ~= "-1920x0" then
 		die("overlap guard did not reject overlapping layout position 0x360, got " .. tostring(ov_panel))
 	end
 
 	-- D: Gap guard rejects disconnected/gapped layouts (both displays.lua and local.lua fallback).
-	local fake_gap = make_fake_hl({ monitors = { edp, dp6 }, workspaces = {} })
-	local eng_gap = ws_mod.create({
-		hl = fake_gap.hl,
-		machine = machine_cfg,
-		load_displays = function()
-			return {
-				["layout:" .. desk_b1 .. "|" .. panel] = { [panel] = "-2500x0", [desk_b1] = "0x0" },
-			}
-		end,
-	})
+	local fake_gap, eng_gap = mk_eng({ edp, dp6 }, { ["layout:" .. desk_b1 .. "|" .. panel] = { [panel] = "-2500x0", [desk_b1] = "0x0" } })
 	eng_gap.place(false)
-	local gap_panel = nil
-	for _, r in ipairs(fake_gap.monitor_rules) do
-		if r.output == panel then gap_panel = r.position end
-	end
+	local gap_panel = rule_pos(fake_gap, panel)
 	if gap_panel ~= "-1920x0" then
 		die("gap guard did not reject gapped layout position -2500x0, got " .. tostring(gap_panel))
 	end
 
-	local fake_bad_local = make_fake_hl({ monitors = { edp, dp6 }, workspaces = {} })
-	local eng_bad_local = ws_mod.create({
-		hl = fake_bad_local.hl,
-		machine = {
-			laptop = { output = panel },
-			monitors = { { output = desk_b1, position = "0x0", laptop = "-3000x0" } },
-		},
+	local fake_bad_local, eng_bad_local = mk_eng({ edp, dp6 }, nil, {
+		machine = { laptop = { output = panel }, monitors = { { output = desk_b1, position = "0x0", laptop = "-3000x0" } } },
 	})
 	eng_bad_local.place(false)
-	local bad_local_panel = nil
-	for _, r in ipairs(fake_bad_local.monitor_rules) do
-		if r.output == panel then bad_local_panel = r.position end
-	end
+	local bad_local_panel = rule_pos(fake_bad_local, panel)
 	if bad_local_panel ~= "auto" then
 		die("gap guard did not fall back to 'auto' when local.lua had a gap, got " .. tostring(bad_local_panel))
 	end
 
 	-- E: Desktop (no built-in panel) applies saved displays.lua layout on S.place() and re-applies after hotplug.
-	local d1 = { id = 1, name = "DP-1", description = "Desk Left", x = 0, y = 0, width = 2560, height = 1440, scale = 1, transform = 0, enabled = true }
-	local d2 = { id = 2, name = "DP-2", description = "Desk Right", x = 2560, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
-	local fake_desk = make_fake_hl({ monitors = { d1, d2 }, workspaces = {} })
-	local eng_desk = ws_mod.create({
-		hl = fake_desk.hl,
-		machine = {},
-		load_displays = function()
-			return {
-				["layout:desc:Desk Left|desc:Desk Right"] = {
-					["desc:Desk Left"] = "0x0",
-					["desc:Desk Right"] = "2560x360",
-				},
-			}
-		end,
-	})
+	local d1 = mk_mon({ id = 1, name = "DP-1", description = "Desk Left", width = 2560, height = 1440 })
+	local d2 = mk_mon({ id = 2, name = "DP-2", description = "Desk Right", x = 2560 })
+	local fake_desk, eng_desk = mk_eng(
+		{ d1, d2 },
+		{ ["layout:desc:Desk Left|desc:Desk Right"] = { ["desc:Desk Left"] = "0x0", ["desc:Desk Right"] = "2560x360" } },
+		{ machine = {} }
+	)
 	eng_desk.place()
-	local desk_pos = {}
-	for _, r in ipairs(fake_desk.monitor_rules) do
-		desk_pos[r.output] = r.position
-	end
+	local desk_pos = rule_pos(fake_desk)
 	if desk_pos["desc:Desk Left"] ~= "0x0" or desk_pos["desc:Desk Right"] ~= "2560x360" then
 		die(string.format("desktop S.place() skipped saved layout: L=%s R=%s", tostring(desk_pos["desc:Desk Left"]), tostring(desk_pos["desc:Desk Right"])))
 	end
@@ -998,52 +944,30 @@ do
 	eng_desk.place()
 	fake_desk.monitors = { d1, d2 }
 	eng_desk.place()
-	desk_pos = {}
-	for _, r in ipairs(fake_desk.monitor_rules) do
-		desk_pos[r.output] = r.position
-	end
+	desk_pos = rule_pos(fake_desk)
 	if desk_pos["desc:Desk Right"] ~= "2560x360" then
 		die("desktop hotplug did not restore saved layout position 2560x360, got " .. tostring(desk_pos["desc:Desk Right"]))
 	end
 
 	-- F: Clamshell mode (lid closed with 2+ externals) applies saved external-only displays.lua layout.
-	local edp_c = { id = 0, name = "eDP-1", description = "Panel A", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
-	local ext_c1 = { id = 1, name = "DP-6", description = "Monitor B1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
-	local ext_c2 = { id = 2, name = "DP-5", description = "Monitor B2", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
-	local fake_clam = make_fake_hl({ monitors = { edp_c, ext_c1, ext_c2 }, workspaces = {} })
-	local eng_clam = ws_mod.create({
-		hl = fake_clam.hl,
-		machine = machine_cfg,
-		lid_closed = function() return true end,
-		load_displays = function()
-			return {
-				["layout:" .. desk_b1 .. "|" .. desk_b2] = {
-					[desk_b1] = "0x180",
-					[desk_b2] = "1920x0",
-				},
-			}
-		end,
-	})
+	local edp_c = mk_mon({ description = "Panel A" })
+	local ext_c1 = mk_mon({ id = 1, name = "DP-6", description = "Monitor B1" })
+	local ext_c2 = mk_mon({ id = 2, name = "DP-5", description = "Monitor B2", x = 1920 })
+	local fake_clam, eng_clam = mk_eng(
+		{ edp_c, ext_c1, ext_c2 },
+		{ ["layout:" .. desk_b1 .. "|" .. desk_b2] = { [desk_b1] = "0x180", [desk_b2] = "1920x0" } },
+		{ lid_closed = function() return true end }
+	)
 	eng_clam.place(true)
-	local clam_pos = {}
-	for _, r in ipairs(fake_clam.monitor_rules) do
-		clam_pos[r.output] = r.position
-	end
+	local clam_pos = rule_pos(fake_clam)
 	if clam_pos[desk_b1] ~= "0x180" or clam_pos[desk_b2] ~= "1920x0" then
 		die(string.format("clamshell S.place(true) skipped external layout: B1=%s B2=%s", tostring(clam_pos[desk_b1]), tostring(clam_pos[desk_b2])))
 	end
 
 	-- G: Disabling one monitor and unplugging the other automatically re-enables and wakes the disabled monitor.
-	local fallback_mon = { id = 99, name = "FALLBACK", description = "", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
-	local off_panel = { id = 0, name = "eDP-1", description = "Panel A", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = false }
-	local fake_wake = make_fake_hl({ monitors = { fallback_mon }, disabled_monitors = { off_panel }, workspaces = {} })
-	local eng_wake = ws_mod.create({
-		hl = fake_wake.hl,
-		machine = machine_cfg,
-		load_displays = function()
-			return { ["desc:Panel A"] = { disabled = true, scale = 1.1 } }
-		end,
-	})
+	local fallback_mon = mk_mon({ id = 99, name = "FALLBACK", description = "" })
+	local off_panel = mk_mon({ description = "Panel A", enabled = false })
+	local fake_wake, eng_wake = mk_eng({ fallback_mon }, { ["desc:Panel A"] = { disabled = true, scale = 1.1 } }, { disabled = { off_panel } })
 	eng_wake.place()
 	local woke_rule = fake_wake.monitor_rules[#fake_wake.monitor_rules]
 	if woke_rule == nil or woke_rule.output ~= "desc:Panel A" or woke_rule.disabled ~= false then
@@ -1054,17 +978,13 @@ do
 	end
 
 	-- G2: Clamshell (lid closed) with one disabled external and the other unplugged wakes the disabled external.
-	local parked_panel = { id = 0, name = "eDP-1", description = "Panel A", x = -20000, y = -20000, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
-	local off_ext = { id = 1, name = "DP-6", description = "Monitor B1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = false }
-	local fake_clam_wake = make_fake_hl({ monitors = { parked_panel }, disabled_monitors = { off_ext }, workspaces = {} })
-	local eng_clam_wake = ws_mod.create({
-		hl = fake_clam_wake.hl,
-		machine = machine_cfg,
-		lid_closed = function() return true end,
-		load_displays = function()
-			return { [desk_b1] = { disabled = true } }
-		end,
-	})
+	local parked_panel = mk_mon({ description = "Panel A", x = -20000, y = -20000 })
+	local off_ext = mk_mon({ id = 1, name = "DP-6", description = "Monitor B1", enabled = false })
+	local fake_clam_wake, eng_clam_wake = mk_eng(
+		{ parked_panel },
+		{ [desk_b1] = { disabled = true } },
+		{ disabled = { off_ext }, lid_closed = function() return true end }
+	)
 	eng_clam_wake.place(true)
 	local woke_ext = fake_clam_wake.monitor_rules[#fake_clam_wake.monitor_rules]
 	if woke_ext == nil or woke_ext.output ~= desk_b1 or woke_ext.disabled ~= false then
@@ -1075,9 +995,8 @@ do
 	end
 
 	-- G3: Sole remaining monitor with dpms_status == false wakes when the other monitor is unplugged.
-	local dark_ext = { id = 1, name = "DP-6", description = "Monitor B1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true, dpms_status = false }
-	local fake_dpms = make_fake_hl({ monitors = { dark_ext }, workspaces = {} })
-	local eng_dpms = ws_mod.create({ hl = fake_dpms.hl, machine = {} })
+	local dark_ext = mk_mon({ id = 1, name = "DP-6", description = "Monitor B1", dpms_status = false })
+	local fake_dpms, eng_dpms = mk_eng({ dark_ext }, nil, { machine = {} })
 	eng_dpms.place()
 	if fake_dpms.dpms["DP-6"] ~= "on" then
 		die("S.place() did not wake sole remaining DPMS-off monitor")
@@ -1271,22 +1190,21 @@ end
 -- 8. util.focus_app prefers non-special window whose title matches the hint.
 do
 	local focused = nil
-	local orig_get_windows = _G.hl.get_windows
-	local orig_dispatch = _G.hl.dispatch
 	local ws_norm = { id = 4, name = "4", special = false }
 	local ws_spec = { id = -99, name = "special:calendar", special = true }
 	local w_other = { address = "0x1", class = "browser", title = "Docs - Browser", workspace = ws_norm, focus_history_id = 0 }
 	local w_target = { address = "0x2", class = "browser", title = "Chat - Browser", workspace = ws_norm, focus_history_id = 2 }
 	local w_spec = { address = "0x3", class = "browser", title = "Chat Special", workspace = ws_spec, focus_history_id = 1 }
-	_G.hl.get_windows = function() return { w_other, w_target, w_spec } end
-	_G.hl.dispatch = function(cmd)
-		if type(cmd) == "table" and cmd.kind == "focus" and type(cmd.args[1]) == "table" then
-			focused = cmd.args[1].window
-		end
-	end
-	util.focus_app("browser", "Chat")
-	_G.hl.get_windows = orig_get_windows
-	_G.hl.dispatch = orig_dispatch
+	with_hl({
+		get_windows = function() return { w_other, w_target, w_spec } end,
+		dispatch = function(cmd)
+			if type(cmd) == "table" and cmd.kind == "focus" and type(cmd.args[1]) == "table" then
+				focused = cmd.args[1].window
+			end
+		end,
+	}, function()
+		util.focus_app("browser", "Chat")
+	end)
 	if focused ~= w_target then
 		die("util.focus_app did not prefer non-special window matching title hint")
 	end
@@ -1295,23 +1213,20 @@ end
 -- 8b. util.focus_pid picks the non-special window matching PID and title hint.
 do
 	local focused = nil
-	local orig_get_windows = _G.hl.get_windows
-	local orig_get_layers = _G.hl.get_layers
-	local orig_dispatch = _G.hl.dispatch
 	local ws_norm = { id = 4, name = "4", special = false }
 	local w_other = { address = "0x1", class = "ardia", title = "Docs", pid = 200, workspace = ws_norm, focus_history_id = 0 }
 	local w_pwa = { address = "0x4", class = "chrome-youtube.com__-Default", title = "Track - YouTube", pid = 200, workspace = ws_norm, focus_history_id = 2 }
-	_G.hl.get_windows = function() return { w_other, w_pwa } end
-	_G.hl.get_layers = function() return {} end
-	_G.hl.dispatch = function(cmd)
-		if type(cmd) == "table" and cmd.kind == "focus" and type(cmd.args[1]) == "table" then
-			focused = cmd.args[1].window
-		end
-	end
-	util.focus_pid("200", "Track")
-	_G.hl.get_windows = orig_get_windows
-	_G.hl.get_layers = orig_get_layers
-	_G.hl.dispatch = orig_dispatch
+	with_hl({
+		get_windows = function() return { w_other, w_pwa } end,
+		get_layers = function() return {} end,
+		dispatch = function(cmd)
+			if type(cmd) == "table" and cmd.kind == "focus" and type(cmd.args[1]) == "table" then
+				focused = cmd.args[1].window
+			end
+		end,
+	}, function()
+		util.focus_pid("200", "Track")
+	end)
 	if focused ~= "address:0x4" then
 		die("util.focus_pid did not focus the matching PID/title window, got " .. tostring(focused))
 	end
@@ -1320,36 +1235,22 @@ end
 -- Toggling a special workspace whose app window was moved onto a regular workspace focuses it.
 do
 	local specials_mod = require("hyprland.specials")
-	local orig_get_windows = _G.hl.get_windows
-	local orig_get_special = _G.hl.get_active_special_workspace
-	local orig_get_layers = _G.hl.get_layers
-	local orig_dispatch = _G.hl.dispatch
-	local orig_list_ai = specials_mod.list.ai
-
-	specials_mod.list.ai = { id = "ai", key = "A", desc = "AI", exe = "app-a", class = "com\\.example\\.AppA" }
 	local regular_ws = { id = 2, name = "2", special = false }
 	local moved_win = { address = "0xdead", class = "com.example.AppA", title = "AppA", mapped = true, workspace = regular_ws }
 	local recorded = {}
 
-	_G.hl.get_windows = function(opts)
-		if type(opts) == "table" and opts.workspace == "special:ai" then
-			return {}
-		end
-		return { moved_win }
-	end
-	_G.hl.get_active_special_workspace = function()
-		return { name = "special:music", special = true }
-	end
-	_G.hl.get_layers = function() return {} end
-	_G.hl.dispatch = function(cmd) table.insert(recorded, cmd) end
-
-	specials_mod.toggle("ai")
-
-	specials_mod.list.ai = orig_list_ai
-	_G.hl.get_windows = orig_get_windows
-	_G.hl.get_active_special_workspace = orig_get_special
-	_G.hl.get_layers = orig_get_layers
-	_G.hl.dispatch = orig_dispatch
+	with_fields(specials_mod.list, { ai = { id = "ai", key = "A", desc = "AI", exe = "app-a", class = "com\\.example\\.AppA" } }, function()
+		with_hl({
+			get_windows = function(opts)
+				return (type(opts) == "table" and opts.workspace == "special:ai") and {} or { moved_win }
+			end,
+			get_active_special_workspace = function() return { name = "special:music", special = true } end,
+			get_layers = function() return {} end,
+			dispatch = function(cmd) table.insert(recorded, cmd) end,
+		}, function()
+			specials_mod.toggle("ai")
+		end)
+	end)
 
 	if #recorded ~= 2 or recorded[1].kind ~= "workspace.toggle_special" or recorded[1].args[1] ~= "music"
 		or recorded[2].kind ~= "focus" or recorded[2].args[1].window ~= moved_win then
@@ -1363,14 +1264,6 @@ end
 -- across monitors never leave `no_anim` stuck or prematurely unset a newer suppression.
 do
 	local specials_mod = require("hyprland.specials")
-	local orig_get_monitors = _G.hl.get_monitors
-	local orig_get_windows = _G.hl.get_windows
-	local orig_get_active_ws = _G.hl.get_active_workspace
-	local orig_get_special = _G.hl.get_active_special_workspace
-	local orig_get_layers = _G.hl.get_layers
-	local orig_dispatch = _G.hl.dispatch
-	local orig_timer = _G.hl.timer
-
 	local mon_a = { id = 0, name = "DP-4", enabled = true, active_special_workspace = nil }
 	local mon_b = { id = 1, name = "DP-5", enabled = true, active_special_workspace = nil }
 	local mon_c = { id = 2, name = "eDP-1", enabled = true, active_special_workspace = nil }
@@ -1380,151 +1273,111 @@ do
 	local tasks_ws = { id = -98, name = "special:tasks", special = true }
 	local cal_win = { address = "0xca1", class = "calendar", mapped = true, workspace = cal_ws, monitor = mon_a }
 
-	local active_ws = ws_b
-	local active_special = nil
-	local recorded, timers = {}, {}
-	local no_anim_state = {}
+	local active_ws, active_special = ws_b, nil
+	local recorded, timers, no_anim_state = {}, {}, {}
 
-	_G.hl.get_monitors = function() return { mon_a, mon_b, mon_c } end
-	_G.hl.get_windows = function(opts)
-		if type(opts) == "table" and opts.workspace == "special:calendar" then
-			return { cal_win }
-		end
-		return { cal_win }
-	end
-	_G.hl.get_active_workspace = function() return active_ws end
-	_G.hl.get_active_special_workspace = function() return active_special end
-	_G.hl.get_layers = function() return {} end
-	_G.hl.dispatch = function(cmd)
-		table.insert(recorded, cmd)
-		if type(cmd) == "table" and cmd.kind == "window.set_prop" and type(cmd.args[1]) == "table" then
-			local a = cmd.args[1]
-			if a.prop == "no_anim" and a.window and a.window.address then
-				no_anim_state[a.window.address] = a.value
+	with_hl({
+		get_monitors = function() return { mon_a, mon_b, mon_c } end,
+		get_windows = function() return { cal_win } end,
+		get_active_workspace = function() return active_ws end,
+		get_active_special_workspace = function() return active_special end,
+		get_layers = function() return {} end,
+		dispatch = function(cmd)
+			table.insert(recorded, cmd)
+			if type(cmd) == "table" and cmd.kind == "window.set_prop" and type(cmd.args[1]) == "table" then
+				local a = cmd.args[1]
+				if a.prop == "no_anim" and a.window and a.window.address then
+					no_anim_state[a.window.address] = a.value
+				end
 			end
-		end
-	end
-	_G.hl.timer = function(fn, opts)
-		local t = orig_timer(fn, opts)
-		table.insert(timers, t)
-		return t
-	end
-
-	-- (a) HAL-173: Hidden special on DP-4 opening on DP-5 suppresses window move anim, then unsets it.
-	mon_a.active_special_workspace, mon_b.active_special_workspace, mon_c.active_special_workspace = nil, nil, nil
-	cal_win.monitor = mon_a
-	active_ws = ws_b
-	active_special = nil
-	recorded, timers = {}, {}
-	specials_mod.toggle("calendar")
-	if #recorded ~= 2
-		or recorded[1].kind ~= "window.set_prop" or recorded[1].args[1].prop ~= "no_anim" or recorded[1].args[1].value ~= "1"
-		or recorded[2].kind ~= "workspace.toggle_special" or recorded[2].args[1] ~= "calendar" then
-		die("HAL-173: hidden special cross-monitor open did not set no_anim=1 before toggle_special")
-	end
-	if #timers ~= 1 then
-		die("HAL-173: hidden special cross-monitor open did not schedule unset timer")
-	end
-	timers[1].fn()
-	if no_anim_state["0xca1"] ~= "unset" then
-		die("HAL-173: unset timer did not restore no_anim=unset")
-	end
-
-	-- (b) HAL-212: Already-visible special on DP-4 moving to DP-5 must NOT set no_anim=1.
-	mon_a.active_special_workspace = cal_ws
-	mon_b.active_special_workspace = nil
-	cal_win.monitor = mon_a
-	active_ws = ws_b
-	active_special = nil
-	recorded, timers = {}, {}
-	specials_mod.toggle("calendar")
-	if #recorded ~= 1 or recorded[1].kind ~= "workspace.toggle_special" or recorded[1].args[1] ~= "calendar" then
-		die("HAL-212: already-visible special moving to another monitor unexpectedly suppressed window animation")
-	end
-	if #timers ~= 0 then
-		die("HAL-212: already-visible special move should not schedule no_anim timer")
-	end
-
-	-- (b2) HAL-212: Same when another special (tasks) is currently showing on target monitor DP-5.
-	mon_a.active_special_workspace = cal_ws
-	mon_b.active_special_workspace = tasks_ws
-	active_special = tasks_ws
-	recorded, timers = {}, {}
-	specials_mod.toggle("calendar")
-	if #recorded ~= 1 or recorded[1].kind ~= "workspace.toggle_special" then
-		die("HAL-212: already-visible special replacing another special on target monitor suppressed animation")
-	end
-
-	-- (c) Rapid toggle stress: overlapping hidden cross-monitor opens do not prematurely unset,
-	--     and moving the now-visible special immediately clears any pending suppression.
-	mon_a.active_special_workspace, mon_b.active_special_workspace, mon_c.active_special_workspace = nil, nil, nil
-	active_special = nil
-	recorded, timers = {}, {}
-	cal_win.monitor = mon_a
-	active_ws = ws_b
-	specials_mod.toggle("calendar") -- hidden A -> B (gen 1, timer 1)
-	local t1 = timers[#timers]
-	cal_win.monitor = mon_b
-	active_ws = ws_c
-	specials_mod.toggle("calendar") -- hidden B -> C before t1 fires (gen 2, timer 2)
-	local t2 = timers[#timers]
-	t1.fn()
-	if no_anim_state["0xca1"] ~= "1" then
-		die("HAL-212: stale timer from earlier cross-monitor open prematurely cleared no_anim")
-	end
-	-- Now calendar is visible on C; user moves it to B before t2 fires.
-	mon_c.active_special_workspace = cal_ws
-	cal_win.monitor = mon_c
-	active_ws = ws_b
-	recorded = {}
-	specials_mod.toggle("calendar")
-	if #recorded ~= 2
-		or recorded[1].kind ~= "window.set_prop" or recorded[1].args[1].value ~= "unset"
-		or recorded[2].kind ~= "workspace.toggle_special" then
-		die("HAL-212: moving already-visible special while prior suppression timer pending did not clear no_anim first")
-	end
-	-- Firing stale t2 afterwards is a no-op and leaves no_anim unset.
-	recorded = {}
-	t2.fn()
-	if #recorded ~= 0 or no_anim_state["0xca1"] ~= "unset" then
-		die("HAL-212: stale timer dispatched after suppression was already cleared")
-	end
-
-	-- (d) MTBF stress: 20 rapid alternating hidden opens and already-visible moves across 3 monitors
-	--     leave no_anim cleanly unset once timers drain.
-	local mons = { mon_a, mon_b, mon_c }
-	local wss = {
-		{ id = 1, name = "1", special = false, windows = 1, monitor = mon_a },
-		ws_b,
-		ws_c,
-	}
-	timers = {}
-	for i = 1, 20 do
-		local src = mons[((i - 1) % 3) + 1]
-		local dst_idx = (i % 3) + 1
+		end,
+		timer = spy_timer(function() return timers end),
+	}, function()
+		-- (a) HAL-173: Hidden special on DP-4 opening on DP-5 suppresses window move anim, then unsets it.
 		mon_a.active_special_workspace, mon_b.active_special_workspace, mon_c.active_special_workspace = nil, nil, nil
-		if i % 2 == 0 then
-			src.active_special_workspace = cal_ws
-		end
-		cal_win.monitor = src
-		active_ws = wss[dst_idx]
-		active_special = nil
+		cal_win.monitor, active_ws, active_special = mon_a, ws_b, nil
+		recorded, timers = {}, {}
 		specials_mod.toggle("calendar")
-	end
-	for _, t in ipairs(timers) do
-		t.fn()
-	end
-	if no_anim_state["0xca1"] ~= "unset" then
-		die("HAL-212: rapid cross-monitor toggles left no_anim stuck at " .. tostring(no_anim_state["0xca1"]))
-	end
+		if #recorded ~= 2
+			or recorded[1].kind ~= "window.set_prop" or recorded[1].args[1].prop ~= "no_anim" or recorded[1].args[1].value ~= "1"
+			or recorded[2].kind ~= "workspace.toggle_special" or recorded[2].args[1] ~= "calendar" then
+			die("HAL-173: hidden special cross-monitor open did not set no_anim=1 before toggle_special")
+		end
+		if #timers ~= 1 then
+			die("HAL-173: hidden special cross-monitor open did not schedule unset timer")
+		end
+		timers[1].fn()
+		if no_anim_state["0xca1"] ~= "unset" then
+			die("HAL-173: unset timer did not restore no_anim=unset")
+		end
 
-	_G.hl.get_monitors = orig_get_monitors
-	_G.hl.get_windows = orig_get_windows
-	_G.hl.get_active_workspace = orig_get_active_ws
-	_G.hl.get_active_special_workspace = orig_get_special
-	_G.hl.get_layers = orig_get_layers
-	_G.hl.dispatch = orig_dispatch
-	_G.hl.timer = orig_timer
+		-- (b) HAL-212: Already-visible special on DP-4 moving to DP-5 must NOT set no_anim=1.
+		mon_a.active_special_workspace, mon_b.active_special_workspace = cal_ws, nil
+		cal_win.monitor, active_ws, active_special = mon_a, ws_b, nil
+		recorded, timers = {}, {}
+		specials_mod.toggle("calendar")
+		if #recorded ~= 1 or recorded[1].kind ~= "workspace.toggle_special" or recorded[1].args[1] ~= "calendar" then
+			die("HAL-212: already-visible special moving to another monitor unexpectedly suppressed window animation")
+		end
+		if #timers ~= 0 then
+			die("HAL-212: already-visible special move should not schedule no_anim timer")
+		end
+
+		-- (b2) HAL-212: Same when another special (tasks) is currently showing on target monitor DP-5.
+		mon_a.active_special_workspace, mon_b.active_special_workspace, active_special = cal_ws, tasks_ws, tasks_ws
+		recorded, timers = {}, {}
+		specials_mod.toggle("calendar")
+		if #recorded ~= 1 or recorded[1].kind ~= "workspace.toggle_special" then
+			die("HAL-212: already-visible special replacing another special on target monitor suppressed animation")
+		end
+
+		-- (c) Rapid toggle stress: overlapping hidden cross-monitor opens do not prematurely unset,
+		--     and moving the now-visible special immediately clears any pending suppression.
+		mon_a.active_special_workspace, mon_b.active_special_workspace, mon_c.active_special_workspace = nil, nil, nil
+		active_special, recorded, timers = nil, {}, {}
+		cal_win.monitor, active_ws = mon_a, ws_b
+		specials_mod.toggle("calendar") -- hidden A -> B (gen 1, timer 1)
+		local t1 = timers[#timers]
+		cal_win.monitor, active_ws = mon_b, ws_c
+		specials_mod.toggle("calendar") -- hidden B -> C before t1 fires (gen 2, timer 2)
+		local t2 = timers[#timers]
+		t1.fn()
+		if no_anim_state["0xca1"] ~= "1" then
+			die("HAL-212: stale timer from earlier cross-monitor open prematurely cleared no_anim")
+		end
+		-- Now calendar is visible on C; user moves it to B before t2 fires.
+		mon_c.active_special_workspace, cal_win.monitor, active_ws = cal_ws, mon_c, ws_b
+		recorded = {}
+		specials_mod.toggle("calendar")
+		if #recorded ~= 2
+			or recorded[1].kind ~= "window.set_prop" or recorded[1].args[1].value ~= "unset"
+			or recorded[2].kind ~= "workspace.toggle_special" then
+			die("HAL-212: moving already-visible special while prior suppression timer pending did not clear no_anim first")
+		end
+		-- Firing stale t2 afterwards is a no-op and leaves no_anim unset.
+		recorded = {}
+		t2.fn()
+		if #recorded ~= 0 or no_anim_state["0xca1"] ~= "unset" then
+			die("HAL-212: stale timer dispatched after suppression was already cleared")
+		end
+
+		-- (d) MTBF stress: 20 rapid alternating hidden opens and already-visible moves across 3 monitors
+		--     leave no_anim cleanly unset once timers drain.
+		local mons = { mon_a, mon_b, mon_c }
+		local wss = { { id = 1, name = "1", special = false, windows = 1, monitor = mon_a }, ws_b, ws_c }
+		timers = {}
+		for i = 1, 20 do
+			local src = mons[((i - 1) % 3) + 1]
+			mon_a.active_special_workspace, mon_b.active_special_workspace, mon_c.active_special_workspace = nil, nil, nil
+			if i % 2 == 0 then src.active_special_workspace = cal_ws end
+			cal_win.monitor, active_ws, active_special = src, wss[(i % 3) + 1], nil
+			specials_mod.toggle("calendar")
+		end
+		for _, t in ipairs(timers) do t.fn() end
+		if no_anim_state["0xca1"] ~= "unset" then
+			die("HAL-212: rapid cross-monitor toggles left no_anim stuck at " .. tostring(no_anim_state["0xca1"]))
+		end
+	end)
 end
 
 -- Regression test (HAL-120): cold-starting a Chromium/Ardia webapp special must keep
@@ -1533,28 +1386,6 @@ end
 -- class-less terminal specials untouched.
 do
 	local specials_mod = require("hyprland.specials")
-	local orig_dispatch = _G.hl.dispatch
-	local orig_timer = _G.hl.timer
-	local orig_exec = _G.hl.exec_cmd
-	local orig_get_windows = _G.hl.get_windows
-	local orig_get_active_ws = _G.hl.get_active_workspace
-	local orig_tasks = specials_mod.list.tasks
-	local orig_activity = specials_mod.list.activity
-
-	specials_mod.list.tasks = {
-		id = "tasks",
-		key = "T",
-		desc = "Tasks",
-		exe = "webapp chromium ardia https://tasks.example.ts.net",
-		class = ".*-tasks\\.example\\.ts\\.net_.*",
-	}
-	specials_mod.list.activity = {
-		id = "activity",
-		key = "R",
-		desc = "Activity Monitor",
-		exe = "ghostty +new-window -e btop",
-	}
-
 	local regular_ws = { id = 3, name = "3", special = false, windows = 0 }
 	local mon = { id = 0, name = "eDP-1", active_workspace = regular_ws }
 	regular_ws.monitor = mon
@@ -1563,126 +1394,83 @@ do
 	mon.active_special_workspace = tasks_ws
 
 	local recorded, timers = {}, {}
-	_G.hl.dispatch = function(cmd) table.insert(recorded, cmd) end
-	_G.hl.exec_cmd = function() end
-	_G.hl.get_windows = function() return {} end
-	_G.hl.get_active_workspace = function() return regular_ws end
-	_G.hl.timer = function(fn, opts)
-		local t = orig_timer(fn, opts)
-		table.insert(timers, t)
-		return t
-	end
-
 	local function fire(ev, payload)
-		for _, fn in ipairs(state.events[ev] or {}) do
-			fn(payload)
-		end
+		for _, fn in ipairs(state.events[ev] or {}) do fn(payload) end
+	end
+	local function mk_win(addr, class, title, ws, floating)
+		return { address = addr, class = class, title = title, floating = floating or false, mapped = true, workspace = ws, monitor = mon }
 	end
 
-	-- (a) Restored main browser window landing on special:tasks at w[0] moves silently to workspace 3.
-	local restored_browser = {
-		address = "0x101",
-		class = "ardia",
-		title = "Ardia",
-		floating = false,
-		mapped = true,
-		workspace = tasks_ws,
-		monitor = mon,
-	}
-	fire("window.open", restored_browser)
-	if #recorded ~= 1 or recorded[1].kind ~= "window.move"
-		or recorded[1].args[1].workspace ~= 3
-		or recorded[1].args[1].window ~= restored_browser
-		or recorded[1].args[1].follow ~= false then
-		die("HAL-120: restored browser window on special:tasks was not moved silently to regular workspace 3")
-	end
+	with_fields(specials_mod.list, {
+		tasks = { id = "tasks", key = "T", desc = "Tasks", exe = "webapp chromium ardia https://tasks.example.ts.net", class = ".*-tasks\\.example\\.ts\\.net_.*" },
+		activity = { id = "activity", key = "R", desc = "Activity Monitor", exe = "ghostty +new-window -e btop" },
+	}, function()
+		with_hl({
+			dispatch = function(cmd) table.insert(recorded, cmd) end,
+			exec_cmd = noop,
+			get_windows = function() return {} end,
+			get_active_workspace = function() return regular_ws end,
+			timer = spy_timer(function() return timers end),
+		}, function()
+			-- (a) Restored main browser window landing on special:tasks at w[0] moves silently to workspace 3.
+			local restored_browser = mk_win("0x101", "ardia", "Ardia", tasks_ws)
+			fire("window.open", restored_browser)
+			if #recorded ~= 1 or recorded[1].kind ~= "window.move"
+				or recorded[1].args[1].workspace ~= 3
+				or recorded[1].args[1].window ~= restored_browser
+				or recorded[1].args[1].follow ~= false then
+				die("HAL-120: restored browser window on special:tasks was not moved silently to regular workspace 3")
+			end
 
-	-- (b) Matching webapp window stays on special:tasks.
-	recorded = {}
-	fire("window.open", {
-		address = "0x102",
-		class = "chrome-tasks.example.ts.net__-Default",
-		title = "Tasks",
-		floating = false,
-		mapped = true,
-		workspace = tasks_ws,
-		monitor = mon,
-	})
-	if #recorded ~= 0 then
-		die("HAL-120: matching webapp window was wrongly moved off special:tasks")
-	end
+			-- (b) Matching webapp window stays on special:tasks.
+			recorded = {}
+			fire("window.open", mk_win("0x102", "chrome-tasks.example.ts.net__-Default", "Tasks", tasks_ws))
+			if #recorded ~= 0 then
+				die("HAL-120: matching webapp window was wrongly moved off special:tasks")
+			end
 
-	-- (c) Floating dialog on special:tasks stays untouched.
-	recorded = {}
-	fire("window.open", {
-		address = "0x103",
-		class = "ardia",
-		title = "Open File",
-		floating = true,
-		mapped = true,
-		workspace = tasks_ws,
-		monitor = mon,
-	})
-	if #recorded ~= 0 then
-		die("HAL-120: floating dialog on special:tasks was wrongly moved")
-	end
+			-- (c) Floating dialog on special:tasks stays untouched.
+			recorded = {}
+			fire("window.open", mk_win("0x103", "ardia", "Open File", tasks_ws, true))
+			if #recorded ~= 0 then
+				die("HAL-120: floating dialog on special:tasks was wrongly moved")
+			end
 
-	-- (d) Terminal special without app.class stays on special:activity at w[0].
-	recorded = {}
-	fire("window.open", {
-		address = "0x104",
-		class = "com.mitchellh.ghostty",
-		title = "btop",
-		floating = false,
-		mapped = true,
-		workspace = activity_ws,
-		monitor = mon,
-	})
-	if #recorded ~= 0 then
-		die("HAL-120: class-less terminal special window was wrongly moved off special:activity")
-	end
+			-- (d) Terminal special without app.class stays on special:activity at w[0].
+			recorded = {}
+			fire("window.open", mk_win("0x104", "com.mitchellh.ghostty", "btop", activity_ws))
+			if #recorded ~= 0 then
+				die("HAL-120: class-less terminal special window was wrongly moved off special:activity")
+			end
 
-	-- (e) Startup race: during cold-start launch of special:tasks, a +under-special window
-	--     must not dismiss special:tasks; once launch settles, +under-special dismisses as usual.
-	recorded, timers = {}, {}
-	fire("workspace.created", tasks_ws)
-	local launch_timer = timers[#timers]
-	local raced_browser = {
-		address = "0x105",
-		class = "ardia",
-		floating = false,
-		mapped = true,
-		workspace = regular_ws,
-		monitor = mon,
-		tags = { "under-special" },
-	}
-	local timers_before = #timers
-	fire("window.open_early", raced_browser)
-	if #timers ~= timers_before then
-		die("HAL-120: restored browser window during cold-start launch scheduled special dismissal")
-	end
-	if launch_timer then launch_timer.fn() end
-	fire("window.open_early", raced_browser)
-	if #timers ~= timers_before + 1 then
-		die("HAL-120: post-launch +under-special window did not schedule special dismissal")
-	end
+			-- (e) Startup race: during cold-start launch of special:tasks, a +under-special window
+			--     must not dismiss special:tasks; once launch settles, +under-special dismisses as usual.
+			recorded, timers = {}, {}
+			fire("workspace.created", tasks_ws)
+			local launch_timer = timers[#timers]
+			local raced_browser = mk_win("0x105", "ardia", nil, regular_ws)
+			raced_browser.tags = { "under-special" }
+			local timers_before = #timers
+			fire("window.open_early", raced_browser)
+			if #timers ~= timers_before then
+				die("HAL-120: restored browser window during cold-start launch scheduled special dismissal")
+			end
+			if launch_timer then launch_timer.fn() end
+			fire("window.open_early", raced_browser)
+			if #timers ~= timers_before + 1 then
+				die("HAL-120: post-launch +under-special window did not schedule special dismissal")
+			end
 
-	-- (f) Nil/expired userdata and empty initial class do not crash or dispatch.
-	recorded = {}
-	fire("window.open", nil)
-	fire("window.open", { address = "0x106", class = "ardia", floating = false, workspace = nil })
-	fire("window.open", { address = "0x107", class = "", floating = false, workspace = tasks_ws, monitor = mon })
-	if #recorded ~= 0 then
-		die("HAL-120: nil/empty-class window.open unexpectedly dispatched")
-	end
-
-	specials_mod.list.tasks = orig_tasks
-	specials_mod.list.activity = orig_activity
-	_G.hl.dispatch = orig_dispatch
-	_G.hl.timer = orig_timer
-	_G.hl.exec_cmd = orig_exec
-	_G.hl.get_windows = orig_get_windows
-	_G.hl.get_active_workspace = orig_get_active_ws
+			-- (f) Nil/expired userdata and empty initial class do not crash or dispatch.
+			recorded = {}
+			fire("window.open", nil)
+			fire("window.open", { address = "0x106", class = "ardia", floating = false, workspace = nil })
+			fire("window.open", { address = "0x107", class = "", floating = false, workspace = tasks_ws, monitor = mon })
+			if #recorded ~= 0 then
+				die("HAL-120: nil/empty-class window.open unexpectedly dispatched")
+			end
+		end)
+	end)
 end
 
 -- Regression test: util.set_bar_position toggles bar_bottom and flips gaps_out edge cleanly;
