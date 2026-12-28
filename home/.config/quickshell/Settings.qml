@@ -149,8 +149,8 @@ Singleton {
 	readonly property var accentPresets: uiChoices.accents ?? []
 
 	function refresh(): void {
-		if (!hyprDescribe.running && hyprOptions.length === 0)
-			hyprDescribe.running = true;
+		if (!hyprDescribe.busy && hyprOptions.length === 0)
+			hyprDescribe.run();
 		Hyprland.refreshMonitors();
 		monitorsAllQuery.run();
 		refreshUi(Object.keys(root.uiChoices).length === 0);
@@ -1118,8 +1118,8 @@ Singleton {
 				root.lastError = said.replace(/^error: .*?:1: /, "");
 				hyprDescribe.answer = undefined;
 			}
-			if (!Hypr.evalBusy && !hyprDescribe.running)
-				hyprDescribe.running = true;
+			if (!Hypr.evalBusy && !hyprDescribe.busy)
+				hyprDescribe.run();
 		});
 	}
 
@@ -1252,20 +1252,18 @@ Singleton {
 		}
 	}
 
-	Process {
+	CommandRunner {
 		id: hyprDescribe
 		property var answer
 		command: ["hyprctl", "descriptions", "-j"]
-		stdout: StdioCollector {
-			onStreamFinished: {
-				if (this.text === hyprDescribe.answer)
-					return;
-				try {
-					root.hyprOptions = JSON.parse(this.text);
-					hyprDescribe.answer = this.text;
-				} catch (e) {
-					root.lastError = "hyprctl descriptions: " + e;
-				}
+		onFinished: (code, out) => {
+			if (code !== 0 || !out.trim() || out === hyprDescribe.answer)
+				return;
+			try {
+				root.hyprOptions = JSON.parse(out);
+				hyprDescribe.answer = out;
+			} catch (e) {
+				root.lastError = "hyprctl descriptions: " + e;
 			}
 		}
 	}
@@ -1347,7 +1345,7 @@ Singleton {
 		onSaved: {
 			if (root.reloadWhenSaved) {
 				root.reloadWhenSaved = false;
-				Hypr.reload(() => { if (!hyprDescribe.running) hyprDescribe.running = true; });
+				Hypr.reload(() => { if (!hyprDescribe.busy) hyprDescribe.run(); });
 			}
 		}
 		onLoaded: root.saved = M.parseTable(this.text(), true)

@@ -69,7 +69,7 @@ Singleton {
 		: "Not connected"
 
 	function btName(d): string {
-		return d.name || d.deviceName || d.address;
+		return (d && (d.name || d.deviceName || d.address)) || "";
 	}
 
 	// Battery level in 0..100 for a Bluetooth device (-1 if unknown): BlueZ Battery1 first,

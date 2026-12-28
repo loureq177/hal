@@ -1375,3 +1375,40 @@ EOF
     [[ "$(readlink -f "$fakehome/.config/hypr/hyprland.lua")" == "$repo_b/home/.config/hypr/hyprland.lua" ]] || fail "did not roll back hyprland.lua to repo_b"
     grep -q "hyprctl reload" "$calls" || fail "did not reload Hyprland on rollback"
 }
+
+@test "hypridle suspend guard skips suspend under sleep block inhibitor and suspends otherwise" {
+    local cmd fakebin log
+    cmd="$(sed -n 's/^\$suspend_if_allowed = //p' "$REPO/home/.config/hypr/hypridle.conf")"
+    [[ -n "$cmd" ]] || fail "missing \$suspend_if_allowed in hypridle.conf"
+
+    fakebin="$BATS_TEST_TMPDIR/bin"
+    log="$BATS_TEST_TMPDIR/systemctl.log"
+    mkdir -p "$fakebin"
+    cat >"$fakebin/busctl" <<'SH'
+#!/usr/bin/env bash
+printf 's "%s"\n' "${FAKE_BLOCK_INHIBITED:-}"
+SH
+    cat >"$fakebin/systemctl" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$log"
+SH
+    chmod +x "$fakebin/busctl" "$fakebin/systemctl"
+
+    # 1. Active sleep block inhibitor (e.g. T3 Code or hal run): skips systemctl suspend cleanly.
+    : >"$log"
+    run env PATH="$fakebin:/usr/bin:/bin" FAKE_BLOCK_INHIBITED="sleep:idle:handle-lid-switch" sh -c "$cmd"
+    assert_status 0
+    [[ ! -s "$log" ]] || fail "suspended despite active sleep block inhibitor: $(cat "$log")"
+
+    # 2. Only idle inhibitor (no sleep block): suspends normally.
+    : >"$log"
+    run env PATH="$fakebin:/usr/bin:/bin" FAKE_BLOCK_INHIBITED="idle:handle-lid-switch" sh -c "$cmd"
+    assert_status 0
+    grep -qx "suspend" "$log" || fail "did not suspend when only idle was inhibited"
+
+    # 3. No inhibitors: suspends normally.
+    : >"$log"
+    run env PATH="$fakebin:/usr/bin:/bin" FAKE_BLOCK_INHIBITED="" sh -c "$cmd"
+    assert_status 0
+    grep -qx "suspend" "$log" || fail "did not suspend when no block inhibitor was active"
+}
