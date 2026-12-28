@@ -20,12 +20,6 @@ Item {
 	property real shadowOpacity: 0.45
 	property bool shadowClipBottom: false
 
-	// The stroke is centred on the path: half of it in from the edge.
-	readonly property real i: borderWidth / 2
-	readonly property real r: Math.max(0, Math.min(radius, width / 2, height / 2) - i)
-	// The handle that puts the cubic's midpoint on |x|^p + |y|^p = 1.
-	readonly property real k: Theme.squircleHandle(r, power)
-
 	RectangularShadow {
 		visible: root.shadow
 		x: 0
@@ -51,32 +45,8 @@ Item {
 			strokeWidth: root.borderWidth
 			joinStyle: ShapePath.RoundJoin
 
-			startX: root.i + root.r
-			startY: root.i
-
-			PathLine { x: root.width - root.i - root.r; y: root.i }
-			PathCubic {
-				x: root.width - root.i; y: root.i + root.r
-				control1X: root.width - root.i - root.k; control1Y: root.i
-				control2X: root.width - root.i; control2Y: root.i + root.k
-			}
-			PathLine { x: root.width - root.i; y: root.height - root.i - root.r }
-			PathCubic {
-				x: root.width - root.i - root.r; y: root.height - root.i
-				control1X: root.width - root.i; control1Y: root.height - root.i - root.k
-				control2X: root.width - root.i - root.k; control2Y: root.height - root.i
-			}
-			PathLine { x: root.i + root.r; y: root.height - root.i }
-			PathCubic {
-				x: root.i; y: root.height - root.i - root.r
-				control1X: root.i + root.k; control1Y: root.height - root.i
-				control2X: root.i; control2Y: root.height - root.i - root.k
-			}
-			PathLine { x: root.i; y: root.i + root.r }
-			PathCubic {
-				x: root.i + root.r; y: root.i
-				control1X: root.i; control1Y: root.i + root.k
-				control2X: root.i + root.k; control2Y: root.i
+			PathSvg {
+				path: Theme.squirclePath(root.width, root.height, root.radius, root.power, root.borderWidth / 2)
 			}
 		}
 	}

@@ -26,9 +26,12 @@ ShellRoot {
 
 		StyledText { text: "Runtime smoke" }
 		LineIcon { name: "terminal" }
+		AppIcon { lineIcon: "terminal" }
 		HotkeyHint { key: "K" }
 		TextButton { text: "Apply"; icon: "check"; key: "A" }
 		IconButton { icon: "x" }
+		PillBar { model: [{ key: "a", label: "A" }] }
+		ScrubSlider { width: 80; height: 20; fraction: 0.5 }
 		Toggle { on: true }
 		SectionDivider { title: "General" }
 		EmptyState { icon: "bell-off"; text: "Quiet" }

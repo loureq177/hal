@@ -161,6 +161,20 @@ Singleton {
 	function squircleHandle(r: real, power: real): real {
 		return r * (1 - (8 * Math.pow(2, -1 / Math.max(1, power)) - 4) / 3);
 	}
+	// Closed SVG superellipse contour (inset shifts inward, e.g. strokeWidth / 2 or borderWidth).
+	function squirclePath(w: real, h: real, radius: real, power: real, inset: real): string {
+		if (w <= 0 || h <= 0)
+			return "";
+		var i = Math.max(0, Math.min(inset, w / 2, h / 2));
+		var r = Math.max(0, Math.min(radius, w / 2, h / 2) - i);
+		var k = squircleHandle(r, power);
+		var x0 = i, y0 = i, x1 = w - i, y1 = h - i;
+		return "M " + (x0 + r) + " " + y0
+			+ " L " + (x1 - r) + " " + y0 + " C " + (x1 - k) + " " + y0 + " " + x1 + " " + (y0 + k) + " " + x1 + " " + (y0 + r)
+			+ " L " + x1 + " " + (y1 - r) + " C " + x1 + " " + (y1 - k) + " " + (x1 - k) + " " + y1 + " " + (x1 - r) + " " + y1
+			+ " L " + (x0 + r) + " " + y1 + " C " + (x0 + k) + " " + y1 + " " + x0 + " " + (y1 - k) + " " + x0 + " " + (y1 - r)
+			+ " L " + x0 + " " + (y0 + r) + " C " + x0 + " " + (y0 + k) + " " + (x0 + k) + " " + y0 + " " + (x0 + r) + " " + y0 + " Z";
+	}
 	// Derived by apply-ui from rounding.window (two thirds, then 0.6 of that).
 	readonly property int roundingElement: ui?.derived?.rounding_element ?? Math.max(6, Math.round(roundingWindow * 2 / 3))
 	readonly property int roundingSubtle: ui?.derived?.rounding_subtle ?? Math.max(3, Math.round(roundingElement * 0.6))

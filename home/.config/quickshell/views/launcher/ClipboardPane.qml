@@ -450,11 +450,8 @@ LauncherPane {
 				IconButton {
 					id: copyPathButton
 					visible: card.image !== null
+					compact: true
 					icon: "copy"
-					iconSize: 14
-					outlined: false
-					implicitWidth: Theme.controlHeightSmall
-					implicitHeight: Theme.controlHeightSmall
 					onClicked: pane.copyImagePath(card.modelData)
 
 					Tip {
@@ -466,11 +463,8 @@ LauncherPane {
 				}
 
 				IconButton {
+					compact: true
 					icon: "maximize-2"
-					iconSize: 14
-					outlined: false
-					implicitWidth: Theme.controlHeightSmall
-					implicitHeight: Theme.controlHeightSmall
 					onClicked: {
 						card.view.currentIndex = card.index;
 						pane.expanded = true;
@@ -478,12 +472,9 @@ LauncherPane {
 				}
 
 				IconButton {
+					compact: true
 					icon: "x"
-					iconSize: 14
-					outlined: false
 					danger: true
-					implicitWidth: Theme.controlHeightSmall
-					implicitHeight: Theme.controlHeightSmall
 					onClicked: pane.remove(card.modelData)
 				}
 			}
@@ -598,12 +589,9 @@ LauncherPane {
 			}
 
 			IconButton {
+				compact: true
 				icon: "trash"
-				iconSize: 14
-				outlined: false
 				danger: true
-				implicitWidth: Theme.controlHeightSmall
-				implicitHeight: Theme.controlHeightSmall
 				onClicked: {
 					if (pane.current)
 						pane.remove(pane.current);
@@ -611,11 +599,8 @@ LauncherPane {
 			}
 
 			IconButton {
+				compact: true
 				icon: "x"
-				iconSize: 14
-				outlined: false
-				implicitWidth: Theme.controlHeightSmall
-				implicitHeight: Theme.controlHeightSmall
 				onClicked: pane.expanded = false
 			}
 		}

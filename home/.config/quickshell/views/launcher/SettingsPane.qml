@@ -17,8 +17,6 @@ LauncherPane {
 	readonly property string firstSection: Settings.pages[0]?.key ?? "displays"
 	// Active category key from Settings.pages or "changed".
 	property string section: firstSection
-	// Which column holds keyboard focus while browsing the 2-column view: "rail" or "list".
-	property string focusPane: "rail"
 	// Where browsing was before entering a submode, to restore on leave().
 	property string browseQuery: ""
 	property int browseIndex: 0
@@ -30,7 +28,7 @@ LauncherPane {
 	readonly property string filterQuery: mode === "type" || mode === "bind" ? browseQuery.trim() : q
 	readonly property bool searching: mode === "browse" && q !== ""
 	readonly property bool showRail: mode === "browse" ? q === "" : browseQuery.trim() === ""
-	readonly property bool railFocused: showRail && mode === "browse" && focusPane === "rail"
+	readonly property bool railFocused: layout.railFocused
 	readonly property var liveEditing: editing ? (Settings.entries.find(e => e.id === editing.id) ?? editing) : null
 	readonly property var currentRow: !railFocused ? (list.items[list.currentIndex] ?? null) : null
 	readonly property var current: mode === "browse" ? (currentRow?.entry ?? null) : liveEditing
@@ -69,7 +67,7 @@ LauncherPane {
 		if (section === "changed" && changedEntries.length === 0) {
 			section = firstSection;
 			if (mode === "browse")
-				focusPane = "rail";
+				layout.focusRail();
 		}
 	}
 
@@ -142,7 +140,7 @@ LauncherPane {
 		: mode === "arrange" ? 380
 		: Math.min(Theme.listHeight, list.preferredHeight + layout.footerHeight)
 	error: Settings.lastError
-	canGoBack: mode !== "browse" || q !== "" || focusPane === "list" || Panels.returnTo !== null
+	canGoBack: mode !== "browse" || q !== "" || layout.focusPane === "list" || Panels.returnTo !== null
 
 	function score(e: var): int {
 		return Search.settingScore(e, filterQuery, true);
@@ -156,7 +154,7 @@ LauncherPane {
 		editing = null;
 		browseQuery = "";
 		section = key;
-		focusPane = "rail";
+		layout.focusRail();
 		if (wasSub || query !== "")
 			pane.queryRequested("");
 	}
@@ -180,24 +178,17 @@ LauncherPane {
 	}
 
 	function step(delta: int, repeat: bool): void {
-		if (mode === "arrange") {
+		if (mode === "arrange")
 			arrangement.move(0, delta);
-		} else if (railFocused) {
-			layout.railView.step(delta, repeat);
-		} else if (mode !== "type") {
-			list.step(delta, repeat);
-		}
+		else if (mode !== "type")
+			layout.step(delta, repeat);
 	}
 
 	function tab(delta: int, repeat: bool): void {
-		if (mode === "arrange") {
+		if (mode === "arrange")
 			arrangement.choose(delta);
-		} else if (mode === "browse" && showRail) {
-			if (!repeat)
-				focusPane = focusPane === "rail" ? (list.count > 0 ? "list" : "rail") : "rail";
-		} else if (mode !== "type") {
-			list.step(delta, repeat);
-		}
+		else if (mode !== "type")
+			layout.tab(delta, repeat);
 	}
 
 	function stepColumn(delta: int, repeat: bool): void {
@@ -206,8 +197,7 @@ LauncherPane {
 			return;
 		}
 		if (railFocused) {
-			if (delta > 0 && !repeat && list.count > 0)
-				focusPane = "list";
+			layout.stepColumn(delta, repeat);
 			return;
 		}
 		if (mode === "browse" && Settings.canStep(current)) {
@@ -217,9 +207,7 @@ LauncherPane {
 		if (repeat)
 			return;
 		if (delta < 0) {
-			if (mode === "browse" && showRail)
-				focusPane = "rail";
-			else
+			if (!layout.backToRail())
 				back();
 		} else {
 			var row = list.items[list.currentIndex];
@@ -245,8 +233,7 @@ LauncherPane {
 			return;
 		}
 		if (railFocused) {
-			if (list.count > 0)
-				focusPane = "list";
+			layout.focusList();
 			return;
 		}
 		list.activate();
@@ -260,8 +247,8 @@ LauncherPane {
 		} else if (Panels.returnTo && section === returnSection) {
 			returnSection = "";
 			return Panels.goBack();
-		} else if (focusPane === "list" && showRail) {
-			focusPane = "rail";
+		} else if (layout.backToRail()) {
+			return true;
 		} else if (Panels.returnTo) {
 			returnSection = "";
 			return Panels.goBack();
@@ -272,12 +259,12 @@ LauncherPane {
 	}
 
 	function home(): bool {
-		if (mode === "browse" && q === "" && focusPane === "rail")
+		if (mode === "browse" && q === "" && layout.focusPane === "rail")
 			return false;
 		mode = "browse";
 		editing = null;
 		browseQuery = "";
-		focusPane = "rail";
+		layout.focusRail();
 		if (query !== "")
 			pane.queryRequested("");
 		return true;
@@ -286,7 +273,7 @@ LauncherPane {
 	function openSection(key: string): void {
 		removal.reset();
 		section = key;
-		focusPane = "list";
+		layout.focusPane = "list";
 		pane.queryRequested("");
 	}
 
@@ -294,7 +281,7 @@ LauncherPane {
 	// Slider settings stay in browse mode so ←/→ adjust immediately without hijacking the input bar.
 	function edit(e: var): void {
 		section = e.section || firstSection;
-		focusPane = "list";
+		layout.focusPane = "list";
 		pane.queryRequested("");
 		Qt.callLater(() => {
 			var i = list.items.findIndex(it => it.entry?.id === e.id);
@@ -319,9 +306,9 @@ LauncherPane {
 		if (mode !== "browse" || railFocused || !current || current.readOnly)
 			return;
 		if (current.kind === "int" || current.kind === "float" || current.kind === "text" || current.kind === "color")
-			startType(current);
+			enterSubmode("type", current, Settings.inputText(current));
 		else if (current.kind === "enum" && Settings.hasSlider(current))
-			startChoose(current);
+			enterSubmode("choose", current, "");
 	}
 
 	function removeValue(): void {
@@ -355,9 +342,7 @@ LauncherPane {
 				openSection(String(params.section));
 			} else {
 				section = firstSection;
-				focusPane = "rail";
-				layout.railView.rewind();
-				list.rewind();
+				layout.reset();
 			}
 			if (params?.query)
 				pane.queryRequested(String(params.query));
@@ -414,24 +399,20 @@ LauncherPane {
 		return true;
 	}
 
-	function startChoose(e: var): void {
+	function enterSubmode(nextMode: string, e: var, nextQuery): void {
 		browseQuery = query;
 		browseIndex = list.currentIndex;
 		editing = e;
-		mode = "choose";
-		list.currentIndex = 0;
+		if (nextMode === "arrange")
+			arrangement.load();
+		mode = nextMode;
+		if (nextMode === "choose")
+			list.currentIndex = 0;
 		Settings.clearError();
-		pane.queryRequested("");
-	}
-
-	function startType(e: var): void {
-		browseQuery = query;
-		browseIndex = list.currentIndex;
-		editing = e;
-		mode = "type";
-		Settings.clearError();
-		pane.queryRequested(Settings.inputText(e));
-		Qt.callLater(() => pane.selectAllRequested());
+		if (nextQuery !== undefined)
+			pane.queryRequested(nextQuery);
+		if (nextMode === "type")
+			Qt.callLater(() => pane.selectAllRequested());
 	}
 
 	function enter(e: var): void {
@@ -466,28 +447,14 @@ LauncherPane {
 		// Slider settings adjust directly inline with ←/→ or pointer drag; Ctrl+E opens exact value input.
 		if (Settings.hasSlider(e))
 			return;
-		if (e.kind === "shortcut") {
-			browseQuery = query;
-			browseIndex = list.currentIndex;
-			editing = e;
-			mode = "bind";
-			Settings.clearError();
-			return;
-		}
-		if (e.kind === "arrange") {
-			browseQuery = query;
-			browseIndex = list.currentIndex;
-			editing = e;
-			arrangement.load();
-			mode = "arrange";
-			Settings.clearError();
-			pane.queryRequested("");
-			return;
-		}
-		if (e.kind === "enum")
-			startChoose(e);
+		if (e.kind === "shortcut")
+			enterSubmode("bind", e, undefined);
+		else if (e.kind === "arrange")
+			enterSubmode("arrange", e, "");
+		else if (e.kind === "enum")
+			enterSubmode("choose", e, "");
 		else
-			startType(e);
+			enterSubmode("type", e, Settings.inputText(e));
 	}
 
 	function pick(value: var): void {
@@ -559,7 +526,7 @@ LauncherPane {
 		railVisible: pane.showRail
 		items: pane.railItems
 		activeKey: pane.section
-		railFocused: pane.railFocused
+		listView: list
 		railDimmed: pane.mode !== "browse"
 		footerVisible: pane.mode !== "arrange"
 		footerDetail: pane.footerDetail
@@ -583,11 +550,9 @@ LauncherPane {
 				spacing: 8
 
 				IconButton {
-					implicitWidth: Theme.controlHeightSmall
-					implicitHeight: Theme.controlHeightSmall
+					compact: true
 					icon: "chevron-left"
 					iconSize: 16
-					outlined: false
 					onClicked: pane.leave()
 				}
 
@@ -642,7 +607,7 @@ LauncherPane {
 			onCurrentIndexChanged: removal.reset()
 			onPointerPicked: {
 				if (pane.mode === "browse" && pane.railFocused)
-					pane.focusPane = "list";
+					layout.focusList();
 			}
 
 			// Displays and audio answer later than the keypress: keep selection steady.
@@ -663,43 +628,21 @@ LauncherPane {
 						return [];
 					var activeVal = liveEditing.value;
 					var typed = liveEditing.custom ? liveEditing.custom(pane.q) : undefined;
-					var made = v => ({
-						label: liveEditing.customLabel ? liveEditing.customLabel(v) : String(v),
-						value: v,
-						swatch: liveEditing.presets || (liveEditing.custom && typeof v === "string") ? v : undefined
-					});
 					var baseChoices = Array.isArray(liveEditing.choices) ? liveEditing.choices : [];
-					var extras = Array.isArray(liveEditing.extraChoices) ? liveEditing.extraChoices : [];
-					var hasExtras = extras.length > 0 || !!liveEditing.remove;
-					var primary = baseChoices.map(c => hasExtras ? Object.assign({ heading: "Shortcut" }, c) : c);
-					var removeChoice = liveEditing.remove ? [{
-						label: liveEditing.label,
-						value: "__remove__",
-						lineIcon: "trash",
-						heading: "Remove",
-						confirm: "remove " + liveEditing.label.toLowerCase(),
-						isRemove: true
-					}] : [];
-					var choices = primary.concat(typed !== undefined && !baseChoices.some(c => c.value === typed) ? [made(typed)] : [], extras, removeChoice);
+					var choices = typed !== undefined && !baseChoices.some(c => c.value === typed)
+						? baseChoices.concat([{ label: liveEditing.customLabel ? liveEditing.customLabel(typed) : String(typed), value: typed }])
+						: baseChoices;
 					var ranked = Search.rank(choices, c => typed !== undefined && c.value === typed ? -1000
-						: c.matchKey && pane.q.length === 1 && c.matchKey === pane.q.toUpperCase() ? -100
 						: Search.matchScore([[String(c.label), 0]], pane.q));
 					return ranked.map(c => {
 						var active = c.active !== undefined ? !!c.active : c.value === activeVal;
 						return {
 							label: String(c.label),
-							subtitle: active && c.swatch ? "Now" : "",
 							heading: pane.q !== "" ? "" : (c.heading ?? ""),
-							lineIcon: c.lineIcon ? c.lineIcon : c.swatch ? "" : active ? "check" : "",
-							swatch: c.swatch,
+							lineIcon: c.lineIcon ? c.lineIcon : active ? "check" : "",
 							confirm: c.confirm,
 							run: () => {
-								if (c.isRemove) {
-									liveEditing.remove();
-									pane.leave();
-								} else {
-									pane.pick(c.value);
-								}
+								pane.pick(c.value);
 								return false;
 							}
 						};

@@ -346,8 +346,8 @@ Singleton {
 	}
 
 	// Single-flight hyprsunset command: slider drags and ramp steps coalesce to the latest value.
-	function sendNightLight(cmd: string): void {
-		nightLightApply.run(["sh", "-c", cmd]);
+	function sendNightLight(k: int): void {
+		nightLightApply.run(["hyprctl", "hyprsunset", "temperature", String(k)]);
 	}
 
 	function _rampTriggerSec(hhmm: string): int {
@@ -373,8 +373,10 @@ Singleton {
 	function _finishNightLightRamp(toOn: bool, targetK: int): void {
 		nightLightRamp.stop();
 		nightLightCurrentKelvin = targetK;
-		sendNightLight(toOn ? "hyprctl hyprsunset temperature " + targetK
-			: "hyprctl hyprsunset temperature 6000 && hyprctl hyprsunset identity");
+		if (toOn)
+			sendNightLight(targetK);
+		else
+			nightLightApply.run(["sh", "-c", "hyprctl hyprsunset temperature 6000 && hyprctl hyprsunset identity"]);
 		reloadIfNeutral();
 	}
 
@@ -404,7 +406,7 @@ Singleton {
 		var k = Math.round(nightLightRamp.from + (nightLightRamp.to - nightLightRamp.from) * eased);
 		if (k !== nightLightCurrentKelvin) {
 			nightLightCurrentKelvin = k;
-			sendNightLight("hyprctl hyprsunset temperature " + k);
+			sendNightLight(k);
 		}
 	}
 
@@ -460,7 +462,7 @@ Singleton {
 		nightLight = true;
 		nightLightKelvin = kelvin;
 		nightLightCurrentKelvin = kelvin;
-		sendNightLight("hyprctl hyprsunset temperature " + kelvin);
+		sendNightLight(kelvin);
 		nightLightSave.restart();
 	}
 

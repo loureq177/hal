@@ -136,6 +136,19 @@ function scales() {
 	return SCALES.slice();
 }
 
+function savedDisplayOutputs(savedDisplays) {
+	var outputSet = {};
+	for (const k of Object.keys(savedDisplays || {})) {
+		if (isLayoutKey(k)) {
+			for (const o of Object.keys(savedDisplays[k] ?? {}))
+				outputSet[o] = true;
+		} else {
+			outputSet[k] = true;
+		}
+	}
+	return Object.keys(outputSet);
+}
+
 function deleteDisplayFields(savedDisplays, outputs, fields, dropKeys) {
 	var kept = Object.assign({}, savedDisplays);
 	for (const k of (dropKeys || []))
@@ -631,6 +644,14 @@ function quickAppWithKey(data, name, nextKey) {
 		return Object.assign({}, s, { key: norm });
 	});
 	return Object.assign({}, data, { specials: specials, freeKeys: updateFreeKeys(data.freeKeys, oldKey, norm) });
+}
+
+function quickAppWithApp(data, name, appName) {
+	if (!data || !Array.isArray(data.specials))
+		return data;
+	return Object.assign({}, data, {
+		specials: data.specials.map(x => x.name === name ? Object.assign({}, x, { app: appName }) : x)
+	});
 }
 
 function quickAppWithout(data, name) {

@@ -14,6 +14,17 @@ Scope {
 		return JSON.stringify({ ok: false, error: String(msg) });
 	}
 
+	function listOk(items, extra): string {
+		return ok(Object.assign({ count: items.length }, extra ?? ({}), { items: items }));
+	}
+
+	function runOp(ops, key: string, unknownErr: string, snapFn): string {
+		if (!Object.keys(ops).includes(key))
+			return err(unknownErr);
+		var res = ops[key]();
+		return snapFn ? (res ? err(res) : ok(snapFn())) : res;
+	}
+
 	function parseBool(raw): var {
 		var s = String(raw || "").trim().toLowerCase();
 		if (s === "on" || s === "true" || s === "1" || s === "yes")
@@ -52,18 +63,15 @@ Scope {
 		)) ?? null;
 	}
 
-	function parseDeltaOrAbs(raw, current: real, min, max, isFloat: bool): var {
+	function parseDeltaOrAbs(raw, current: real, min, max): var {
 		var s = String(raw || "").trim();
-		var n = isFloat ? parseFloat(s) : parseInt(s, 10);
+		var n = parseInt(s, 10);
 		if (isNaN(n))
 			return null;
 		var delta = s.startsWith("+") || s.startsWith("-");
-		var next = delta ? current + n : n;
-		if (min !== undefined && min !== null)
-			next = Math.max(min, next);
-		if (max !== undefined && max !== null)
-			next = Math.min(max, next);
-		return { value: next, delta: delta, rawNum: n };
+		var lo = min ?? 0;
+		var hi = max ?? 100;
+		return { value: Math.max(lo, Math.min(hi, delta ? current + n : n)), delta: delta, rawNum: n };
 	}
 
 	function requirePref(key: string): string {
@@ -271,106 +279,76 @@ Scope {
 			if (dom === "status")
 				return root.ok(root.modesSnapshot());
 			if (dom === "focus" || dom === "dnd") {
-				if (act === "status")
-					return root.ok({ focus: Modes.focus, focusLeft: Modes.focusLeft, focusUntil: Modes.focusUntil, focusDim: !!Prefs.values.focusDim, focusWallpaper: !!Prefs.values.focusWallpaper });
-				if (act === "on") {
-					var mins = parseInt(value || "0", 10);
-					Modes.focusFor(isNaN(mins) || mins < 0 ? 0 : mins, 0);
-				} else if (act === "off") {
-					Modes.focus = false;
-				} else if (act === "toggle") {
-					if (Modes.focus)
-						Modes.focus = false;
-					else
-						Modes.focusFor(0, 0);
-				} else if (act === "dim" || act === "wallpaper") {
+				var snap = () => ({ focus: Modes.focus, focusLeft: Modes.focusLeft, focusUntil: Modes.focusUntil, focusDim: !!Prefs.values.focusDim, focusWallpaper: !!Prefs.values.focusWallpaper });
+				var setPref = () => {
 					var bv = root.parseBool(value);
 					if (bv === null)
-						return root.err("expected on/off for focus " + act);
+						return "expected on/off for focus " + act;
 					Prefs.set(act === "dim" ? "focusDim" : "focusWallpaper", bv);
-				} else {
-					return root.err("unknown focus action: " + act);
-				}
-				return root.ok({ focus: Modes.focus, focusLeft: Modes.focusLeft, focusDim: !!Prefs.values.focusDim, focusWallpaper: !!Prefs.values.focusWallpaper });
+				};
+				return root.runOp({
+					status: () => null,
+					on: () => { var m = parseInt(value || "0", 10); Modes.focusFor(isNaN(m) || m < 0 ? 0 : m, 0); },
+					off: () => { Modes.focus = false; },
+					toggle: () => { if (Modes.focus) Modes.focus = false; else Modes.focusFor(0, 0); },
+					dim: setPref, wallpaper: setPref
+				}, act, "unknown focus action: " + act, snap);
 			}
 			if (dom === "nightlight") {
-				if (act === "status")
-					return root.ok({ nightLight: Modes.nightLight, kelvin: Modes.nightLightKelvin, strength: Modes.nightLightStrength, nightStart: Modes.nightStart, dayStart: Modes.dayStart });
-				if (act === "on" || act === "off" || act === "toggle") {
-					root.applyToggle(act, Modes.nightLight, () => Modes.toggleNightLight());
-				} else if (act === "kelvin") {
-					var k = parseInt(value || "", 10);
-					if (isNaN(k) || k < 1500 || k > 6500)
-						return root.err("kelvin must be 1500..6500");
-					Modes.setNightLightKelvin(k);
-				} else if (act === "schedule") {
-					var parts = String(value || "").split(",");
-					if (parts.length !== 2 || !Modes.setSchedule(parts[0].trim(), parts[1].trim()))
-						return root.err("schedule expects HH:MM,HH:MM (24-hour)");
-				} else {
-					return root.err("unknown nightlight action: " + act);
-				}
-				return root.ok({ nightLight: Modes.nightLight, kelvin: Modes.nightLightKelvin, nightStart: Modes.nightStart, dayStart: Modes.dayStart });
+				var nsnap = () => ({ nightLight: Modes.nightLight, kelvin: Modes.nightLightKelvin, strength: Modes.nightLightStrength, nightStart: Modes.nightStart, dayStart: Modes.dayStart });
+				var tog = () => { root.applyToggle(act, Modes.nightLight, () => Modes.toggleNightLight()); };
+				return root.runOp({
+					status: () => null, on: tog, off: tog, toggle: tog,
+					kelvin: () => {
+						var k = parseInt(value || "", 10);
+						if (isNaN(k) || k < 1500 || k > 6500)
+							return "kelvin must be 1500..6500";
+						Modes.setNightLightKelvin(k);
+					},
+					schedule: () => {
+						var parts = String(value || "").split(",");
+						if (parts.length !== 2 || !Modes.setSchedule(parts[0].trim(), parts[1].trim()))
+							return "schedule expects HH:MM,HH:MM (24-hour)";
+					}
+				}, act, "unknown nightlight action: " + act, nsnap);
 			}
 			if (dom === "record" || dom === "recording") {
-				if (act === "status")
-					return root.ok({ recording: Modes.recording, state: Modes.recordingState });
-				if (act === "start")
-					Modes.startRecording();
-				else if (act === "stop")
-					Modes.stopRecording();
-				else if (act === "audio" || act === "mic" || act === "cam") {
+				var rsnap = () => ({ recording: Modes.recording, state: Modes.recordingState });
+				var src = () => {
 					var rv = root.parseBool(value);
 					if (rv === null)
-						return root.err("expected on/off for record " + act);
+						return "expected on/off for record " + act;
 					Modes.setRecordSource(act, rv);
-				} else {
-					return root.err("unknown record action: " + act);
-				}
-				return root.ok({ recording: Modes.recording, state: Modes.recordingState });
+				};
+				return root.runOp({
+					status: () => null,
+					start: () => { Modes.startRecording(); },
+					stop: () => { Modes.stopRecording(); },
+					audio: src, mic: src, cam: src
+				}, act, "unknown record action: " + act, rsnap);
 			}
 			return root.err("unknown mode domain: " + dom);
 		}
 
 		function audio(action: string, target: string, value: string): string {
 			var act = String(action || "status").toLowerCase();
-			if (act === "status")
-				return root.ok(root.audioSnapshot());
-			if (act === "vol" || act === "volume") {
-				var rawVol = String(value || target || "").trim();
-				var parsed = root.parseDeltaOrAbs(rawVol, Audio.volume, 0, 100, false);
+			var arg = value || target;
+			var volOp = () => {
+				var raw = String(arg || "").trim();
+				var parsed = root.parseDeltaOrAbs(raw, Audio.volume);
 				if (!parsed)
-					return root.err((rawVol.startsWith("+") || rawVol.startsWith("-") ? "invalid volume delta: " : "invalid volume: ") + rawVol);
-				if (parsed.delta)
-					Audio.step(parsed.rawNum);
-				else
-					Audio.setVolume(parsed.value);
+					return root.err((raw.startsWith("+") || raw.startsWith("-") ? "invalid volume delta: " : "invalid volume: ") + raw);
+				if (parsed.delta) Audio.step(parsed.rawNum); else Audio.setVolume(parsed.value);
 				return root.ok({ volume: Audio.volume, muted: Audio.muted });
-			}
-			if (act === "mute") {
-				root.applyToggle(value || target, Audio.muted, () => Audio.toggleMute());
-				return root.ok({ volume: Audio.volume, muted: Audio.muted });
-			}
-			if (act === "mic" || act === "mic-volume") {
-				var mv = parseInt(String(value || target || ""), 10);
-				if (isNaN(mv))
+			};
+			var micOp = () => {
+				var mv = root.parseDeltaOrAbs(arg, Audio.inputVolume);
+				if (!mv)
 					return root.err("invalid mic volume");
-				Audio.setInputVolume(Math.max(0, Math.min(100, mv)));
+				Audio.setInputVolume(mv.value);
 				return root.ok({ inputVolume: Audio.inputVolume, inputMuted: Audio.inputMuted });
-			}
-			if (act === "mic-mute") {
-				root.applyToggle(value || target, Audio.inputMuted, () => Audio.toggleInputMute());
-				return root.ok({ inputVolume: Audio.inputVolume, inputMuted: Audio.inputMuted });
-			}
-			if (act === "call-mute") {
-				var cm = root.parseBool(value || target);
-				if (cm === null)
-					Audio.toggleCallMute();
-				else
-					Audio.setCallMute(cm);
-				return root.ok({ mutedForCall: Audio.mutedForCall, inputMuted: Audio.inputMuted });
-			}
-			if (act === "stream-volume" || act === "stream-mute" || act === "stream-focus") {
+			};
+			var streamOp = () => {
 				if (String(target || "").trim() === "")
 					return root.err("audio stream target required");
 				var match = root.findByIdOrText(Audio.streams, target, n => n.id, n => Audio.streamTitle(n));
@@ -381,7 +359,7 @@ Scope {
 					return root.ok({ focused: match.id, title: Audio.streamTitle(match) });
 				}
 				if (act === "stream-volume") {
-					var sv = root.parseDeltaOrAbs(value, Audio.streamVolume(match), 0, 100, false);
+					var sv = root.parseDeltaOrAbs(value, Audio.streamVolume(match));
 					if (!sv)
 						return root.err("invalid stream volume");
 					Audio.setStreamVolume(match, sv.value);
@@ -389,8 +367,8 @@ Scope {
 					root.applyToggle(value, !!(match.audio && match.audio.muted), () => Audio.toggleStreamMute(match));
 				}
 				return root.ok({ id: match.id, title: Audio.streamTitle(match), volume: Audio.streamVolume(match), muted: !!(match.audio && match.audio.muted) });
-			}
-			if (act === "sink" || act === "source") {
+			};
+			var deviceOp = () => {
 				if (String(target || "").trim() === "")
 					return root.err(act + " device target required");
 				var chosen = root.findByIdOrText(Audio.devices(act === "sink"), target, d => d.value, d => d.label);
@@ -398,17 +376,29 @@ Scope {
 					return root.err(act + " device not found: " + target);
 				Audio.choose(chosen.value);
 				return root.ok({ selected: chosen.value, label: chosen.label });
-			}
-			if (act === "media") {
-				var ma = String(target || "status").trim().toLowerCase();
-				if (ma === "status") {
-					var snap = root.audioSnapshot();
-					return root.ok({ playing: snap.playing, players: snap.players });
+			};
+			return root.runOp({
+				status: () => root.ok(root.audioSnapshot()),
+				vol: volOp, volume: volOp,
+				mute: () => { root.applyToggle(arg, Audio.muted, () => Audio.toggleMute()); return root.ok({ volume: Audio.volume, muted: Audio.muted }); },
+				mic: micOp, "mic-volume": micOp,
+				"mic-mute": () => { root.applyToggle(arg, Audio.inputMuted, () => Audio.toggleInputMute()); return root.ok({ inputVolume: Audio.inputVolume, inputMuted: Audio.inputMuted }); },
+				"call-mute": () => {
+					var cm = root.parseBool(arg);
+					if (cm === null) Audio.toggleCallMute(); else Audio.setCallMute(cm);
+					return root.ok({ mutedForCall: Audio.mutedForCall, inputMuted: Audio.inputMuted });
+				},
+				"stream-volume": streamOp, "stream-mute": streamOp, "stream-focus": streamOp,
+				sink: deviceOp, source: deviceOp,
+				media: () => {
+					if (String(target || "status").trim().toLowerCase() === "status") {
+						var snap = root.audioSnapshot();
+						return root.ok({ playing: snap.playing, players: snap.players });
+					}
+					var res = Audio.mediaControl(target, value);
+					return res.error ? root.err(res.error) : root.ok(res.data);
 				}
-				var res = Audio.mediaControl(target, value);
-				return res.error ? root.err(res.error) : root.ok(res.data);
-			}
-			return root.err("unknown audio action: " + act);
+			}, act, "unknown audio action: " + act);
 		}
 
 		function brightness(action: string, value: string): string {
@@ -418,13 +408,10 @@ Scope {
 			if (Brightness.percent < 0)
 				return root.err("no backlight device available");
 			if (act === "set" || act === "step") {
-				var n = parseInt(value || "", 10);
-				if (isNaN(n))
+				var parsed = root.parseDeltaOrAbs(value, Brightness.percent);
+				if (!parsed)
 					return root.err(act === "set" ? "invalid brightness percent" : "invalid brightness step");
-				if (act === "set")
-					Brightness.setPercent(Math.max(0, Math.min(100, n)));
-				else
-					Brightness.step(n);
+				if (act === "set") Brightness.setPercent(parsed.value); else Brightness.step(parsed.rawNum);
 				return root.ok({ percent: Brightness.percent });
 			}
 			return root.err("unknown brightness action: " + act);
@@ -432,49 +419,41 @@ Scope {
 
 		function notifications(action: string, target: string, arg: string): string {
 			var act = String(action || "list").toLowerCase();
-			if (act === "list") {
-				var items = root.listModelToArray(Notifications.history, r => ({
-					id: r.nid,
-					app: String(r.appName ?? ""),
-					summary: String(r.summary ?? ""),
-					body: String(r.body ?? ""),
-					urgency: r.urgency,
-					time: r.time,
-					actions: root.listModelToArray(r.actions, a => ({ id: String(a.identifier ?? ""), text: String(a.text ?? "") }))
-				}));
-				return root.ok({ count: items.length, toastsCount: Notifications.toasts.count, items: items });
-			}
-			if (act === "clear") {
-				Notifications.clear();
-				return root.ok({ count: Notifications.history.count });
-			}
-			if (act === "dismiss-app") {
-				if (!target)
-					return root.err("app name required");
-				Notifications.dismissApp(target);
-				return root.ok({ dismissedApp: target });
-			}
-			if (act === "dismiss" || act === "activate" || act === "invoke") {
+			var byId = () => {
 				var nid = parseInt(target || "", 10);
 				if (isNaN(nid) || (act === "invoke" && !arg))
 					return root.err(act === "invoke" ? "notification id and action identifier required" : "notification id required");
 				if (Notifications.indexIn(Notifications.history, nid) < 0)
 					return root.err("notification not found: " + nid);
+				if (act === "invoke") {
+					var live = Notifications.live(nid);
+					if (!live || !live.actions.some(a => a.identifier === arg))
+						return root.err("notification action not found: " + nid + "/" + arg);
+					Notifications.invoke(nid, arg);
+					return root.ok({ invoked: nid, action: arg });
+				}
 				if (act === "dismiss") {
 					Notifications.dismiss(nid);
 					return root.ok({ dismissed: nid });
 				}
-				if (act === "activate") {
-					Notifications.activate(nid);
-					return root.ok({ activated: nid });
-				}
-				var live = Notifications.live(nid);
-				if (!live || !live.actions.some(a => a.identifier === arg))
-					return root.err("notification action not found: " + nid + "/" + arg);
-				Notifications.invoke(nid, arg);
-				return root.ok({ invoked: nid, action: arg });
-			}
-			return root.err("unknown notifications action: " + act);
+				Notifications.activate(nid);
+				return root.ok({ activated: nid });
+			};
+			return root.runOp({
+				list: () => root.listOk(root.listModelToArray(Notifications.history, r => ({
+					id: r.nid, app: String(r.appName ?? ""), summary: String(r.summary ?? ""),
+					body: String(r.body ?? ""), urgency: r.urgency, time: r.time,
+					actions: root.listModelToArray(r.actions, a => ({ id: String(a.identifier ?? ""), text: String(a.text ?? "") }))
+				})), { toastsCount: Notifications.toasts.count }),
+				clear: () => { Notifications.clear(); return root.ok({ count: Notifications.history.count }); },
+				"dismiss-app": () => {
+					if (!target)
+						return root.err("app name required");
+					Notifications.dismissApp(target);
+					return root.ok({ dismissedApp: target });
+				},
+				dismiss: byId, activate: byId, invoke: byId
+			}, act, "unknown notifications action: " + act);
 		}
 
 		function net(domain: string, action: string, target: string): string {
@@ -482,51 +461,44 @@ Scope {
 			var act = String(action || "status").toLowerCase();
 			if (dom === "status")
 				return root.ok(root.netSnapshot());
+			var toggleKey = act === "toggle" || root.parseBool(act) !== null ? "toggle" : act;
 			if (dom === "wifi") {
-				if (act === "list") {
-					var nets = (System.wifi?.networks?.values ?? []).filter(Boolean).map(w => ({
-						ssid: String(w.name ?? ""),
-						connected: !!w.connected,
-						known: !!w.known,
-						signal: Math.round(System.signalPercent(w))
-					}));
-					return root.ok({ enabled: System.wifiOn, status: System.wifiStatus, networks: nets });
-				}
-				if (act === "toggle" || root.parseBool(act) !== null)
-					root.applyToggle(act, System.wifiOn, () => System.toggleWifi());
-				else if (act !== "status")
-					return root.err("unknown wifi action: " + act);
-				return root.ok({ wifiOn: System.wifiOn, wifiStatus: System.wifiStatus });
+				var wifiSnap = () => ({ wifiOn: System.wifiOn, wifiStatus: System.wifiStatus });
+				return root.runOp({
+					status: () => root.ok(wifiSnap()),
+					toggle: () => { root.applyToggle(act, System.wifiOn, () => System.toggleWifi()); return root.ok(wifiSnap()); },
+					list: () => root.ok({
+						enabled: System.wifiOn, status: System.wifiStatus,
+						networks: (System.wifi?.networks?.values ?? []).filter(Boolean).map(w => ({
+							ssid: String(w.name ?? ""), connected: !!w.connected, known: !!w.known, signal: Math.round(System.signalPercent(w))
+						}))
+					})
+				}, toggleKey, "unknown wifi action: " + act);
 			}
 			if (dom === "bt" || dom === "bluetooth") {
+				var btSnap = () => ({ btEnabled: System.btEnabled, btStatus: System.btStatus });
 				var devs = System.btAdapter?.devices?.values ?? [];
-				if (act === "list") {
-					var out = devs.filter(Boolean).map(d => ({
-						name: System.btName(d),
-						address: String(d.address ?? ""),
-						paired: !!d.paired,
-						connected: !!d.connected,
-						battery: System.btBattery(d)
-					}));
-					return root.ok({ enabled: System.btEnabled, status: System.btStatus, devices: out });
-				}
-				if (act === "toggle" || root.parseBool(act) !== null) {
-					root.applyToggle(act, System.btEnabled, () => System.toggleBt());
-				} else if (act === "connect" || act === "disconnect") {
+				var connOp = () => {
 					if (String(target || "").trim() === "")
 						return root.err("bluetooth device target required");
 					var found = root.findByIdOrText(devs, target, d => d.address, d => System.btName(d));
 					if (!found)
 						return root.err("bluetooth device not found: " + target);
-					if (act === "connect")
-						found.connect();
-					else
-						found.disconnect();
+					if (act === "connect") found.connect(); else found.disconnect();
 					return root.ok({ action: act, name: System.btName(found), address: String(found.address ?? "") });
-				} else if (act !== "status") {
-					return root.err("unknown bluetooth action: " + act);
-				}
-				return root.ok({ btEnabled: System.btEnabled, btStatus: System.btStatus });
+				};
+				return root.runOp({
+					status: () => root.ok(btSnap()),
+					toggle: () => { root.applyToggle(act, System.btEnabled, () => System.toggleBt()); return root.ok(btSnap()); },
+					list: () => root.ok({
+						enabled: System.btEnabled, status: System.btStatus,
+						devices: devs.filter(Boolean).map(d => ({
+							name: System.btName(d), address: String(d.address ?? ""),
+							paired: !!d.paired, connected: !!d.connected, battery: System.btBattery(d)
+						}))
+					}),
+					connect: connOp, disconnect: connOp
+				}, toggleKey, "unknown bluetooth action: " + act);
 			}
 			return root.err("unknown net domain: " + dom);
 		}
@@ -567,11 +539,7 @@ Scope {
 
 		function prefs(action: string, key: string, value: string): string {
 			var act = String(action || "list").toLowerCase();
-			if (act === "list")
-				return root.ok(root.prefsSnapshot());
-			if (act === "hidden-apps")
-				return root.ok({ hiddenApps: Prefs.hiddenApps });
-			if (act === "hide-app" || act === "unhide-app") {
+			var appVisOp = () => {
 				if (!key)
 					return root.err("app id required");
 				if (act === "hide-app") {
@@ -580,29 +548,35 @@ Scope {
 				}
 				Prefs.unhideApp(key);
 				return root.ok({ unhidden: key });
-			}
-			if (act !== "get" && act !== "reset" && act !== "set")
-				return root.err("unknown prefs action: " + act);
-			var keyErr = root.requirePref(key);
-			if (keyErr)
-				return root.err(keyErr);
-			if (act === "get")
-				return root.ok({ key: key, value: Prefs.values[key], defaultValue: Prefs.defaults[key] });
-			if (act === "reset") {
-				Prefs.reset(key);
+			};
+			var prefKeyOp = () => {
+				var keyErr = root.requirePref(key);
+				if (keyErr)
+					return root.err(keyErr);
+				if (act === "get")
+					return root.ok({ key: key, value: Prefs.values[key], defaultValue: Prefs.defaults[key] });
+				if (act === "reset") {
+					Prefs.reset(key);
+					return root.ok({ key: key, value: Prefs.values[key] });
+				}
+				var parsed;
+				try {
+					parsed = JSON.parse(value);
+				} catch (e) {
+					parsed = value;
+				}
+				var defVal = Prefs.defaults[key];
+				if (Array.isArray(defVal) ? !Array.isArray(parsed) : typeof parsed !== typeof defVal)
+					return root.err("invalid type for pref " + key + " (expected " + (Array.isArray(defVal) ? "array" : typeof defVal) + ")");
+				Prefs.set(key, parsed);
 				return root.ok({ key: key, value: Prefs.values[key] });
-			}
-			var parsed;
-			try {
-				parsed = JSON.parse(value);
-			} catch (e) {
-				parsed = value;
-			}
-			var defVal = Prefs.defaults[key];
-			if (Array.isArray(defVal) ? !Array.isArray(parsed) : typeof parsed !== typeof defVal)
-				return root.err("invalid type for pref " + key + " (expected " + (Array.isArray(defVal) ? "array" : typeof defVal) + ")");
-			Prefs.set(key, parsed);
-			return root.ok({ key: key, value: Prefs.values[key] });
+			};
+			return root.runOp({
+				list: () => root.ok(root.prefsSnapshot()),
+				"hidden-apps": () => root.ok({ hiddenApps: Prefs.hiddenApps }),
+				"hide-app": appVisOp, "unhide-app": appVisOp,
+				get: prefKeyOp, reset: prefKeyOp, set: prefKeyOp
+			}, act, "unknown prefs action: " + act);
 		}
 
 		function weather(action: string): string {
@@ -623,28 +597,26 @@ Scope {
 
 		function keybinds(filter: string): string {
 			var q = String(filter || "").trim().toLowerCase();
-			var items = (Keybinds.entries || []).filter(e =>
+			return root.listOk((Keybinds.entries || []).filter(e =>
 				e && (!q || (String(e.category || "") + " " + String(e.action || "") + " " + String(e.chord || "")).toLowerCase().includes(q))
 			).map(e => ({
 				category: String(e.category ?? ""),
 				action: String(e.action ?? ""),
 				chord: String(e.chord ?? "")
-			}));
-			return root.ok({ count: items.length, items: items });
+			})));
 		}
 
 		function commands(action: string, target: string): string {
 			var act = String(action || "list").toLowerCase();
 			if (act === "list") {
-				var out = (Commands.all || []).filter(Boolean).map(c => ({
+				return root.listOk((Commands.all || []).filter(Boolean).map(c => ({
 					id: String(c.id ?? ""),
 					group: String(c.group ?? ""),
 					name: Commands.label(c),
 					desc: typeof c.desc === "function" ? String(c.desc()) : String(c.desc ?? ""),
 					active: !!c.active,
 					bind: String(c.bind ?? "")
-				}));
-				return root.ok({ count: out.length, items: out });
+				})));
 			}
 			if (act === "run") {
 				if (!target)
@@ -664,14 +636,13 @@ Scope {
 			var hidden = Prefs.hiddenAppIds || [];
 			if (act === "list") {
 				var q = String(query || "").trim().toLowerCase();
-				var out = all.map(e => ({
+				return root.listOk(all.map(e => ({
 					id: String(e.id ?? ""),
 					name: String(e.name ?? ""),
 					comment: String(e.comment ?? ""),
 					hidden: hidden.includes(String(e.id ?? ""))
 				})).filter(e => !q || (e.id + " " + e.name + " " + e.comment).toLowerCase().includes(q))
-					.sort((a, b) => a.name.localeCompare(b.name));
-				return root.ok({ count: out.length, items: out });
+					.sort((a, b) => a.name.localeCompare(b.name)));
 			}
 			if (act === "launch") {
 				if (!query)
