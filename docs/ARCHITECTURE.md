@@ -41,5 +41,6 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 | `~/.config/quickshell/prefs.json` | `Prefs.qml` | Bar/UI preferences |
 
 ### 5. Verification (`tests/`)
-- `tests/run`: parallel Bats runner (`static.bats`, `consistency.bats`, `unit.bats`, `hooks.bats`) with isolated temporary `HOME`.
+- `tests/run`: parallel Bats runner (`static.bats`, `consistency.bats`, `unit.bats`, `qml_runtime.bats`, `hooks.bats`, `perf.bats`) with isolated temporary `HOME`.
+- `tests/qml_runtime.bats` + `tests/tools/qml_runtime_test.qml`: offscreen Quickshell (`QT_QPA_PLATFORM=offscreen`) integration suite booting all 14 singletons, `HalIpc`, core widgets, real `apply-ui`/`apply-apps`, and `hal` CLI round-trips, asserting zero runtime or teardown warnings.
 - `tests/tools/qml_check.py`: `qmllint` + hygiene (`lint`), singleton/icon refs (`refs`), Hyprland↔Quickshell↔`hal` contracts (`seam`), dead code (`dead`), and catalog (`apps`).
