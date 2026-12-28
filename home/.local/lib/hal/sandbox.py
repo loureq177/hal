@@ -14,11 +14,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from hal import HalError, ipc
+from hal import HalError, ipc, system
 
 DEFAULT_MONITORS = "1920x1080"
 DEFAULT_WALLPAPER = "dark-waters.jpg"
@@ -49,6 +49,43 @@ _SHIM_SCRIPTS: dict[str, str] = {
         "exit 0\n"
     ),
 }
+
+_DBUS_CONF_TEMPLATE = """\
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>{address}</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
+
+
+def _opt_pid(raw: Any) -> int | None:
+    if raw is None or raw == "":
+        return None
+    val = int(raw)
+    return val if val > 1 else None
+
+
+_STATE_FIELDS: tuple[tuple[str, str, Callable[[Any], Any]], ...] = (
+    ("hyprland_pid", "hyprlandPid", lambda v: int(v or 0)),
+    ("quickshell_pid", "quickshellPid", _opt_pid),
+    ("dbus_pid", "dbusPid", _opt_pid),
+    ("peek_pid", "peekPid", _opt_pid),
+    ("wayland_display", "waylandDisplay", lambda v: str(v or "")),
+    ("hyprland_signature", "hyprlandSignature", lambda v: str(v or "")),
+    ("runtime_dir", "runtimeDir", lambda v: str(v or "")),
+    ("root", "root", lambda v: str(v or "")),
+    ("repo", "repo", lambda v: str(v or "")),
+    ("monitors", "monitors", lambda v: [str(m) for m in (v or [])]),
+    ("started_at", "startedAt", lambda v: float(v or 0.0)),
+    ("env", "env", lambda v: {str(k): str(val) for k, val in (v or {}).items()}),
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -88,51 +125,29 @@ class SandboxState:
     env: dict[str, str]
 
     def to_json(self) -> dict[str, Any]:
-        return {
-            "pid": self.hyprland_pid,
-            "hyprlandPid": self.hyprland_pid,
-            "quickshellPid": self.quickshell_pid,
-            "dbusPid": self.dbus_pid,
-            "peekPid": self.peek_pid,
-            "waylandDisplay": self.wayland_display,
-            "hyprlandSignature": self.hyprland_signature,
-            "runtimeDir": self.runtime_dir,
-            "root": self.root,
-            "repo": self.repo,
-            "monitors": self.monitors,
-            "startedAt": self.started_at,
-            "env": self.env,
-        }
+        return {"pid": self.hyprland_pid, **{key: getattr(self, attr) for attr, key, _ in _STATE_FIELDS}}
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> SandboxState | None:
         try:
-            hypr_pid = int(data.get("hyprlandPid") or data.get("pid") or 0)
-            if hypr_pid <= 1:
-                return None
-            return cls(
-                hyprland_pid=hypr_pid,
-                quickshell_pid=_opt_pid(data.get("quickshellPid")),
-                dbus_pid=_opt_pid(data.get("dbusPid")),
-                peek_pid=_opt_pid(data.get("peekPid")),
-                wayland_display=str(data.get("waylandDisplay") or ""),
-                hyprland_signature=str(data.get("hyprlandSignature") or ""),
-                runtime_dir=str(data.get("runtimeDir") or ""),
-                root=str(data.get("root") or ""),
-                repo=str(data.get("repo") or ""),
-                monitors=[str(m) for m in (data.get("monitors") or [])],
-                started_at=float(data.get("startedAt") or 0.0),
-                env={str(k): str(v) for k, v in (data.get("env") or {}).items()},
-            )
+            values = {attr: conv(data.get(key)) for attr, key, conv in _STATE_FIELDS}
+            if not values["hyprland_pid"]:
+                values["hyprland_pid"] = int(data.get("pid") or 0)
+            return cls(**values) if values["hyprland_pid"] > 1 else None
         except (TypeError, ValueError):
             return None
 
 
-def _opt_pid(raw: Any) -> int | None:
-    if raw is None or raw == "":
-        return None
-    val = int(raw)
-    return val if val > 1 else None
+def _find_wayland_socket(runtime_dir: Path) -> Path | None:
+    return next(
+        (p for p in sorted(runtime_dir.glob("wayland-*")) if not p.name.endswith(".lock") and p.is_socket()),
+        None,
+    )
+
+
+def _spawn_logged(argv: list[str], env: dict[str, str], log_path: Path) -> subprocess.Popen[bytes]:
+    with log_path.open("wb") as log:
+        return subprocess.Popen(argv, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
 
 
 def parse_monitors(raw: str) -> list[MonitorSpec]:
@@ -159,24 +174,12 @@ def parse_monitors(raw: str) -> list[MonitorSpec]:
 def is_pid_alive(pid: int | None, expected_comm: str | None = None) -> bool:
     if pid is None or pid <= 1:
         return False
-    stat_path = Path(f"/proc/{pid}/stat")
-    try:
-        stat_text = stat_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    start, end = stat_text.find("("), stat_text.rfind(")")
-    if start < 0 or end <= start:
-        return False
-    comm = stat_text[start + 1 : end]
-    state_tail = stat_text[end + 2 :].lstrip()
-    if state_tail.startswith("Z"):
-        return False
-    return expected_comm is None or comm == expected_comm
+    stat = ipc.read_proc_stat(pid)
+    return stat is not None and stat[1] != "Z" and (expected_comm is None or stat[0] == expected_comm)
 
 
 def _marker_path(host_runtime: Path | None = None) -> Path:
-    base = host_runtime if host_runtime is not None else ipc.runtime_dir()
-    return base / MARKER_NAME
+    return (host_runtime if host_runtime is not None else ipc.runtime_dir()) / MARKER_NAME
 
 
 def _write_state(state: SandboxState, host_runtime: Path | None = None) -> None:
@@ -195,37 +198,31 @@ def read_state(host_runtime: Path | None = None) -> SandboxState | None:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(raw, dict):
-        return None
-    return SandboxState.from_json(raw)
+    return SandboxState.from_json(raw) if isinstance(raw, dict) else None
 
 
 def _is_state_live(state: SandboxState) -> bool:
-    if not is_pid_alive(state.hyprland_pid, "Hyprland"):
-        return False
-    if not state.runtime_dir or not state.wayland_display:
-        return False
-    return (Path(state.runtime_dir) / state.wayland_display).is_socket()
+    return (
+        is_pid_alive(state.hyprland_pid, "Hyprland")
+        and bool(state.runtime_dir and state.wayland_display)
+        and (Path(state.runtime_dir) / state.wayland_display).is_socket()
+    )
 
 
 @contextlib.contextmanager
 def _sandbox_lock(host_runtime: Path | None = None) -> Iterator[None]:
     base = host_runtime if host_runtime is not None else ipc.runtime_dir()
     base.mkdir(parents=True, exist_ok=True)
-    lock_file = (base / LOCK_NAME).open("a+", encoding="utf-8")
-    try:
+    with (base / LOCK_NAME).open("a+", encoding="utf-8") as lock_file:
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-        yield
-    finally:
-        fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-        lock_file.close()
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def _detect_repo(explicit: str | None) -> Path:
-    if explicit:
-        repo = Path(explicit).expanduser().resolve()
-    else:
-        repo = Path(__file__).resolve().parents[3]
+    repo = Path(explicit).expanduser().resolve() if explicit else Path(__file__).resolve().parents[3]
     if not (repo / "home/.config/hypr/hyprland.lua").is_file():
         raise HalError(f"not a hal repo checkout: {repo}")
     return repo
@@ -237,51 +234,29 @@ def _resolve_host_wayland(host_runtime: Path) -> Path:
         candidate = Path(wl) if os.path.isabs(wl) else host_runtime / wl
         if candidate.is_socket():
             return candidate
-    for candidate in sorted(host_runtime.glob("wayland-*")):
-        if not candidate.name.endswith(".lock") and candidate.is_socket():
-            return candidate
+    if found := _find_wayland_socket(host_runtime):
+        return found
     raise HalError(f"no active host Wayland socket found under {host_runtime}")
 
 
 def _resolve_host_hypr_env(host_runtime: Path) -> dict[str, str]:
-    env = dict(os.environ)
-    env["XDG_RUNTIME_DIR"] = str(host_runtime)
     wl = _resolve_host_wayland(host_runtime)
-    env["WAYLAND_DISPLAY"] = wl.name if wl.parent == host_runtime else str(wl)
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(host_runtime), WAYLAND_DISPLAY=wl.name if wl.parent == host_runtime else str(wl))
     sig = env.get("HYPRLAND_INSTANCE_SIGNATURE", "")
-    hypr_dir = host_runtime / "hypr"
-    if (not sig or not (hypr_dir / sig / ".socket.sock").is_socket()) and hypr_dir.is_dir():
-        candidates = sorted(
-            (d for d in hypr_dir.iterdir() if (d / ".socket.sock").is_socket()),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        if candidates:
-            env["HYPRLAND_INSTANCE_SIGNATURE"] = candidates[0].name
+    if (not sig or not (host_runtime / "hypr" / sig / ".socket.sock").is_socket()) and (found := ipc.latest_hypr_signature(host_runtime)):
+        env["HYPRLAND_INSTANCE_SIGNATURE"] = found
     return env
 
 
 def _make_paths(root: Path) -> SandboxPaths:
-    paths = SandboxPaths(
-        root=root,
-        home=root / "h",
-        runtime=root / "r",
-        config=root / "c",
-        cache=root / "k",
-        data=root / "d",
-        state=root / "s",
-        shims=root / "b",
-        logs=root / "logs",
-    )
+    paths = SandboxPaths(root, root / "h", root / "r", root / "c", root / "k", root / "d", root / "s", root / "b", root / "logs")
     for directory in dataclasses.astuple(paths):
         directory.mkdir(parents=True, exist_ok=True)
     paths.runtime.chmod(0o700)
     return paths
 
 
-def _link_dir_entries(
-    src_dir: Path, dst_dir: Path, *, skip: set[str] | None = None, recursive: bool = False
-) -> None:
+def _link_dir_entries(src_dir: Path, dst_dir: Path, *, skip: set[str] | None = None, recursive: bool = False) -> None:
     dst_dir.mkdir(parents=True, exist_ok=True)
     ignored = skip or set()
     for entry in sorted(src_dir.iterdir()):
@@ -290,8 +265,7 @@ def _link_dir_entries(
         target = dst_dir / entry.name
         if recursive and entry.is_dir() and not entry.is_symlink():
             _link_dir_entries(entry, target, recursive=True)
-            continue
-        if not target.exists() and not target.is_symlink():
+        elif not target.exists() and not target.is_symlink():
             target.symlink_to(entry)
 
 
@@ -304,16 +278,14 @@ def _seed_shims(shims_dir: Path) -> None:
 
 def _read_icon_theme(config_dir: Path) -> str:
     try:
-        data = json.loads((config_dir / "quickshell/ui.json").read_text(encoding="utf-8"))
-        return str(data.get("theme", {}).get("icon") or "")
+        return str(json.loads((config_dir / "quickshell/ui.json").read_text(encoding="utf-8")).get("theme", {}).get("icon") or "")
     except (OSError, ValueError):
         return ""
 
 
 def _base_env(paths: SandboxPaths) -> dict[str, str]:
-    path_parts = [str(paths.shims), str(paths.home / ".local/bin"), os.environ.get("PATH", "/usr/bin")]
     env = {
-        "PATH": ":".join(path_parts),
+        "PATH": ":".join((str(paths.shims), str(paths.home / ".local/bin"), os.environ.get("PATH", "/usr/bin"))),
         "HOME": str(paths.home),
         "USER": os.environ.get("USER", "sandbox"),
         "LOGNAME": os.environ.get("LOGNAME", "sandbox"),
@@ -333,24 +305,20 @@ def _base_env(paths: SandboxPaths) -> dict[str, str]:
         "HYPRLAND_NO_CRASHREPORTER": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
-    icon_theme = _read_icon_theme(paths.config)
-    if icon_theme:
+    if icon_theme := _read_icon_theme(paths.config):
         env["QS_ICON_THEME"] = icon_theme
     return env
 
 
 def _seed_configs(repo: Path, paths: SandboxPaths, wallpaper: str, theme: str | None) -> None:
-    repo_home = repo / "home"
+    repo_home, repo_cfg = repo / "home", repo / "home/.config"
     local_dir = paths.home / ".local"
     local_dir.mkdir(parents=True, exist_ok=True)
     for name in ("bin", "lib", "libexec"):
-        src = repo_home / ".local" / name
-        if src.exists():
+        if (src := repo_home / ".local" / name).exists():
             (local_dir / name).symlink_to(src)
 
-    repo_cfg = repo_home / ".config"
     _link_dir_entries(repo_cfg, paths.config, skip={"hypr", "quickshell", "apps", "ui"}, recursive=True)
-
     _link_dir_entries(repo_cfg / "hypr", paths.config / "hypr", skip={"local.lua", "settings.lua", "displays.lua"})
     (paths.config / "hypr/settings.lua").write_text('return { ["misc:disable_watchdog_warning"] = true }\n', encoding="utf-8")
     _link_dir_entries(repo_cfg / "quickshell", paths.config / "quickshell", skip={"prefs.json", "ui.json"})
@@ -358,28 +326,16 @@ def _seed_configs(repo: Path, paths: SandboxPaths, wallpaper: str, theme: str | 
     (paths.config / "quickshell/prefs.json").write_text('{"barPosition": "top"}\n', encoding="utf-8")
     shutil.copytree(repo_cfg / "ui", paths.config / "ui")
 
-    apps_cfg = paths.config / "apps"
-    apps_cfg.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(repo_cfg / "apps/catalog.toml", apps_cfg / "catalog.toml")
+    (paths.config / "apps").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(repo_cfg / "apps/catalog.toml", paths.config / "apps/catalog.toml")
 
     base_env = _base_env(paths)
-    apply_apps = repo_home / ".local/libexec/hal/apply-apps"
-    if apply_apps.is_file():
+    if (apply_apps := repo_home / ".local/libexec/hal/apply-apps").is_file():
         subprocess.run([str(apply_apps)], env=base_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-
-    if theme:
-        apply_ui = repo_home / ".local/libexec/hal/apply-ui"
-        if apply_ui.is_file():
-            res = subprocess.run(
-                [str(apply_ui), f"--set=theme.name={theme}", "--no-reload"],
-                env=base_env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if res.returncode != 0:
-                detail = (res.stderr or res.stdout or "").strip() or f"exit {res.returncode}"
-                raise HalError(f"failed to apply sandbox theme '{theme}': {detail}")
+    if theme and (apply_ui := repo_home / ".local/libexec/hal/apply-ui").is_file():
+        res = subprocess.run([str(apply_ui), f"--set=theme.name={theme}", "--no-reload"], env=base_env, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            raise HalError(f"failed to apply sandbox theme '{theme}': {(res.stderr or res.stdout or '').strip() or f'exit {res.returncode}'}")
 
     _seed_wallpaper(paths, wallpaper)
 
@@ -388,28 +344,11 @@ def _seed_wallpaper(paths: SandboxPaths, wallpaper: str) -> None:
     if not wallpaper or wallpaper.lower() == "none":
         return
     wp_dir = paths.config / "hypr/wallpapers"
-    wp_path = wp_dir / wallpaper
-    if not wp_path.is_file():
-        wp_path = wp_dir / FALLBACK_WALLPAPER
+    wp_path = wp_dir / wallpaper if (wp_dir / wallpaper).is_file() else wp_dir / FALLBACK_WALLPAPER
     if wp_path.is_file():
         wp_cache = paths.cache / "wallpaper"
         wp_cache.mkdir(parents=True, exist_ok=True)
         (wp_cache / "current").write_text(f"{wp_path}\n", encoding="utf-8")
-
-
-_DBUS_CONF_TEMPLATE = """\
-<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <type>session</type>
-  <listen>{address}</listen>
-  <policy context="default">
-    <allow send_destination="*" eavesdrop="true"/>
-    <allow eavesdrop="true"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>
-"""
 
 
 def _start_private_dbus(socket_path: Path) -> tuple[subprocess.Popen[bytes], str]:
@@ -424,76 +363,57 @@ def _start_private_dbus(socket_path: Path) -> tuple[subprocess.Popen[bytes], str
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
-    deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline:
+
+    def ready() -> bool:
         if proc.poll() is not None:
             raise HalError(f"private dbus-daemon exited early ({proc.returncode})")
-        if socket_path.is_socket():
-            return proc, addr
-        time.sleep(0.05)
-    proc.terminate()
-    raise HalError("timed out waiting for private dbus-daemon")
+        return socket_path.is_socket()
+
+    if not ipc.wait_until(5.0, 0.05, ready):
+        proc.terminate()
+        raise HalError("timed out waiting for private dbus-daemon")
+    return proc, addr
 
 
 def _wait_hyprland(runtime_dir: Path, proc: subprocess.Popen[bytes]) -> tuple[str, str]:
-    deadline = time.monotonic() + READY_TIMEOUT_SEC
-    hypr_dir = runtime_dir / "hypr"
-    while time.monotonic() < deadline:
+    def ready() -> tuple[str, str] | None:
         if proc.poll() is not None:
             raise HalError(f"sandbox Hyprland exited early (code {proc.returncode})")
-        sig = ""
-        if hypr_dir.is_dir():
-            for entry in hypr_dir.iterdir():
-                if (entry / ".socket.sock").is_socket():
-                    sig = entry.name
-                    break
-        sock = next(
-            (p.name for p in sorted(runtime_dir.glob("wayland-*")) if not p.name.endswith(".lock") and p.is_socket()),
-            "",
-        )
-        if sig and sock:
-            return sig, sock
-        time.sleep(0.1)
-    raise HalError("timed out waiting for sandbox Hyprland socket")
+        sig, sock = ipc.latest_hypr_signature(runtime_dir), _find_wayland_socket(runtime_dir)
+        return (sig, sock.name) if sig and sock else None
+
+    result = ipc.wait_until(READY_TIMEOUT_SEC, 0.1, ready)
+    if not result:
+        raise HalError("timed out waiting for sandbox Hyprland socket")
+    return result
 
 
 def _configure_headless_monitors(specs: list[MonitorSpec], env: dict[str, str]) -> list[str]:
+    hyprctl = ipc.find_bin("hyprctl")
     names: list[str] = []
     x_offset = 0
     for idx, spec in enumerate(specs, start=1):
         name = f"HEADLESS-{idx}"
-        subprocess.run(["hyprctl", "output", "create", "headless", name], env=env, check=True, stdout=subprocess.DEVNULL)
-        mode = f"{spec.width}x{spec.height}@{spec.refresh_hz}"
-        pos = f"{x_offset}x0"
-        lua = (
-            f'hl.monitor({{ output = "{name}", mode = "{mode}", '
-            f'position = "{pos}", scale = {spec.scale} }})'
-        )
-        subprocess.run(["hyprctl", "eval", lua], env=env, check=True, stdout=subprocess.DEVNULL)
+        ipc.run([hyprctl, "output", "create", "headless", name], env=env, check=True)
+        lua = f'hl.monitor({{ output = "{name}", mode = "{spec.width}x{spec.height}@{spec.refresh_hz}", position = "{x_offset}x0", scale = {spec.scale} }})'
+        ipc.hypr_eval(lua, env=env)
         names.append(f"{name}:{spec.width}x{spec.height}@{spec.refresh_hz}@{spec.scale:g}")
         x_offset += round(spec.width / spec.scale)
-    subprocess.run(["hyprctl", "output", "remove", "WAYLAND-1"], env=env, check=False, stdout=subprocess.DEVNULL)
+    ipc.run([hyprctl, "output", "remove", "WAYLAND-1"], env=env)
     time.sleep(0.15)
     return names
 
 
 def _wait_quickshell(env: dict[str, str], proc: subprocess.Popen[bytes]) -> None:
-    deadline = time.monotonic() + READY_TIMEOUT_SEC
-    while time.monotonic() < deadline:
+    qs_bin = ipc.find_bin("qs")
+
+    def ready() -> bool:
         if proc.poll() is not None:
             raise HalError(f"sandbox Quickshell exited early (code {proc.returncode})")
-        res = subprocess.run(
-            ["qs", "ipc", "call", "hal", "state"],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=3.0,
-            check=False,
-        )
-        if res.returncode == 0:
-            return
-        time.sleep(0.15)
-    raise HalError("timed out waiting for sandbox Quickshell IPC")
+        return ipc.run([qs_bin, "ipc", "call", "hal", "state"], env=env, timeout=3.0).returncode == 0
+
+    if not ipc.wait_until(READY_TIMEOUT_SEC, 0.15, ready):
+        raise HalError("timed out waiting for sandbox Quickshell IPC")
 
 
 def _signal_pid(pid: int | None, expected_comm: str | None, sig: int) -> None:
@@ -504,22 +424,15 @@ def _signal_pid(pid: int | None, expected_comm: str | None, sig: int) -> None:
         # Processes spawned with start_new_session=True lead their own process group;
         # signal the group so background children cannot outlive sandbox teardown.
         pgid = os.getpgid(pid)
-        if pgid == pid:
-            os.killpg(pgid, sig)
-        else:
-            os.kill(pid, sig)
+        os.killpg(pgid, sig) if pgid == pid else os.kill(pid, sig)
 
 
 def _stop_pids(targets: list[tuple[int | None, str | None]]) -> None:
     for pid, comm in targets:
         _signal_pid(pid, comm, signal.SIGTERM)
-    deadline = time.monotonic() + 2.0
-    while time.monotonic() < deadline:
-        if not any(is_pid_alive(pid, comm) for pid, comm in targets):
-            return
-        time.sleep(0.05)
-    for pid, comm in targets:
-        _signal_pid(pid, comm, signal.SIGKILL)
+    if not ipc.wait_until(2.0, 0.05, lambda: not any(is_pid_alive(pid, comm) for pid, comm in targets)):
+        for pid, comm in targets:
+            _signal_pid(pid, comm, signal.SIGKILL)
 
 
 def _cleanup_state(state: SandboxState | None, host_runtime: Path) -> None:
@@ -528,96 +441,75 @@ def _cleanup_state(state: SandboxState | None, host_runtime: Path) -> None:
         # Hyprland 0.57.x segfaults inside Lua teardown (~CHLWorkspace) on SIGTERM/exit and triggers
         # systemd-coredump; once all sandbox clients and D-Bus have exited, SIGKILL avoids spurious cores.
         _signal_pid(state.hyprland_pid, "Hyprland", signal.SIGKILL)
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline and is_pid_alive(state.hyprland_pid, "Hyprland"):
-            time.sleep(0.05)
+        ipc.wait_until(2.0, 0.05, lambda: not is_pid_alive(state.hyprland_pid, "Hyprland"))
         if state.root and Path(state.root).name.startswith("hs-"):
             shutil.rmtree(state.root, ignore_errors=True)
     _marker_path(host_runtime).unlink(missing_ok=True)
 
 
+def _launch_sandbox(args: argparse.Namespace, specs: list[MonitorSpec], repo: Path, host_runtime: Path) -> SandboxState:
+    host_wayland = _resolve_host_wayland(host_runtime)
+    root = Path(tempfile.mkdtemp(prefix="hs-", dir="/tmp"))
+    paths = _make_paths(root)
+    dbus_proc = hypr_proc = qs_proc = None
+    try:
+        _seed_shims(paths.shims)
+        _seed_configs(repo, paths, args.wallpaper, args.theme)
+        env = _base_env(paths)
+
+        dbus_proc, env["DBUS_SESSION_BUS_ADDRESS"] = _start_private_dbus(paths.runtime / "bus")
+        hypr_proc = _spawn_logged(
+            [ipc.find_bin("Hyprland"), "--config", str(paths.config / "hypr/hyprland.lua")],
+            dict(env, WAYLAND_DISPLAY=str(host_wayland)),
+            paths.logs / "hyprland.log",
+        )
+        sig, sock = _wait_hyprland(paths.runtime, hypr_proc)
+        inner_env = dict(env, HYPRLAND_INSTANCE_SIGNATURE=sig, WAYLAND_DISPLAY=sock)
+        monitors = _configure_headless_monitors(specs, inner_env)
+
+        if not args.no_shell:
+            qs_proc = _spawn_logged(
+                [ipc.find_bin("qs"), "-p", str(paths.config / "quickshell/shell.qml")],
+                inner_env,
+                paths.logs / "quickshell.log",
+            )
+            _wait_quickshell(inner_env, qs_proc)
+
+        return SandboxState(
+            hyprland_pid=hypr_proc.pid,
+            quickshell_pid=qs_proc.pid if qs_proc is not None else None,
+            dbus_pid=dbus_proc.pid,
+            peek_pid=None,
+            wayland_display=sock,
+            hyprland_signature=sig,
+            runtime_dir=str(paths.runtime),
+            root=str(paths.root),
+            repo=str(repo),
+            monitors=monitors,
+            started_at=time.time(),
+            env=inner_env,
+        )
+    except Exception:
+        _stop_pids([(qs_proc.pid if qs_proc else None, None), (dbus_proc.pid if dbus_proc else None, "dbus-daemon")])
+        _signal_pid(hypr_proc.pid if hypr_proc else None, "Hyprland", signal.SIGKILL)
+        shutil.rmtree(root, ignore_errors=True)
+        raise
+
+
 def _start_sandbox(args: argparse.Namespace) -> dict[str, Any]:
     if os.environ.get("HAL_SANDBOX") == "1":
         raise HalError("already running inside a HAL sandbox")
-    specs = parse_monitors(args.monitors)
-    repo = _detect_repo(args.repo)
-    host_runtime = ipc.runtime_dir()
-
+    specs, repo, host_runtime = parse_monitors(args.monitors), _detect_repo(args.repo), ipc.runtime_dir()
     with _sandbox_lock(host_runtime):
-        existing = read_state(host_runtime)
-        if existing is not None:
+        if (existing := read_state(host_runtime)) is not None:
             if _is_state_live(existing):
                 if args.reuse:
                     return _status_payload(existing, host_runtime)
-                raise HalError(
-                    f"sandbox already running (pid {existing.hyprland_pid})",
-                    tip="run 'hal sandbox stop' or pass '--reuse'",
-                )
+                raise HalError(f"sandbox already running (pid {existing.hyprland_pid})", tip="run 'hal sandbox stop' or pass '--reuse'")
             _cleanup_state(existing, host_runtime)
-
-        host_wayland = _resolve_host_wayland(host_runtime)
-        root = Path(tempfile.mkdtemp(prefix="hs-", dir="/tmp"))
-        paths = _make_paths(root)
-        dbus_proc: subprocess.Popen[bytes] | None = None
-        hypr_proc: subprocess.Popen[bytes] | None = None
-        qs_proc: subprocess.Popen[bytes] | None = None
-        try:
-            _seed_shims(paths.shims)
-            _seed_configs(repo, paths, args.wallpaper, args.theme)
-            env = _base_env(paths)
-
-            dbus_proc, dbus_addr = _start_private_dbus(paths.runtime / "bus")
-            env["DBUS_SESSION_BUS_ADDRESS"] = dbus_addr
-
-            hypr_env = dict(env, WAYLAND_DISPLAY=str(host_wayland))
-            with (paths.logs / "hyprland.log").open("wb") as hypr_log:
-                hypr_proc = subprocess.Popen(
-                    [ipc.find_bin("Hyprland"), "--config", str(paths.config / "hypr/hyprland.lua")],
-                    env=hypr_env,
-                    stdout=hypr_log,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
-
-            sig, sock = _wait_hyprland(paths.runtime, hypr_proc)
-            inner_env = dict(env, HYPRLAND_INSTANCE_SIGNATURE=sig, WAYLAND_DISPLAY=sock)
-            monitors = _configure_headless_monitors(specs, inner_env)
-
-            if not args.no_shell:
-                with (paths.logs / "quickshell.log").open("wb") as qs_log:
-                    qs_proc = subprocess.Popen(
-                        [ipc.find_bin("qs"), "-p", str(paths.config / "quickshell/shell.qml")],
-                        env=inner_env,
-                        stdout=qs_log,
-                        stderr=subprocess.STDOUT,
-                        start_new_session=True,
-                    )
-                _wait_quickshell(inner_env, qs_proc)
-
-            state = SandboxState(
-                hyprland_pid=hypr_proc.pid,
-                quickshell_pid=qs_proc.pid if qs_proc is not None else None,
-                dbus_pid=dbus_proc.pid,
-                peek_pid=None,
-                wayland_display=sock,
-                hyprland_signature=sig,
-                runtime_dir=str(paths.runtime),
-                root=str(paths.root),
-                repo=str(repo),
-                monitors=monitors,
-                started_at=time.time(),
-                env=inner_env,
-            )
-            _write_state(state, host_runtime)
-            return _status_payload(state, host_runtime)
-        except Exception:
-            _stop_pids([
-                (qs_proc.pid if qs_proc else None, None),
-                (dbus_proc.pid if dbus_proc else None, "dbus-daemon"),
-            ])
-            _signal_pid(hypr_proc.pid if hypr_proc else None, "Hyprland", signal.SIGKILL)
-            shutil.rmtree(root, ignore_errors=True)
-            raise
+        state = _launch_sandbox(args, specs, repo, host_runtime)
+        _write_state(state, host_runtime)
+        return _status_payload(state, host_runtime)
 
 
 def _stop_sandbox() -> dict[str, Any]:
@@ -658,19 +550,14 @@ def _status_sandbox() -> dict[str, Any]:
 
 
 def _require_live_state(host_runtime: Path, *, locked: bool = False) -> SandboxState:
-    state = read_state(host_runtime)
-    if state is not None and _is_state_live(state):
+    if (state := read_state(host_runtime)) is not None and _is_state_live(state):
         return state
     if state is not None:
-        if locked:
-            _cleanup_state(state, host_runtime)
-        else:
-            with _sandbox_lock(host_runtime):
-                fresh = read_state(host_runtime)
-                if fresh is not None and _is_state_live(fresh):
-                    return fresh
-                if fresh is not None:
-                    _cleanup_state(fresh, host_runtime)
+        with contextlib.nullcontext() if locked else _sandbox_lock(host_runtime):
+            if (fresh := read_state(host_runtime)) is not None and _is_state_live(fresh):
+                return fresh
+            if fresh is not None:
+                _cleanup_state(fresh, host_runtime)
     raise HalError("no running agent sandbox", tip="start one with 'hal sandbox start'")
 
 
@@ -678,68 +565,49 @@ def _exec_sandbox(cmd: list[str]) -> int:
     clean = cmd[1:] if cmd and cmd[0] == "--" else cmd
     if not clean:
         raise HalError("sandbox exec requires a command", code=2, tip="example: hal sandbox exec hal panel open actions")
-    host_runtime = ipc.runtime_dir()
-    state = _require_live_state(host_runtime)
+    state = _require_live_state(ipc.runtime_dir())
     try:
-        res = subprocess.run(clean, env=state.env, check=False)
+        return subprocess.run(clean, env=state.env, check=False).returncode
     except FileNotFoundError as exc:
         raise HalError(f"command not found in sandbox: {clean[0]}") from exc
-    return res.returncode
 
 
 def _capture_sandbox(args: argparse.Namespace) -> dict[str, Any]:
-    host_runtime = ipc.runtime_dir()
-    state = _require_live_state(host_runtime)
+    state = _require_live_state(ipc.runtime_dir())
     output = Path(args.output or f"/tmp/hal-sandbox-{int(time.time())}.png").expanduser()
     output.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [ipc.find_bin("grim")]
-    if args.monitor:
-        cmd.extend(["-o", args.monitor])
-    if args.geom:
-        cmd.extend(["-g", args.geom])
-    cmd.append(str(output))
-    res = subprocess.run(cmd, env=state.env, capture_output=True, timeout=10.0, check=False)
-    if res.returncode != 0:
-        detail = (res.stderr or res.stdout).decode(errors="replace").strip()
-        raise HalError(detail or f"grim failed inside sandbox ({res.returncode})")
+    cmd = system._grim_args([ipc.find_bin("grim")], args.geom, args.monitor, str(output))
+    ipc.run(cmd, env=state.env, timeout=10.0, check=True)
     return {"path": str(output), "bytes": output.stat().st_size, "monitor": args.monitor or "all"}
 
 
 def _peek_script_path() -> Path:
-    sibling = Path(__file__).resolve().parents[1] / "dotfiles/sandbox-peek.py"
-    if sibling.is_file():
-        return sibling
-    fallback = Path.home() / ".local/lib/dotfiles/sandbox-peek.py"
-    if fallback.is_file():
-        return fallback
+    for candidate in (Path(__file__).resolve().parents[1] / "dotfiles/sandbox-peek.py", Path.home() / ".local/lib/dotfiles/sandbox-peek.py"):
+        if candidate.is_file():
+            return candidate
     raise HalError("sandbox peek viewer not found: .local/lib/dotfiles/sandbox-peek.py")
 
 
-def _host_hypr_clients(host_env: dict[str, str]) -> list[dict[str, Any]]:
-    res = subprocess.run(["hyprctl", "clients", "-j"], env=host_env, capture_output=True, timeout=3.0, check=False)
-    if res.returncode != 0:
-        return []
-    try:
-        data = json.loads(res.stdout.decode(errors="replace"))
-        return data if isinstance(data, list) else []
-    except ValueError:
-        return []
-
-
 def _host_special_call(fn: str, host_env: dict[str, str]) -> None:
-    lua = f'function() require("hyprland.specials").{fn}("{SPECIAL_NAME}") end'
-    subprocess.run(["hyprctl", "dispatch", lua], env=host_env, capture_output=True, timeout=3.0, check=False)
+    with contextlib.suppress(HalError):
+        ipc.hypr_dispatch(f'function() require("hyprland.specials").{fn}("{SPECIAL_NAME}") end', env=host_env)
+
+
+def _has_mapped_peek(host_env: dict[str, str]) -> bool:
+    try:
+        clients = ipc.hypr_json("clients", timeout=3.0, env=host_env)
+    except (HalError, ValueError):
+        return False
+    return isinstance(clients, list) and any(c.get("class") == PEEK_APP_CLASS and c.get("mapped") for c in clients)
 
 
 def _wait_peek_window(host_env: dict[str, str], proc: subprocess.Popen[bytes]) -> bool:
-    deadline = time.monotonic() + PEEK_MAP_TIMEOUT_SEC
-    while time.monotonic() < deadline:
+    def check() -> bool | str:
         if proc.poll() is not None:
-            return False
-        if any(c.get("class") == PEEK_APP_CLASS and c.get("mapped") for c in _host_hypr_clients(host_env)):
-            return True
-        time.sleep(0.08)
-    return False
+            return "exited"
+        return _has_mapped_peek(host_env)
+
+    return ipc.wait_until(PEEK_MAP_TIMEOUT_SEC, 0.08, check) is True
 
 
 def _peek_sandbox(close_only: bool) -> dict[str, Any]:
@@ -749,30 +617,22 @@ def _peek_sandbox(close_only: bool) -> dict[str, Any]:
         host_env = _resolve_host_hypr_env(host_runtime)
         if close_only:
             _stop_pids([(state.peek_pid, None)])
-            updated = dataclasses.replace(state, peek_pid=None)
-            _write_state(updated, host_runtime)
+            _write_state(dataclasses.replace(state, peek_pid=None), host_runtime)
             return {"peeking": False, "closed": True}
 
-        has_client = any(c.get("class") == PEEK_APP_CLASS and c.get("mapped") for c in _host_hypr_clients(host_env))
-        if is_pid_alive(state.peek_pid) and has_client:
+        if is_pid_alive(state.peek_pid) and _has_mapped_peek(host_env):
             _host_special_call("toggle", host_env)
             return {"peeking": True, "toggled": True, "pid": state.peek_pid}
 
         _stop_pids([(state.peek_pid, None)])
-        peek_script = _peek_script_path()
         peek_log_path = Path(state.root) / "logs/peek.log"
-        with peek_log_path.open("wb") as peek_log:
-            proc = subprocess.Popen(
-                [sys.executable, str(peek_script), "--state", str(_marker_path(host_runtime))],
-                env=host_env,
-                stdout=peek_log,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-        updated = dataclasses.replace(state, peek_pid=proc.pid)
-        _write_state(updated, host_runtime)
-        mapped = _wait_peek_window(host_env, proc)
-        if not mapped:
+        proc = _spawn_logged(
+            [sys.executable, str(_peek_script_path()), "--state", str(_marker_path(host_runtime))],
+            host_env,
+            peek_log_path,
+        )
+        _write_state(dataclasses.replace(state, peek_pid=proc.pid), host_runtime)
+        if not _wait_peek_window(host_env, proc):
             _stop_pids([(proc.pid, None)])
             _write_state(dataclasses.replace(state, peek_pid=None), host_runtime)
             raise HalError("sandbox peek viewer failed to open", tip=f"inspect {peek_log_path}")
@@ -780,53 +640,49 @@ def _peek_sandbox(close_only: bool) -> dict[str, Any]:
         return {"peeking": True, "started": True, "pid": proc.pid}
 
 
-def _build_start_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="hal sandbox start", add_help=True)
-    p.add_argument("--monitors", default=DEFAULT_MONITORS, help="Comma-separated WxH[@Hz][@scale] virtual monitors")
-    p.add_argument("--repo", default=None, help="Path to hal checkout (defaults to current install)")
-    p.add_argument("--wallpaper", default=DEFAULT_WALLPAPER, help="Bundled wallpaper filename or 'none'")
-    p.add_argument("--theme", default=None, help="Optional theme name to apply inside the sandbox")
-    p.add_argument("--no-shell", action="store_true", help="Start isolated Hyprland without Quickshell")
-    p.add_argument("--reuse", action="store_true", help="Return existing running sandbox instead of failing")
-    return p
-
-
-def _build_capture_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="hal sandbox capture", add_help=True)
-    p.add_argument("output", nargs="?", default=None, help="Output PNG path")
-    p.add_argument("--monitor", default=None, help="Virtual monitor name (e.g. HEADLESS-1)")
-    p.add_argument("--geom", default=None, help="Region geometry 'X,Y WxH'")
-    return p
-
-
-def _parse_subargs(parser: argparse.ArgumentParser, rest: list[str]) -> argparse.Namespace:
+def _parse_subargs(prog: str, specs: tuple[tuple[str, dict[str, Any]], ...], rest: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog=prog, add_help=True)
+    for flag, kwargs in specs:
+        parser.add_argument(flag, **kwargs)
     try:
         return parser.parse_args(rest)
     except SystemExit as exc:
         if exc.code == 0:
             raise
-        raise HalError(f"invalid arguments for '{parser.prog}'", code=2) from exc
+        raise HalError(f"invalid arguments for '{prog}'", code=2) from exc
+
+
+_START_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("--monitors", {"default": DEFAULT_MONITORS, "help": "Comma-separated WxH[@Hz][@scale] virtual monitors"}),
+    ("--repo", {"default": None, "help": "Path to hal checkout (defaults to current install)"}),
+    ("--wallpaper", {"default": DEFAULT_WALLPAPER, "help": "Bundled wallpaper filename or 'none'"}),
+    ("--theme", {"default": None, "help": "Optional theme name to apply inside the sandbox"}),
+    ("--no-shell", {"action": "store_true", "help": "Start isolated Hyprland without Quickshell"}),
+    ("--reuse", {"action": "store_true", "help": "Return existing running sandbox instead of failing"}),
+)
+_CAPTURE_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("output", {"nargs": "?", "default": None, "help": "Output PNG path"}),
+    ("--monitor", {"default": None, "help": "Virtual monitor name (e.g. HEADLESS-1)"}),
+    ("--geom", {"default": None, "help": "Region geometry 'X,Y WxH'"}),
+)
 
 
 def op_sandbox(argv: list[str]) -> tuple[Any, int | None]:
     """Dispatch `hal sandbox <action> [args...]`. Returns (result_data, raw_exit_code_or_None)."""
-    if not argv or argv[0] in {"-h", "--help"}:
+    if not argv:
         return _status_sandbox(), None
-    action = argv[0].lower()
-    rest = argv[1:]
-    if action == "status":
-        return _status_sandbox(), None
-    if action == "start":
-        return _start_sandbox(_parse_subargs(_build_start_parser(), rest)), None
-    if action == "stop":
-        return _stop_sandbox(), None
+    action, rest = argv[0].lower(), argv[1:]
     if action == "exec":
         return None, _exec_sandbox(rest)
-    if action == "capture":
-        return _capture_sandbox(_parse_subargs(_build_capture_parser(), rest)), None
-    if action == "peek":
-        close_only = "--close" in rest
-        return _peek_sandbox(close_only=close_only), None
+    handlers: dict[str, Callable[[], Any]] = {
+        "status": _status_sandbox,
+        "start": lambda: _start_sandbox(_parse_subargs("hal sandbox start", _START_ARGS, rest)),
+        "stop": _stop_sandbox,
+        "capture": lambda: _capture_sandbox(_parse_subargs("hal sandbox capture", _CAPTURE_ARGS, rest)),
+        "peek": lambda: _peek_sandbox(close_only="--close" in rest),
+    }
+    if (handler := handlers.get(action)) is not None:
+        return handler(), None
     raise HalError(
         f"unknown sandbox action: {action}",
         code=2,

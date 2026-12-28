@@ -3,8 +3,8 @@ import "../../widgets"
 import QtQuick
 import QtQuick.Layouts
 
-// Shell of the 2-column launcher panes (Settings, Shortcuts): a category rail, a divider, and a
-// detail area with a quiet footer (what the row is on the left, key hints on the right).
+// Shell of the 2-column launcher panes (Settings, Shortcuts): owns the category rail, two-column
+// focus/navigation (rail vs list), divider, and detail area with a quiet footer.
 // Children go in the detail area, above the footer.
 Item {
 	id: root
@@ -13,15 +13,71 @@ Item {
 	property var items: []
 	property string activeKey: ""
 	property bool railVisible: true
-	property bool railFocused: true
 	property bool railDimmed: false
 	property bool footerVisible: true
 	property string footerDetail: ""
 	property string footerHint: ""
+	property var listView: null
+	property string focusPane: "rail"
+	readonly property bool railFocused: railVisible && !railDimmed && focusPane === "rail"
 	readonly property int footerHeight: Theme.controlHeightSmall + 10
 	default property alias content: body.data
 
 	signal picked(string key)
+
+	function focusList(): void {
+		if (!listView || listView.count > 0)
+			focusPane = "list";
+	}
+
+	function focusRail(): void {
+		focusPane = "rail";
+	}
+
+	function step(delta: int, repeat: bool): void {
+		if (railFocused)
+			rail.step(delta, repeat);
+		else if (listView)
+			listView.step(delta, repeat);
+	}
+
+	function tab(delta: int, repeat: bool): void {
+		if (railVisible && !railDimmed) {
+			if (!repeat)
+				focusPane === "rail" ? focusList() : focusRail();
+		} else if (listView) {
+			listView.step(delta, repeat);
+		}
+	}
+
+	function stepColumn(delta: int, repeat: bool): bool {
+		if (repeat || !railVisible || railDimmed)
+			return false;
+		if (delta > 0 && railFocused) {
+			focusList();
+			return true;
+		}
+		if (delta < 0 && !railFocused) {
+			focusRail();
+			return true;
+		}
+		return false;
+	}
+
+	function backToRail(): bool {
+		if (focusPane === "list" && railVisible && !railDimmed) {
+			focusRail();
+			return true;
+		}
+		return false;
+	}
+
+	function reset(): void {
+		focusPane = "rail";
+		rail.rewind();
+		if (listView)
+			listView.rewind();
+	}
 
 	RowLayout {
 		anchors.fill: parent

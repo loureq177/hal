@@ -1,9 +1,9 @@
 pragma Singleton
 import Quickshell
 import Quickshell.Hyprland
-import Quickshell.Io
 import Quickshell.Services.Notifications
 import QtQuick
+import "widgets"
 
 // `history` for the center and `toasts` for popups, newest first; a row copies
 // the notification, so it outlives the app closing it.
@@ -12,7 +12,6 @@ Singleton {
 
 	// Non-critical notifications suppressed while Modes.quiet; flushed when quiet ends if still alive.
 	property var heldDuringQuiet: []
-	readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/quickshell"
 	// Emitted just before a toast is removed for overflow so the toast view can sink it away.
 	signal toastOverflowed(int nid)
 
@@ -31,28 +30,33 @@ Singleton {
 		return img;
 	}
 
-	function saveHistory(): void {
-		var rows = [];
-		for (var i = 0; i < root.history.count; i++) {
-			var r = root.history.get(i);
-			rows.push({
-				nid: r.nid, appName: r.appName, rawApp: r.rawApp, desktopEntry: r.desktopEntry,
-				summary: r.summary, body: r.body, urgency: r.urgency, appIcon: root.persistableImage(r.appIcon), time: r.time,
-				image: root.persistableImage(r.image)
-			});
-		}
-		historyFile.setText(JSON.stringify(rows));
+	function _snapshotRow(r, extra): var {
+		return Object.assign({
+			nid: r.nid, appName: r.appName, rawApp: r.rawApp, desktopEntry: r.desktopEntry,
+			summary: r.summary, body: r.body, urgency: r.urgency, appIcon: r.appIcon, time: r.time, image: r.image
+		}, extra ?? ({}));
 	}
+
+	function _scheduleHistorySave(): void {
+		historyStore.schedule(() => {
+			var rows = [];
+			for (var i = 0; i < root.history.count; i++) {
+				var r = root.history.get(i);
+				rows.push(root._snapshotRow(r, {
+					appIcon: root.persistableImage(r.appIcon),
+					image: root.persistableImage(r.image)
+				}));
+			}
+			return rows;
+		});
+	}
+
 	function restoreHistory(): void {
 		if (root.restored)
 			return;
 		root.restored = true;
-		var saved = [];
-		try {
-			var parsed = JSON.parse(historyFile.text());
-			if (Array.isArray(parsed))
-				saved = parsed;
-		} catch (e) {}
+		var parsed = historyStore.read([]);
+		var saved = Array.isArray(parsed) ? parsed : [];
 		for (var i = 0; i < Math.min(saved.length, root.historyLimit); i++) {
 			var r = saved[i];
 			var row = root.row({ id: -(i + 1), appName: r.rawApp, desktopEntry: r.desktopEntry, summary: r.summary, body: r.body,
@@ -64,16 +68,10 @@ Singleton {
 				root.restoredIds[r.nid] = -(i + 1);
 		}
 	}
-	Timer {
-		id: historySave
-		interval: 300
-		onTriggered: root.saveHistory()
-	}
-	FileView {
-		id: historyFile
-		path: root.stateDir + "/notifications.json"
-		blockLoading: true
-		printErrors: false
+
+	JsonStore {
+		id: historyStore
+		path: Prefs.stateDir + "/quickshell/notifications.json"
 	}
 	Component.onCompleted: root.restoreHistory()
 
@@ -125,10 +123,10 @@ Singleton {
 		}) ?? null;
 	}
 
-	function displayAppName(n): string {
-		var web = specialForBody(n.body);
-		if (web)
-			return web.app;
+	function displayAppName(n, web): string {
+		var sp = web !== undefined ? web : specialForBody(n.body);
+		if (sp)
+			return sp.app;
 		var raw = (n.appName || n.desktopEntry || "").trim();
 		if (raw === "")
 			return "";
@@ -138,24 +136,22 @@ Singleton {
 		return entry?.name || raw;
 	}
 
-	// Browser notifications put the origin domain on line 1; drop it once it became the app name.
-	function displayBody(body: string): string {
-		if (!specialForBody(body))
-			return body || "";
-		var trimmed = (body || "").trim();
-		var nl = trimmed.indexOf("\n");
-		return nl < 0 ? "" : trimmed.slice(nl + 1).trim();
-	}
-
 	function row(n, when: double): var {
 		var now = Date.now();
+		var web = root.specialForBody(n.body);
+		var body = n.body || "";
+		if (web) {
+			var trimmed = body.trim();
+			var nl = trimmed.indexOf("\n");
+			body = nl < 0 ? "" : trimmed.slice(nl + 1).trim();
+		}
 		return root.withoutAppTitle({
 			nid: n.id,
-			appName: root.displayAppName(n),
+			appName: root.displayAppName(n, web),
 			rawApp: n.appName || n.desktopEntry || "",
 			desktopEntry: n.desktopEntry || "",
 			summary: n.summary || "",
-			body: root.displayBody(n.body),
+			body: body,
 			urgency: n.urgency,
 			image: n.image || "",
 			appIcon: n.appIcon || "",
@@ -285,13 +281,9 @@ Singleton {
 				var hi = root.indexIn(root.history, id);
 				if (hi < 0)
 					continue;
-				var h = root.history.get(hi);
-				root.toasts.insert(0, {
-					nid: h.nid, appName: h.appName, rawApp: h.rawApp, desktopEntry: h.desktopEntry,
-					summary: h.summary, body: h.body, urgency: h.urgency, image: h.image, appIcon: h.appIcon,
-					actions: [], time: h.time, shownAt: now, timeout: root.toastTimeoutMs,
-					held: false
-				});
+				root.toasts.insert(0, root._snapshotRow(root.history.get(hi), {
+					actions: [], shownAt: now, timeout: root.toastTimeoutMs, held: false
+				}));
 				play = true;
 			}
 		}
@@ -346,7 +338,7 @@ Singleton {
 				root.history.insert(0, root.row(n));
 			}
 			root.regroup();
-			historySave.restart();
+			root._scheduleHistorySave();
 			root.showToast(n);
 		}
 	}
@@ -394,7 +386,7 @@ Singleton {
 		root.removeFrom(root.toasts, nid);
 		root.removeFrom(root.history, nid);
 		root.releaseImage(nid);
-		historySave.restart();
+		root._scheduleHistorySave();
 	}
 
 	function invoke(nid, identifier: string): void {
@@ -426,10 +418,7 @@ Singleton {
 			root.displayAppName(t) === entry.appName && t.actions.some(isDefault)).pop() : null);
 		var action = n?.actions.find(isDefault);
 		var critical = root.live(nid)?.urgency === NotificationUrgency.Critical;
-		// Close any exclusive-keyboard drawer first so Hyprland accepts the app's activation.
 		var hadPanel = Panels.active !== "";
-		if (hadPanel)
-			Panels.close();
 		var run = () => {
 			if (action)
 				action.invoke();
@@ -444,24 +433,10 @@ Singleton {
 				root.dismiss(nid);
 		};
 		root.removeFrom(root.toasts, nid);
-		if (hadPanel) {
-			pendingActivation = run;
-			activateAfterClose.restart();
-		} else {
+		if (hadPanel)
+			Commands.afterClose(run);
+		else
 			run();
-		}
-	}
-
-	property var pendingActivation: null
-	Timer {
-		id: activateAfterClose
-		interval: 40
-		onTriggered: {
-			var fn = root.pendingActivation;
-			root.pendingActivation = null;
-			if (fn)
-				fn();
-		}
 	}
 
 	Timer {
@@ -479,7 +454,7 @@ Singleton {
 		root.history.clear();
 		for (var nid in root.imageLocks)
 			root.releaseImage(nid);
-		historySave.restart();
+		root._scheduleHistorySave();
 	}
 
 	// The newest toast, or once it has gone the newest in the center.
@@ -566,7 +541,7 @@ Singleton {
 				root.history.insert(0, root.row(n));
 				root.regroup();
 			}
-			historySave.restart();
+			root._scheduleHistorySave();
 			while (root.history.count > root.historyLimit) {
 				var old = root.history.get(root.historyLimit).nid;
 				root.live(old)?.dismiss();
@@ -592,15 +567,14 @@ Singleton {
 	}
 
 	// What the keys press (binds.lua): no process for a press.
-	GlobalShortcut {
-		appid: "shell"
-		name: "notification-open"
-		onPressed: root.activateLatest()
-	}
+	Variants {
+		model: ["notification-open", "notification-close"]
 
-	GlobalShortcut {
-		appid: "shell"
-		name: "notification-close"
-		onPressed: root.dismissLatest()
+		GlobalShortcut {
+			required property string modelData
+			appid: "shell"
+			name: modelData
+			onPressed: modelData === "notification-open" ? root.activateLatest() : root.dismissLatest()
+		}
 	}
 }

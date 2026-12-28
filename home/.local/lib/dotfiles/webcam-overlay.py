@@ -6,17 +6,14 @@ import sys
 
 import gi
 
-gi.require_version("Gdk", "4.0")
-gi.require_version("Gio", "2.0")
-gi.require_version("GLib", "2.0")
-gi.require_version("GLibUnix", "2.0")
-gi.require_version("Gst", "1.0")
-gi.require_version("Gtk", "4.0")
+for _mod, _ver in (("Gdk", "4.0"), ("Gio", "2.0"), ("GLib", "2.0"), ("GLibUnix", "2.0"), ("Gst", "1.0"), ("Gtk", "4.0")):
+    gi.require_version(_mod, _ver)
 
 from gi.repository import Gdk, Gio, GLib, GLibUnix, Gst, Gtk  # noqa: E402
 
 MIN_SIDE = 120
 EDGE_GRAB = 14
+_PIPELINE_TAIL = "! videoconvert ! queue leaky=downstream max-size-buffers=1 ! gtk4paintablesink name=sink sync=false"
 
 _EDGE_CURSORS = {
     (True, False, True, False): (Gdk.SurfaceEdge.NORTH_WEST, "nwse-resize"),
@@ -34,31 +31,15 @@ def edge_at(x: float, y: float, w: int, h: int) -> tuple[Gdk.SurfaceEdge | None,
     """Return the resize edge and cursor name for a pointer point inside the window."""
     if w <= 0 or h <= 0:
         return None, "grab"
-    left = x <= EDGE_GRAB
-    right = x >= w - EDGE_GRAB
-    top = y <= EDGE_GRAB
-    bottom = y >= h - EDGE_GRAB
-    return _EDGE_CURSORS.get((left, right, top, bottom), (None, "grab"))
+    return _EDGE_CURSORS.get((x <= EDGE_GRAB, x >= w - EDGE_GRAB, y <= EDGE_GRAB, y >= h - EDGE_GRAB), (None, "grab"))
 
 
 def build_pipeline(device: str, mjpeg: bool) -> tuple[Gst.Pipeline, Gst.Element]:
     """Build a low-latency v4l2 -> gtk4paintablesink pipeline."""
-    if mjpeg:
-        desc = (
-            "v4l2src name=src "
-            "! image/jpeg,width=[640,1280],height=[360,720],framerate=[15/1,30/1] "
-            "! jpegdec ! videoconvert ! queue leaky=downstream max-size-buffers=1 "
-            "! gtk4paintablesink name=sink sync=false"
-        )
-    else:
-        desc = (
-            "v4l2src name=src ! videoconvert ! queue leaky=downstream max-size-buffers=1 "
-            "! gtk4paintablesink name=sink sync=false"
-        )
-    pipeline = Gst.parse_launch(desc)
+    mjpeg_chain = "! image/jpeg,width=[640,1280],height=[360,720],framerate=[15/1,30/1] ! jpegdec " if mjpeg else ""
+    pipeline = Gst.parse_launch(f"v4l2src name=src {mjpeg_chain}{_PIPELINE_TAIL}")
     assert isinstance(pipeline, Gst.Pipeline)
-    src = pipeline.get_by_name("src")
-    sink = pipeline.get_by_name("sink")
+    src, sink = pipeline.get_by_name("src"), pipeline.get_by_name("sink")
     assert src is not None and sink is not None
     src.set_property("device", device)
     return pipeline, sink
@@ -81,16 +62,14 @@ class WebcamApp(Gtk.Application):
         self.pipeline = pipeline
         if self.picture is not None:
             self.picture.set_paintable(sink.get_property("paintable"))
-        bus = pipeline.get_bus()
-        if bus is not None:
+        if (bus := pipeline.get_bus()) is not None:
             bus.add_signal_watch()
             bus.connect("message::error", self._on_bus_error)
         pipeline.set_state(Gst.State.PLAYING)
 
     def _stop_pipeline(self) -> None:
         if self.pipeline is not None:
-            bus = self.pipeline.get_bus()
-            if bus is not None:
+            if (bus := self.pipeline.get_bus()) is not None:
                 bus.remove_signal_watch()
             self.pipeline.set_state(Gst.State.NULL)
             self.pipeline = None
@@ -103,61 +82,40 @@ class WebcamApp(Gtk.Application):
             self.quit()
 
     def do_activate(self) -> None:
-        css = Gtk.CssProvider()
-        css.load_from_string("window { background: #000000; }")
-        display = Gdk.Display.get_default()
-        if display is not None:
-            Gtk.StyleContext.add_provider_for_display(
-                display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-            )
+        if (display := Gdk.Display.get_default()) is not None:
+            css = Gtk.CssProvider()
+            css.load_from_string("window { background: #000000; }")
+            Gtk.StyleContext.add_provider_for_display(display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-        win = Gtk.ApplicationWindow(application=self)
-        win.set_title(self.title)
-        win.set_decorated(False)
-        win.set_resizable(True)
+        win = Gtk.ApplicationWindow(application=self, title=self.title, decorated=False, resizable=True)
         win.set_default_size(self.init_w, self.init_h)
         win.set_size_request(MIN_SIDE, MIN_SIDE)
-
-        pic = Gtk.Picture()
-        pic.set_content_fit(Gtk.ContentFit.COVER)
-        pic.set_can_shrink(True)
-        pic.set_hexpand(True)
-        pic.set_vexpand(True)
+        pic = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True, hexpand=True, vexpand=True)
         self.picture = pic
 
         motion = Gtk.EventControllerMotion()
-
-        def on_motion(_ctrl: Gtk.EventControllerMotion, x: float, y: float) -> None:
-            _edge, cursor = edge_at(x, y, win.get_width(), win.get_height())
-            win.set_cursor_from_name(cursor)
-
-        motion.connect("motion", on_motion)
+        motion.connect("motion", lambda _c, x, y: win.set_cursor_from_name(edge_at(x, y, win.get_width(), win.get_height())[1]))
         win.add_controller(motion)
 
-        click = Gtk.GestureClick()
-        click.set_button(Gdk.BUTTON_PRIMARY)
-
-        def on_press(gesture: Gtk.GestureClick, _n_press: int, x: float, y: float) -> None:
-            surface = win.get_surface()
-            event = gesture.get_current_event()
-            if not isinstance(surface, Gdk.Toplevel) or event is None:
-                return
-            device = event.get_device()
-            if device is None:
-                return
-            edge, _cursor = edge_at(x, y, win.get_width(), win.get_height())
-            if edge is not None:
-                surface.begin_resize(edge, device, Gdk.BUTTON_PRIMARY, x, y, event.get_time())
-            else:
-                surface.begin_move(device, Gdk.BUTTON_PRIMARY, x, y, event.get_time())
-
-        click.connect("pressed", on_press)
+        click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
+        click.connect("pressed", self._on_press, win)
         win.add_controller(click)
 
         win.set_child(pic)
         win.connect("close-request", lambda _w: self._stop_pipeline() or False)
         self._start_pipeline(mjpeg=True)
         win.present()
+
+    @staticmethod
+    def _on_press(gesture: Gtk.GestureClick, _n_press: int, x: float, y: float, win: Gtk.ApplicationWindow) -> None:
+        surface, event = win.get_surface(), gesture.get_current_event()
+        if not isinstance(surface, Gdk.Toplevel) or event is None or (device := event.get_device()) is None:
+            return
+        edge, _cursor = edge_at(x, y, win.get_width(), win.get_height())
+        if edge is not None:
+            surface.begin_resize(edge, device, Gdk.BUTTON_PRIMARY, x, y, event.get_time())
+        else:
+            surface.begin_move(device, Gdk.BUTTON_PRIMARY, x, y, event.get_time())
 
     def do_shutdown(self) -> None:
         self._stop_pipeline()
@@ -169,12 +127,7 @@ def main(argv: list[str]) -> int:
         print(f"usage: {argv[0]} DEVICE WIDTH HEIGHT [TITLE]", file=sys.stderr)
         return 2
     Gst.init(None)
-    app = WebcamApp(
-        device=argv[1],
-        width=int(argv[2]),
-        height=int(argv[3]),
-        title=argv[4] if len(argv) > 4 else "WebcamOverlay",
-    )
+    app = WebcamApp(argv[1], int(argv[2]), int(argv[3]), argv[4] if len(argv) > 4 else "WebcamOverlay")
     for sig in (signal.SIGINT, signal.SIGTERM):
         GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, sig, lambda: app.quit() or False)
     return app.run([])

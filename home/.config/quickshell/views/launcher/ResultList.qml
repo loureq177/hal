@@ -1,12 +1,12 @@
 import "../.."
 import "../../widgets"
-import Quickshell.Widgets
+import "../../widgets/Input.js" as ListNav
 import QtQuick
 import QtQuick.Layouts
 
 // Rows of the launcher's lists: { label, subtitle, icon, lineIcon, run } and maybe chord,
 // changed (the chord in blue), editing (the subtitle in blue), desc (said beside the name of the
-// picked row only), argument (what to type after it), swatch (a colour), accent,
+// picked row only), argument (what to type after it), accent,
 // heading, confirm, setting, armId, usage (Prefs's usage key); run returning false keeps the launcher.
 // A row of `tiles` (items too) shows them side by side: Left and Right pick among them.
 SelectList {
@@ -97,12 +97,7 @@ SelectList {
 	model: ListModel {
 		id: slots
 	}
-	onItemsChanged: {
-		if (slots.count > items.length)
-			slots.remove(items.length, slots.count - items.length);
-		else if (slots.count < items.length)
-			slots.append(Array.from({ length: items.length - slots.count }, () => ({})));
-	}
+	onItemsChanged: ListNav.syncSlots(slots, items.length)
 	Component.onCompleted: itemsChanged()
 	onActivated: index => {
 		var item = items[index]?.tiles ? picked() : items[index];
@@ -222,10 +217,9 @@ SelectList {
 			return Math.max(0, Math.min(1, (Number(setting.value) - setting.min) / (setting.max - setting.min)));
 		}
 
-		function scrub(x: real, w: real): void {
-			if (!setting || w <= 0)
+		function scrub(t: real): void {
+			if (!setting)
 				return;
-			var t = Math.max(0, Math.min(1, x / w));
 			if (choiceSlider) {
 				var i = Math.round(t * (setting.choices.length - 1));
 				svRoot.valueSet(setting.choices[i].value);
@@ -279,30 +273,19 @@ SelectList {
 		}
 		StepArrow { id: nextWrap; glyph: "›"; show: svRoot.kind === "enum"; active: svRoot.selected && svRoot.steppable; onClicked: svRoot.stepRequested(1) }
 
-		Item {
+		ScrubSlider {
 			visible: svRoot.fraction >= 0
 			anchors.verticalCenter: parent.verticalCenter
 			width: 96
 			height: 24
-			Level {
-				anchors.verticalCenter: parent.verticalCenter
-				width: parent.width
-				height: levelArea.containsMouse || levelArea.pressed ? 6 : 4
-				radius: height / 2
-				value: svRoot.fraction
-				fill: svRoot.changed || levelArea.containsMouse || levelArea.pressed ? Theme.accentBlue : Theme.textDim
-			}
-			MouseArea {
-				id: levelArea
-				anchors.fill: parent
-				anchors.topMargin: -8
-				anchors.bottomMargin: -8
-				hoverEnabled: true
-				preventStealing: true
-				cursorShape: Qt.PointingHandCursor
-				onPressed: mouse => svRoot.scrub(mouse.x, width)
-				onPositionChanged: mouse => { if (pressed) svRoot.scrub(mouse.x, width); }
-			}
+			fraction: svRoot.fraction
+			trackHeight: 4
+			hoverExpands: true
+			showThumb: false
+			hitPaddingY: 8
+			accentColor: svRoot.changed || pressed || hovered ? Theme.accentBlue : Theme.textDim
+			onScrubbed: f => svRoot.scrub(f)
+
 			WheelSteps {
 				onStepped: delta => svRoot.stepRequested(-delta)
 			}
@@ -390,21 +373,13 @@ SelectList {
 						}
 					}
 
-					IconImage {
-						readonly property string name: tile.modelData.icon ?? ""
-						visible: name !== ""
+					AppIcon {
 						anchors.horizontalCenter: parent.horizontalCenter
 						y: Math.round((list.tileHeight - 6 - list.tileContent) / 2)
-						implicitSize: list.tileIcon
-						source: Commands.iconSource(name)
-						asynchronous: true
-					}
-
-					LineIcon {
-						anchors.horizontalCenter: parent.horizontalCenter
-						y: Math.round((list.tileHeight - 6 - list.tileContent) / 2 + (list.tileIcon - size) / 2)
-						name: tile.modelData.icon ? "" : (tile.modelData.lineIcon ?? "")
-						size: 24
+						source: tile.modelData.icon ? Commands.iconSource(tile.modelData.icon) : ""
+						lineIcon: tile.modelData.lineIcon ?? ""
+						iconSize: list.tileIcon
+						lineSize: 24
 						color: Theme.textMain
 					}
 
@@ -444,36 +419,14 @@ SelectList {
 			anchors.rightMargin: 12
 			spacing: 12
 
-			Item {
+			AppIcon {
 				Layout.preferredWidth: Theme.rowIcon
 				Layout.preferredHeight: Theme.rowIcon
-
-				Rectangle {
-					visible: !!row.modelData.swatch
-					anchors.centerIn: parent
-					width: 20
-					height: 20
-					radius: 10
-					color: row.modelData.swatch ?? "transparent"
-					border.color: Theme.tileBorderHover
-					border.width: 1
-				}
-
-				IconImage {
-					readonly property string name: row.modelData.icon ?? ""
-					visible: name !== ""
-					anchors.fill: parent
-					implicitSize: Theme.rowIcon
-					source: Commands.iconSource(name)
-					asynchronous: true
-				}
-
-				LineIcon {
-					anchors.centerIn: parent
-					name: row.modelData.icon ? "" : (row.modelData.lineIcon ?? "")
-					size: 22
-					color: row.tint
-				}
+				source: row.modelData.icon ? Commands.iconSource(row.modelData.icon) : ""
+				lineIcon: row.modelData.lineIcon ?? ""
+				iconSize: Theme.rowIcon
+				lineSize: 22
+				color: row.tint
 			}
 
 			ColumnLayout {

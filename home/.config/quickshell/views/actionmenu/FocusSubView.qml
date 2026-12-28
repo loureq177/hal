@@ -94,56 +94,33 @@ SubViewPage {
 	Repeater {
 		model: root.choices
 
-		delegate: Rectangle {
+		delegate: ActionRow {
 			id: row
 
 			required property var modelData
 			required property int index
-			readonly property bool selected: root.navRow === index
 			readonly property double end: root.endOf(modelData)
 
-			Layout.fillWidth: true
-			Layout.preferredHeight: Theme.rowHeightDrawer
-			radius: Theme.roundingElement
-			color: rowArea.containsMouse ? Theme.hoverBg : Theme.raised
-			border.color: Theme.tileBorder
-			border.width: Theme.hairline
-
-			Behavior on color { ColorAnimation { duration: Theme.animFast } }
-
-			ListHighlight { selected: row.selected }
-			HoverSelect { onSelected: root.navRow = row.index }
-
-			MouseArea {
-				id: rowArea
-				anchors.fill: parent
-				hoverEnabled: true
-				cursorShape: Qt.PointingHandCursor
-				onClicked: {
-					root.navRow = row.index;
-					root.pick(row.modelData);
-				}
+			filled: true
+			selected: root.navRow === index
+			onSelectRequested: root.navRow = row.index
+			onClicked: {
+				root.navRow = row.index;
+				root.pick(row.modelData);
 			}
 
-			RowLayout {
-				anchors.fill: parent
-				anchors.leftMargin: 12
-				anchors.rightMargin: 12
-				spacing: 10
+			StyledText {
+				Layout.fillWidth: true
+				text: row.modelData.name
+				elide: Text.ElideRight
+			}
 
-				StyledText {
-					Layout.fillWidth: true
-					text: row.modelData.name
-					elide: Text.ElideRight
-				}
-
-				StyledText {
-					visible: row.end > 0
-					text: "Until " + Modes.clockText(row.end)
-					tabular: true
-					font.pixelSize: Theme.fontSizeSmall
-					color: Theme.textDim
-				}
+			StyledText {
+				visible: row.end > 0
+				text: "Until " + Modes.clockText(row.end)
+				tabular: true
+				font.pixelSize: Theme.fontSizeSmall
+				color: Theme.textDim
 			}
 		}
 	}
@@ -157,60 +134,39 @@ SubViewPage {
 	Repeater {
 		model: root.options
 
-		delegate: Rectangle {
+		delegate: ActionRow {
 			id: option
 
 			required property var modelData
 			required property int index
 			readonly property int rowIndex: root.choices.length + index
-			readonly property bool selected: root.navRow === rowIndex
 
-			Layout.fillWidth: true
-			Layout.preferredHeight: Theme.rowHeightDrawer
-			radius: Theme.roundingElement
-			color: area.containsMouse ? Theme.hoverBg : "transparent"
-
-			Behavior on color { ColorAnimation { duration: Theme.animFast } }
-
-			ListHighlight { selected: option.selected }
-			HoverSelect { onSelected: root.navRow = option.rowIndex }
-
-			MouseArea {
-				id: area
-				anchors.fill: parent
-				hoverEnabled: true
-				cursorShape: Qt.PointingHandCursor
-				onClicked: {
-					root.navRow = option.rowIndex;
-					root.flip(option.modelData.key);
-				}
+			selected: root.navRow === rowIndex
+			rightMargin: 4
+			onSelectRequested: root.navRow = option.rowIndex
+			onClicked: {
+				root.navRow = option.rowIndex;
+				root.flip(option.modelData.key);
 			}
 
-			RowLayout {
-				anchors.fill: parent
-				anchors.leftMargin: 12
-				anchors.rightMargin: 4
-				spacing: 10
+			StyledText {
+				Layout.fillWidth: true
+				text: option.modelData.text
+				elide: Text.ElideRight
+			}
 
-				StyledText {
-					Layout.fillWidth: true
-					text: option.modelData.text
-					elide: Text.ElideRight
-				}
+			HotkeyHint {
+				key: option.modelData.hotkey
+				lit: option.selected || option.hovered
+			}
 
-				HotkeyHint {
-					key: option.modelData.hotkey
-					lit: option.selected || area.containsMouse
-				}
-
-				Toggle {
-					on: Prefs.values[option.modelData.key]
-					tone: Theme.warning
-					interactive: true
-					onToggled: {
-						root.navRow = option.rowIndex;
-						root.flip(option.modelData.key);
-					}
+			Toggle {
+				on: Prefs.values[option.modelData.key]
+				tone: Theme.warning
+				interactive: true
+				onToggled: {
+					root.navRow = option.rowIndex;
+					root.flip(option.modelData.key);
 				}
 			}
 		}

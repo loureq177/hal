@@ -40,15 +40,7 @@ Singleton {
 		if (!ui)
 			return;
 		lastUi = ui;
-		if (committedTheme !== "" && ui?.theme?.name === committedTheme) {
-			committedTheme = "";
-			previewColors = null;
-		}
-		if (committedAccentKey !== "" && ui?.colors?.[committedAccentKey] === committedAccentValue) {
-			committedAccentKey = "";
-			committedAccentValue = "";
-			previewColors = null;
-		}
+		_syncCommittedPreview();
 	}
 
 	FileView {
@@ -77,23 +69,34 @@ Singleton {
 		mode: "latest"
 	}
 
+	function _syncCommittedPreview(): void {
+		if ((committedTheme !== "" && ui?.theme?.name === committedTheme)
+			|| (committedAccentKey !== "" && ui?.colors?.[committedAccentKey] === committedAccentValue)) {
+			committedTheme = committedAccentKey = committedAccentValue = "";
+			previewColors = null;
+		}
+		if (committedWallpaper !== "" && wallpaperPath === committedWallpaper)
+			committedWallpaper = previewWallpaperPath = "";
+	}
+
+	function _finishCommit(): void {
+		desktopPreviewActive = false;
+		desktopPreview.cancel();
+		_syncCommittedPreview();
+	}
+
 	function setPreview(colors: var, wallPath: string, themeName: string): void {
-		committedTheme = "";
-		committedWallpaper = "";
-		committedAccentKey = "";
-		committedAccentValue = "";
+		committedTheme = committedWallpaper = committedAccentKey = committedAccentValue = "";
 		previewColors = colors ?? null;
 		previewWallpaperPath = wallPath ?? "";
-		if (themeName && themeName !== "") {
+		if (themeName) {
 			desktopPreviewActive = true;
 			desktopPreview.run([Commands.libexec + "apply-ui", "--preview=" + themeName]);
 		}
 	}
 
 	function setAccentPreview(colorKey: string, hexColor: string): void {
-		committedTheme = "";
-		committedAccentKey = "";
-		committedAccentValue = "";
+		committedTheme = committedAccentKey = committedAccentValue = "";
 		var next = Object.assign({}, ui?.colors);
 		next[colorKey] = hexColor;
 		previewColors = next;
@@ -109,28 +112,13 @@ Singleton {
 	function commitAccentPreview(colorKey: string, hexColor: string): void {
 		committedAccentKey = colorKey;
 		committedAccentValue = hexColor;
-		desktopPreviewActive = false;
-		desktopPreview.cancel();
-		if (ui?.colors?.[colorKey] === hexColor) {
-			committedAccentKey = "";
-			committedAccentValue = "";
-			previewColors = null;
-		}
+		_finishCommit();
 	}
 
 	function commitPreview(themeName: string, wallPath: string): void {
 		committedTheme = themeName;
 		committedWallpaper = wallPath;
-		desktopPreviewActive = false;
-		desktopPreview.cancel();
-		if (themeName !== "" && ui?.theme?.name === themeName) {
-			committedTheme = "";
-			previewColors = null;
-		}
-		if (wallPath !== "" && wallpaperPath === wallPath) {
-			committedWallpaper = "";
-			previewWallpaperPath = "";
-		}
+		_finishCommit();
 	}
 
 	function clearPreview(): void {
@@ -169,6 +157,24 @@ Singleton {
 	readonly property int roundingWindow: ui?.rounding?.window ?? 12
 	// The corner a window shows: Hyprland grows the radius by power / 2, the border adds its own.
 	readonly property real roundingShown: roundingWindow > 0 ? roundingWindow * (ui?.rounding?.power ?? 2) / 2 + borderSize : 0
+	// Cubic handle placing the midpoint on |x|^p + |y|^p = 1 (2 = circular arc, higher = squarer).
+	function squircleHandle(r: real, power: real): real {
+		return r * (1 - (8 * Math.pow(2, -1 / Math.max(1, power)) - 4) / 3);
+	}
+	// Closed SVG superellipse contour (inset shifts inward, e.g. strokeWidth / 2 or borderWidth).
+	function squirclePath(w: real, h: real, radius: real, power: real, inset: real): string {
+		if (w <= 0 || h <= 0)
+			return "";
+		var i = Math.max(0, Math.min(inset, w / 2, h / 2));
+		var r = Math.max(0, Math.min(radius, w / 2, h / 2) - i);
+		var k = squircleHandle(r, power);
+		var x0 = i, y0 = i, x1 = w - i, y1 = h - i;
+		return "M " + (x0 + r) + " " + y0
+			+ " L " + (x1 - r) + " " + y0 + " C " + (x1 - k) + " " + y0 + " " + x1 + " " + (y0 + k) + " " + x1 + " " + (y0 + r)
+			+ " L " + x1 + " " + (y1 - r) + " C " + x1 + " " + (y1 - k) + " " + (x1 - k) + " " + y1 + " " + (x1 - r) + " " + y1
+			+ " L " + (x0 + r) + " " + y1 + " C " + (x0 + k) + " " + y1 + " " + x0 + " " + (y1 - k) + " " + x0 + " " + (y1 - r)
+			+ " L " + x0 + " " + (y0 + r) + " C " + x0 + " " + (y0 + k) + " " + (x0 + k) + " " + y0 + " " + (x0 + r) + " " + y0 + " Z";
+	}
 	// Derived by apply-ui from rounding.window (two thirds, then 0.6 of that).
 	readonly property int roundingElement: ui?.derived?.rounding_element ?? Math.max(6, Math.round(roundingWindow * 2 / 3))
 	readonly property int roundingSubtle: ui?.derived?.rounding_subtle ?? Math.max(3, Math.round(roundingElement * 0.6))
@@ -276,19 +282,21 @@ Singleton {
 	// --- Wallpaper state (~/.cache/wallpaper/current & `wallpaper` CLI) ------
 	property string wallpaperPath: ""
 	readonly property string wallpaperUrl: fileUrl(previewWallpaperPath !== "" ? previewWallpaperPath : wallpaperPath)
-	readonly property string wallpaperName: wallpaperPath.replace(/^.*\//, "").replace(/\.[^.]*$/, "")
+	readonly property string wallpaperName: wallpaperStem(wallpaperPath)
 	property var wallpapers: []
 	property var wallpaperThumbs: ({})
 	signal wallpaperSwitched()
+
+	function wallpaperStem(path: string): string {
+		return String(path || "").replace(/^.*\//, "").replace(/\.[^.]*$/, "");
+	}
 
 	function fileUrl(path: string): string {
 		return path === "" ? "" : "file://" + path.split("/").map(encodeURIComponent).join("/");
 	}
 
 	function wallpaperPathFor(stem: string): string {
-		if (!stem)
-			return "";
-		return wallpapers.find(p => p.replace(/^.*\//, "").replace(/\.[^.]*$/, "") === stem) ?? "";
+		return stem ? (wallpapers.find(p => wallpaperStem(p) === stem) ?? "") : "";
 	}
 
 	function wallpaperThumbUrl(path: string): string {
@@ -296,8 +304,8 @@ Singleton {
 	}
 
 	function refreshWallpapers(): void {
-		if (!wallpaperListProc.running)
-			wallpaperListProc.running = true;
+		if (!wallpaperListProc.busy)
+			wallpaperListProc.run([Commands.libexec + "wallpaper", "thumbs"]);
 	}
 
 	function setWallpaper(p: string): void {
@@ -305,34 +313,31 @@ Singleton {
 	}
 
 	function wallpaperDecodeSize(screen): size {
-		if (!screen)
-			return Qt.size(0, 0);
-		return Qt.size(screen.width * screen.devicePixelRatio, screen.height * screen.devicePixelRatio);
+		return screen ? Qt.size(screen.width * screen.devicePixelRatio, screen.height * screen.devicePixelRatio) : Qt.size(0, 0);
 	}
 
-	Process {
+	CommandRunner {
 		id: wallpaperListProc
-		command: [Commands.libexec + "wallpaper", "thumbs"]
-		stdout: StdioCollector {
-			onStreamFinished: {
-				var list = [];
-				var thumbs = {};
-				for (var line of this.text.split("\n")) {
-					if (line === "")
-						continue;
-					var tab = line.indexOf("\t");
-					var orig = tab >= 0 ? line.slice(0, tab) : line;
-					list.push(orig);
-					thumbs[orig] = tab >= 0 ? line.slice(tab + 1) : orig;
-				}
-				theme.wallpaperThumbs = thumbs;
-				theme.wallpapers = list;
+		onFinished: (code, out) => {
+			if (code !== 0)
+				return;
+			var list = [];
+			var thumbs = {};
+			for (var line of out.split("\n")) {
+				if (line === "")
+					continue;
+				var tab = line.indexOf("\t");
+				var orig = tab >= 0 ? line.slice(0, tab) : line;
+				list.push(orig);
+				thumbs[orig] = tab >= 0 ? line.slice(tab + 1) : orig;
 			}
+			theme.wallpaperThumbs = thumbs;
+			theme.wallpapers = list;
 		}
 	}
 
 	FileView {
-		path: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/wallpaper/current"
+		path: Prefs.cacheDir + "/wallpaper/current"
 		blockLoading: true
 		printErrors: false
 		watchChanges: true
@@ -341,14 +346,13 @@ Singleton {
 			var next = this.text().trim();
 			if (next === "")
 				return;
-			if (theme.committedWallpaper !== "" && next === theme.committedWallpaper) {
-				theme.committedWallpaper = "";
-				theme.previewWallpaperPath = "";
-			}
-			if (next === theme.wallpaperPath)
+			if (next === theme.wallpaperPath) {
+				theme._syncCommittedPreview();
 				return;
+			}
 			var first = theme.wallpaperPath === "";
 			theme.wallpaperPath = next;
+			theme._syncCommittedPreview();
 			if (!first)
 				theme.wallpaperSwitched();
 		}

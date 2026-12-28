@@ -42,10 +42,7 @@ Item {
 
 	onActiveKeyChanged: syncIndex()
 	onItemsChanged: {
-		if (slots.count > items.length)
-			slots.remove(items.length, slots.count - items.length);
-		else if (slots.count < items.length)
-			slots.append(Array.from({ length: items.length - slots.count }, () => ({})));
+		ListNav.syncSlots(slots, items.length);
 		syncIndex();
 	}
 	Component.onCompleted: itemsChanged()

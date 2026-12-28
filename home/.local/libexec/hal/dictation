@@ -38,6 +38,14 @@ esc_cancels() {
     hyprctl eval "require('hyprland.binds').dictation_cancel($1)" 200>&- >/dev/null 2>&1 || true
 }
 
+dict_warn() {
+    notify-send --app-name "Dictation" -i "dialog-warning" "$1" "$2" 200>&- 2>/dev/null || true
+}
+
+dict_clean_files() {
+    rm -f "$PID_FILE" "$AUDIO_RAW" "$AUDIO_CLEAN" "$STATE_FILE" "$BANDS_FILE" "$CANCELLED"
+}
+
 # Before the lock: a user cancel drops an in-flight transcription; watcher calls pass --pid.
 run_dictation() {
     local action="${1:-}" expected_pid=""
@@ -90,18 +98,7 @@ resume_media() {
 }
 
 end_recording() {
-    if [[ -f "$PID_FILE" ]]; then
-        local pid
-        pid=$(cat "$PID_FILE" 2>/dev/null || true)
-        rm -f "$PID_FILE"
-        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-            kill -INT "$pid" 2>/dev/null || true
-            for _ in $(seq 1 200); do
-                kill -0 "$pid" 2>/dev/null || break
-                sleep 0.01
-            done
-        fi
-    fi
+    stop_pid_file "$PID_FILE" INT 100
     mic_restore "$UNMUTED"
     resume_media
     rm -f "$BANDS_FILE"
@@ -109,7 +106,7 @@ end_recording() {
 
 cancel() {
     end_recording
-    rm -f "$AUDIO_RAW" "$AUDIO_CLEAN" "$STATE_FILE" "$BANDS_FILE" "$CANCELLED"
+    dict_clean_files
     esc_cancels false
 }
 
@@ -148,8 +145,7 @@ stop() {
         TEXT=$(onnx-asr nemo-parakeet-tdt-0.6b-v3 -p "$MODEL" -q int8 "$JOB_CLEAN" 2>/dev/null) || rc=$?
     if ((rc != 0)); then
         TEXT=""
-        notify-send --app-name "Dictation" -i "dialog-warning" "Transcription failed" \
-            "onnx-asr exited with $rc" 2>/dev/null || true
+        dict_warn "Transcription failed" "onnx-asr exited with $rc"
     fi
     TEXT="$(printf '%s' "$TEXT" | tr '\n\r' ' ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
@@ -160,24 +156,22 @@ stop() {
 
 start() {
     if [[ ! -s "$MODEL/encoder-model.int8.onnx" ]] || ! command -v onnx-asr >/dev/null; then
-        notify-send --app-name "Dictation" -i "dialog-warning" "Dictation is not installed" \
-            "onnx-asr or the speech model is missing: install.sh installs them" 200>&- 2>/dev/null || true
+        dict_warn "Dictation is not installed" "onnx-asr or the speech model is missing: install.sh installs them"
         exit 1
     fi
     pause_media
     mic_unmute "$UNMUTED"
-    rm -f "$PID_FILE" "$AUDIO_RAW" "$AUDIO_CLEAN" "$BANDS_FILE" "$CANCELLED"
+    dict_clean_files
     echo recording >"$STATE_FILE"
     pw-record --rate 16000 --channels 1 "$AUDIO_RAW" 200>&- >/dev/null 2>&1 &
     local pid=$!
     echo "$pid" >"$PID_FILE"
     sleep 0.05
     if ! kill -0 "$pid" 2>/dev/null; then
-        rm -f "$PID_FILE" "$AUDIO_RAW" "$AUDIO_CLEAN" "$STATE_FILE" "$BANDS_FILE" "$CANCELLED"
+        dict_clean_files
         mic_restore "$UNMUTED"
         resume_media
-        notify-send --app-name "Dictation" -i "dialog-warning" "Recording failed" \
-            "pw-record exited immediately (check microphone / PipeWire)" 200>&- 2>/dev/null || true
+        dict_warn "Recording failed" "pw-record exited immediately (check microphone / PipeWire)"
         exit 1
     fi
     esc_cancels true

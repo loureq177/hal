@@ -2,7 +2,6 @@ import "../.."
 import "../../widgets"
 import Quickshell
 import QtQuick
-import QtQuick.Controls
 
 // Clipboard history (cliphist), newest first: multi-line text snippets or image
 // thumbnails. Tab opens the picked entry whole (image or text) in place of the list;
@@ -451,11 +450,8 @@ LauncherPane {
 				IconButton {
 					id: copyPathButton
 					visible: card.image !== null
+					compact: true
 					icon: "copy"
-					iconSize: 14
-					outlined: false
-					implicitWidth: Theme.controlHeightSmall
-					implicitHeight: Theme.controlHeightSmall
 					onClicked: pane.copyImagePath(card.modelData)
 
 					Tip {
@@ -467,11 +463,8 @@ LauncherPane {
 				}
 
 				IconButton {
+					compact: true
 					icon: "maximize-2"
-					iconSize: 14
-					outlined: false
-					implicitWidth: Theme.controlHeightSmall
-					implicitHeight: Theme.controlHeightSmall
 					onClicked: {
 						card.view.currentIndex = card.index;
 						pane.expanded = true;
@@ -479,12 +472,9 @@ LauncherPane {
 				}
 
 				IconButton {
+					compact: true
 					icon: "x"
-					iconSize: 14
-					outlined: false
 					danger: true
-					implicitWidth: Theme.controlHeightSmall
-					implicitHeight: Theme.controlHeightSmall
 					onClicked: pane.remove(card.modelData)
 				}
 			}
@@ -599,12 +589,9 @@ LauncherPane {
 			}
 
 			IconButton {
+				compact: true
 				icon: "trash"
-				iconSize: 14
-				outlined: false
 				danger: true
-				implicitWidth: Theme.controlHeightSmall
-				implicitHeight: Theme.controlHeightSmall
 				onClicked: {
 					if (pane.current)
 						pane.remove(pane.current);
@@ -612,11 +599,8 @@ LauncherPane {
 			}
 
 			IconButton {
+				compact: true
 				icon: "x"
-				iconSize: 14
-				outlined: false
-				implicitWidth: Theme.controlHeightSmall
-				implicitHeight: Theme.controlHeightSmall
 				onClicked: pane.expanded = false
 			}
 		}
@@ -633,26 +617,18 @@ LauncherPane {
 			mipmap: true
 		}
 
-		Flickable {
+		Scrollable {
 			id: wholeFlick
 			anchors.fill: parent
 			anchors.margins: 16
 			anchors.topMargin: 48
 			visible: !whole.isImage
-			contentWidth: width
 			contentHeight: wholeText.implicitHeight
-			clip: true
 			flickableDirection: Flickable.VerticalFlick
-
-			ScrollBar.vertical: ThinScrollBar {}
-
-			WheelScroll {
-				flickable: wholeFlick
-			}
 
 			TextEdit {
 				id: wholeText
-				width: wholeFlick.width - (wholeFlick.ScrollBar.vertical.visible ? 10 : 0)
+				width: wholeFlick.width - (wholeFlick.scrollBarVisible ? 10 : 0)
 				readOnly: !whole.decoded || whole.isImage
 				selectByMouse: true
 				tabStopDistance: metrics.advanceWidth("    ")

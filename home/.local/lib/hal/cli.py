@@ -25,8 +25,31 @@ from hal.help import (
 )
 
 _VALUE_FLAGS = {"--geom", "--monitor", "--output", "--lang", "--count", "--color"}
-_INLINE_PREFIXES = tuple(f"{flag}=" for flag in (*sorted(_VALUE_FLAGS), "--window"))
 _ALERT_SKIP_COMMANDS = {"health", "debug", "state", "reload"}
+
+# Declarative positional command dispatch: cmd -> (module, op_attr, arg_defaults).
+_POS_DISPATCH: dict[str, tuple[Any, str, tuple[str, ...]]] = {
+    "state": (health, "op_state", ()),
+    "health": (health, "op_health", ()),
+    "panel": (shell, "op_panel", ("status", "", "")),
+    "mode": (shell, "op_mode", ("status", "status", "")),
+    "media": (shell, "op_media", ("status", "")),
+    "brightness": (shell, "op_brightness", ("status", "")),
+    "notif": (shell, "op_notif", ("list", "", "")),
+    "window": (hypr, "op_window", ("list", "", "", "")),
+    "workspace": (hypr, "op_workspace", ("list", "", "")),
+    "monitor": (hypr, "op_monitor", ("list", "", "")),
+    "look": (shell, "op_look", ("status", "")),
+    "net": (system, "op_net", ("status", "", "")),
+    "cmd": (shell, "op_cmd", ("list", "")),
+    "app": (shell, "op_app", ("list", "", "")),
+    "debug": (health, "op_debug", ("status",)),
+    "prefs": (shell, "op_prefs", ("list", "", "")),
+    "weather": (shell, "op_weather", ("status",)),
+    "cloud": (system, "op_cloud", ("list", "", "")),
+    "sys": (system, "op_sys", ("info", "")),
+    "reload": (health, "op_reload", ("quickshell",)),
+}
 
 
 @dataclass
@@ -35,6 +58,18 @@ class ParsedArgs:
     as_json: bool = False
     confirm: bool = False
     options: dict[str, str] = field(default_factory=dict)
+
+
+def _read_opt(argv: list[str], idx: int, flags: set[str], *, require_value: bool = True) -> tuple[str, str, int] | None:
+    tok = argv[idx]
+    if tok in flags:
+        if idx + 1 >= len(argv):
+            if require_value:
+                raise HalError(f"option '{tok}' requires a value", code=2)
+            return None
+        return tok[2:], argv[idx + 1], 2
+    flag, eq, val = tok.partition("=")
+    return (flag[2:], val, 1) if eq and flag in flags else None
 
 
 def _consume_flag(argv: list[str], idx: int, parsed: ParsedArgs) -> int | None:
@@ -52,15 +87,9 @@ def _consume_flag(argv: list[str], idx: int, parsed: ParsedArgs) -> int | None:
         has_val = idx + 1 < len(argv) and not argv[idx + 1].startswith("-")
         parsed.options["window"] = argv[idx + 1] if has_val else ""
         return 2 if has_val else 1
-    if arg in _VALUE_FLAGS:
-        if idx + 1 >= len(argv):
-            raise HalError(f"option '{arg}' requires a value", code=2)
-        parsed.options[arg[2:]] = argv[idx + 1]
-        return 2
-    if arg.startswith(_INLINE_PREFIXES):
-        key, val = arg[2:].split("=", 1)
-        parsed.options[key] = val
-        return 1
+    if (opt := _read_opt(argv, idx, _VALUE_FLAGS | {"--window"})) is not None:
+        parsed.options[opt[0]] = opt[1]
+        return opt[2]
     return None
 
 
@@ -79,6 +108,112 @@ def _extract_flags(argv: list[str]) -> ParsedArgs:
 
 def _arg(rest: list[str], idx: int, default: str = "") -> str:
     return rest[idx] if idx < len(rest) else default
+
+
+def _print_help(target: str | None, color_mode: str, *, strict: bool = False) -> int:
+    style = Style(color_mode)
+    rendered = render_target_help(target, style) if target else render_main_help(style)
+    if rendered is None:
+        if strict:
+            err_style = Style(color_mode, stream=sys.stderr)
+            print(f"{err_style.error}error:{err_style.reset} unknown command '{target}'", file=sys.stderr)
+            return 2
+        rendered = render_main_help(style)
+    print(rendered, end="")
+    return 0
+
+
+def _print_error(exc: HalError, as_json: bool, color_mode: str) -> int:
+    if as_json:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+    else:
+        err_style = Style(color_mode, stream=sys.stderr)
+        print(f"{err_style.error}error:{err_style.reset} {exc}", file=sys.stderr)
+        if exc.tip:
+            print(f"\n  {err_style.header}tip:{err_style.reset} {exc.tip}", file=sys.stderr)
+    return exc.code
+
+
+def _scan_leading_globals(argv: list[str]) -> tuple[bool, str, bool, list[str]]:
+    """Strip leading global flags (-j/--json/-h/--help/--color) before raw-passthrough subcommands."""
+    as_json, color_mode, want_help, idx = False, "auto", False, 0
+    while idx < len(argv):
+        arg = argv[idx]
+        if arg in {"-j", "--json"}:
+            as_json, idx = True, idx + 1
+        elif arg in {"-h", "--help"}:
+            want_help, idx = True, idx + 1
+        elif (opt := _read_opt(argv, idx, {"--color"}, require_value=False)) is not None:
+            color_mode, idx = opt[1], idx + opt[2]
+        else:
+            break
+    return as_json, color_mode, want_help, argv[idx:]
+
+
+def _parse_run_options(rest: list[str]) -> tuple[bool, str | None, str | None, list[str]]:
+    opts: dict[str, str | None] = {"who": None, "why": None}
+    pos = 0
+    while pos < len(rest):
+        tok = rest[pos]
+        if tok == "--":
+            return False, opts["who"], opts["why"], rest[pos + 1 :]
+        if tok in {"-h", "--help"}:
+            return True, None, None, []
+        if (opt := _read_opt(rest, pos, {"--who", "--why"})) is not None:
+            opts[opt[0]], pos = opt[1], pos + opt[2]
+        elif tok.startswith("-"):
+            raise HalError(f"unknown option '{tok}' for 'hal run' (put '--' before the command)", code=2)
+        else:
+            return False, opts["who"], opts["why"], rest[pos:]
+    return False, opts["who"], opts["why"], []
+
+
+def _handle_run(as_json: bool, color_mode: str, want_help: bool, rest: list[str]) -> int:
+    if want_help:
+        return _print_help("run", color_mode)
+    try:
+        sub_help, who, why, cmd = _parse_run_options(rest)
+        if sub_help:
+            return _print_help("run", color_mode)
+        system.op_run(cmd, who=who, why=why)
+    except HalError as exc:
+        return _print_error(exc, as_json, color_mode)
+    return 0
+
+
+def _run_sandbox_cli(as_json: bool, color_mode: str, want_help: bool, sub_args: list[str]) -> int:
+    if want_help or not sub_args or sub_args[0] in {"-h", "--help"}:
+        return _print_help("sandbox", color_mode)
+    if sub_args[0].lower() != "exec":
+        filtered = [tok for tok in sub_args if tok not in {"-j", "--json"}]
+        as_json = as_json or len(filtered) != len(sub_args)
+        sub_args = filtered
+    try:
+        result, raw_rc = sandbox.op_sandbox(sub_args)
+    except SystemExit as exc:
+        return int(exc.code) if isinstance(exc.code, int) else 0
+    except HalError as exc:
+        return _print_error(exc, as_json, color_mode)
+    if raw_rc is not None:
+        return raw_rc
+    print_result("sandbox", result, as_json, color_mode)
+    return 0
+
+
+def _early_dispatch(argv: list[str]) -> int | None:
+    if len(argv) >= 2 and argv[0] == "_complete":
+        for line in complete_topic(argv[1]):
+            print(line)
+        return 0
+    as_json, color_mode, want_help, tail = _scan_leading_globals(argv)
+    if not tail:
+        return None
+    head = tail[0].lower()
+    if head == "run":
+        return _handle_run(as_json, color_mode, want_help, tail[1:])
+    if resolve_command(head) == "sandbox":
+        return _run_sandbox_cli(as_json, color_mode, want_help, tail[1:])
+    return None
 
 
 def _dispatch_audio(rest: list[str]) -> Any:
@@ -110,89 +245,6 @@ def _dispatch_capture(rest: list[str], options: dict[str, str]) -> Any:
     )
 
 
-def _dispatch_power(rest: list[str], confirm: bool, options: dict[str, str]) -> Any:
-    return system.op_power(
-        _arg(rest, 0, "status"),
-        confirm=confirm,
-        when_done="when-done" in options,
-        lock="no-lock" not in options,
-    )
-
-
-def _split_run_invocation(argv: list[str]) -> tuple[list[str], list[str]] | None:
-    """Detect `hal [leading global opts] run <args...>` before child flags are parsed."""
-    idx = 0
-    while idx < len(argv):
-        arg = argv[idx]
-        if arg in {"-j", "--json", "--list", "-V", "--version", "-h", "--help"}:
-            idx += 1
-        elif arg == "--color":
-            idx += 2
-        elif arg.startswith("--color="):
-            idx += 1
-        elif arg.startswith("-"):
-            return None
-        else:
-            return (argv[:idx], argv[idx + 1 :]) if arg.lower() == "run" else None
-    return None
-
-
-def _parse_run_options(rest: list[str]) -> tuple[bool, str | None, str | None, list[str]]:
-    opts: dict[str, str | None] = {"who": None, "why": None}
-    pos = 0
-    while pos < len(rest):
-        tok = rest[pos]
-        if tok == "--":
-            return False, opts["who"], opts["why"], rest[pos + 1 :]
-        if tok in {"-h", "--help"}:
-            return True, None, None, []
-        if tok in {"--who", "--why"}:
-            if pos + 1 >= len(rest):
-                raise HalError(f"option '{tok}' requires a value", code=2)
-            opts[tok[2:]] = rest[pos + 1]
-            pos += 2
-        elif tok.startswith(("--who=", "--why=")):
-            key, val = tok[2:].split("=", 1)
-            opts[key] = val
-            pos += 1
-        elif tok.startswith("-"):
-            raise HalError(f"unknown option '{tok}' for 'hal run' (put '--' before the command)", code=2)
-        else:
-            return False, opts["who"], opts["why"], rest[pos:]
-    return False, opts["who"], opts["why"], []
-
-
-def _handle_run(prefix: list[str], rest: list[str]) -> int:
-    try:
-        lead = _extract_flags(prefix)
-    except HalError as exc:
-        return _print_error(exc, "-j" in prefix or "--json" in prefix, "auto")
-    color_mode = lead.options.get("color", "auto")
-    if any(arg in {"-h", "--help"} for arg in lead.positional):
-        print(render_target_help("run", Style(color_mode)), end="")
-        return 0
-    try:
-        want_help, who, why, cmd = _parse_run_options(rest)
-        if want_help:
-            print(render_target_help("run", Style(color_mode)), end="")
-            return 0
-        system.op_run(cmd, who=who, why=why)
-    except HalError as exc:
-        return _print_error(exc, lead.as_json, color_mode)
-    return 0
-
-
-def _early_dispatch(argv: list[str]) -> int | None:
-    if len(argv) >= 2 and argv[0] == "_complete":
-        for line in complete_topic(argv[1]):
-            print(line)
-        return 0
-    run_split = _split_run_invocation(argv)
-    if run_split is not None:
-        return _handle_run(*run_split)
-    return None
-
-
 def _dispatch_eval(rest: list[str]) -> Any:
     if not rest:
         raise HalError("eval requires a Lua expression", code=2)
@@ -202,36 +254,19 @@ def _dispatch_eval(rest: list[str]) -> Any:
 def _dispatch(cmd: str, rest: list[str], *, confirm: bool, options: dict[str, str]) -> tuple[bool, Any]:
     if cmd in MODE_SHORTHANDS:
         return True, shell.op_mode(cmd, _arg(rest, 0, "status"), _arg(rest, 1))
-    handlers: dict[str, Any] = {
-        "state": health.op_state,
-        "health": health.op_health,
-        "panel": lambda: shell.op_panel(_arg(rest, 0, "status"), _arg(rest, 1), _arg(rest, 2)),
-        "mode": lambda: shell.op_mode(_arg(rest, 0, "status"), _arg(rest, 1, "status"), _arg(rest, 2)),
+    if cmd in _POS_DISPATCH:
+        mod, attr, defaults = _POS_DISPATCH[cmd]
+        return True, getattr(mod, attr)(*(_arg(rest, i, d) for i, d in enumerate(defaults)))
+    special: dict[str, Any] = {
         "audio": lambda: _dispatch_audio(rest),
-        "media": lambda: shell.op_media(_arg(rest, 0, "status"), _arg(rest, 1)),
-        "brightness": lambda: shell.op_brightness(_arg(rest, 0, "status"), _arg(rest, 1)),
-        "notif": lambda: shell.op_notif(_arg(rest, 0, "list"), _arg(rest, 1), _arg(rest, 2)),
-        "window": lambda: hypr.op_window(_arg(rest, 0, "list"), _arg(rest, 1), _arg(rest, 2), _arg(rest, 3)),
-        "workspace": lambda: hypr.op_workspace(_arg(rest, 0, "list"), _arg(rest, 1), _arg(rest, 2)),
-        "monitor": lambda: hypr.op_monitor(_arg(rest, 0, "list"), _arg(rest, 1), _arg(rest, 2)),
-        "look": lambda: shell.op_look(_arg(rest, 0, "status"), _arg(rest, 1)),
-        "net": lambda: system.op_net(_arg(rest, 0, "status"), _arg(rest, 1), _arg(rest, 2)),
         "capture": lambda: _dispatch_capture(rest, options),
         "clipboard": lambda: system.op_clipboard(_arg(rest, 0, "list"), " ".join(rest[1:]) if _arg(rest, 0) == "copy" else _arg(rest, 1)),
         "keys": lambda: shell.op_keys(" ".join(rest)),
-        "cmd": lambda: shell.op_cmd(_arg(rest, 0, "list"), _arg(rest, 1)),
-        "app": lambda: shell.op_app(_arg(rest, 0, "list"), _arg(rest, 1), _arg(rest, 2)),
-        "debug": lambda: health.op_debug(_arg(rest, 0, "status")),
-        "prefs": lambda: shell.op_prefs(_arg(rest, 0, "list"), _arg(rest, 1), _arg(rest, 2)),
-        "weather": lambda: shell.op_weather(_arg(rest, 0, "status")),
-        "cloud": lambda: system.op_cloud(_arg(rest, 0, "list"), _arg(rest, 1), _arg(rest, 2)),
-        "sys": lambda: system.op_sys(_arg(rest, 0, "info"), _arg(rest, 1)),
-        "reload": lambda: health.op_reload(_arg(rest, 0, "quickshell")),
-        "power": lambda: _dispatch_power(rest, confirm, options),
+        "power": lambda: system.op_power(_arg(rest, 0, "status"), confirm=confirm, when_done="when-done" in options, lock="no-lock" not in options),
         "lock": lambda: system.op_power("lock"),
         "eval": lambda: _dispatch_eval(rest),
     }
-    handler = handlers.get(cmd)
+    handler = special.get(cmd)
     return (True, handler()) if handler is not None else (False, None)
 
 
@@ -243,25 +278,8 @@ def _handle_meta(positional: list[str], options: dict[str, str], color_mode: str
         print(render_list(Style(color_mode)), end="")
         return 0
     if want_help:
-        style = Style(color_mode)
-        rendered = render_target_help(positional[0], style) if positional else None
-        print(rendered if rendered is not None else render_main_help(style), end="")
-        return 0
+        return _print_help(positional[0] if positional else None, color_mode)
     return None
-
-
-def _handle_help_cmd(rest: list[str], color_mode: str) -> int:
-    style = Style(color_mode)
-    if not rest:
-        print(render_main_help(style), end="")
-        return 0
-    rendered = render_target_help(rest[0], style)
-    if rendered is not None:
-        print(rendered, end="")
-        return 0
-    err_style = Style(color_mode, stream=sys.stderr)
-    print(f"{err_style.error}error:{err_style.reset} unknown command '{rest[0]}'", file=sys.stderr)
-    return 2
 
 
 def _exec_mcp(rest: list[str]) -> int:
@@ -299,23 +317,12 @@ def _handle_special(cmd: str, rest: list[str], options: dict[str, str]) -> int |
     return None
 
 
-def _print_error(exc: HalError, as_json: bool, color_mode: str) -> int:
-    if as_json:
-        print(json.dumps({"ok": False, "error": str(exc)}))
-    else:
-        err_style = Style(color_mode, stream=sys.stderr)
-        print(f"{err_style.error}error:{err_style.reset} {exc}", file=sys.stderr)
-        if exc.tip:
-            print(f"\n  {err_style.header}tip:{err_style.reset} {exc.tip}", file=sys.stderr)
-    return exc.code
-
-
 def _run_dispatched(cmd: str, rest: list[str], parsed: ParsedArgs, raw_cmd: str, color_mode: str) -> int:
     is_reload = cmd == "reload" or (cmd == "sys" and _arg(rest, 0).lower() == "reload")
     cursor = health.AlertCursor(from_end=True) if (not is_reload and cmd not in _ALERT_SKIP_COMMANDS) else None
     matched, result = _dispatch(cmd, rest, confirm=parsed.confirm, options=parsed.options)
     if not matched:
-        candidates = list(COMMAND_BY_NAME.keys()) + list(LIBEXEC_PASSTHROUGH.keys()) + sorted(MODE_SHORTHANDS)
+        candidates = list(COMMAND_BY_NAME) + list(LIBEXEC_PASSTHROUGH) + sorted(MODE_SHORTHANDS)
         close = difflib.get_close_matches(raw_cmd.lower(), candidates, n=1, cutoff=0.6)
         tip = f"a similar command exists: '{close[0]}'" if close else "run 'hal --help' to see available commands"
         raise HalError(f"unknown command '{raw_cmd}'", code=2, tip=tip)
@@ -334,60 +341,8 @@ def _run_dispatched(cmd: str, rest: list[str], parsed: ParsedArgs, raw_cmd: str,
     return 0
 
 
-def _extract_leading_globals(argv: list[str]) -> tuple[bool, str, list[str]]:
-    """Strip leading global flags (-j/--json/--color) before a raw-passthrough subcommand."""
-    as_json = False
-    color_mode = "auto"
-    idx = 0
-    while idx < len(argv):
-        arg = argv[idx]
-        if arg in {"-j", "--json"}:
-            as_json = True
-            idx += 1
-        elif arg == "--color" and idx + 1 < len(argv):
-            color_mode = argv[idx + 1]
-            idx += 2
-        elif arg.startswith("--color="):
-            color_mode = arg.split("=", 1)[1]
-            idx += 1
-        else:
-            break
-    return as_json, color_mode, argv[idx:]
-
-
-def _run_sandbox_cli(argv: list[str]) -> int | None:
-    as_json, color_mode, tail = _extract_leading_globals(argv)
-    if not tail or resolve_command(tail[0]) != "sandbox":
-        return None
-    sub_args = tail[1:]
-    if not sub_args or (sub_args[0] in {"-h", "--help"}):
-        print(render_target_help("sandbox", Style(color_mode)), end="")
-        return 0
-    if sub_args[0].lower() != "exec":
-        filtered: list[str] = []
-        for token in sub_args:
-            if token in {"-j", "--json"}:
-                as_json = True
-            else:
-                filtered.append(token)
-        sub_args = filtered
-    try:
-        result, raw_rc = sandbox.op_sandbox(sub_args)
-    except SystemExit as exc:
-        return int(exc.code) if isinstance(exc.code, int) else 0
-    except HalError as exc:
-        return _print_error(exc, as_json, color_mode)
-    if raw_rc is not None:
-        return raw_rc
-    print_result("sandbox", result, as_json, color_mode)
-    return 0
-
-
 def main(argv: list[str]) -> int:
-    early_rc = _early_dispatch(argv)
-    if early_rc is None:
-        early_rc = _run_sandbox_cli(argv)
-    if early_rc is not None:
+    if (early_rc := _early_dispatch(argv)) is not None:
         return early_rc
 
     try:
@@ -406,19 +361,16 @@ def main(argv: list[str]) -> int:
 
     want_help = any(arg in {"-h", "--help"} for arg in parsed.positional)
     positional = [arg for arg in parsed.positional if arg not in {"-h", "--help"}]
-    meta_rc = _handle_meta(positional, parsed.options, color_mode, want_help)
-    if meta_rc is not None:
+    if (meta_rc := _handle_meta(positional, parsed.options, color_mode, want_help)) is not None:
         return meta_rc
 
     raw_cmd = positional[0] if positional else "state"
-    cmd = resolve_command(raw_cmd)
-    rest = positional[1:]
+    cmd, rest = resolve_command(raw_cmd), positional[1:]
     if cmd == "help":
-        return _handle_help_cmd(rest, color_mode)
+        return _print_help(rest[0] if rest else None, color_mode, strict=bool(rest))
 
     try:
-        special_rc = _handle_special(cmd, rest, parsed.options)
-        if special_rc is not None:
+        if (special_rc := _handle_special(cmd, rest, parsed.options)) is not None:
             return special_rc
         return _run_dispatched(cmd, rest, parsed, raw_cmd, color_mode)
     except HalError as exc:

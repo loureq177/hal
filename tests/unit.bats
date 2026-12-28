@@ -3,6 +3,66 @@
 
 load helpers
 
+make_stub() {
+    local dst="$1/$2"
+    {
+        printf '#!/usr/bin/env bash\n'
+        if (($# >= 3)); then
+            printf '%s\n' "$3"
+        else
+            cat
+        fi
+    } >"$dst"
+    chmod +x "$dst"
+}
+
+setup_bin_env() {
+    fakebin="$BATS_TEST_TMPDIR/bin"
+    rundir="$BATS_TEST_TMPDIR/run"
+    mkdir -p "$fakebin" "$rundir"
+}
+
+setup_capture_env() {
+    setup_bin_env
+    fakehome="$BATS_TEST_TMPDIR/home"
+    cfg="$BATS_TEST_TMPDIR/cfg"
+    mkdir -p "$fakehome/.local/lib/dotfiles" "$cfg/ui"
+    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
+    cp "$REPO/home/.config/ui/ui.sh" "$cfg/ui/ui.sh"
+}
+
+run_env() {
+    local -a vars=(PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir")
+    [[ -n "${fakehome:-}" ]] && vars+=(HOME="$fakehome")
+    [[ -n "${cfg:-}" ]] && vars+=(XDG_CONFIG_HOME="$cfg")
+    run env "${vars[@]}" "$@"
+}
+
+setup_sysupdate_env() {
+    fakebin="$BATS_TEST_TMPDIR/bin"
+    fakehome="$BATS_TEST_TMPDIR/home"
+    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$fakehome/.local/share/zinit/zinit.git"
+    cp "$REPO/home/.local/lib/dotfiles/"*.sh "$fakehome/.local/lib/dotfiles/"
+    printf '# stub\n' >"$fakehome/.local/share/zinit/zinit.git/zinit.zsh"
+}
+
+run_sysupdate() {
+    run env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u HYPRLAND_INSTANCE_SIGNATURE \
+        PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" \
+        XDG_CONFIG_HOME="$fakehome/.config" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" \
+        XDG_DATA_HOME="$fakehome/.local/share" PACMAN_LOG="$BATS_TEST_TMPDIR/no-pacman.log" \
+        "$REPO/home/.local/libexec/hal/sysupdate"
+}
+
+stub_hyprpicker() {
+    local pid_file="$1" op="${2:->>}"
+    make_stub "$fakebin" hyprpicker "printf '%d\n' \"\$\$\" $op\"$pid_file\"; exec sleep 30"
+}
+
+stub_slurp() {
+    make_stub "$fakebin" slurp "${1:-echo '10,20 100x200'}"
+}
+
 @test "quickshell JS modules pass unit tests" {
     need node
     run node "$BATS_TEST_DIRNAME/tools/unit_js.mjs" "$REPO"
@@ -102,15 +162,12 @@ load helpers
 
 @test "record-screen clamps camera shape proportionally and offsets top corners below the bar" {
     need jq
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    mkdir -p "$fakebin" "$BATS_TEST_TMPDIR/home/.local/lib/dotfiles" "$BATS_TEST_TMPDIR/cfg/ui" "$BATS_TEST_TMPDIR/cfg/quickshell"
-    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$BATS_TEST_TMPDIR/home/.local/lib/dotfiles/capture.sh"
-    cp "$REPO/home/.config/ui/ui.sh" "$BATS_TEST_TMPDIR/cfg/ui/ui.sh"
-    cp "$REPO/home/.config/quickshell/ui.json" "$BATS_TEST_TMPDIR/cfg/quickshell/ui.json"
-    printf '{"recordCamX":250,"recordCamY":750,"recordCamW":240,"recordCamH":240}\n' >"$BATS_TEST_TMPDIR/cfg/quickshell/prefs.json"
+    setup_capture_env
+    mkdir -p "$cfg/quickshell"
+    cp "$REPO/home/.config/quickshell/ui.json" "$cfg/quickshell/ui.json"
+    printf '{"recordCamX":250,"recordCamY":750,"recordCamW":240,"recordCamH":240}\n' >"$cfg/quickshell/prefs.json"
 
-    cat >"$fakebin/hyprctl" <<'EOF'
-#!/usr/bin/env bash
+    make_stub "$fakebin" hyprctl <<'EOF'
 case "$1" in
 monitors)
     echo '[{"x":0,"y":0,"width":1920,"height":1080,"scale":1,"transform":0,"focused":true,"activeWorkspace":{"id":1}}]'
@@ -120,10 +177,8 @@ workspaces)
     ;;
 esac
 EOF
-    chmod +x "$fakebin/hyprctl"
 
-    run env PATH="$fakebin:$PATH" HOME="$BATS_TEST_TMPDIR/home" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run" \
-        bash -c '
+    run_env bash -c '
             set -euo pipefail
             source "$1/home/.local/libexec/hal/record-screen"
             echo "full=$(clamp_cam_size 260 260 1920 1046)"
@@ -147,46 +202,30 @@ EOF
 }
 
 @test "sysupdate prints per-item detail rows for flatpak, nvim, uv, and zsh and warns on uv errors" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local fakehome="$BATS_TEST_TMPDIR/home"
-    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$fakehome/.local/share/zinit/zinit.git" "$fakehome/.local/share/nvim/lazy/lazy.nvim"
-    cp "$REPO/home/.local/lib/dotfiles/"*.sh "$fakehome/.local/lib/dotfiles/"
-    printf '# stub\n' >"$fakehome/.local/share/zinit/zinit.git/zinit.zsh"
+    setup_sysupdate_env
+    mkdir -p "$fakehome/.local/share/nvim/lazy/lazy.nvim"
 
-    cat >"$fakebin/sudo" <<'EOF'
-#!/usr/bin/env bash
-exit 0
-EOF
-    cat >"$fakebin/flatpak" <<'EOF'
-#!/usr/bin/env bash
-printf ' 1.\t[✓]\torg.mozilla.firefox\tstable\tu\tflathub\n'
-EOF
-    cat >"$fakebin/nvim" <<'EOF'
-#!/usr/bin/env bash
+    make_stub "$fakebin" sudo 'exit 0'
+    make_stub "$fakebin" flatpak 'printf " 1.\t[✓]\torg.mozilla.firefox\tstable\tu\tflathub\n"'
+    make_stub "$fakebin" nvim <<'EOF'
 printf '[catppuccin]   checkout | Previous HEAD position was edefef7 old\n'
 printf '[catppuccin]   checkout | HEAD is now at df22a70 new\n'
 EOF
-    cat >"$fakebin/uv" <<'EOF'
-#!/usr/bin/env bash
+    make_stub "$fakebin" uv <<'EOF'
 printf 'Updated tool-a v1.0.0 -> v1.1.0\n'
 printf 'error: Failed to upgrade tool-b\n'
 printf '  cause: Distribution not found\n'
 EOF
-    cat >"$fakebin/zsh" <<'EOF'
-#!/usr/bin/env bash
+    make_stub "$fakebin" zsh <<'EOF'
 printf 'Updating zsh-users/zsh-autosuggestions\n'
 printf '   1234567..abcdef0  master -> origin/master\n'
 EOF
-    cat >"$fakebin/tldr" <<'EOF'
-#!/usr/bin/env bash
-printf 'Cache is already up to date.\n'
-EOF
+    make_stub "$fakebin" tldr 'printf "Cache is already up to date.\n"'
     local compose_dir="$BATS_TEST_TMPDIR/stacks/kaneo"
     local broken_dir="$BATS_TEST_TMPDIR/stacks/broken"
     local podman_state="$BATS_TEST_TMPDIR/podman-pulled"
     mkdir -p "$compose_dir" "$broken_dir" "$fakehome/.config/sysupdate.d"
-    cat >"$fakebin/podman" <<EOF
-#!/usr/bin/env bash
+    make_stub "$fakebin" podman <<EOF
 if [[ "\$*" == *"-q"* ]]; then
     printf 'cid1\ncid2\n'
 elif [[ "\$*" == *"project.config_files"* ]]; then
@@ -201,28 +240,19 @@ else
     printf 'kaneo_kaneo_1|aaaaaaaaaaaa1111\n'
 fi
 EOF
-    cat >"$fakebin/podman-compose" <<EOF
-#!/usr/bin/env bash
+    make_stub "$fakebin" podman-compose <<EOF
 [[ "\$PWD" == "$broken_dir" ]] && exit 1
 [[ "\$1" == "up" ]] && touch "$podman_state"
 exit 0
 EOF
-    cat >"$fakehome/.config/sysupdate.d/personal-tools.sh" <<'EOF'
-#!/usr/bin/env bash
-echo "2 updated"
-EOF
+    make_stub "$fakehome/.config/sysupdate.d" personal-tools.sh 'echo "2 updated"'
     printf '#!/usr/bin/env bash\necho skipped\n' >"$fakehome/.config/sysupdate.d/not-executable.sh"
     for noop in notify-send fwupdmgr pacdiff hyprctl; do
-        printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/$noop"
+        make_stub "$fakebin" "$noop" 'exit 1'
     done
-    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakebin/systemctl"
-    chmod +x "$fakebin"/{sudo,flatpak,nvim,uv,zsh,tldr,podman,podman-compose,notify-send,fwupdmgr,pacdiff,systemctl,hyprctl} \
-        "$fakehome/.config/sysupdate.d/personal-tools.sh"
+    make_stub "$fakebin" systemctl 'exit 0'
 
-    run env -u HYPRLAND_INSTANCE_SIGNATURE PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" \
-        XDG_CONFIG_HOME="$fakehome/.config" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
-        PACMAN_LOG="$BATS_TEST_TMPDIR/no-pacman.log" \
-        "$REPO/home/.local/libexec/hal/sysupdate"
+    run_sysupdate
     assert_status 0
     [[ "$output" != *"Local builds"* ]] || fail "unexpected Local builds section:" "$output"
     [[ "$output" == *"org.mozilla.firefox"* ]] || fail "missing flatpak detail row:" "$output"
@@ -239,12 +269,9 @@ EOF
 }
 
 @test "sysupdate step_zsh names updated plugins from git HEAD instead of git Updating hash lines" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local fakehome="$BATS_TEST_TMPDIR/home"
+    setup_sysupdate_env
     local plug="$fakehome/.local/share/zinit/plugins/jeffreytse---zsh-vi-mode"
-    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$fakehome/.local/share/zinit/zinit.git" "$plug"
-    cp "$REPO/home/.local/lib/dotfiles/"*.sh "$fakehome/.local/lib/dotfiles/"
-    printf '# stub\n' >"$fakehome/.local/share/zinit/zinit.git/zinit.zsh"
+    mkdir -p "$plug"
     git_clean() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git "$@"; }
     git_clean -C "$plug" init -q
     git_clean -C "$plug" config user.email "test@example.com"
@@ -254,8 +281,7 @@ EOF
     local rev1
     rev1=$(git_clean -C "$plug" rev-parse --short HEAD)
 
-    cat >"$fakebin/zsh" <<EOF
-#!/usr/bin/env bash
+    make_stub "$fakebin" zsh <<EOF
 printf 'v2\n' >"$plug/plugin.zsh"
 env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C "$plug" add plugin.zsh
 env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C "$plug" commit -qm "v2"
@@ -263,14 +289,10 @@ rev2=\$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C "$plug" rev-par
 printf 'Updating %s..%s\nFast-forward\n' "$rev1" "\$rev2"
 EOF
     for noop in sudo flatpak nvim uv tldr podman notify-send fwupdmgr pacdiff hyprctl systemctl; do
-        printf '#!/usr/bin/env bash\nexit 0\n' >"$fakebin/$noop"
+        make_stub "$fakebin" "$noop" 'exit 0'
     done
-    chmod +x "$fakebin"/*
 
-    run env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u HYPRLAND_INSTANCE_SIGNATURE PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" \
-        XDG_CONFIG_HOME="$fakehome/.config" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
-        PACMAN_LOG="$BATS_TEST_TMPDIR/no-pacman.log" \
-        "$REPO/home/.local/libexec/hal/sysupdate"
+    run_sysupdate
     assert_status 0
     local rev2
     rev2=$(git_clean -C "$plug" rev-parse --short HEAD)
@@ -293,32 +315,21 @@ EOF
 }
 
 @test "timer --ring restarts countdown on Repeat action and stays stopped on Stop/close" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_bin_env
     local log="$BATS_TEST_TMPDIR/systemd-run.log"
     local notify_args="$BATS_TEST_TMPDIR/notify-args.log"
-    mkdir -p "$fakebin" "$rundir"
 
-    cat >"$fakebin/pw-play" <<'EOF'
-#!/usr/bin/env bash
-exec sleep 10
-EOF
-    cat >"$fakebin/notify-send" <<EOF
-#!/usr/bin/env bash
+    make_stub "$fakebin" pw-play 'exec sleep 10'
+    make_stub "$fakebin" notify-send <<EOF
 printf '%s\n' "\$*" >"$notify_args"
 echo 42
 [[ -n "\${FAKE_ACTION:-}" ]] && echo "\$FAKE_ACTION"
 EOF
-    cat >"$fakebin/systemd-run" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >>"$log"
-EOF
-    chmod +x "$fakebin/pw-play" "$fakebin/notify-send" "$fakebin/systemd-run"
+    make_stub "$fakebin" systemd-run "printf '%s\n' \"\$*\" >>\"$log\""
 
     # 1. Repeat action spawns a detached transient unit for the same duration.
     rm -f "$log" "$notify_args"
-    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" FAKE_ACTION=repeat \
-        "$REPO/home/.local/libexec/hal/timer" --ring 90
+    run_env FAKE_ACTION=repeat "$REPO/home/.local/libexec/hal/timer" --ring 90
     assert_status 0
     grep -q -- "-A repeat=Repeat" "$notify_args" || fail "missing Repeat action in notify-send args"
     grep -q -- "-A stop=Stop" "$notify_args" || fail "missing Stop action in notify-send args"
@@ -328,25 +339,19 @@ EOF
 
     # 2. Stop action does not restart the timer.
     rm -f "$log"
-    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" FAKE_ACTION=stop \
-        "$REPO/home/.local/libexec/hal/timer" --ring 90
+    run_env FAKE_ACTION=stop "$REPO/home/.local/libexec/hal/timer" --ring 90
     assert_status 0
     [[ ! -f "$log" ]] || fail "Stop should not invoke systemd-run:" "$(cat "$log")"
 
     # 3. Dismiss/close without action does not restart the timer.
     rm -f "$log"
-    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" FAKE_ACTION="" \
-        "$REPO/home/.local/libexec/hal/timer" --ring 90
+    run_env FAKE_ACTION="" "$REPO/home/.local/libexec/hal/timer" --ring 90
     assert_status 0
     [[ ! -f "$log" ]] || fail "Close should not invoke systemd-run:" "$(cat "$log")"
 }
 
 @test "record-screen ask_overlay sends unique tokens, ignores stale answers, and matches replies" {
-    local fakehome="$BATS_TEST_TMPDIR/home"
-    local rundir="$BATS_TEST_TMPDIR/run"
-    mkdir -p "$fakehome/.local/lib/dotfiles" "$BATS_TEST_TMPDIR/cfg/ui" "$rundir"
-    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
-    cp "$REPO/home/.config/ui/ui.sh" "$BATS_TEST_TMPDIR/cfg/ui/ui.sh"
+    setup_capture_env
 
     # Simulate RecordOverlay answering two identical countdowns plus a placement request,
     # injecting a stale-token answer before the matching one on the first request.
@@ -375,8 +380,7 @@ EOF
     ) &
     local responder=$!
 
-    run env HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
-        bash -c '
+    run_env bash -c '
             set -euo pipefail
             source "$1/home/.local/libexec/hal/record-screen"
             a1=$(ask_overlay "countdown 0,0 1920x1080 3")
@@ -396,15 +400,10 @@ EOF
 }
 
 @test "dictation pauses only playing MPRIS players on start and resumes them on stop" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local fakehome="$BATS_TEST_TMPDIR/home"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_capture_env
     local log="$BATS_TEST_TMPDIR/playerctl.log"
-    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$rundir"
-    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
 
-    cat >"$fakebin/playerctl" <<'EOF'
-#!/usr/bin/env bash
+    make_stub "$fakebin" playerctl <<'EOF'
 if [[ "${1:-}" == "-a" ]]; then
     printf 'music\tPlaying\n'
     printf 'browser.instance1\tPaused\n'
@@ -413,9 +412,8 @@ if [[ "${1:-}" == "-a" ]]; then
 fi
 printf '%s\n' "$*" >>"$PLAYERCTL_LOG"
 EOF
-    chmod +x "$fakebin/playerctl"
 
-    run env HOME="$fakehome" PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" PLAYERCTL_LOG="$log" \
+    run_env PLAYERCTL_LOG="$log" \
         bash -c '
             set -euo pipefail
             source "$1/home/.local/libexec/hal/dictation"
@@ -433,69 +431,39 @@ EOF
 }
 
 @test "record-screen notify_saved offers Copy path and Go to file actions and dispatches them" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local fakehome="$BATS_TEST_TMPDIR/home"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_capture_env
     local clip="$BATS_TEST_TMPDIR/clip.txt"
     local open_log="$BATS_TEST_TMPDIR/open.log"
     local notify_args="$BATS_TEST_TMPDIR/notify.args"
-    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$BATS_TEST_TMPDIR/cfg/ui" "$rundir"
-    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
-    cp "$REPO/home/.config/ui/ui.sh" "$BATS_TEST_TMPDIR/cfg/ui/ui.sh"
     touch "$BATS_TEST_TMPDIR/clip.mp4"
 
-    cat >"$fakebin/notify-send" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >"$NOTIFY_ARGS"
-printf '%s\n' "$FAKE_ACTION"
-EOF
-    cat >"$fakebin/wl-copy" <<'EOF'
-#!/usr/bin/env bash
-cat >"$CLIP_FILE"
-EOF
-    cat >"$fakebin/xdg-mime" <<'EOF'
-#!/usr/bin/env bash
-echo "yazi.desktop"
-EOF
-    cat >"$fakebin/yazi" <<'EOF'
-#!/usr/bin/env bash
-exit 0
-EOF
-    cat >"$fakebin/ghostty" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >"$OPEN_LOG"
-EOF
-    chmod +x "$fakebin"/*
+    make_stub "$fakebin" notify-send 'printf "%s\n" "$*" >"$NOTIFY_ARGS"; printf "%s\n" "$FAKE_ACTION"'
+    make_stub "$fakebin" wl-copy 'cat >"$CLIP_FILE"'
+    make_stub "$fakebin" xdg-mime 'echo "yazi.desktop"'
+    make_stub "$fakebin" yazi 'exit 0'
+    make_stub "$fakebin" ghostty 'printf "%s\n" "$*" >"$OPEN_LOG"'
 
-    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
-        NOTIFY_ARGS="$notify_args" CLIP_FILE="$clip" OPEN_LOG="$open_log" FAKE_ACTION=copy \
+    run_env NOTIFY_ARGS="$notify_args" CLIP_FILE="$clip" OPEN_LOG="$open_log" FAKE_ACTION=copy \
         bash -c 'source "$1/home/.local/libexec/hal/record-screen"; notify_saved "$2"' _ "$REPO" "$BATS_TEST_TMPDIR/clip.mp4"
     assert_status 0
     grep -q -- "-A copy=Copy path" "$notify_args" || fail "missing Copy path action:" "$(cat "$notify_args")"
     grep -q -- "-A reveal=Go to file" "$notify_args" || fail "missing Go to file action:" "$(cat "$notify_args")"
     [[ "$(cat "$clip")" == "$BATS_TEST_TMPDIR/clip.mp4" ]] || fail "wl-copy did not receive file path:" "$(cat "$clip")"
 
-    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
-        NOTIFY_ARGS="$notify_args" CLIP_FILE="$clip" OPEN_LOG="$open_log" FAKE_ACTION=reveal \
+    run_env NOTIFY_ARGS="$notify_args" CLIP_FILE="$clip" OPEN_LOG="$open_log" FAKE_ACTION=reveal \
         bash -c 'source "$1/home/.local/libexec/hal/record-screen"; notify_saved "$2"; sleep 0.05' _ "$REPO" "$BATS_TEST_TMPDIR/clip.mp4"
     assert_status 0
     grep -q -- "+new-window -e yazi $BATS_TEST_TMPDIR/clip.mp4" "$open_log" || fail "reveal did not launch yazi on file:" "$(cat "$open_log")"
 }
 
 @test "record-screen mic loopback follows default source changes while recording" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local fakehome="$BATS_TEST_TMPDIR/home"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_capture_env
     local default="$BATS_TEST_TMPDIR/default_source"
     local log="$BATS_TEST_TMPDIR/pactl.log"
-    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$BATS_TEST_TMPDIR/cfg/ui" "$rundir"
-    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
-    cp "$REPO/home/.config/ui/ui.sh" "$BATS_TEST_TMPDIR/cfg/ui/ui.sh"
     printf 'micA\n' >"$default"
     : >"$log"
 
-    cat >"$fakebin/pactl" <<'EOF'
-#!/usr/bin/env bash
+    make_stub "$fakebin" pactl <<'EOF'
 case "$1" in
 get-default-source) cat "$DEFAULT_SOURCE_FILE" ;;
 load-module)
@@ -507,14 +475,9 @@ unload-module)
     ;;
 esac
 EOF
-    cat >"$fakebin/wpctl" <<'EOF'
-#!/usr/bin/env bash
-echo "Volume: 1.00"
-EOF
-    chmod +x "$fakebin"/*
+    make_stub "$fakebin" wpctl 'echo "Volume: 1.00"'
 
-    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
-        DEFAULT_SOURCE_FILE="$default" CALL_LOG="$log" \
+    run_env DEFAULT_SOURCE_FILE="$default" CALL_LOG="$log" \
         bash -c '
             set -euo pipefail
             source "$1/home/.local/libexec/hal/record-screen"
@@ -552,19 +515,13 @@ EOF
 }
 
 @test "battery-care supports idempotent on/off/toggle/--sync actions" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_bin_env
     local state="$BATS_TEST_TMPDIR/enabled"
     local calls="$BATS_TEST_TMPDIR/busctl.log"
-    mkdir -p "$fakebin" "$rundir"
     printf 'false\n' >"$state"
 
-    cat >"$fakebin/upower" <<'EOF'
-#!/usr/bin/env bash
-echo "/org/freedesktop/UPower/devices/battery_BAT0"
-EOF
-    cat >"$fakebin/busctl" <<'EOF'
-#!/usr/bin/env bash
+    make_stub "$fakebin" upower 'echo "/org/freedesktop/UPower/devices/battery_BAT0"'
+    make_stub "$fakebin" busctl <<'EOF'
 if [[ "$1" == "get-property" ]]; then
     if [[ "$6" == "ChargeThresholdSupported" ]]; then
         echo "b true"
@@ -576,21 +533,17 @@ elif [[ "$1" == "call" ]]; then
     printf '%s\n' "$8" >"$STATE_FILE"
 fi
 EOF
-    chmod +x "$fakebin"/*
 
-    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" STATE_FILE="$state" CALLS_FILE="$calls" \
-        "$REPO/home/.local/libexec/hal/battery-care" on
+    run_env STATE_FILE="$state" CALLS_FILE="$calls" "$REPO/home/.local/libexec/hal/battery-care" on
     assert_status 0
     [[ "$(cat "$rundir/battery_care")" == "on" ]] || fail "expected on marker"
 
     # Second 'on' is idempotent (no redundant busctl call).
-    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" STATE_FILE="$state" CALLS_FILE="$calls" \
-        "$REPO/home/.local/libexec/hal/battery-care" on
+    run_env STATE_FILE="$state" CALLS_FILE="$calls" "$REPO/home/.local/libexec/hal/battery-care" on
     assert_status 0
     [[ "$(wc -l <"$calls")" -eq 1 ]] || fail "expected single busctl call for repeated on:" "$(cat "$calls")"
 
-    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" STATE_FILE="$state" CALLS_FILE="$calls" \
-        "$REPO/home/.local/libexec/hal/battery-care" off
+    run_env STATE_FILE="$state" CALLS_FILE="$calls" "$REPO/home/.local/libexec/hal/battery-care" off
     assert_status 0
     [[ "$(cat "$rundir/battery_care")" == "off" ]] || fail "expected off marker"
 }
@@ -605,18 +558,12 @@ EOF
 
 @test "pick_region --freeze waits for hyprpicker layer, keeps it alive on success, and kills it on cancel or restart" {
     need jq
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_bin_env
     local state="$BATS_TEST_TMPDIR/state"
-    mkdir -p "$fakebin" "$rundir" "$state"
+    mkdir -p "$state"
 
-    cat >"$fakebin/hyprpicker" <<'EOF'
-#!/usr/bin/env bash
-printf '%d\n' "$$" >>"$STATE_DIR/picker_pids"
-exec sleep 30
-EOF
-    cat >"$fakebin/hyprctl" <<'EOF'
-#!/usr/bin/env bash
+    stub_hyprpicker "$state/picker_pids"
+    make_stub "$fakebin" hyprctl <<'EOF'
 case "$1" in
 layers)
     n=0
@@ -634,8 +581,7 @@ monitors | clients)
     ;;
 esac
 EOF
-    cat >"$fakebin/slurp" <<'EOF'
-#!/usr/bin/env bash
+    make_stub "$fakebin" slurp <<'EOF'
 n=0
 [[ -f "$STATE_DIR/slurp_runs" ]] && n=$(<"$STATE_DIR/slurp_runs")
 n=$((n + 1))
@@ -658,11 +604,9 @@ restart)
     ;;
 esac
 EOF
-    chmod +x "$fakebin"/*
 
     # 1. Success: waits until hyprpicker layer maps and leaves hyprpicker alive for grim.
-    run env PATH="$fakebin:$PATH" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" XDG_RUNTIME_DIR="$rundir" \
-        STATE_DIR="$state" FAKE_SLURP_MODE=ok \
+    run_env XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" STATE_DIR="$state" FAKE_SLURP_MODE=ok \
         bash -c '
             set -euo pipefail
             source "$1/home/.local/lib/dotfiles/capture.sh"
@@ -683,9 +627,8 @@ EOF
     [[ "$(<"$state/polls_before_slurp")" -ge 2 ]] || fail "slurp started before hyprpicker layer mapped"
 
     # 2. Cancel: kills hyprpicker and returns 1.
-    rm -f "$state"/*
-    run env PATH="$fakebin:$PATH" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" XDG_RUNTIME_DIR="$rundir" \
-        STATE_DIR="$state" FAKE_SLURP_MODE=cancel \
+    rm -f "${state:?}"/*
+    run_env XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" STATE_DIR="$state" FAKE_SLURP_MODE=cancel \
         bash -c '
             set -euo pipefail
             source "$1/home/.local/lib/dotfiles/capture.sh"
@@ -702,9 +645,8 @@ EOF
     [[ "$output" == *"PROC=dead"* ]] || fail "hyprpicker survived cancel:" "$output"
 
     # 3. Layout restart: kills first hyprpicker before restarting, leaves second alive on pick.
-    rm -f "$state"/*
-    run env PATH="$fakebin:$PATH" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" XDG_RUNTIME_DIR="$rundir" \
-        STATE_DIR="$state" FAKE_SLURP_MODE=restart \
+    rm -f "${state:?}"/*
+    run_env XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" STATE_DIR="$state" FAKE_SLURP_MODE=restart \
         bash -c '
             set -euo pipefail
             source "$1/home/.local/lib/dotfiles/capture.sh"
@@ -734,72 +676,47 @@ EOF
 
 @test "screenshot region and ocr capture while frozen and unfreeze immediately after grim" {
     need jq
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local fakehome="$BATS_TEST_TMPDIR/home"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_capture_env
     local log="$BATS_TEST_TMPDIR/events.log"
     local clip="$BATS_TEST_TMPDIR/clip.out"
-    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$rundir"
-    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
 
-    cat >"$fakebin/hyprpicker" <<'EOF'
-#!/usr/bin/env bash
-printf '%d\n' "$$" >"$XDG_RUNTIME_DIR/test_picker.pid"
-exec sleep 30
-EOF
-    cat >"$fakebin/hyprctl" <<'EOF'
-#!/usr/bin/env bash
+    stub_hyprpicker "$rundir/test_picker.pid" ">"
+    make_stub "$fakebin" hyprctl <<'EOF'
 case "$1" in
 layers) echo '{"eDP-1":{"levels":{"3":[{"namespace":"hyprpicker"}]}}}' ;;
 *) echo '[]' ;;
 esac
 EOF
-    cat >"$fakebin/slurp" <<'EOF'
-#!/usr/bin/env bash
-echo "10,20 100x200"
-EOF
-    cat >"$fakebin/grim" <<'EOF'
-#!/usr/bin/env bash
+    stub_slurp
+    make_stub "$fakebin" grim <<'EOF'
 pid=$(<"$XDG_RUNTIME_DIR/test_picker.pid")
 state=$(kill -0 "$pid" 2>/dev/null && echo alive || echo dead)
 printf 'grim:%s\n' "$state" >>"$EVENT_LOG"
-out="${@: -1}"
-printf 'PNG' >"$out"
+printf 'PNG' >"${@: -1}"
 EOF
-    cat >"$fakebin/tesseract" <<'EOF'
-#!/usr/bin/env bash
+    make_stub "$fakebin" tesseract <<'EOF'
 pid=$(<"$XDG_RUNTIME_DIR/test_picker.pid")
 state=$(kill -0 "$pid" 2>/dev/null && echo alive || echo dead)
 printf 'tesseract:%s\n' "$state" >>"$EVENT_LOG"
 echo "hello frozen world"
 EOF
-    cat >"$fakebin/wl-copy" <<'EOF'
-#!/usr/bin/env bash
-cat >"$CLIP_OUT"
-EOF
-    cat >"$fakebin/notify-send" <<'EOF'
-#!/usr/bin/env bash
+    make_stub "$fakebin" wl-copy 'cat >"$CLIP_OUT"'
+    make_stub "$fakebin" notify-send <<'EOF'
 pid=$(<"$XDG_RUNTIME_DIR/test_picker.pid")
 state=$(kill -0 "$pid" 2>/dev/null && echo alive || echo dead)
 printf 'notify:%s\n' "$state" >>"$EVENT_LOG"
 EOF
-    cat >"$fakebin/canberra-gtk-play" <<'EOF'
-#!/usr/bin/env bash
-exit 0
-EOF
-    chmod +x "$fakebin"/*
+    make_stub "$fakebin" canberra-gtk-play 'exit 0'
 
     : >"$log"
-    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" \
-        XDG_RUNTIME_DIR="$rundir" EVENT_LOG="$log" CLIP_OUT="$clip" \
+    run_env XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" EVENT_LOG="$log" CLIP_OUT="$clip" \
         "$REPO/home/.local/libexec/hal/screenshot" region
     assert_status 0
     [[ "$(cat "$log")" == $'grim:alive\nnotify:dead' ]] || fail "screenshot did not keep freeze across grim and release before notify:" "$(cat "$log")"
 
     : >"$log"
     : >"$clip"
-    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" \
-        XDG_RUNTIME_DIR="$rundir" EVENT_LOG="$log" CLIP_OUT="$clip" \
+    run_env XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" EVENT_LOG="$log" CLIP_OUT="$clip" \
         "$REPO/home/.local/libexec/hal/ocr"
     assert_status 0
     [[ "$(cat "$log")" == $'grim:alive\ntesseract:dead\nnotify:dead' ]] || fail "ocr did not keep freeze across grim and release before tesseract:" "$(cat "$log")"
@@ -807,81 +724,43 @@ EOF
 }
 
 @test "timer stop closes notification even when unit deletes RING on SIGTERM" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_bin_env
     local calls="$BATS_TEST_TMPDIR/gdbus.log"
-    mkdir -p "$fakebin" "$rundir"
     printf '42\n' >"$rundir/timer-ring"
 
-    cat >"$fakebin/systemctl" <<'EOF'
-#!/usr/bin/env bash
-# Simulate stop_loop deleting timer-ring upon SIGTERM.
-rm -f "$XDG_RUNTIME_DIR/timer-ring"
-EOF
-    cat >"$fakebin/gdbus" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >"$CALLS_FILE"
-EOF
-    chmod +x "$fakebin"/*
+    # Simulate stop_loop deleting timer-ring upon SIGTERM.
+    make_stub "$fakebin" systemctl 'rm -f "$XDG_RUNTIME_DIR/timer-ring"'
+    make_stub "$fakebin" gdbus 'printf "%s\n" "$*" >"$CALLS_FILE"'
 
-    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" CALLS_FILE="$calls" \
-        "$REPO/home/.local/libexec/hal/timer" stop
+    run_env CALLS_FILE="$calls" "$REPO/home/.local/libexec/hal/timer" stop
     assert_status 0
     grep -q "CloseNotification 42" "$calls" || fail "timer stop missed CloseNotification 42:" "$(cat "$calls" 2>/dev/null || echo empty)"
 }
 
 @test "awake-toggle resets failed unit before starting" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_bin_env
     local log="$BATS_TEST_TMPDIR/cmds.log"
-    mkdir -p "$fakebin" "$rundir"
 
-    cat >"$fakebin/systemctl" <<'EOF'
-#!/usr/bin/env bash
-printf 'systemctl %s\n' "$*" >>"$LOG_FILE"
-[[ "$2" == "is-active" ]] && exit 3
-exit 0
-EOF
-    cat >"$fakebin/systemd-run" <<'EOF'
-#!/usr/bin/env bash
-printf 'systemd-run %s\n' "$*" >>"$LOG_FILE"
-EOF
-    chmod +x "$fakebin"/*
+    make_stub "$fakebin" systemctl 'printf "systemctl %s\n" "$*" >>"$LOG_FILE"; [[ "$2" == "is-active" ]] && exit 3; exit 0'
+    make_stub "$fakebin" systemd-run 'printf "systemd-run %s\n" "$*" >>"$LOG_FILE"'
 
-    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" LOG_FILE="$log" \
-        "$REPO/home/.local/libexec/hal/awake-toggle"
+    run_env LOG_FILE="$log" "$REPO/home/.local/libexec/hal/awake-toggle"
     assert_status 0
     grep -q "systemctl --user reset-failed awake-inhibit.service" "$log" || fail "missing reset-failed:" "$(cat "$log")"
 }
 
 @test "screenshot disables satty notifications and re-notifies with full-res file only when edited" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local fakehome="$BATS_TEST_TMPDIR/home"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_capture_env
     local satty_log="$BATS_TEST_TMPDIR/satty.log"
     local notify_log="$BATS_TEST_TMPDIR/notify.log"
     local clip_log="$BATS_TEST_TMPDIR/clip.log"
-    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$rundir"
-    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
 
-    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakebin/canberra-gtk-play"
-    printf '#!/usr/bin/env bash\necho "[]"\n' >"$fakebin/hyprctl"
-    cat >"$fakebin/grim" <<'EOF'
-#!/usr/bin/env bash
-printf 'original-png' >"${@: -1}"
-EOF
-    cat >"$fakebin/wl-copy" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$(cat)" >>"$CLIP_LOG"
-EOF
-    cat >"$fakebin/notify-send" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >>"$NOTIFY_LOG"
-[[ "$*" == *"Captured"* ]] && echo "edit"
-exit 0
-EOF
-    cat >"$fakebin/satty" <<'EOF'
-#!/usr/bin/env bash
+    make_stub "$fakebin" canberra-gtk-play 'exit 0'
+    make_stub "$fakebin" hyprctl 'echo "[]"'
+    make_stub "$fakebin" grim 'printf "original-png" >"${@: -1}"'
+    make_stub "$fakebin" wl-copy 'printf "%s\n" "$(cat)" >>"$CLIP_LOG"'
+    make_stub "$fakebin" notify-send 'printf "%s\n" "$*" >>"$NOTIFY_LOG"; [[ "$*" == *"Captured"* ]] && echo "edit"; exit 0'
+    make_stub "$fakebin" satty <<'EOF'
 printf '%s\n' "$*" >>"$SATTY_LOG"
 out=""
 while (($#)); do
@@ -895,14 +774,12 @@ if [[ "${FAKE_EDIT:-0}" == "1" && -n "$out" ]]; then
     printf 'edited-png' >"$out"
 fi
 EOF
-    chmod +x "$fakebin"/*
 
     # 1. Edited in satty: disables satty notifications, re-copies edited PNG, sends full-res Edited notification.
     : >"$satty_log"
     : >"$notify_log"
     : >"$clip_log"
-    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
-        SATTY_LOG="$satty_log" NOTIFY_LOG="$notify_log" CLIP_LOG="$clip_log" FAKE_EDIT=1 \
+    run_env SATTY_LOG="$satty_log" NOTIFY_LOG="$notify_log" CLIP_LOG="$clip_log" FAKE_EDIT=1 \
         "$REPO/home/.local/libexec/hal/screenshot" fullscreen
     assert_status 0
 
@@ -920,8 +797,7 @@ EOF
     : >"$satty_log"
     : >"$notify_log"
     : >"$clip_log"
-    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
-        SATTY_LOG="$satty_log" NOTIFY_LOG="$notify_log" CLIP_LOG="$clip_log" FAKE_EDIT=0 \
+    run_env SATTY_LOG="$satty_log" NOTIFY_LOG="$notify_log" CLIP_LOG="$clip_log" FAKE_EDIT=0 \
         "$REPO/home/.local/libexec/hal/screenshot" fullscreen
     assert_status 0
     [[ "$(wc -l <"$notify_log")" -eq 1 ]] || fail "unexpected Edited notification on unchanged file:" "$(cat "$notify_log")"
@@ -929,26 +805,21 @@ EOF
 }
 
 @test "dictation ignores stale watcher --pid stop/cancel for a newer recording" {
-    local fakehome="$BATS_TEST_TMPDIR/home"
-    local rundir="$BATS_TEST_TMPDIR/run"
-    mkdir -p "$fakehome/.local/lib/dotfiles" "$rundir"
-    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
+    setup_capture_env
 
-    sleep 30 </dev/null >/dev/null 2>&1 3>&- &
+    sleep 30 >/dev/null 2>&1 3>&- &
     local new_pid=$!
     printf '%s\n' "$new_pid" >"$rundir/dictation.pid"
     printf 'recording\n' >"$rundir/dictation"
 
     # A stale watcher firing stop/cancel for an old PID must leave the newer recording untouched.
-    run env HOME="$fakehome" XDG_RUNTIME_DIR="$rundir" \
-        "$REPO/home/.local/libexec/hal/dictation" cancel --pid 999999
+    run_env "$REPO/home/.local/libexec/hal/dictation" cancel --pid 999999
     assert_status 0
     kill -0 "$new_pid" 2>/dev/null || fail "stale cancel --pid killed newer recording"
     [[ "$(cat "$rundir/dictation.pid")" == "$new_pid" ]] || fail "stale cancel --pid removed newer PID file"
     [[ ! -e "$rundir/dictation_cancelled" ]] || fail "stale cancel --pid wrote CANCELLED marker"
 
-    run env HOME="$fakehome" XDG_RUNTIME_DIR="$rundir" \
-        "$REPO/home/.local/libexec/hal/dictation" stop --pid 999999
+    run_env "$REPO/home/.local/libexec/hal/dictation" stop --pid 999999
     assert_status 0
     kill -0 "$new_pid" 2>/dev/null || fail "stale stop --pid killed newer recording"
     kill "$new_pid" 2>/dev/null || true
@@ -956,22 +827,16 @@ EOF
 }
 
 @test "record-screen serializes concurrent stop calls and claims REC_PID_FILE once" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local fakehome="$BATS_TEST_TMPDIR/home"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_capture_env
     local notify_log="$BATS_TEST_TMPDIR/notify.log"
-    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$BATS_TEST_TMPDIR/cfg/ui" "$rundir"
-    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
-    cp "$REPO/home/.config/ui/ui.sh" "$BATS_TEST_TMPDIR/cfg/ui/ui.sh"
     printf 'mp4-data' >"$BATS_TEST_TMPDIR/clip.mp4"
 
-    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakebin/canberra-gtk-play"
-    printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/pkill"
-    printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/pgrep"
-    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"$NOTIFY_LOG"\n' >"$fakebin/notify-send"
-    chmod +x "$fakebin"/*
+    make_stub "$fakebin" canberra-gtk-play 'exit 0'
+    make_stub "$fakebin" pkill 'exit 1'
+    make_stub "$fakebin" pgrep 'exit 1'
+    make_stub "$fakebin" notify-send 'printf "%s\n" "$*" >>"$NOTIFY_LOG"'
 
-    sleep 30 </dev/null >/dev/null 2>&1 3>&- &
+    sleep 30 >/dev/null 2>&1 3>&- &
     local fake_rec=$!
     printf '%s\n' "$fake_rec" >"$rundir/recording.pid"
     printf '%s\n' "$BATS_TEST_TMPDIR/clip.mp4" >"$rundir/recording_status"
@@ -993,20 +858,14 @@ EOF
 }
 
 @test "record-screen converts region geometry and handles portal cancel vs failure cleanly" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local fakehome="$BATS_TEST_TMPDIR/home"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_capture_env
     local notify_log="$BATS_TEST_TMPDIR/notify.log"
-    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$BATS_TEST_TMPDIR/cfg/ui" "$rundir"
-    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
-    cp "$REPO/home/.config/ui/ui.sh" "$BATS_TEST_TMPDIR/cfg/ui/ui.sh"
 
-    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakebin/canberra-gtk-play"
-    printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/pgrep"
-    printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/pactl"
-    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"$NOTIFY_LOG"\n' >"$fakebin/notify-send"
-    cat >"$fakebin/gpu-screen-recorder" <<'EOF'
-#!/usr/bin/env bash
+    make_stub "$fakebin" canberra-gtk-play 'exit 0'
+    make_stub "$fakebin" pgrep 'exit 1'
+    make_stub "$fakebin" pactl 'exit 1'
+    make_stub "$fakebin" notify-send 'printf "%s\n" "$*" >>"$NOTIFY_LOG"'
+    make_stub "$fakebin" gpu-screen-recorder <<'EOF'
 if [[ "${FAKE_GSR_MODE:-}" == cancel ]]; then
     echo "gsr_capture_portal_setup: desktop portal capture failed. It seems like desktop portal capture was canceled by the user." >&2
     exit 1
@@ -1014,10 +873,8 @@ fi
 echo "gsr error: encoder init failed" >&2
 exit 1
 EOF
-    chmod +x "$fakebin"/*
 
-    run env HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
-        bash -c '
+    run_env bash -c '
             set -euo pipefail
             source "$1/home/.local/libexec/hal/record-screen"
             echo "to_gsr=$(geom_to_gsr_region "100,200 640x360")"
@@ -1033,42 +890,24 @@ EOF
     [[ "$output" == *"zero_rejected=yes"* ]] || fail "zero-dimension region was accepted:" "$output"
     [[ "$output" == *"bad_rejected=yes"* ]] || fail "malformed region was accepted:" "$output"
 
-    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" \
-        XDG_RUNTIME_DIR="$rundir" NOTIFY_LOG="$notify_log" FAKE_GSR_MODE=cancel \
+    run_env NOTIFY_LOG="$notify_log" FAKE_GSR_MODE=cancel \
         "$REPO/home/.local/libexec/hal/record-screen" --custom --no-audio --no-delay
     assert_status 0
     [[ ! -s "$notify_log" ]] || fail "portal cancel should not notify error:" "$(cat "$notify_log")"
 
-    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" \
-        XDG_RUNTIME_DIR="$rundir" NOTIFY_LOG="$notify_log" FAKE_GSR_MODE=fail \
+    run_env NOTIFY_LOG="$notify_log" FAKE_GSR_MODE=fail \
         "$REPO/home/.local/libexec/hal/record-screen" --custom --no-audio --no-delay
     assert_status 1
     grep -q "encoder init failed" "$notify_log" || fail "portal failure did not surface log error:" "$(cat "$notify_log")"
 }
 
 @test "timer serializes concurrent starts and screenshot/ocr share slurp.lock" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local fakehome="$BATS_TEST_TMPDIR/home"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_capture_env
     local log="$BATS_TEST_TMPDIR/timer.log"
-    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$rundir"
-    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
 
-    cat >"$fakebin/systemctl" <<'EOF'
-#!/usr/bin/env bash
-sleep 0.05
-exit 0
-EOF
-    cat >"$fakebin/systemd-run" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >>"$TIMER_LOG"
-EOF
-    cat >"$fakebin/slurp" <<'EOF'
-#!/usr/bin/env bash
-printf 'slurp-ran\n' >>"$TIMER_LOG"
-exit 1
-EOF
-    chmod +x "$fakebin"/*
+    make_stub "$fakebin" systemctl 'sleep 0.05; exit 0'
+    make_stub "$fakebin" systemd-run 'printf "%s\n" "$*" >>"$TIMER_LOG"'
+    stub_slurp 'printf "slurp-ran\n" >>"$TIMER_LOG"; exit 1'
 
     # Concurrent timer invocations serialize cleanly without failing or corrupting $STATE.
     env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" TIMER_LOG="$log" \
@@ -1132,10 +971,9 @@ EOF
     git -C "$live" config core.hooksPath /dev/null
     stow --target "$fakehome" -d "$live" home
 
-    printf '#!/usr/bin/env bash\n[[ "$1" == "-n" ]] && shift\n[[ "$1" == "true" ]] && exit 0\n[[ "$1" == "env" ]] && shift\nwhile [[ "${1:-}" == *=* ]]; do export "$1"; shift; done\nexec "$@"\n' >"$fakebin/sudo"
-    printf '#!/usr/bin/env bash\n[[ "$1" == "reload" ]] && printf "hyprctl reload\\n" >>"%s"\nexit 0\n' "$calls" >"$fakebin/hyprctl"
-    printf '#!/usr/bin/env bash\n[[ "$*" == *"restart quickshell.service"* ]] && printf "restart quickshell\\n" >>"%s"\nexit 0\n' "$calls" >"$fakebin/systemctl"
-    chmod +x "$fakebin"/{sudo,hyprctl,systemctl}
+    make_stub "$fakebin" sudo '[[ "$1" == "-n" ]] && shift; [[ "$1" == "true" ]] && exit 0; [[ "$1" == "env" ]] && shift; while [[ "${1:-}" == *=* ]]; do export "$1"; shift; done; exec "$@"'
+    make_stub "$fakebin" hyprctl "[[ \"\$1\" == \"reload\" ]] && printf 'hyprctl reload\n' >>\"$calls\"; exit 0"
+    make_stub "$fakebin" systemctl "[[ \"\$*\" == *\"restart quickshell.service\"* ]] && printf 'restart quickshell\n' >>\"$calls\"; exit 0"
 
     # 1. Up to date.
     run run_self
@@ -1220,35 +1058,19 @@ EOF
 }
 
 @test "record-screen passes -w WxH+X+Y and -k h264 to gpu-screen-recorder" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local fakehome="$BATS_TEST_TMPDIR/home"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_capture_env
     local args_log="$BATS_TEST_TMPDIR/gsr.args"
-    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$fakehome/Videos/Recordings" "$BATS_TEST_TMPDIR/cfg/ui" "$rundir"
-    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
-    cp "$REPO/home/.config/ui/ui.sh" "$BATS_TEST_TMPDIR/cfg/ui/ui.sh"
+    mkdir -p "$fakehome/Videos/Recordings"
 
-    cat >"$fakebin/gpu-screen-recorder" <<EOF
-#!/usr/bin/env bash
+    make_stub "$fakebin" gpu-screen-recorder <<EOF
 printf '%s\n' "\$*" >"$args_log"
 exec sleep 10 </dev/null >/dev/null 2>&1 3>&-
 EOF
-    cat >"$fakebin/gsr-cli" <<'EOF'
-#!/usr/bin/env bash
-exit 0
-EOF
-    cat >"$fakebin/pactl" <<'EOF'
-#!/usr/bin/env bash
-exit 1
-EOF
-    cat >"$fakebin/notify-send" <<'EOF'
-#!/usr/bin/env bash
-exit 0
-EOF
-    chmod +x "$fakebin"/{gpu-screen-recorder,gsr-cli,pactl,notify-send}
+    make_stub "$fakebin" gsr-cli 'exit 0'
+    make_stub "$fakebin" pactl 'exit 1'
+    make_stub "$fakebin" notify-send 'exit 0'
 
-    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
-        "$REPO/home/.local/libexec/hal/record-screen" --region=640x360+100+200 --no-delay --no-audio
+    run_env "$REPO/home/.local/libexec/hal/record-screen" --region=640x360+100+200 --no-delay --no-audio
     assert_status 0
     if [[ -f "$rundir/recording.pid" ]]; then
         local rec_pid
@@ -1269,9 +1091,8 @@ EOF
     local called="$BATS_TEST_TMPDIR/sudo.called"
     mkdir -p "$fakebin"
     : >"$lockfile"
-    printf '#!/usr/bin/env bash\ntouch "%s"\nexit 0\n' "$called" >"$fakebin/sudo"
-    printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/pgrep"
-    chmod +x "$fakebin"/{sudo,pgrep}
+    make_stub "$fakebin" sudo "touch \"$called\"; exit 0"
+    make_stub "$fakebin" pgrep 'exit 1'
 
     run env PATH="$fakebin:/usr/bin:/bin" PACMAN_DB_LOCK="$lockfile" \
         XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" bash -c '
@@ -1287,37 +1108,21 @@ EOF
 }
 
 @test "dictation stop cleans up transcribing state and temp wav files on exit" {
-    local fakebin="$BATS_TEST_TMPDIR/bin"
-    local fakehome="$BATS_TEST_TMPDIR/home"
-    local rundir="$BATS_TEST_TMPDIR/run"
+    setup_capture_env
     local hypr_log="$BATS_TEST_TMPDIR/hypr.log"
     local clip_log="$BATS_TEST_TMPDIR/clip.log"
-    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$fakehome/.local/libexec/hal" "$rundir"
-    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
+    mkdir -p "$fakehome/.local/libexec/hal"
     cp "$REPO/home/.local/libexec/hal/dictation" "$fakehome/.local/libexec/hal/dictation"
     chmod +x "$fakehome/.local/libexec/hal/dictation"
 
-    cat >"$fakebin/onnx-asr" <<'EOF'
-#!/usr/bin/env bash
-echo "hello world"
-EOF
-    cat >"$fakebin/sox" <<'EOF'
-#!/usr/bin/env bash
-cp "$1" "$6"
-EOF
-    cat >"$fakebin/hyprctl" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >>"$hypr_log"
-EOF
-    cat >"$fakehome/.local/libexec/hal/clipboard" <<EOF
-#!/usr/bin/env bash
-cat >"$clip_log"
-EOF
+    make_stub "$fakebin" onnx-asr 'echo "hello world"'
+    make_stub "$fakebin" sox 'cp "$1" "$6"'
+    make_stub "$fakebin" hyprctl "printf '%s\n' \"\$*\" >>\"$hypr_log\""
+    make_stub "$fakehome/.local/libexec/hal" clipboard "cat >\"$clip_log\""
     cat >"$fakehome/.local/lib/dotfiles/dictation-model.py" <<'EOF'
 import sys
 sys.exit(1)
 EOF
-    chmod +x "$fakebin"/{onnx-asr,sox,hyprctl} "$fakehome/.local/libexec/hal/clipboard"
 
     # Seed a recording state + >=8KB audio file, then run `dictation stop` (second Super+D press).
     printf 'recording\n' >"$rundir/dictation"
@@ -1353,8 +1158,7 @@ EOF
     done
     stow --target "$fakehome" -d "$repo_a" home
 
-    printf '#!/usr/bin/env bash\nprintf "hyprctl %%s\\n" "$*" >>"%s"\nexit 0\n' "$calls" >"$fakebin/hyprctl"
-    chmod +x "$fakebin/hyprctl"
+    make_stub "$fakebin" hyprctl "printf 'hyprctl %s\n' \"\$*\" >>\"$calls\"; exit 0"
 
     # 1. Clean swap A -> B pauses Hyprland autoreload and links B's hyprland.lua.
     run env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" \
@@ -1384,15 +1188,8 @@ EOF
     fakebin="$BATS_TEST_TMPDIR/bin"
     log="$BATS_TEST_TMPDIR/systemctl.log"
     mkdir -p "$fakebin"
-    cat >"$fakebin/busctl" <<'SH'
-#!/usr/bin/env bash
-printf 's "%s"\n' "${FAKE_BLOCK_INHIBITED:-}"
-SH
-    cat >"$fakebin/systemctl" <<SH
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >>"$log"
-SH
-    chmod +x "$fakebin/busctl" "$fakebin/systemctl"
+    make_stub "$fakebin" busctl 'printf '\''s "%s"\n'\'' "${FAKE_BLOCK_INHIBITED:-}"'
+    make_stub "$fakebin" systemctl "printf '%s\n' \"\$*\" >>\"$log\""
 
     # 1. Active sleep block inhibitor (e.g. T3 Code or hal run): skips systemctl suspend cleanly.
     : >"$log"

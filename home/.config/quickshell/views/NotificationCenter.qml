@@ -3,7 +3,6 @@ import "../widgets"
 import "../widgets/Input.js" as ListNav
 import Quickshell.Widgets
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
 // Notifications grouped by app (newest app first, newest card first in each):
@@ -32,8 +31,9 @@ Drawer {
 	property int selectedNid: 0
 	property string selectedApp: ""
 
-	// Latest grouped snapshots (appName -> array of row dicts) used to initialize new group delegates.
+	// Latest grouped nid snapshots (appName -> array of nids) and payload map (nid -> notification dict).
 	property var groupSnapshots: ({})
+	property var notifById: ({})
 
 	readonly property bool showing: groupsModel.count > 0
 	contentHeight: showing ? Math.max(1, targetContentHeight) : closeWhenCleared ? closingHeight : 140
@@ -54,24 +54,79 @@ Drawer {
 		return out;
 	}
 
-	function actionsEqual(existing: var, next: var): bool {
-		var len = existing?.count !== undefined ? existing.count : (existing?.length || 0);
-		if (len !== next.length)
-			return false;
-		for (var i = 0; i < len; i++) {
-			var a = existing.get ? existing.get(i) : existing[i];
-			if (a.identifier !== next[i].identifier || a.text !== next[i].text)
-				return false;
+	function pruneNotifCache(): void {
+		var live = {};
+		for (var g = 0; g < groupRepeater.count; g++) {
+			var gd = groupRepeater.itemAt(g);
+			if (!gd)
+				continue;
+			for (var i = 0; i < gd.itemsModel.count; i++)
+				live[gd.itemsModel.get(i).nid] = true;
 		}
-		return true;
+		var keys = Object.keys(notifById);
+		if (keys.every(k => live[k]))
+			return;
+		var next = {};
+		for (var k of keys) {
+			if (live[k])
+				next[k] = notifById[k];
+		}
+		notifById = next;
 	}
 
-	function findGroupIndex(appName: string): int {
-		for (var i = 0; i < groupsModel.count; i++) {
-			if (groupsModel.get(i).appName === appName)
+	function findInModel(model: var, prop: string, val: var): int {
+		for (var i = 0; i < model.count; i++) {
+			if (model.get(i)[prop] === val)
 				return i;
 		}
 		return -1;
+	}
+
+	function sumTargetHeight(repeater: var): real {
+		var total = 0;
+		for (var i = 0; i < repeater.count; i++) {
+			var item = repeater.itemAt(i);
+			if (item)
+				total += item.targetHeight;
+		}
+		return total;
+	}
+
+	function reconcileLeaving(model: var, desiredKeys: var, keyProp: string, hooks: var): void {
+		var want = {};
+		for (var w = 0; w < desiredKeys.length; w++)
+			want[desiredKeys[w]] = true;
+
+		// 1. Mark missing items as leaving (top-to-bottom for stagger order) or queue immediate removal.
+		var toRemove = [];
+		for (var i = 0; i < model.count; i++) {
+			var cur = model.get(i);
+			if (!want[cur[keyProp]] && hooks.onRemove(i, cur))
+				toRemove.push(i);
+		}
+		for (var r = toRemove.length - 1; r >= 0; r--)
+			model.remove(toRemove[r]);
+
+		// 2. Insert, reorder, and update live items while leaving items stay in place visually.
+		var pos = 0;
+		for (var k = 0; k < desiredKeys.length; k++) {
+			var key = desiredKeys[k];
+			while (pos < model.count && model.get(pos).leaving && !want[model.get(pos)[keyProp]])
+				pos++;
+			var found = findInModel(model, keyProp, key);
+			if (found < 0) {
+				model.insert(pos, hooks.makeRow(key, k, pos));
+			} else {
+				if (found !== pos)
+					model.move(found, pos, 1);
+				var existing = model.get(pos);
+				if (existing.leaving)
+					model.setProperty(pos, "leaving", false);
+				if (hooks.onUpdate)
+					hooks.onUpdate(pos, key, existing);
+			}
+			pos++;
+		}
 	}
 
 	function visibleCards(): var {
@@ -94,20 +149,26 @@ Drawer {
 		return out;
 	}
 
-	function findSelectedSlot(): var {
+	function selectedEntry(): var {
 		if (selectedNid === 0)
 			return null;
-		for (var g = 0; g < groupRepeater.count; g++) {
-			var gd = groupRepeater.itemAt(g);
-			if (!gd || gd.leaving)
-				continue;
-			for (var i = 0; i < gd.itemsModel.count; i++) {
-				var it = gd.itemsModel.get(i);
-				if (!it.leaving && it.nid === selectedNid)
-					return { group: gd, slot: gd.slotAt(i) };
-			}
+		var e = visibleCards().find(x => x.nid === selectedNid);
+		return e ? { group: e.group, slot: e.group.slotAt(e.slotIndex) } : null;
+	}
+
+	function neighborNid(matchFn): int {
+		var vis = visibleCards();
+		var prev = 0;
+		var seen = false;
+		for (var i = 0; i < vis.length; i++) {
+			if (matchFn(vis[i]))
+				seen = true;
+			else if (seen)
+				return vis[i].nid;
+			else
+				prev = vis[i].nid;
 		}
-		return null;
+		return seen ? prev : selectedNid;
 	}
 
 	function syncSelection(preferredNid: int): void {
@@ -118,51 +179,15 @@ Drawer {
 			return;
 		}
 		var target = preferredNid !== 0 ? preferredNid : selectedNid;
-		for (var i = 0; i < vis.length; i++) {
-			if (vis[i].nid === target) {
-				selectedNid = vis[i].nid;
-				selectedApp = vis[i].appName;
-				return;
-			}
-		}
-		selectedNid = vis[0].nid;
-		selectedApp = vis[0].appName;
-	}
-
-	function pickNeighborBeforeDismiss(nid: int): int {
-		var vis = visibleCards();
-		for (var i = 0; i < vis.length; i++) {
-			if (vis[i].nid === nid) {
-				if (i + 1 < vis.length)
-					return vis[i + 1].nid;
-				if (i - 1 >= 0)
-					return vis[i - 1].nid;
-				return 0;
-			}
-		}
-		return selectedNid;
-	}
-
-	function pickNeighborBeforeDismissApp(appName: string): int {
-		var vis = visibleCards();
-		var firstOther = 0;
-		var passed = false;
-		for (var i = 0; i < vis.length; i++) {
-			if (vis[i].appName === appName) {
-				passed = true;
-			} else if (passed) {
-				return vis[i].nid;
-			} else {
-				firstOther = vis[i].nid;
-			}
-		}
-		return firstOther;
+		var chosen = vis.find(v => v.nid === target) ?? vis[0];
+		selectedNid = chosen.nid;
+		selectedApp = chosen.appName;
 	}
 
 	function revealSelected(): void {
 		if (ListNav.picking || !win.visible)
 			return;
-		var found = findSelectedSlot();
+		var found = selectedEntry();
 		if (!found || !found.slot)
 			return;
 		var gd = found.group;
@@ -170,30 +195,24 @@ Drawer {
 		var slotTop = slot.mapToItem(flick.contentItem, 0, 0).y;
 		var top = slot.liveIndex === 0 ? gd.y : slotTop;
 		var bottom = slotTop + slot.targetHeight;
-		var aim = scrolling.gliding ? scrolling.position() : flick.contentY;
+		var aim = flick.scroller.gliding ? flick.scroller.position() : flick.contentY;
 		var viewH = flick.height;
 		if (viewH <= 0)
 			return;
 		if (top < aim)
-			scrolling.glideTo(top, Theme.animFast, false);
+			flick.scroller.glideTo(top, Theme.animFast, false);
 		else if (bottom > aim + viewH)
-			scrolling.glideTo(bottom - viewH, Theme.animFast, false);
+			flick.scroller.glideTo(bottom - viewH, Theme.animFast, false);
 	}
 
 	onSelectedNidChanged: {
-		var found = findSelectedSlot();
+		var found = selectedEntry();
 		selectedApp = found ? found.group.appName : "";
 		revealSelected();
 	}
 
 	function recalcTargetHeight(): void {
-		var total = 0;
-		for (var g = 0; g < groupRepeater.count; g++) {
-			var gd = groupRepeater.itemAt(g);
-			if (gd)
-				total += gd.targetHeight;
-		}
-		targetContentHeight = total;
+		targetContentHeight = sumTargetHeight(groupRepeater);
 	}
 
 	function queueSync(): void {
@@ -216,6 +235,7 @@ Drawer {
 		}
 		refreshGroupFlags();
 		recalcTargetHeight();
+		pruneNotifCache();
 	}
 
 	function refreshGroupFlags(): void {
@@ -239,6 +259,7 @@ Drawer {
 		syncQueued = false;
 		var order = [];
 		var byApp = {};
+		var nextById = Object.assign({}, notifById);
 		var n = Notifications.history.count;
 		for (var i = 0; i < n; i++) {
 			var r = Notifications.history.get(i);
@@ -247,7 +268,8 @@ Drawer {
 				byApp[app] = [];
 				order.push(app);
 			}
-			byApp[app].push({
+			byApp[app].push(r.nid);
+			nextById[r.nid] = {
 				nid: r.nid,
 				appName: app,
 				summary: r.summary,
@@ -258,89 +280,74 @@ Drawer {
 				desktopEntry: r.desktopEntry,
 				actions: copyActions(r.actions),
 				time: r.time
-			});
+			};
 		}
+		notifById = nextById;
 		groupSnapshots = byApp;
 
 		// Track global stagger order across all newly-leaving visible cards (for Clear all / Group X).
 		var leaveCursor = { count: 0 };
-
-		// 1. Handle groups that no longer have any live notifications (top-to-bottom for stagger order).
-		var removeGroups = [];
-		for (var g = 0; g < groupsModel.count; g++) {
-			var gm = groupsModel.get(g);
-			if (byApp[gm.appName])
-				continue;
-			var gd = groupRepeater.itemAt(g);
-			if (!animate || !gd) {
-				removeGroups.push(g);
-				continue;
-			}
-			if (!gm.leaving) {
-				var headerDelay = Math.min(leaveCursor.count, 8) * 35;
-				groupsModel.setProperty(g, "leaving", true);
-				groupsModel.setProperty(g, "liveCount", 0);
-				gd.syncItems([], true, leaveCursor);
-				if (!gd.hasLeavingCards())
-					removeGroups.push(g);
-				else
-					gd.startGroupLeave(headerDelay);
-			}
-		}
-		for (var rg = removeGroups.length - 1; rg >= 0; rg--)
-			groupsModel.remove(removeGroups[rg]);
-
-		// 2. Insert, reorder, and update live groups.
 		if (order.length > 0 && win.closeWhenCleared)
 			win.closeWhenCleared = false;
-		animateNewGroups = animate;
-		var targetPos = 0;
-		for (var k = 0; k < order.length; k++) {
-			var appName = order[k];
-			var rows = byApp[appName];
-			var head = rows[0];
-			// Keep already-leaving groups in place visually while live groups order cleanly.
-			while (targetPos < groupsModel.count && groupsModel.get(targetPos).leaving)
-				targetPos++;
 
-			var cur = findGroupIndex(appName);
-			if (cur < 0) {
-				groupsModel.insert(targetPos, {
-					appName: appName,
-					desktopEntry: head.desktopEntry,
-					appIcon: head.appIcon,
-					liveCount: rows.length,
-					expanded: false,
-					leaving: false,
-					isFirstLive: false,
-					hasTopGap: targetPos > 0
-				});
-			} else {
-				if (cur !== targetPos)
-					groupsModel.move(cur, targetPos, 1);
-				var existing = groupsModel.get(targetPos);
-				if (existing.leaving)
-					groupsModel.setProperty(targetPos, "leaving", false);
-				if (existing.liveCount !== rows.length)
-					groupsModel.setProperty(targetPos, "liveCount", rows.length);
-				if (existing.desktopEntry !== head.desktopEntry)
-					groupsModel.setProperty(targetPos, "desktopEntry", head.desktopEntry);
-				if (existing.appIcon !== head.appIcon)
-					groupsModel.setProperty(targetPos, "appIcon", head.appIcon);
-				// Sync items before collapsing expanded so dismissed rows past maxPerApp still animate out.
-				var liveGd = groupRepeater.itemAt(targetPos);
-				if (liveGd)
-					liveGd.syncItems(rows, animate, leaveCursor);
-				if (rows.length <= win.maxPerApp && existing.expanded)
-					groupsModel.setProperty(targetPos, "expanded", false);
-			}
-			targetPos++;
+		animateNewGroups = animate;
+		try {
+			reconcileLeaving(groupsModel, order, "appName", {
+				onRemove: (g, gm) => {
+					var gd = groupRepeater.itemAt(g);
+					if (!animate || !gd)
+						return true;
+					if (gm.leaving)
+						return false;
+					var headerDelay = Math.min(leaveCursor.count, 8) * 35;
+					groupsModel.setProperty(g, "leaving", true);
+					groupsModel.setProperty(g, "liveCount", 0);
+					gd.syncItems([], true, leaveCursor);
+					if (!gd.hasLeavingCards())
+						return true;
+					gd.startGroupLeave(headerDelay);
+					return false;
+				},
+				makeRow: (appName, _k, pos) => {
+					var nids = byApp[appName];
+					var head = nextById[nids[0]];
+					return {
+						appName: appName,
+						desktopEntry: head.desktopEntry,
+						appIcon: head.appIcon,
+						liveCount: nids.length,
+						expanded: false,
+						leaving: false,
+						isFirstLive: false,
+						hasTopGap: pos > 0
+					};
+				},
+				onUpdate: (pos, appName, existing) => {
+					var nids = byApp[appName];
+					var head = nextById[nids[0]];
+					if (existing.liveCount !== nids.length)
+						groupsModel.setProperty(pos, "liveCount", nids.length);
+					if (existing.desktopEntry !== head.desktopEntry)
+						groupsModel.setProperty(pos, "desktopEntry", head.desktopEntry);
+					if (existing.appIcon !== head.appIcon)
+						groupsModel.setProperty(pos, "appIcon", head.appIcon);
+					// Sync items before collapsing expanded so dismissed rows past maxPerApp still animate out.
+					var liveGd = groupRepeater.itemAt(pos);
+					if (liveGd)
+						liveGd.syncItems(nids, animate, leaveCursor);
+					if (nids.length <= win.maxPerApp && existing.expanded)
+						groupsModel.setProperty(pos, "expanded", false);
+				}
+			});
+		} finally {
+			animateNewGroups = false;
 		}
-		animateNewGroups = false;
 
 		refreshGroupFlags();
 		recalcTargetHeight();
 		syncSelection(0);
+		if (!animate)
+			pruneNotifCache();
 
 		if (win.closeWhenCleared && Notifications.history.count === 0 && groupsModel.count === 0)
 			Panels.close("notifications");
@@ -359,17 +366,18 @@ Drawer {
 			Panels.close("notifications");
 			return;
 		}
-		var idx = findGroupIndex(appName);
+		var idx = findInModel(groupsModel, "appName", appName);
 		if (idx >= 0 && groupsModel.get(idx).leaving)
 			groupsModel.remove(idx);
 		refreshGroupFlags();
 		recalcTargetHeight();
+		pruneNotifCache();
 		if (win.closeWhenCleared && Notifications.history.count === 0 && groupsModel.count === 0)
 			Panels.close("notifications");
 	}
 
 	function toggleApp(appName: string): void {
-		var idx = findGroupIndex(appName);
+		var idx = findInModel(groupsModel, "appName", appName);
 		if (idx < 0)
 			return;
 		var gm = groupsModel.get(idx);
@@ -377,24 +385,11 @@ Drawer {
 			return;
 		var nextExpanded = !gm.expanded;
 		groupsModel.setProperty(idx, "expanded", nextExpanded);
-		var gd = groupRepeater.itemAt(idx);
-		if (!nextExpanded && gd) {
+		if (!nextExpanded && selectedApp === appName) {
 			// If selection was on a card that just folded away, land on the last still-visible card of this group.
-			var lastShownNid = 0;
-			var selHidden = false;
-			var seen = 0;
-			for (var i = 0; i < gd.itemsModel.count; i++) {
-				var it = gd.itemsModel.get(i);
-				if (it.leaving)
-					continue;
-				if (seen < win.maxPerApp)
-					lastShownNid = it.nid;
-				else if (it.nid === selectedNid)
-					selHidden = true;
-				seen++;
-			}
-			if (selHidden && lastShownNid !== 0)
-				selectedNid = lastShownNid;
+			var groupVis = visibleCards().filter(v => v.appName === appName);
+			if (groupVis.length > 0 && !groupVis.some(v => v.nid === selectedNid))
+				selectedNid = groupVis[groupVis.length - 1].nid;
 		}
 		recalcTargetHeight();
 	}
@@ -425,11 +420,10 @@ Drawer {
 		for (var g = 0; g < groupsModel.count; g++)
 			groupsModel.setProperty(g, "expanded", false);
 		syncAll(false);
-		scrolling.stop();
+		flick.scroller.stop();
 		flick.contentY = 0;
-		var vis = visibleCards();
-		selectedNid = vis.length > 0 ? vis[0].nid : 0;
-		selectedApp = vis.length > 0 ? vis[0].appName : "";
+		selectedNid = 0;
+		syncSelection(0);
 		suppressAnim = false;
 		keyScope.forceActiveFocus();
 	}
@@ -438,25 +432,22 @@ Drawer {
 		Notifications.activate(nid);
 	}
 
-	function dismissCard(nid: int): void {
-		var nextNid = nid === selectedNid ? pickNeighborBeforeDismiss(nid) : selectedNid;
-		if (Notifications.history.count <= 1) {
+	function _prepareDismiss(remaining: int, nextNid: int): void {
+		if (remaining <= 0) {
 			closingHeight = Math.max(140, flick.contentHeight);
 			closeWhenCleared = true;
 		}
 		if (nextNid !== selectedNid)
 			ListNav.pick(() => { selectedNid = nextNid; });
+	}
+
+	function dismissCard(nid: int): void {
+		_prepareDismiss(Notifications.history.count - 1, nid === selectedNid ? neighborNid(v => v.nid === nid) : selectedNid);
 		Notifications.dismiss(nid);
 	}
 
 	function dismissGroup(appName: string, groupCount: int): void {
-		var nextNid = appName === selectedApp ? pickNeighborBeforeDismissApp(appName) : selectedNid;
-		if (Notifications.history.count - groupCount <= 0) {
-			closingHeight = Math.max(140, flick.contentHeight);
-			closeWhenCleared = true;
-		}
-		if (nextNid !== selectedNid)
-			ListNav.pick(() => { selectedNid = nextNid; });
+		_prepareDismiss(Notifications.history.count - groupCount, appName === selectedApp ? neighborNid(v => v.appName === appName) : selectedNid);
 		Notifications.dismissApp(appName);
 	}
 
@@ -478,13 +469,7 @@ Drawer {
 			if (vis.length === 0)
 				return;
 
-			var curIdx = 0;
-			for (var i = 0; i < vis.length; i++) {
-				if (vis[i].nid === win.selectedNid) {
-					curIdx = i;
-					break;
-				}
-			}
+			var curIdx = Math.max(0, vis.findIndex(v => v.nid === win.selectedNid));
 			var nextIdx = ListNav.step(event, vis.length, curIdx);
 			if (nextIdx >= 0) {
 				win.selectedNid = vis[nextIdx].nid;
@@ -511,22 +496,21 @@ Drawer {
 				}
 				event.accepted = true;
 			} else if (event.key === Qt.Key_Space) {
-				var found = win.findSelectedSlot();
+				var found = win.selectedEntry();
 				if (found?.slot?.expandable)
 					found.slot.cardExpanded = !found.slot.cardExpanded;
 				event.accepted = true;
 			}
 		}
 
-		// Extend Flickable 10px into Drawer's right padding gutter so ThinScrollBar never steals width from cards.
-		Flickable {
+		// Extend Scrollable 10px into Drawer's right padding gutter so ThinScrollBar never steals width from cards.
+		Scrollable {
 			id: flick
 			visible: win.showing
 			x: 0
 			y: 0
 			width: parent.width + 10
 			height: parent.height
-			clip: true
 			contentWidth: parent.width
 			contentHeight: groupsCol.height
 
@@ -535,19 +519,12 @@ Drawer {
 					return;
 				var maxY = Math.max(0, contentHeight - height);
 				if (contentY > maxY) {
-					scrolling.stop();
+					scroller.stop();
 					contentY = maxY;
 				}
 			}
 			onContentHeightChanged: clampScroll()
 			onHeightChanged: clampScroll()
-
-			ScrollBar.vertical: ThinScrollBar {}
-
-			WheelScroll {
-				id: scrolling
-				flickable: flick
-			}
 
 			Column {
 				id: groupsCol
@@ -579,6 +556,7 @@ Drawer {
 
 						readonly property ListModel itemsModel: ListModel {}
 
+						readonly property bool animEnabled: ready && win.visible && !win.suppressAnim
 						readonly property bool moreShown: !leaving && liveCount > win.maxPerApp
 						readonly property int hiddenCount: Math.max(0, liveCount - win.maxPerApp)
 						readonly property real topGapHeight: hasTopGap ? win.groupSpacing : 0
@@ -591,11 +569,8 @@ Drawer {
 						clip: collapsing || height < groupContent.implicitHeight - 0.5
 
 						Behavior on height {
-							enabled: groupDelegate.ready && win.visible && !win.suppressAnim && groupDelegate.collapsing
-							NumberAnimation {
-								duration: Theme.animFast
-								easing.type: Easing.OutCubic
-							}
+							enabled: groupDelegate.animEnabled && groupDelegate.collapsing
+							NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
 						}
 
 						onTargetHeightChanged: win.recalcTargetHeight()
@@ -617,13 +592,7 @@ Drawer {
 						}
 
 						function recalcCardsTarget(): void {
-							var sum = 0;
-							for (var i = 0; i < cardRepeater.count; i++) {
-								var s = cardRepeater.itemAt(i);
-								if (s)
-									sum += s.targetHeight;
-							}
-							cardsTargetHeight = sum;
+							cardsTargetHeight = win.sumTargetHeight(cardRepeater);
 						}
 
 						function hasLeavingCards(): bool {
@@ -654,93 +623,31 @@ Drawer {
 							}
 						}
 
-						function syncItems(rows: var, animate: bool, leaveCursor: var): void {
-							var wantIds = {};
-							for (var w = 0; w < rows.length; w++)
-								wantIds[rows[w].nid] = true;
-
-							// 1. Mark removed items as leaving (if visible) or drop them immediately (if hidden/off-screen).
-							var newlyLeaving = [];
-							for (var j = itemsModel.count - 1; j >= 0; j--) {
-								var cur = itemsModel.get(j);
-								if (wantIds[cur.nid])
-									continue;
-								if (cur.leaving)
-									continue;
-								var wasShown = cur.liveIndex >= 0 && (cur.liveIndex < win.maxPerApp || groupDelegate.expanded);
-								if (!animate || !wasShown) {
-									itemsModel.remove(j);
-								} else {
-									newlyLeaving.unshift(j);
-								}
-							}
-							for (var l = 0; l < newlyLeaving.length; l++) {
-								var li = newlyLeaving[l];
-								var delay = Math.min(leaveCursor.count, 8) * 35;
-								leaveCursor.count++;
-								itemsModel.setProperty(li, "liveIndex", -1);
-								itemsModel.setProperty(li, "leaveDelay", delay);
-								itemsModel.setProperty(li, "leaveDone", false);
-								itemsModel.setProperty(li, "leaving", true);
-							}
-
-							// 2. Insert, reorder, and minimally update live items in place.
-							var pos = 0;
-							for (var k = 0; k < rows.length; k++) {
-								var r = rows[k];
-								while (pos < itemsModel.count && itemsModel.get(pos).leaving)
-									pos++;
-								var found = -1;
-								for (var m = pos; m < itemsModel.count; m++) {
-									if (itemsModel.get(m).nid === r.nid) {
-										found = m;
-										break;
-									}
-								}
-								if (found < 0) {
-									itemsModel.insert(pos, {
-										nid: r.nid,
-										appName: r.appName,
-										summary: r.summary,
-										body: r.body,
-										urgency: r.urgency,
-										image: r.image,
-										appIcon: r.appIcon,
-										desktopEntry: r.desktopEntry,
-										actions: r.actions,
-										time: r.time,
-										liveIndex: k,
-										leaving: false,
-										leaveDelay: 0,
-										leaveDone: false,
-										entering: animate && (k < win.maxPerApp || groupDelegate.expanded)
-									});
-								} else {
-									if (found !== pos)
-										itemsModel.move(found, pos, 1);
-									var ex = itemsModel.get(pos);
-									if (ex.summary !== r.summary)
-										itemsModel.setProperty(pos, "summary", r.summary);
-									if (ex.body !== r.body)
-										itemsModel.setProperty(pos, "body", r.body);
-									if (ex.urgency !== r.urgency)
-										itemsModel.setProperty(pos, "urgency", r.urgency);
-									if (ex.image !== r.image)
-										itemsModel.setProperty(pos, "image", r.image);
-									if (ex.appIcon !== r.appIcon)
-										itemsModel.setProperty(pos, "appIcon", r.appIcon);
-									if (ex.desktopEntry !== r.desktopEntry)
-										itemsModel.setProperty(pos, "desktopEntry", r.desktopEntry);
-									if (ex.time !== r.time)
-										itemsModel.setProperty(pos, "time", r.time);
-									if (!win.actionsEqual(ex.actions, r.actions))
-										itemsModel.setProperty(pos, "actions", r.actions);
-									if (ex.leaving)
-										itemsModel.setProperty(pos, "leaving", false);
-								}
-								pos++;
-							}
-
+						function syncItems(nids: var, animate: bool, leaveCursor: var): void {
+							win.reconcileLeaving(itemsModel, nids, "nid", {
+								onRemove: (i, cur) => {
+									if (cur.leaving)
+										return false;
+									var wasShown = cur.liveIndex >= 0 && (cur.liveIndex < win.maxPerApp || groupDelegate.expanded);
+									if (!animate || !wasShown)
+										return true;
+									var delay = Math.min(leaveCursor.count, 8) * 35;
+									leaveCursor.count++;
+									itemsModel.setProperty(i, "liveIndex", -1);
+									itemsModel.setProperty(i, "leaveDelay", delay);
+									itemsModel.setProperty(i, "leaveDone", false);
+									itemsModel.setProperty(i, "leaving", true);
+									return false;
+								},
+								makeRow: (nid, k) => ({
+									nid: nid,
+									liveIndex: k,
+									leaving: false,
+									leaveDelay: 0,
+									leaveDone: false,
+									entering: animate && (k < win.maxPerApp || groupDelegate.expanded)
+								})
+							});
 							recomputeLiveIndices();
 							recalcCardsTarget();
 						}
@@ -768,24 +675,18 @@ Drawer {
 						}
 
 						function finishCardLeave(nid: int): void {
+							var idx = win.findInModel(itemsModel, "nid", nid);
 							if (groupDelegate.leaving) {
-								for (var j = 0; j < itemsModel.count; j++) {
-									if (itemsModel.get(j).nid === nid) {
-										itemsModel.setProperty(j, "leaveDone", true);
-										break;
-									}
-								}
+								if (idx >= 0)
+									itemsModel.setProperty(idx, "leaveDone", true);
 								checkGroupLeaveDone();
 								return;
 							}
-							for (var i = 0; i < itemsModel.count; i++) {
-								if (itemsModel.get(i).nid === nid && itemsModel.get(i).leaving) {
-									itemsModel.remove(i);
-									break;
-								}
-							}
+							if (idx >= 0 && itemsModel.get(idx).leaving)
+								itemsModel.remove(idx);
 							recomputeLiveIndices();
 							recalcCardsTarget();
+							win.pruneNotifCache();
 						}
 
 						SequentialAnimation {
@@ -824,11 +725,8 @@ Drawer {
 								height: groupDelegate.topGapHeight
 
 								Behavior on height {
-									enabled: groupDelegate.ready && win.visible && !win.suppressAnim
-									NumberAnimation {
-										duration: Theme.animFast
-										easing.type: Easing.OutCubic
-									}
+									enabled: groupDelegate.animEnabled
+									NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
 								}
 							}
 
@@ -882,12 +780,9 @@ Drawer {
 									}
 
 									IconButton {
-										implicitWidth: Theme.controlHeightSmall
-										implicitHeight: Theme.controlHeightSmall
+										compact: true
 										hitPadding: 6
 										icon: "x"
-										iconSize: 14
-										outlined: false
 										onClicked: win.dismissGroup(groupDelegate.appName, groupDelegate.liveCount)
 									}
 								}
@@ -906,20 +801,12 @@ Drawer {
 										id: slot
 
 										required property int nid
-										required property string appName
-										required property string summary
-										required property string body
-										required property int urgency
-										required property string image
-										required property string appIcon
-										required property string desktopEntry
-										required property var actions
-										required property double time
 										required property int liveIndex
 										required property bool leaving
 										required property int leaveDelay
 										required property bool entering
 
+										readonly property var payload: win.notifById[nid] ?? null
 										readonly property bool expandable: card.expandable
 										property alias cardExpanded: card.expanded
 
@@ -1025,15 +912,15 @@ Drawer {
 											// Rides smoothly upward/downward inside the clipped slot during accordion collapse/expand.
 											y: slot.height - card.implicitHeight
 											nid: slot.nid
-											appName: slot.appName
-											summary: slot.summary
-											body: slot.body
-											urgency: slot.urgency
-											image: slot.image
-											appIcon: slot.appIcon
-											desktopEntry: slot.desktopEntry
-											actions: slot.actions
-											time: slot.time
+											appName: slot.payload?.appName ?? ""
+											summary: slot.payload?.summary ?? ""
+											body: slot.payload?.body ?? ""
+											urgency: slot.payload?.urgency ?? 1
+											image: slot.payload?.image ?? ""
+											appIcon: slot.payload?.appIcon ?? ""
+											desktopEntry: slot.payload?.desktopEntry ?? ""
+											actions: slot.payload?.actions ?? []
+											time: slot.payload?.time ?? 0
 											isSelected: win.selectedNid === slot.nid && !slot.leaving
 
 											HoverSelect {
@@ -1059,19 +946,12 @@ Drawer {
 								visible: height > 0.5 || opacity > 0.01
 
 								Behavior on height {
-									enabled: groupDelegate.ready && win.visible && !win.suppressAnim
-									NumberAnimation {
-										duration: Theme.animFast
-										easing.type: Easing.OutCubic
-									}
+									enabled: groupDelegate.animEnabled
+									NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
 								}
-
 								Behavior on opacity {
-									enabled: groupDelegate.ready && win.visible && !win.suppressAnim
-									NumberAnimation {
-										duration: Theme.animFast
-										easing.type: Easing.OutCubic
-									}
+									enabled: groupDelegate.animEnabled
+									NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
 								}
 
 								TextButton {

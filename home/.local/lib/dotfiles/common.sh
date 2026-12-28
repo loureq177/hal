@@ -78,15 +78,19 @@ _join() {
 # The names in a package list: one a line, blank lines and # comments skipped.
 pkglist() { sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$1" | grep -vE '^(#|$)' || true; }
 
-# _elapsed START_US: "0.4s", "12.3s", "2m 05s" since a locale-safe EPOCHREALTIME snapshot.
+# _elapsed START_US [END_US]: "0.4s", "12.3s", "2m 05s" since a locale-safe EPOCHREALTIME snapshot.
 _elapsed() {
-    local ds=$(((${EPOCHREALTIME/[.,]/} - $1) / 100000))
+    local end=${2:-${EPOCHREALTIME/[.,]/}}
+    local ds=$(((end - $1) / 100000))
     if ((ds < 600)); then
         printf '%d.%ds' $((ds / 10)) $((ds % 10))
     else
         printf '%dm %02ds' $((ds / 600)) $((ds / 10 % 60))
     fi
 }
+
+# Remove ANSI escape sequences and carriage returns from stdin or given files.
+strip_ansi() { sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g' "$@"; }
 
 # run_if TOOL CMD...: runs CMD when TOOL is installed, output dropped, for two
 # minutes at most.

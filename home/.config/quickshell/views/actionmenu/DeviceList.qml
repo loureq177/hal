@@ -338,12 +338,9 @@ FocusScope {
 
 					IconButton {
 						visible: !!root.extraAction && root.extraAction.canShow(row.modelData)
-						implicitWidth: Theme.controlHeightSmall
-						implicitHeight: Theme.controlHeightSmall
+						compact: true
 						hitPadding: 4
 						icon: root.extraAction?.icon ?? ""
-						iconSize: 14
-						outlined: false
 						onClicked: root.extraAction.run(row.modelData)
 					}
 
@@ -358,12 +355,9 @@ FocusScope {
 
 					IconButton {
 						visible: (row.modelData.saved || row.connected) && forgetConfirm.armed !== row.modelData.key
-						implicitWidth: Theme.controlHeightSmall
-						implicitHeight: Theme.controlHeightSmall
+						compact: true
 						hitPadding: 4
 						icon: "trash"
-						iconSize: 14
-						outlined: false
 						danger: true
 						onClicked: root.forget(row.modelData, true)
 					}

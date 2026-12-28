@@ -36,11 +36,7 @@ do
 	local bind = section("Essential")
 	-- SHIFT, as the specials: B is reserved for it in catalog.toml.
 	bind("SUPER + B", "Browser", exec(apps.browser.exec))
-	bind(
-		"SUPER + RETURN",
-		"Terminal",
-		exec("gapplication action com.mitchellh.ghostty new-window || ghostty")
-	)
+	bind("SUPER + RETURN", "Terminal", exec("gapplication action com.mitchellh.ghostty new-window || ghostty"))
 	bind("SUPER + space", "Launcher", panel("launcher-apps"))
 end
 
@@ -99,9 +95,7 @@ do
 	-- In the order of their keys.
 	local bind = section("Special workspaces")
 	bind("SUPER + grave", "Toggle special workspace", specials.toggle_last)
-	bind("SUPER + SHIFT + Z", "Agent sandbox", function()
-		specials.toggle("sandbox")
-	end)
+	bind("SUPER + SHIFT + Z", "Agent sandbox", calls(specials.toggle, "sandbox"))
 	local keyed = {}
 	for name, app in pairs(specials.list) do
 		if app.key then
@@ -112,13 +106,7 @@ do
 		return x.app.key < y.app.key
 	end)
 	for _, sp in ipairs(keyed) do
-		bind(
-			"SUPER + SHIFT + " .. sp.app.key,
-			sp.app.desc,
-			function()
-				specials.toggle(sp.name)
-			end
-		)
+		bind("SUPER + SHIFT + " .. sp.app.key, sp.app.desc, calls(specials.toggle, sp.name))
 	end
 end
 

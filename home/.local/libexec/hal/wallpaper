@@ -9,10 +9,7 @@ THUMB_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/wallpaper/thumbs"
 DEFAULT_WALLPAPER="$WALL_DIR/hyprland.webp"
 [[ -f "$DEFAULT_WALLPAPER" ]] || DEFAULT_WALLPAPER="$SYSTEM_DIR/hyprland.webp"
 
-die() {
-    echo "wallpaper: $*" >&2
-    exit 1
-}
+die() { echo "wallpaper: $*" >&2; exit 1; }
 
 images() {
     [[ -d "$1" ]] || return 0
@@ -24,11 +21,7 @@ images() {
 # The paths of the user's wallpapers and the desktop's, by file name; the
 # user's copy of one (by name, whatever its format) stands in for the desktop's.
 list_files() {
-    # User wallpapers win over desktop ones with the same stem; sorted by filename.
-    {
-        images "$WALL_DIR"
-        images "$SYSTEM_DIR"
-    } | awk -F/ '{
+    { images "$WALL_DIR"; images "$SYSTEM_DIR"; } | awk -F/ '{
         stem = $NF; sub(/\.[^.]*$/, "", stem)
         if (!seen[stem]++) print $NF "\t" $0
     }' | sort | cut -f2-
@@ -63,13 +56,12 @@ init() {
 
 # One of list's (full path or stem), or any picture file.
 set_path() {
-    local target="${1:-}" f base stem
+    local target="${1:-}" f base
     [[ -n "$target" ]] || die "no such picture: "
     if [[ ! -f "$target" ]]; then
         while IFS= read -r f; do
             base="${f##*/}"
-            stem="${base%.*}"
-            if [[ "$stem" == "$target" || "$base" == "$target" ]]; then
+            if [[ "${base%.*}" == "$target" || "$base" == "$target" ]]; then
                 target="$f"
                 break
             fi
@@ -79,50 +71,42 @@ set_path() {
     apply "$target"
 }
 
-# Print "path<TAB>thumb" for each wallpaper, caching 640x360 Lanczos JPEGs
-# under THUMB_DIR (keyed by device, inode, mtime and size) and pruning stale ones.
-cleanup_tmp() {
-    rm -f "$THUMB_DIR/.tmp.$$."* 2>/dev/null || true
+cleanup_tmp() { rm -f "$THUMB_DIR/.tmp.$$."* 2>/dev/null || true; }
+
+emit_raw_thumbs() {
+    local f
+    for f in "$@"; do printf '%s\t%s\n' "$f" "$f"; done
 }
 
+# Print "path<TAB>thumb" for each wallpaper, caching 640x360 Lanczos JPEGs
+# under THUMB_DIR (keyed by device, inode, mtime and size) and pruning stale ones.
 thumbs() {
-    local -a files=()
+    local -a files=() keys=() missing_idx=()
     mapfile -t files < <(list_files)
     ((${#files[@]} > 0)) || return 0
 
     if ! command -v ffmpeg >/dev/null 2>&1; then
-        local f
-        for f in "${files[@]}"; do
-            printf '%s\t%s\n' "$f" "$f"
-        done
+        emit_raw_thumbs "${files[@]}"
         return 0
     fi
 
     mkdir -p "$THUMB_DIR"
     trap cleanup_tmp EXIT
 
-    local -a keys=()
     mapfile -t keys < <(stat -L -c '%d-%i-%Y-%s' "${files[@]}" 2>/dev/null || true)
     if ((${#keys[@]} != ${#files[@]})); then
-        local f
-        for f in "${files[@]}"; do
-            printf '%s\t%s\n' "$f" "$f"
-        done
+        emit_raw_thumbs "${files[@]}"
         return 0
     fi
 
     local -A wanted=()
-    local -a missing_idx=()
-    local i key dst
+    local i dst tmp existing running=0
     for i in "${!files[@]}"; do
-        key="${keys[$i]}"
-        wanted["$key.jpg"]=1
-        dst="$THUMB_DIR/$key.jpg"
-        [[ -s "$dst" ]] || missing_idx+=("$i")
+        wanted["${keys[$i]}.jpg"]=1
+        [[ -s "$THUMB_DIR/${keys[$i]}.jpg" ]] || missing_idx+=("$i")
     done
 
     if ((${#missing_idx[@]} > 0)); then
-        local running=0 tmp
         for i in "${missing_idx[@]}"; do
             dst="$THUMB_DIR/${keys[$i]}.jpg"
             tmp="$THUMB_DIR/.tmp.$$.$i.jpg"
@@ -135,29 +119,23 @@ thumbs() {
                     rm -f "$tmp"
                 fi
             ) &
-            running=$((running + 1))
-            if ((running >= 4)); then
+            if ((++running >= 4)); then
                 wait -n || true
-                running=$((running - 1))
+                ((--running))
             fi
         done
         wait || true
     fi
 
-    local existing base
     for existing in "$THUMB_DIR"/*.jpg; do
         [[ -e "$existing" ]] || break
-        base="${existing##*/}"
-        [[ -n "${wanted[$base]:-}" ]] || rm -f "$existing"
+        [[ -n "${wanted[${existing##*/}]:-}" ]] || rm -f "$existing"
     done
 
     for i in "${!files[@]}"; do
         dst="$THUMB_DIR/${keys[$i]}.jpg"
-        if [[ -s "$dst" ]]; then
-            printf '%s\t%s\n' "${files[$i]}" "$dst"
-        else
-            printf '%s\t%s\n' "${files[$i]}" "${files[$i]}"
-        fi
+        [[ -s "$dst" ]] || dst="${files[$i]}"
+        printf '%s\t%s\n' "${files[$i]}" "$dst"
     done
 }
 
