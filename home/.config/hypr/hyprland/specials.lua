@@ -44,31 +44,27 @@ local function name_of(ws)
 	return (ws.name:gsub("^special:", ""))
 end
 
+local function lua_escape(ch)
+	return (ch:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"))
+end
+
 -- Convert common Hyprland regexes from apps.lua (`com\.t3tools\.T3Code`, `.*-foo\.bar_.*`)
 -- into a Lua pattern so we can recognize an app window moved onto a regular workspace.
 local function pcre_to_lua(pat)
-	local out = {}
-	local i, n = 1, #pat
+	local out, i, n = {}, 1, #pat
 	while i <= n do
-		local c = pat:sub(i, i)
+		local c, nxt = pat:sub(i, i), pat:sub(i + 1, i + 1)
 		if c == "\\" and i < n then
-			local nxt = pat:sub(i + 1, i + 1)
-			table.insert(out, (nxt:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")))
+			table.insert(out, lua_escape(nxt))
 			i = i + 2
-		elseif c == "." then
-			local nxt = pat:sub(i + 1, i + 1)
-			if nxt == "*" or nxt == "+" or nxt == "?" then
-				table.insert(out, "." .. nxt)
-				i = i + 2
-			else
-				table.insert(out, ".")
-				i = i + 1
-			end
-		elseif c == "^" or c == "$" then
+		elseif c == "." and (nxt == "*" or nxt == "+" or nxt == "?") then
+			table.insert(out, "." .. nxt)
+			i = i + 2
+		elseif c == "." or c == "^" or c == "$" then
 			table.insert(out, c)
 			i = i + 1
 		else
-			table.insert(out, (c:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")))
+			table.insert(out, lua_escape(c))
 			i = i + 1
 		end
 	end
@@ -127,43 +123,27 @@ local function find_regular_window(name)
 	return nil
 end
 
-local function has_exclusive_layer()
-	for _, l in ipairs(hl.get_layers() or {}) do
-		if l.keyboard_interactivity == 1 then
-			return true
-		end
-	end
-	return false
-end
-
 -- Opening a special while an exclusive Quickshell panel is up lets the panel close via
 -- `activespecial`, but Hyprland's refocusLastWindow can immediately pull focus back to the
 -- underlying workspace window and bounce the special shut (e.g. cursor over the bar).
 -- Once no exclusive layer holds the keyboard, ensure `name` stays open and focused.
-local function settle_open(name, tries)
-	tries = tries or 30
-	if has_exclusive_layer() then
-		if tries > 0 then
-			hl.timer(function()
-				settle_open(name, tries - 1)
-			end, { timeout = 10, type = "oneshot" })
+local function settle_open(name)
+	util.when_keyboard_free(function()
+		local showing = hl.get_active_special_workspace()
+		if showing == nil or name_of(showing) ~= name then
+			hl.dispatch(hl.dsp.workspace.toggle_special(name))
+			return
 		end
-		return
-	end
-	local showing = hl.get_active_special_workspace()
-	if showing == nil or name_of(showing) ~= name then
-		hl.dispatch(hl.dsp.workspace.toggle_special(name))
-		return
-	end
-	local active = hl.get_active_window()
-	if active == nil or active.workspace == nil or not active.workspace.special or name_of(active.workspace) ~= name then
-		for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name }) or {}) do
-			if w.mapped then
-				hl.dispatch(hl.dsp.focus({ window = w }))
-				return
+		local active = hl.get_active_window()
+		if active == nil or active.workspace == nil or not active.workspace.special or name_of(active.workspace) ~= name then
+			for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name }) or {}) do
+				if w.mapped then
+					hl.dispatch(hl.dsp.focus({ window = w }))
+					return
+				end
 			end
 		end
-	end
+	end)
 end
 
 local CROSS_MONITOR_ANIM_SUPPRESS_MS = 100
@@ -231,18 +211,20 @@ end
 local LAUNCH_GRACE_MS = 3000
 local launching = {}
 
+local function mark_launching(name)
+	local token = (launching[name] or 0) + 1
+	launching[name] = token
+	hl.timer(function()
+		if launching[name] == token then
+			launching[name] = nil
+		end
+	end, { timeout = LAUNCH_GRACE_MS, type = "oneshot" })
+end
+
 local function sandbox_marker_path()
 	local rt = os.getenv("XDG_RUNTIME_DIR")
-	if not rt or rt == "" then
-		return nil
-	end
-	local path = rt .. "/hal_sandbox"
-	local f = io.open(path, "r")
-	if f == nil then
-		return nil
-	end
-	f:close()
-	return path
+	local path = rt and rt ~= "" and (rt .. "/hal_sandbox") or nil
+	return path and util.file_exists(path) and path or nil
 end
 
 -- Hiding one over an empty workspace leaves the keyboard on its window, and the next
@@ -266,13 +248,7 @@ local function toggle(name, monitor_name)
 			return
 		end
 		if launching[name] == nil then
-			local token = 1
-			launching[name] = token
-			hl.timer(function()
-				if launching[name] == token then
-					launching[name] = nil
-				end
-			end, { timeout = LAUNCH_GRACE_MS, type = "oneshot" })
+			mark_launching(name)
 			local home = os.getenv("HOME") or ""
 			hl.exec_cmd(string.format("python3 %q --state %q", home .. "/.local/lib/dotfiles/sandbox-peek.py", marker))
 		end
@@ -287,7 +263,7 @@ local function toggle(name, monitor_name)
 			return
 		end
 	end
-	local exclusive = opening and has_exclusive_layer()
+	local exclusive = opening and util.has_exclusive_layer()
 	if opening or ws == nil or ws.windows > 0 then
 		if opening then
 			suppress_cross_monitor_window_anim(name, ws and ws.monitor or nil)
@@ -402,13 +378,7 @@ hl.on("workspace.created", function(ws)
 		return
 	end
 	if type(app.class) == "string" and app.class ~= "" then
-		local token = (launching[name] or 0) + 1
-		launching[name] = token
-		hl.timer(function()
-			if launching[name] == token then
-				launching[name] = nil
-			end
-		end, { timeout = LAUNCH_GRACE_MS, type = "oneshot" })
+		mark_launching(name)
 	end
 	hl.exec_cmd(app.exe)
 end)
@@ -426,44 +396,39 @@ local function last_special()
 	return last and name_of(last.workspace) or nil
 end
 
--- Hides the showing special workspace, or brings back the most recently focused one.
-local function toggle_last()
-	local showing = hl.get_active_special_workspace()
-	if showing ~= nil then
-		toggle(name_of(showing))
-		return
-	end
+local function open_last()
 	local name = last_special()
 	if name ~= nil then
 		toggle(name)
 	end
 end
 
--- Three fingers up bring back the special workspace used last, down put away
--- the one that is showing.
+local function hide_showing()
+	local showing = hl.get_active_special_workspace()
+	if showing ~= nil then
+		toggle(name_of(showing))
+		return true
+	end
+	return false
+end
+
+-- Hides the showing special workspace, or brings back the most recently focused one.
+local function toggle_last()
+	if not hide_showing() then
+		open_last()
+	end
+end
+
+-- Three fingers up bring back the special workspace used last, down put away the showing one.
 hl.gesture({
 	fingers = 3,
 	direction = "up",
 	action = function()
-		if hl.get_active_special_workspace() ~= nil then
-			return
-		end
-		local name = last_special()
-		if name ~= nil then
-			toggle(name)
+		if hl.get_active_special_workspace() == nil then
+			open_last()
 		end
 	end,
 })
-
-hl.gesture({
-	fingers = 3,
-	direction = "down",
-	action = function()
-		local ws = hl.get_active_special_workspace()
-		if ws ~= nil then
-			toggle(name_of(ws))
-		end
-	end,
-})
+hl.gesture({ fingers = 3, direction = "down", action = hide_showing })
 
 return { list = specials, toggle = toggle, show = show, toggle_last = toggle_last }

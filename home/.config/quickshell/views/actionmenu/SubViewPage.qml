@@ -1,7 +1,6 @@
 import "../.."
 import "../../widgets"
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
 // Shared shell for ActionsDrawer subviews: optional header with back button, title/subtitle,
@@ -25,6 +24,21 @@ FocusScope {
 
 	signal backRequested()
 	signal toggleRequested()
+
+	function scrollToTop(): void {
+		bodyFlick.contentY = 0;
+	}
+
+	function ensureVisible(item: Item): void {
+		if (!item || bodyFlick.contentHeight <= bodyFlick.height)
+			return;
+		var top = item.mapToItem(bodyCol, 0, 0).y;
+		var bottom = top + item.height;
+		if (top < bodyFlick.contentY)
+			bodyFlick.scroller.glideTo(top, Theme.animFast, false);
+		else if (bottom > bodyFlick.contentY + bodyFlick.height)
+			bodyFlick.scroller.glideTo(bottom - bodyFlick.height, Theme.animFast, false);
+	}
 
 	implicitHeight: {
 		var head = page.showHeader ? headerRow.implicitHeight + headerRule.implicitHeight + 24 : 0;
@@ -100,22 +114,12 @@ FocusScope {
 			color: Theme.border
 		}
 
-		Flickable {
+		Scrollable {
 			id: bodyFlick
 			Layout.fillWidth: true
 			Layout.fillHeight: true
-			contentWidth: width
 			contentHeight: page.fillHeight ? height : bodyCol.implicitHeight
 			interactive: !page.fillHeight && contentHeight > height + 1
-			clip: true
-			boundsBehavior: Flickable.StopAtBounds
-			ScrollBar.vertical: ThinScrollBar {}
-
-			WheelScroll {
-				flickable: bodyFlick
-				visible: bodyFlick.interactive
-				enabled: bodyFlick.interactive
-			}
 
 			ColumnLayout {
 				id: bodyCol

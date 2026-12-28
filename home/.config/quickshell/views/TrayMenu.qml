@@ -3,7 +3,6 @@ import "../widgets"
 import "../widgets/Input.js" as ListNav
 import Quickshell
 import QtQuick
-import QtQuick.Effects
 import QtQuick.Layouts
 
 // A tray app's menu under its icon; a submenu opens in its place with a way back.
@@ -77,21 +76,7 @@ PopupWindow {
 		menu: root.current
 	}
 
-	RectangularShadow {
-		x: card.x
-		y: card.y
-		width: card.width
-		height: card.height
-		scale: card.scale
-		transformOrigin: card.transformOrigin
-		opacity: card.opacity
-		radius: Theme.roundingShown
-		offset.y: 8
-		blur: 20
-		color: Theme.alpha(Theme.shadow, 0.42)
-	}
-
-	Rectangle {
+	Item {
 		id: card
 
 		x: root.shadowPad
@@ -101,15 +86,14 @@ PopupWindow {
 		scale: 0.96 + 0.04 * root.progress
 		transformOrigin: Item.Top
 		opacity: root.progress
-		color: "transparent"
 		focus: true
 
 		Squircle {
 			anchors.fill: parent
 			z: -1
-			color: Theme.surface
-			borderColor: Theme.border
-			borderWidth: Theme.borderSize
+			shadow: true
+			shadowBlur: 20
+			shadowOpacity: 0.42
 		}
 
 		Keys.onPressed: event => {

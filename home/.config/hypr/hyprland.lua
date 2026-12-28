@@ -24,14 +24,28 @@ local function read_file(path)
 	return (out:gsub("%s+$", ""))
 end
 
+local function drm_cards()
+	local cards = {}
+	local p = io.popen("ls -d /sys/class/drm/card[0-9]* 2>/dev/null")
+	if p ~= nil then
+		for card in p:lines() do
+			local name = card:match("/(card%d+)$")
+			if name ~= nil then
+				table.insert(cards, { path = card, name = name, vendor = read_file(card .. "/device/vendor") })
+			end
+		end
+		p:close()
+	end
+	return cards
+end
+
 -- Integrated GPU detection: Intel via boot_vga (falling back to 00:02.0), AMD via empty mem_info_vram_vendor.
 local function integrated(card)
-	local vendor = read_file(card .. "/device/vendor")
-	if vendor == "0x8086" then
-		if read_file(card .. "/device/boot_vga") == "1" then
+	if card.vendor == "0x8086" then
+		if read_file(card.path .. "/device/boot_vga") == "1" then
 			return true
 		end
-		local p = io.popen("readlink -f " .. card .. "/device")
+		local p = io.popen("readlink -f " .. card.path .. "/device")
 		if p == nil then
 			return false
 		end
@@ -39,65 +53,31 @@ local function integrated(card)
 		p:close()
 		return resolved:find("0000:00:02.0", 1, true) ~= nil
 	end
-	return vendor == "0x1002" and read_file(card .. "/device/mem_info_vram_vendor") == ""
-end
-
-local function has_nvidia()
-	local p = io.popen("ls -d /sys/class/drm/card[0-9]* 2>/dev/null")
-	if p == nil then
-		return false
-	end
-	local found = false
-	for card in p:lines() do
-		if card:match("/card%d+$") and read_file(card .. "/device/vendor") == "0x10de" then
-			found = true
-			break
-		end
-	end
-	p:close()
-	return found
-end
-
-local function file_exists(path)
-	local f = io.open(path)
-	if f == nil then
-		return false
-	end
-	f:close()
-	return true
+	return card.vendor == "0x1002" and read_file(card.path .. "/device/mem_info_vram_vendor") == ""
 end
 
 -- With an iGPU + dGPU, render the session on the iGPU; the dGPU is for what asks for it.
-local function prefer_integrated()
+local function prefer_integrated(cards)
 	local igpu, others = nil, {}
-	local p = io.popen("ls -d /sys/class/drm/card[0-9]* 2>/dev/null")
-	if p ~= nil then
-		for card in p:lines() do
-			if card:match("/card%d+$") then
-				if igpu == nil and integrated(card) then
-					igpu = card
-				else
-					table.insert(others, card)
-				end
-			end
+	for _, card in ipairs(cards) do
+		if igpu == nil and integrated(card) then
+			igpu = card
+		else
+			table.insert(others, card)
 		end
-		p:close()
 	end
 	if igpu == nil or others[1] == nil then
 		return
 	end
-	local devices = { "/dev/dri/" .. igpu:match("card%d+$") }
-	local other_amd = false
+	local devices, other_amd = { "/dev/dri/" .. igpu.name }, false
 	for _, card in ipairs(others) do
-		table.insert(devices, "/dev/dri/" .. card:match("card%d+$"))
-		if read_file(card .. "/device/vendor") == "0x1002" then
-			other_amd = true
-		end
+		table.insert(devices, "/dev/dri/" .. card.name)
+		other_amd = other_amd or card.vendor == "0x1002"
 	end
 	env("AQ_DRM_DEVICES", os.getenv("AQ_DRM_DEVICES") or table.concat(devices, ":"))
-	local amd = read_file(igpu .. "/device/vendor") == "0x1002"
+	local amd = igpu.vendor == "0x1002"
 	local icd = "/usr/share/vulkan/icd.d/" .. (amd and "radeon" or "intel") .. "_icd.json"
-	if not file_exists(icd) then
+	if not util.file_exists(icd) then
 		local p_arch = io.popen("uname -m")
 		local arch = p_arch ~= nil and (p_arch:read("*l") or "") or ""
 		if p_arch ~= nil then
@@ -109,21 +89,22 @@ local function prefer_integrated()
 	end
 	env("VK_DRIVER_FILES", icd)
 	if amd and other_amd then
-		local dev = read_file(igpu .. "/device/device"):gsub("^0x", "")
+		local dev = read_file(igpu.path .. "/device/device"):gsub("^0x", "")
 		if dev ~= "" then
 			env("MESA_VK_DEVICE_SELECT", "1002:" .. dev .. "!")
 		end
 	end
 	local libva = "radeonsi"
 	if not amd then
-		libva = (not file_exists("/usr/lib/dri/iHD_drv_video.so") and file_exists("/usr/lib/dri/i965_drv_video.so"))
+		libva = (not util.file_exists("/usr/lib/dri/iHD_drv_video.so") and util.file_exists("/usr/lib/dri/i965_drv_video.so"))
 				and "i965"
 			or "iHD"
 	end
 	env("LIBVA_DRIVER_NAME", libva)
 end
 
-prefer_integrated()
+local cards = drm_cards()
+prefer_integrated(cards)
 machine.env(env)
 
 env("GSK_RENDERER", "gl")
@@ -137,9 +118,12 @@ for _, prefix in ipairs({ "XCURSOR", "HYPRCURSOR" }) do
 end
 env("SAL_USE_VCLPLUGIN", "gtk3")
 env("QT_QPA_PLATFORMTHEME", "qt6ct")
-if has_nvidia() then
-	-- NVDEC drops parts of keyframes in H.264 screencasts: libav decodes H.264.
-	env("GST_PLUGIN_FEATURE_RANK", "nvh264dec:NONE")
+for _, card in ipairs(cards) do
+	if card.vendor == "0x10de" then
+		-- NVDEC drops parts of keyframes in H.264 screencasts: libav decodes H.264.
+		env("GST_PLUGIN_FEATURE_RANK", "nvh264dec:NONE")
+		break
+	end
 end
 
 -- --- Autostart ---------------------------------------------------------------

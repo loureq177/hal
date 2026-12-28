@@ -20,7 +20,19 @@ PanelWindow {
 		: (lastSpecialName !== "" ? Prefs.findSpecial(lastSpecialName) : null)
 	readonly property int barOffset: Theme.barMarginY + Theme.barHeight - Theme.barGapTrim
 	readonly property int margin: 46
-	readonly property bool marginHovered: topArea.containsMouse || bottomArea.containsMouse || leftArea.containsMouse || rightArea.containsMouse
+	readonly property bool marginHovered: topStrip.hovered || bottomStrip.hovered || leftStrip.hovered || rightStrip.hovered
+
+	component EdgeStrip: Item {
+		readonly property alias hovered: area.containsMouse
+
+		MouseArea {
+			id: area
+			anchors.fill: parent
+			hoverEnabled: true
+			cursorShape: Qt.PointingHandCursor
+			onClicked: overlay.dismiss()
+		}
+	}
 
 	onSpecialNameChanged: {
 		if (specialName !== "")
@@ -71,20 +83,12 @@ PanelWindow {
 		Region { item: overlay.active ? rightStrip : null }
 	}
 
-	Item {
+	EdgeStrip {
 		id: topStrip
 		x: 0
 		y: overlay.barOffset
 		width: parent.width
 		height: overlay.margin
-
-		MouseArea {
-			id: topArea
-			anchors.fill: parent
-			hoverEnabled: true
-			cursorShape: Qt.PointingHandCursor
-			onClicked: overlay.dismiss()
-		}
 
 		Rectangle {
 			id: exitPill
@@ -138,51 +142,27 @@ PanelWindow {
 		}
 	}
 
-	Item {
+	EdgeStrip {
 		id: bottomStrip
 		x: 0
 		y: parent.height - overlay.margin
 		width: parent.width
 		height: overlay.margin
-
-		MouseArea {
-			id: bottomArea
-			anchors.fill: parent
-			hoverEnabled: true
-			cursorShape: Qt.PointingHandCursor
-			onClicked: overlay.dismiss()
-		}
 	}
 
-	Item {
+	EdgeStrip {
 		id: leftStrip
 		x: 0
 		y: overlay.barOffset + overlay.margin
 		width: overlay.margin
 		height: Math.max(0, parent.height - overlay.barOffset - overlay.margin * 2)
-
-		MouseArea {
-			id: leftArea
-			anchors.fill: parent
-			hoverEnabled: true
-			cursorShape: Qt.PointingHandCursor
-			onClicked: overlay.dismiss()
-		}
 	}
 
-	Item {
+	EdgeStrip {
 		id: rightStrip
 		x: parent.width - overlay.margin
 		y: overlay.barOffset + overlay.margin
 		width: overlay.margin
 		height: Math.max(0, parent.height - overlay.barOffset - overlay.margin * 2)
-
-		MouseArea {
-			id: rightArea
-			anchors.fill: parent
-			hoverEnabled: true
-			cursorShape: Qt.PointingHandCursor
-			onClicked: overlay.dismiss()
-		}
 	}
 }

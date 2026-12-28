@@ -58,12 +58,43 @@ Column {
 		y: Math.round((1 - root.uiFade) * (root.unlocking ? 18 : 24))
 	}
 
+	component HaloNotice: Item {
+		id: notice
+
+		property string text: ""
+		property color color: Theme.warning
+
+		anchors.right: parent.right
+		width: noticeText.implicitWidth
+		height: noticeText.implicitHeight
+		opacity: 1.0 - 0.4 * root.inputReveal
+
+		Halo {
+			anchors.fill: noticeText
+			source: noticeText
+		}
+
+		StyledText {
+			id: noticeText
+			text: notice.text
+			font.family: Theme.fontMono
+			font.pixelSize: Theme.fontSize
+			color: notice.color
+		}
+	}
+
 	component StatusChip: Item {
 		id: chip
 
 		property bool tinted: false
 		property color toneColor: Theme.accentBlue
-		default property alias content: innerRow.data
+		property string icon: ""
+		property color iconColor: Theme.textMain
+		property string text: ""
+		property color textColor: Theme.textMain
+		property bool tabular: false
+		property bool bold: false
+		default property alias leading: leadingSlot.data
 
 		implicitWidth: innerRow.implicitWidth + 28
 		implicitHeight: 38
@@ -86,51 +117,46 @@ Column {
 			id: innerRow
 			anchors.centerIn: parent
 			spacing: 8
+
+			Row {
+				id: leadingSlot
+				visible: children.length > 0
+				anchors.verticalCenter: parent.verticalCenter
+				spacing: 8
+			}
+
+			LineIcon {
+				visible: chip.icon !== ""
+				anchors.verticalCenter: parent.verticalCenter
+				name: chip.icon
+				size: 18
+				color: chip.iconColor
+			}
+
+			StyledText {
+				visible: chip.text !== ""
+				anchors.verticalCenter: parent.verticalCenter
+				text: chip.text
+				mono: true
+				tabular: chip.tabular
+				font.bold: chip.bold
+				font.pixelSize: Theme.fontSize
+				color: chip.textColor
+			}
 		}
 	}
 
 	// Quiet pending deferred power notice (aligned above Caps Lock / status row).
-	Item {
-		anchors.right: parent.right
-		width: pendingPowerText.implicitWidth
-		height: pendingPowerText.implicitHeight
+	HaloNotice {
 		visible: root.hasPendingPower
-		opacity: 1.0 - 0.4 * root.inputReveal
-
-		Halo {
-			anchors.fill: pendingPowerText
-			source: pendingPowerText
-		}
-
-		StyledText {
-			id: pendingPowerText
-			text: root.pendingPowerLabel
-			font.family: Theme.fontMono
-			font.pixelSize: Theme.fontSize
-			color: root.pendingPowerDanger ? Theme.critical : Theme.warning
-		}
+		text: root.pendingPowerLabel
+		color: root.pendingPowerDanger ? Theme.critical : Theme.warning
 	}
 
 	// Quiet bottom-right Caps Lock notice at rest (above the status row so they never overlap).
-	Item {
-		anchors.right: parent.right
-		width: capsLabel.implicitWidth
-		height: capsLabel.implicitHeight
+	HaloNotice {
 		visible: root.showCaps
-		opacity: 1.0 - 0.4 * root.inputReveal
-
-		Halo {
-			anchors.fill: capsLabel
-			source: capsLabel
-		}
-
-		StyledText {
-			id: capsLabel
-			text: "Caps Lock"
-			font.family: Theme.fontMono
-			font.pixelSize: Theme.fontSize
-			color: Theme.warning
-		}
+		text: "Caps Lock"
 	}
 
 	Row {
@@ -141,6 +167,7 @@ Column {
 		// Active sleep-blocking task / agent chip.
 		StatusChip {
 			visible: root.hasWorking
+			text: root.workingLabel
 
 			Rectangle {
 				id: workDot
@@ -158,56 +185,25 @@ Column {
 					NumberAnimation { from: 0.30; to: 0.95; duration: 1050; easing.type: Easing.InOutSine }
 				}
 			}
-
-			StyledText {
-				anchors.verticalCenter: parent.verticalCenter
-				text: root.workingLabel
-				mono: true
-				font.pixelSize: Theme.fontSize
-				color: Theme.textMain
-			}
 		}
 
 		// Privacy-safe unread notification badge (count only, never titles or bodies).
 		StatusChip {
 			visible: root.hasUnread
-
-			LineIcon {
-				anchors.verticalCenter: parent.verticalCenter
-				name: "bell"
-				size: 18
-				color: Theme.accentBlue
-			}
-
-			StyledText {
-				anchors.verticalCenter: parent.verticalCenter
-				text: root.unreadText
-				mono: true
-				tabular: true
-				font.pixelSize: Theme.fontSize
-				color: Theme.textStrong
-			}
+			icon: "bell"
+			iconColor: Theme.accentBlue
+			text: root.unreadText
+			textColor: Theme.textStrong
+			tabular: true
 		}
 
 		// Multi-layout keyboard code (invisible for single-layout configurations).
 		StatusChip {
 			visible: root.hasLayout
-
-			LineIcon {
-				anchors.verticalCenter: parent.verticalCenter
-				name: "keyboard"
-				size: 18
-				color: Theme.textDim
-			}
-
-			StyledText {
-				anchors.verticalCenter: parent.verticalCenter
-				text: root.layoutCode
-				mono: true
-				font.bold: true
-				font.pixelSize: Theme.fontSize
-				color: Theme.textMain
-			}
+			icon: "keyboard"
+			iconColor: Theme.textDim
+			text: root.layoutCode
+			bold: true
 		}
 
 		// Laptop battery status (hidden on desktops without a battery).
@@ -215,22 +211,11 @@ Column {
 			visible: root.hasBattery
 			tinted: root.batteryTinted
 			toneColor: root.batteryColor
-
-			LineIcon {
-				anchors.verticalCenter: parent.verticalCenter
-				name: root.batteryInfo ? root.batteryInfo.icon : ""
-				size: 18
-				color: root.batteryIconColor
-			}
-
-			StyledText {
-				anchors.verticalCenter: parent.verticalCenter
-				text: root.batteryInfo ? root.batteryInfo.label : ""
-				mono: true
-				tabular: true
-				font.pixelSize: Theme.fontSize
-				color: root.batteryColor
-			}
+			icon: root.batteryInfo?.icon ?? ""
+			iconColor: root.batteryIconColor
+			text: root.batteryInfo?.label ?? ""
+			textColor: root.batteryColor
+			tabular: true
 		}
 	}
 }

@@ -11,9 +11,7 @@ import "widgets"
 Singleton {
 	id: root
 
-	readonly property string runDir: Quickshell.env("XDG_RUNTIME_DIR")
-	readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/quickshell"
-	readonly property string debugStateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/shell-debug"
+	readonly property string debugStateDir: Prefs.stateDir + "/shell-debug"
 	readonly property bool inSandbox: Quickshell.env("HAL_SANDBOX") === "1"
 
 	// Focus: silences non-critical notifications and optionally dims other windows / blackens wallpaper.
@@ -25,17 +23,21 @@ Singleton {
 	// Focus or screen share holds toasts back so people watching don't read them.
 	readonly property bool quiet: focus || sharing
 
+	function _saveFocus(): void {
+		focusStore.schedule(() => ({ dnd: root.focus, from: root.focusFrom, until: root.focusUntil }));
+	}
+
 	onFocusChanged: {
-		focusSave.restart();
+		_saveFocus();
 		if (!focus) {
 			focusUntil = 0;
 			focusLeft = 0;
 		}
-		dimOthers(focus && Prefs.values.focusDim);
+		_dimOthers(focus && Prefs.values.focusDim);
 	}
-	onFocusUntilChanged: focusSave.restart()
+	onFocusUntilChanged: _saveFocus()
 
-	function dimOthers(on: bool): void {
+	function _dimOthers(on: bool): void {
 		Hypr.dispatch("function() require(\"hyprland.util\").focus_dim(" + (on ? "true" : "false") + ") end");
 	}
 
@@ -64,22 +66,15 @@ Singleton {
 		return Qt.formatDateTime(new Date(ms), "hh:mm");
 	}
 
-	Timer {
-		id: focusSave
-		interval: 300
-		onTriggered: focusFile.setText(JSON.stringify({ dnd: root.focus, from: root.focusFrom, until: root.focusUntil }))
-	}
-	FileView {
-		id: focusFile
-		path: root.stateDir + "/focus.json"
-		blockLoading: true
-		printErrors: false
+	JsonStore {
+		id: focusStore
+		path: Prefs.stateDir + "/quickshell/focus.json"
 	}
 	Connections {
 		target: Prefs.values
 		function onFocusDimChanged() {
 			if (root.focus)
-				root.dimOthers(Prefs.values.focusDim);
+				root._dimOthers(Prefs.values.focusDim);
 		}
 	}
 	readonly property bool batteryCareSupported: batteryCareMarker.loaded
@@ -87,15 +82,11 @@ Singleton {
 	readonly property bool awake: awakeMarker.loaded
 	readonly property bool debug: debugMarker.loaded
 	readonly property int sandboxPid: {
-		if (inSandbox || !sandboxMarker.loaded || sandboxMarker.state === "")
+		if (inSandbox)
 			return 0;
-		try {
-			var parsed = JSON.parse(sandboxMarker.state);
-			var pid = parseInt(parsed?.hyprlandPid ?? parsed?.pid ?? 0, 10);
-			return isFinite(pid) && pid > 1 ? pid : 0;
-		} catch (e) {
-			return 0;
-		}
+		var parsed = sandboxMarker.parseJson(null);
+		var pid = parseInt(parsed?.hyprlandPid ?? parsed?.pid ?? 0, 10);
+		return isFinite(pid) && pid > 1 ? pid : 0;
 	}
 	property bool sandboxAlive: false
 	readonly property bool sandbox: !inSandbox && sandboxPid > 0 && sandboxAlive
@@ -104,15 +95,7 @@ Singleton {
 		if (sandboxPid <= 0)
 			sandboxAlive = false;
 	}
-	readonly property var debugSummary: {
-		if (!debugSummaryMarker.loaded || debugSummaryMarker.state === "")
-			return ({ errors: 0, warnings: 0, unique: 0 });
-		try {
-			return JSON.parse(debugSummaryMarker.state) ?? ({ errors: 0, warnings: 0, unique: 0 });
-		} catch (e) {
-			return ({ errors: 0, warnings: 0, unique: 0 });
-		}
-	}
+	readonly property var debugSummary: debugSummaryMarker.parseJson({ errors: 0, warnings: 0, unique: 0 })
 	readonly property int debugErrors: debugClearing ? 0 : (Number(debugSummary.errors) || 0)
 	readonly property int debugWarnings: debugClearing ? 0 : (Number(debugSummary.warnings) || 0)
 	readonly property int debugCount: debugErrors + debugWarnings
@@ -182,17 +165,7 @@ Singleton {
 		Commands.terminal("shell-debug log");
 	}
 	readonly property bool recording: recordingMarker.loaded
-	readonly property var recordingState: {
-		var empty = { audio: false, mic: false, cam: false };
-		if (!recordingStateMarker.loaded || recordingStateMarker.state === "")
-			return empty;
-		try {
-			var parsed = JSON.parse(recordingStateMarker.state);
-			return parsed && typeof parsed === "object" ? parsed : empty;
-		} catch (e) {
-			return empty;
-		}
-	}
+	readonly property var recordingState: recordingStateMarker.parseJson({ audio: false, mic: false, cam: false })
 	readonly property bool recordingAudio: recording ? !!recordingState.audio : Prefs.values.recordAudio
 	readonly property bool recordingMic: recording ? !!recordingState.mic : Prefs.values.recordMic
 	readonly property bool recordingCam: recording ? !!recordingState.cam : Prefs.values.recordCam
@@ -329,12 +302,6 @@ Singleton {
 	// hyprsunset reads its schedule only at start, and restarting passes through neutral:
 	// wait until neutral (or restart immediately when already off).
 	property bool reloadPending: false
-	property int rampFrom: nightLightNeutral
-	property int rampTo: nightLightNeutral
-	property bool rampTargetOn: false
-	property double rampStartMs: 0
-	property int rampDurationMs: nightLightRampSec * 1000
-	property string lastScheduleTrigger: ""
 
 	function padClock(hhmm: string): string {
 		var m = String(hhmm ?? "").trim().match(/^(\d{1,2}):(\d{1,2})$/);
@@ -374,48 +341,55 @@ Singleton {
 	}
 
 	function readNightLight(): void {
-		if (!nightLightQuery.running)
-			nightLightQuery.running = true;
+		if (!nightLightQuery.busy)
+			nightLightQuery.run();
 	}
 
 	// Single-flight hyprsunset command: slider drags and ramp steps coalesce to the latest value.
-	function sendNightLight(cmd: string): void {
-		nightLightApply.run(["sh", "-c", cmd]);
+	function sendNightLight(k: int): void {
+		nightLightApply.run(["hyprctl", "hyprsunset", "temperature", String(k)]);
 	}
 
-	function secondsOfDay(hhmm: string): int {
+	function _rampTriggerSec(hhmm: string): int {
 		var parts = hhmm.split(":").map(Number);
-		return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60;
+		return (((parts[0] || 0) * 3600 + (parts[1] || 0) * 60) - nightLightRampSec + 86400) % 86400;
+	}
+
+	function _nowSec(now: date): int {
+		return now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
 	}
 
 	// Milliseconds until the next scheduled night-light ramp trigger (always > 0).
 	function nextRampMs(now: date): int {
-		var sec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+		var sec = _nowSec(now);
 		var ms = now.getMilliseconds();
-		var nightAt = (secondsOfDay(nightStart) - nightLightRampSec + 86400) % 86400;
-		var dayAt = (secondsOfDay(dayStart) - nightLightRampSec + 86400) % 86400;
-		var toNight = ((nightAt - sec + 86400) % 86400) * 1000 - ms;
-		var toDay = ((dayAt - sec + 86400) % 86400) * 1000 - ms;
-		if (toNight <= 0)
-			toNight += 86400000;
-		if (toDay <= 0)
-			toDay += 86400000;
-		return Math.min(toNight, toDay);
+		var deltaMs = hhmm => {
+			var d = ((_rampTriggerSec(hhmm) - sec + 86400) % 86400) * 1000 - ms;
+			return d <= 0 ? d + 86400000 : d;
+		};
+		return Math.min(deltaMs(nightStart), deltaMs(dayStart));
+	}
+
+	function _finishNightLightRamp(toOn: bool, targetK: int): void {
+		nightLightRamp.stop();
+		nightLightCurrentKelvin = targetK;
+		if (toOn)
+			sendNightLight(targetK);
+		else
+			nightLightApply.run(["sh", "-c", "hyprctl hyprsunset temperature 6000 && hyprctl hyprsunset identity"]);
+		reloadIfNeutral();
 	}
 
 	function startNightLightRamp(toOn: bool, durationMs: int): void {
 		var targetK = toOn ? nightLightKelvin : nightLightNeutral;
 		nightLight = toOn;
-		rampFrom = nightLightCurrentKelvin;
-		rampTo = targetK;
-		rampTargetOn = toOn;
-		rampStartMs = Date.now();
-		rampDurationMs = durationMs;
-		if (rampFrom === rampTo) {
-			nightLightRamp.stop();
-			sendNightLight(toOn ? "hyprctl hyprsunset temperature " + targetK
-				: "hyprctl hyprsunset temperature 6000 && hyprctl hyprsunset identity");
-			reloadIfNeutral();
+		nightLightRamp.from = nightLightCurrentKelvin;
+		nightLightRamp.to = targetK;
+		nightLightRamp.targetOn = toOn;
+		nightLightRamp.startMs = Date.now();
+		nightLightRamp.durationMs = durationMs;
+		if (nightLightRamp.from === targetK) {
+			_finishNightLightRamp(toOn, targetK);
 			return;
 		}
 		nightLightRamp.restart();
@@ -423,25 +397,27 @@ Singleton {
 	}
 
 	function stepNightLightRamp(): void {
-		var t = Math.min(1, (Date.now() - rampStartMs) / Math.max(1, rampDurationMs));
-		var eased = t * t * (3 - 2 * t);
-		var k = Math.round(rampFrom + (rampTo - rampFrom) * eased);
+		var t = Math.min(1, (Date.now() - nightLightRamp.startMs) / Math.max(1, nightLightRamp.durationMs));
 		if (t >= 1) {
-			nightLightRamp.stop();
-			nightLightCurrentKelvin = rampTo;
-			sendNightLight(rampTargetOn ? "hyprctl hyprsunset temperature " + rampTo
-				: "hyprctl hyprsunset temperature 6000 && hyprctl hyprsunset identity");
-			reloadIfNeutral();
+			_finishNightLightRamp(nightLightRamp.targetOn, nightLightRamp.to);
 			return;
 		}
+		var eased = t * t * (3 - 2 * t);
+		var k = Math.round(nightLightRamp.from + (nightLightRamp.to - nightLightRamp.from) * eased);
 		if (k !== nightLightCurrentKelvin) {
 			nightLightCurrentKelvin = k;
-			sendNightLight("hyprctl hyprsunset temperature " + k);
+			sendNightLight(k);
 		}
 	}
 
 	Timer {
 		id: nightLightRamp
+		property int from: root.nightLightNeutral
+		property int to: root.nightLightNeutral
+		property bool targetOn: false
+		property double startMs: 0
+		property int durationMs: root.nightLightRampSec * 1000
+		property string lastTrigger: ""
 		interval: 250
 		repeat: true
 		onTriggered: root.stepNightLightRamp()
@@ -457,17 +433,14 @@ Singleton {
 			if (!root.nightLightQueried)
 				return;
 			var now = Panels.now;
-			var sec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-			var dayPrefix = now.getFullYear() + "-" + now.getMonth() + "-" + now.getDate() + ":";
-			var nightAt = (root.secondsOfDay(root.nightStart) - root.nightLightRampSec + 86400) % 86400;
-			var dayAt = (root.secondsOfDay(root.dayStart) - root.nightLightRampSec + 86400) % 86400;
+			var sec = root._nowSec(now);
+			var nightAt = root._rampTriggerSec(root.nightStart);
+			var dayAt = root._rampTriggerSec(root.dayStart);
 			var inNight = nightAt < dayAt ? (sec >= nightAt && sec < dayAt) : (sec >= nightAt || sec < dayAt);
-			if (inNight && !root.nightLight && root.lastScheduleTrigger !== dayPrefix + "night") {
-				root.lastScheduleTrigger = dayPrefix + "night";
-				root.startNightLightRamp(true, root.nightLightRampSec * 1000);
-			} else if (!inNight && root.nightLight && root.lastScheduleTrigger !== dayPrefix + "day") {
-				root.lastScheduleTrigger = dayPrefix + "day";
-				root.startNightLightRamp(false, root.nightLightRampSec * 1000);
+			var key = now.getFullYear() + "-" + now.getMonth() + "-" + now.getDate() + ":" + (inNight ? "night" : "day");
+			if (inNight !== root.nightLight && nightLightRamp.lastTrigger !== key) {
+				nightLightRamp.lastTrigger = key;
+				root.startNightLightRamp(inNight, root.nightLightRampSec * 1000);
 			}
 		}
 	}
@@ -489,7 +462,7 @@ Singleton {
 		nightLight = true;
 		nightLightKelvin = kelvin;
 		nightLightCurrentKelvin = kelvin;
-		sendNightLight("hyprctl hyprsunset temperature " + kelvin);
+		sendNightLight(kelvin);
 		nightLightSave.restart();
 	}
 
@@ -511,22 +484,19 @@ Singleton {
 		nightLightApply.run(["systemctl", "--user", "try-restart", "hyprsunset.service"]);
 	}
 
-	Process {
+	CommandRunner {
 		id: nightLightQuery
 		command: ["hyprctl", "hyprsunset", "temperature"]
-		onExited: root.nightLightQueried = true
-		stdout: StdioCollector {
-			onStreamFinished: {
-				root.nightLightQueried = true;
-				if (nightLightRamp.running)
-					return;
-				var k = parseInt(this.text);
-				if (!isNaN(k)) {
-					root.nightLightCurrentKelvin = k;
-					root.nightLight = k < root.nightLightNeutral;
-				}
-				root.reloadIfNeutral();
+		onFinished: (code, out) => {
+			root.nightLightQueried = true;
+			if (nightLightRamp.running)
+				return;
+			var k = parseInt(out);
+			if (!isNaN(k)) {
+				root.nightLightCurrentKelvin = k;
+				root.nightLight = k < root.nightLightNeutral;
 			}
+			root.reloadIfNeutral();
 		}
 	}
 
@@ -557,8 +527,8 @@ Singleton {
 		repeat: true
 		triggeredOnStart: true
 		onTriggered: {
-			if (!cameraLook.running)
-				cameraLook.running = true;
+			if (!cameraLook.busy)
+				cameraLook.run();
 		}
 		onRunningChanged: {
 			if (!running) {
@@ -568,11 +538,11 @@ Singleton {
 		}
 	}
 
-	Process {
+	CommandRunner {
 		id: cameraLook
 		property int seen: 0
 		command: ["sh", "-c", "fuser -s /dev/video*"]
-		onExited: code => {
+		onFinished: code => {
 			seen = code === 0 ? seen + 1 : 0;
 			root.camera = root.inCall && seen >= 2;
 		}
@@ -580,7 +550,7 @@ Singleton {
 
 	FileView {
 		id: nightLightConfig
-		path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/hypr/hyprsunset.conf"
+		path: Prefs.configDir + "/hypr/hyprsunset.conf"
 		blockLoading: true
 		printErrors: false
 		// In place: it may be a link into the machine's own files.
@@ -612,6 +582,17 @@ Singleton {
 		onFileChanged: reload()
 		onLoaded: state = text().trim()
 		onLoadFailed: state = ""
+
+		function parseJson(fallback): var {
+			if (!loaded || state === "")
+				return fallback;
+			try {
+				var parsed = JSON.parse(state);
+				return parsed && typeof parsed === "object" ? parsed : fallback;
+			} catch (e) {
+				return fallback;
+			}
+		}
 	}
 
 	CommandRunner {
@@ -619,22 +600,22 @@ Singleton {
 		mode: "queue"
 	}
 
-	Marker { id: awakeMarker; path: root.runDir + "/awake_inhibit.pid" }
-	Marker { id: recordingMarker; path: root.runDir + "/recording_status" }
-	Marker { id: recordingStateMarker; path: root.runDir + "/recording_state" }
-	Marker { id: overlayReqMarker; path: root.runDir + "/record_overlay_req" }
+	Marker { id: awakeMarker; path: Prefs.runDir + "/awake_inhibit.pid" }
+	Marker { id: recordingMarker; path: Prefs.runDir + "/recording_status" }
+	Marker { id: recordingStateMarker; path: Prefs.runDir + "/recording_state" }
+	Marker { id: overlayReqMarker; path: Prefs.runDir + "/record_overlay_req" }
 	Marker {
 		id: camSavedMarker
-		path: root.runDir + "/record_cam_saved"
+		path: Prefs.runDir + "/record_cam_saved"
 		onStateChanged: {
 			var m = /^(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)$/.exec(state);
 			if (m && Math.abs(Date.now() - parseInt(m[5]) / 1000) < 10000)
 				root.saveRecordCam(parseInt(m[1]), parseInt(m[2]), parseInt(m[3]), parseInt(m[4]));
 		}
 	}
-	Marker { id: dictationMarker; path: root.runDir + "/dictation" }
-	Marker { id: dictationBandsMarker; path: root.runDir + "/dictation_bands" }
-	Marker { id: batteryCareMarker; path: root.runDir + "/battery_care" }
+	Marker { id: dictationMarker; path: Prefs.runDir + "/dictation" }
+	Marker { id: dictationBandsMarker; path: Prefs.runDir + "/dictation_bands" }
+	Marker { id: batteryCareMarker; path: Prefs.runDir + "/battery_care" }
 	CommandRunner {
 		id: debugControl
 		mode: "queue"
@@ -645,7 +626,7 @@ Singleton {
 		mode: "replace"
 	}
 
-	Marker { id: debugMarker; path: root.runDir + "/shell_debug" }
+	Marker { id: debugMarker; path: Prefs.runDir + "/shell_debug" }
 	Marker {
 		id: debugSummaryMarker
 		path: root.debugStateDir + "/summary.json"
@@ -654,7 +635,7 @@ Singleton {
 				root._refreshDebugEntries();
 		}
 	}
-	Marker { id: sandboxMarker; path: root.runDir + "/hal_sandbox" }
+	Marker { id: sandboxMarker; path: Prefs.runDir + "/hal_sandbox" }
 
 	FileView {
 		id: sandboxProcStat
@@ -674,7 +655,7 @@ Singleton {
 
 	FileView {
 		id: overlayAnsFile
-		path: root.runDir + "/record_overlay_ans"
+		path: Prefs.runDir + "/record_overlay_ans"
 		printErrors: false
 	}
 
@@ -682,7 +663,7 @@ Singleton {
 		id: timerMarker
 		property real start: 0
 		property real end: 0
-		path: root.runDir + "/timer"
+		path: Prefs.runDir + "/timer"
 		onLoaded: {
 			var t = text().trim().split(" ");
 			start = Number(t[0]) || 0;
@@ -692,17 +673,14 @@ Singleton {
 
 	// UPower keeps the charge limit across reboots; the marker is per session.
 	Component.onCompleted: {
-		var saved = null;
-		try {
-			saved = JSON.parse(focusFile.text());
-		} catch (e) {}
+		var saved = focusStore.read(null);
 		if (saved && saved.dnd && (saved.until === 0 || saved.until > Date.now())) {
 			focusFrom = Number(saved.from) || 0;
 			focusUntil = Number(saved.until) || 0;
 			focus = true;
 			tickFocus();
 		} else {
-			dimOthers(false);
+			_dimOthers(false);
 		}
 		if (!inSandbox) {
 			Quickshell.execDetached([Commands.libexec + "battery-care", "--sync"]);

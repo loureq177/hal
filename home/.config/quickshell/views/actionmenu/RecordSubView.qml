@@ -19,8 +19,8 @@ SubViewPage {
 	spacing: 6
 
 	readonly property var modes: [
-		{ id: "screen", text: "Screen", icon: "monitor", hotkey: "S" },
-		{ id: "custom", text: "Custom", icon: "screen-share", hotkey: "C" }
+		{ key: "screen", label: "Screen", icon: "monitor", hotkey: "S" },
+		{ key: "custom", label: "Custom", icon: "screen-share", hotkey: "C" }
 	]
 	readonly property var sources: [
 		{ kind: "audio", text: "Computer audio", icon: "volume-2", hotkey: "A", on: Modes.recordingAudio, disabled: false },
@@ -101,73 +101,21 @@ SubViewPage {
 	}
 
 	// Capture target: current monitor immediately, or Hyprland's portal picker (window, workspace, region).
-	RowLayout {
+	PillBar {
 		visible: !Modes.recording
 		Layout.fillWidth: true
-		Layout.preferredHeight: Theme.rowHeightDrawer
+		model: root.modes
+		activeKey: root.customMode ? "custom" : "screen"
+		rowSelected: !Modes.recording && root.navRow === 0
+		filled: true
+		useHoverSelect: true
+		pillHeight: Theme.rowHeightDrawer
+		pillRadius: Theme.roundingElement
 		spacing: 6
-
-		Repeater {
-			model: root.modes
-
-			delegate: Rectangle {
-				id: seg
-
-				required property var modelData
-				readonly property bool active: (modelData.id === "custom") === root.customMode
-
-				Layout.fillWidth: true
-				Layout.fillHeight: true
-				radius: Theme.roundingElement
-				color: active ? Theme.tint(Theme.accentBlue) : segArea.containsMouse ? Theme.hoverBg : Theme.raised
-				border.color: active ? Theme.tintBorder(Theme.accentBlue) : Theme.tileBorder
-				border.width: Theme.hairline
-
-				Behavior on color { ColorAnimation { duration: Theme.animFast } }
-				Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
-
-				ListHighlight { selected: !Modes.recording && root.navRow === 0 && seg.active }
-				HoverSelect { onSelected: root.navRow = 0 }
-
-				Row {
-					anchors.centerIn: parent
-					spacing: 6
-
-					LineIcon {
-						anchors.verticalCenter: parent.verticalCenter
-						name: seg.modelData.icon
-						size: 16
-						color: seg.active ? Theme.accentBlue : Theme.textDim
-					}
-
-					StyledText {
-						anchors.verticalCenter: parent.verticalCenter
-						text: seg.modelData.text
-						font.pixelSize: Theme.fontSizeSmall
-						font.bold: seg.active
-						color: seg.active ? Theme.textMain : Theme.textDim
-					}
-				}
-
-				HotkeyHint {
-					anchors.right: parent.right
-					anchors.verticalCenter: parent.verticalCenter
-					anchors.rightMargin: 12
-					key: seg.modelData.hotkey
-					lit: (!Modes.recording && root.navRow === 0 && seg.active) || segArea.containsMouse
-				}
-
-				MouseArea {
-					id: segArea
-					anchors.fill: parent
-					hoverEnabled: true
-					cursorShape: Qt.PointingHandCursor
-					onClicked: {
-						root.navRow = 0;
-						root.setMode(seg.modelData.id);
-					}
-				}
-			}
+		onRowHovered: root.navRow = 0
+		onPicked: (idx, item) => {
+			root.navRow = 0;
+			root.setMode(item.key);
 		}
 	}
 
@@ -183,71 +131,52 @@ SubViewPage {
 	Repeater {
 		model: root.sources
 
-		delegate: Rectangle {
+		delegate: ActionRow {
 			id: opt
 
 			required property var modelData
 			required property int index
 			readonly property int rowIndex: root.modeOffset + index
-			readonly property bool selected: root.navRow === rowIndex
 
-			Layout.fillWidth: true
-			Layout.preferredHeight: Theme.rowHeightDrawer
-			radius: Theme.roundingElement
-			color: !modelData.disabled && optArea.containsMouse ? Theme.hoverBg : "transparent"
+			selected: root.navRow === rowIndex
+			interactive: !modelData.disabled
+			rightMargin: 4
 			opacity: modelData.disabled ? 0.42 : 1.0
 
-			Behavior on color { ColorAnimation { duration: Theme.animFast } }
 			Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
 
-			ListHighlight { selected: opt.selected }
-			HoverSelect { onSelected: root.navRow = opt.rowIndex }
-
-			MouseArea {
-				id: optArea
-				anchors.fill: parent
-				enabled: !opt.modelData.disabled
-				hoverEnabled: true
-				cursorShape: Qt.PointingHandCursor
-				onClicked: {
-					root.navRow = opt.rowIndex;
-					root.flip(opt.modelData.kind);
-				}
+			onSelectRequested: root.navRow = opt.rowIndex
+			onClicked: {
+				root.navRow = opt.rowIndex;
+				root.flip(opt.modelData.kind);
 			}
 
-			RowLayout {
-				anchors.fill: parent
-				anchors.leftMargin: 12
-				anchors.rightMargin: 4
-				spacing: 10
+			LineIcon {
+				name: opt.modelData.icon
+				size: 18
+				color: opt.modelData.on ? (Modes.recording ? Theme.critical : Theme.accentBlue) : Theme.textDim
+			}
 
-				LineIcon {
-					name: opt.modelData.icon
-					size: 18
-					color: opt.modelData.on ? (Modes.recording ? Theme.critical : Theme.accentBlue) : Theme.textDim
-				}
+			StyledText {
+				Layout.fillWidth: true
+				text: opt.modelData.text
+				color: opt.modelData.on ? Theme.textMain : Theme.textDim
+				elide: Text.ElideRight
+			}
 
-				StyledText {
-					Layout.fillWidth: true
-					text: opt.modelData.text
-					color: opt.modelData.on ? Theme.textMain : Theme.textDim
-					elide: Text.ElideRight
-				}
+			HotkeyHint {
+				visible: !opt.modelData.disabled
+				key: opt.modelData.hotkey
+				lit: opt.selected
+			}
 
-				HotkeyHint {
-					visible: !opt.modelData.disabled
-					key: opt.modelData.hotkey
-					lit: opt.selected
-				}
-
-				Toggle {
-					on: opt.modelData.on
-					tone: Modes.recording ? Theme.critical : Theme.accentBlue
-					interactive: !opt.modelData.disabled
-					onToggled: {
-						root.navRow = opt.rowIndex;
-						root.flip(opt.modelData.kind);
-					}
+			Toggle {
+				on: opt.modelData.on
+				tone: Modes.recording ? Theme.critical : Theme.accentBlue
+				interactive: !opt.modelData.disabled
+				onToggled: {
+					root.navRow = opt.rowIndex;
+					root.flip(opt.modelData.kind);
 				}
 			}
 		}

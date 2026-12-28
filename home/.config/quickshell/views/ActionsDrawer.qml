@@ -3,7 +3,6 @@ import "../widgets"
 import "../widgets/Input.js" as ListNav
 import "./actionmenu"
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
 // Volume, brightness and the switches of the desktop, with a page of their
@@ -142,10 +141,12 @@ Drawer {
 	readonly property var sliders: Brightness.percent >= 0 ? [volRow, briRow] : [volRow]
 	readonly property int rowCount: sliders.length + Math.ceil(activeTileSpecs.length / 2)
 
-	function saveQuickActions(ids: var): void {
-		if (ids.length === 0)
-			return;
+	function updateQuickActions(mutator): var {
+		var ids = activeTileSpecs.map(t => t.id);
+		if (mutator(ids) === false || ids.length === 0)
+			return null;
 		Prefs.set("quickActions", ids.join(","));
+		return ids;
 	}
 
 	function enterEdit(): void {
@@ -167,55 +168,102 @@ Drawer {
 		mainPage.forceActiveFocus();
 	}
 
+	function resetQuickActions(): void {
+		if (!Prefs.changed("quickActions"))
+			return;
+		Prefs.reset("quickActions");
+		editInAvailable = false;
+		editIndex = Math.min(editIndex, activeTileSpecs.length - 1);
+	}
+
+	function handleEditKey(key: int, shifted: bool, dx: int, dy: int): bool {
+		if (dx !== 0 || dy !== 0) {
+			if (!shifted) {
+				stepEditGrid(dx, dy);
+			} else if (editInAvailable) {
+				var pullSpec = dy < 0 ? inactiveTileSpecs[editIndex] : null;
+				if (pullSpec) {
+					addAvailableTile(pullSpec.id);
+					editInAvailable = false;
+					editIndex = Math.max(0, activeTileSpecs.findIndex(t => t.id === pullSpec.id));
+				} else {
+					stepEditGrid(dx, dy);
+				}
+			} else if (dy > 0 && Math.floor(editIndex / 2) === Math.floor((activeTileSpecs.length - 1) / 2)) {
+				var pushSpec = activeTileSpecs[editIndex];
+				if (pushSpec && activeTileSpecs.length > 1) {
+					removeActiveTile(pushSpec.id);
+					editInAvailable = true;
+					editIndex = Math.max(0, inactiveTileSpecs.findIndex(t => t.id === pushSpec.id));
+				}
+			} else {
+				var nextEdit = Math.max(0, Math.min(activeTileSpecs.length - 1, editIndex + (dx !== 0 ? dx : dy * 2)));
+				moveActiveTile(editIndex, nextEdit);
+				editIndex = nextEdit;
+			}
+			return true;
+		}
+		if (key === Qt.Key_Escape || key === Qt.Key_Q || key === Qt.Key_E) {
+			exitEdit();
+		} else if (key === Qt.Key_R) {
+			resetQuickActions();
+		} else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) {
+			var spec = (editInAvailable ? inactiveTileSpecs : activeTileSpecs)[editIndex];
+			if (spec)
+				editInAvailable ? addAvailableTile(spec.id) : removeActiveTile(spec.id);
+		} else if ((key === Qt.Key_Delete || key === Qt.Key_Backspace) && !editInAvailable) {
+			var delSpec = activeTileSpecs[editIndex];
+			if (delSpec)
+				removeActiveTile(delSpec.id);
+		} else {
+			return false;
+		}
+		return true;
+	}
+
 	function removeActiveTile(id: string): void {
-		var ids = activeTileSpecs.map(t => t.id);
-		if (ids.length <= 1)
-			return;
-		var idx = ids.indexOf(id);
-		if (idx < 0)
-			return;
-		ids.splice(idx, 1);
-		saveQuickActions(ids);
-		if (!editInAvailable)
+		var ids = updateQuickActions(list => {
+			var idx = list.indexOf(id);
+			if (list.length <= 1 || idx < 0)
+				return false;
+			list.splice(idx, 1);
+		});
+		if (ids && !editInAvailable)
 			editIndex = Math.max(0, Math.min(ids.length - 1, editIndex));
 	}
 
 	function addAvailableTile(id: string): void {
-		var ids = activeTileSpecs.map(t => t.id);
-		if (ids.includes(id))
-			return;
-		ids.push(id);
 		var remaining = inactiveTileSpecs.length - 1;
-		saveQuickActions(ids);
-		if (editInAvailable) {
-			if (remaining <= 0) {
-				editInAvailable = false;
-				editIndex = ids.length - 1;
-			} else {
-				editIndex = Math.max(0, Math.min(remaining - 1, editIndex));
-			}
+		var ids = updateQuickActions(list => {
+			if (list.includes(id))
+				return false;
+			list.push(id);
+		});
+		if (!ids || !editInAvailable)
+			return;
+		if (remaining <= 0) {
+			editInAvailable = false;
+			editIndex = ids.length - 1;
+		} else {
+			editIndex = Math.max(0, Math.min(remaining - 1, editIndex));
 		}
 	}
 
 	function insertActiveTile(id: string, toIdx: int): void {
-		var ids = activeTileSpecs.map(t => t.id);
-		if (ids.includes(id))
-			return;
-		var clamped = Math.max(0, Math.min(ids.length, toIdx));
-		ids.splice(clamped, 0, id);
-		saveQuickActions(ids);
+		updateQuickActions(list => {
+			if (list.includes(id))
+				return false;
+			list.splice(Math.max(0, Math.min(list.length, toIdx)), 0, id);
+		});
 	}
 
 	function moveActiveTile(fromIdx: int, toIdx: int): void {
-		var ids = activeTileSpecs.map(t => t.id);
-		if (fromIdx < 0 || fromIdx >= ids.length)
-			return;
-		var clamped = Math.max(0, Math.min(ids.length - 1, toIdx));
-		if (fromIdx === clamped)
-			return;
-		var moved = ids.splice(fromIdx, 1)[0];
-		ids.splice(clamped, 0, moved);
-		saveQuickActions(ids);
+		updateQuickActions(list => {
+			var clamped = Math.max(0, Math.min(list.length - 1, toIdx));
+			if (fromIdx < 0 || fromIdx >= list.length || fromIdx === clamped)
+				return false;
+			list.splice(clamped, 0, list.splice(fromIdx, 1)[0]);
+		});
 	}
 
 	function stepEditGrid(dx: int, dy: int): void {
@@ -332,8 +380,14 @@ Drawer {
 
 	// A reading at the top; with `run`, a switch lit while `active`.
 	component Status: Rectangle {
-		id: status
-		default property alias content: statusRow.data
+		id: chip
+		property string icon: ""
+		property int iconSize: 16
+		property color iconColor: Theme.textDim
+		property string text: ""
+		property color textColor: Theme.textMain
+		property bool textBold: true
+		property bool tabular: false
 		property var run: null
 		property bool active: false
 		property color tone: Theme.accentBlue
@@ -358,14 +412,14 @@ Drawer {
 
 		Press {
 			id: statusPress
-			target: status
+			target: chip
 			depth: 0.95
 		}
 
 		SequentialAnimation {
 			id: statusPop
-			NumberAnimation { target: status; property: "scale"; to: 1.05; duration: 90; easing.type: Easing.OutCubic }
-			NumberAnimation { target: status; property: "scale"; to: 1.0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+			NumberAnimation { target: chip; property: "scale"; to: 1.05; duration: 90; easing.type: Easing.OutCubic }
+			NumberAnimation { target: chip; property: "scale"; to: 1.0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
 		}
 
 		MouseArea {
@@ -373,11 +427,11 @@ Drawer {
 			anchors.fill: parent
 			anchors.topMargin: -5
 			anchors.bottomMargin: -5
-			enabled: status.run !== null
+			enabled: chip.run !== null
 			hoverEnabled: true
 			cursorShape: Qt.PointingHandCursor
 			onPressed: statusPress.restart()
-			onClicked: status.run()
+			onClicked: chip.run()
 		}
 
 		HotkeyHint {
@@ -385,7 +439,7 @@ Drawer {
 			anchors.bottom: parent.bottom
 			anchors.rightMargin: 6
 			anchors.bottomMargin: 2
-			key: status.key
+			key: chip.key
 			lit: statusArea.containsMouse
 		}
 
@@ -394,6 +448,126 @@ Drawer {
 			x: 10
 			anchors.verticalCenter: parent.verticalCenter
 			spacing: 7
+
+			LineIcon {
+				visible: chip.icon !== ""
+				anchors.verticalCenter: parent.verticalCenter
+				name: chip.icon
+				size: chip.iconSize
+				color: chip.iconColor
+			}
+
+			StyledText {
+				visible: chip.text !== ""
+				anchors.verticalCenter: parent.verticalCenter
+				text: chip.text
+				tabular: chip.tabular
+				font.pixelSize: Theme.fontSizeSmall
+				font.bold: chip.textBold
+				color: chip.textColor
+			}
+		}
+	}
+
+	// Shared tile interior (icon badge + title/subtitle + optional trailing glyph) for active tiles,
+	// the available shelf, and the floating drag ghost.
+	component TileFace: RowLayout {
+		id: face
+
+		property string icon: ""
+		property string title: ""
+		property string subtitle: ""
+		property bool active: false
+		property color tint: Theme.accentBlue
+		property bool compact: false
+		property bool highlighted: false
+		property bool badgeInteractive: false
+		property bool badgeBorder: false
+		property string trailing: ""
+		property color trailingColor: Theme.textDim
+		property int trailingShift: 0
+		readonly property alias badgeItem: badgeRect
+		readonly property alias iconItem: faceIcon
+		readonly property bool badgeHovered: badgeInteractive && badgeArea.containsMouse
+
+		signal badgePressed()
+		signal badgeClicked()
+
+		anchors.fill: parent
+		anchors.leftMargin: 10
+		anchors.rightMargin: 10
+		spacing: compact ? 8 : 10
+
+		Rectangle {
+			id: badgeRect
+			Layout.preferredWidth: face.compact ? 28 : 42
+			Layout.preferredHeight: face.compact ? 28 : 42
+			radius: Theme.roundingSubtle
+			color: face.active ? (face.badgeHovered ? Theme.hoverOn(face.tint) : face.tint)
+				: face.badgeHovered ? Theme.track : Theme.raisedBg
+			border.color: face.badgeBorder && !face.active ? Theme.tileBorderHover : "transparent"
+			border.width: face.badgeBorder ? Theme.hairline : 0
+
+			Behavior on color { ColorAnimation { duration: Theme.animFast } }
+			Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+
+			LineIcon {
+				id: faceIcon
+				anchors.centerIn: parent
+				name: face.icon
+				size: face.compact ? 15 : 22
+				color: face.active ? Theme.bgMain : (face.badgeHovered || face.highlighted) ? Theme.textMain : Theme.textDim
+
+				Behavior on color { ColorAnimation { duration: Theme.animFast } }
+			}
+
+			MouseArea {
+				id: badgeArea
+				anchors.fill: parent
+				enabled: face.badgeInteractive
+				hoverEnabled: true
+				cursorShape: Qt.PointingHandCursor
+				onPressed: face.badgePressed()
+				onClicked: face.badgeClicked()
+			}
+		}
+
+		ColumnLayout {
+			Layout.fillWidth: true
+			spacing: 2
+
+			StyledText {
+				Layout.fillWidth: true
+				text: face.title
+				font.pixelSize: face.compact ? Theme.fontSizeSmall : Theme.fontSize
+				font.bold: !face.compact
+				color: face.compact ? (face.highlighted ? Theme.textMain : Theme.textDim) : Theme.textMain
+				elide: Text.ElideRight
+			}
+
+			StyledText {
+				visible: face.subtitle !== ""
+				Layout.fillWidth: true
+				text: face.subtitle
+				tabular: true
+				font.pixelSize: Theme.fontSizeSmall
+				color: Theme.textDim
+				elide: Text.ElideRight
+			}
+		}
+
+		StyledText {
+			visible: face.trailing !== ""
+			text: face.trailing
+			font.pixelSize: face.compact ? Theme.fontSizeLarge : Theme.fontSize
+			font.bold: true
+			color: face.trailingColor
+			transform: Translate {
+				x: face.trailingShift
+				Behavior on x { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+			}
+
+			Behavior on color { ColorAnimation { duration: Theme.animFast } }
 		}
 	}
 
@@ -414,7 +588,6 @@ Drawer {
 		readonly property bool switchable: page !== "" && toggle !== null
 		readonly property bool selected: win.editing ? (!win.editInAvailable && win.editIndex === tileIndex) : (win.tileAt(win.navRow, win.navCol) === tile)
 		readonly property bool beingDragged: win.editing && win.dragId !== "" && win.dragId === tileId
-		readonly property bool badgeHovered: !win.editing && badgeArea.containsMouse
 		property bool animReady: false
 
 		function open(): void {
@@ -439,13 +612,9 @@ Drawer {
 		onActiveChanged: {
 			if (!animReady || !win.shown || win.editing)
 				return;
-			if (active) {
-				toggleOffAnim.stop();
-				toggleOnAnim.restart();
-			} else {
-				toggleOnAnim.stop();
-				toggleOffAnim.restart();
-			}
+			toggleAnim.stop();
+			toggleAnim.turningOn = active;
+			toggleAnim.start();
 		}
 
 		Layout.fillWidth: true
@@ -477,29 +646,18 @@ Drawer {
 		}
 
 		ParallelAnimation {
-			id: toggleOnAnim
+			id: toggleAnim
+			property bool turningOn: true
 			SequentialAnimation {
-				NumberAnimation { target: badgeRect; property: "scale"; from: 0.86; to: 1.1; duration: 110; easing.type: Easing.OutCubic }
-				NumberAnimation { target: badgeRect; property: "scale"; to: 1.0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+				NumberAnimation { target: tileFace.badgeItem; property: "scale"; from: toggleAnim.turningOn ? 0.86 : 1.0; to: toggleAnim.turningOn ? 1.1 : 0.88; duration: toggleAnim.turningOn ? 110 : 85; easing.type: Easing.OutCubic }
+				NumberAnimation { target: tileFace.badgeItem; property: "scale"; to: 1.0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
 			}
 			SequentialAnimation {
-				NumberAnimation { target: tileIcon; property: "scale"; from: 0.78; to: 1.14; duration: 120; easing.type: Easing.OutCubic }
-				NumberAnimation { target: tileIcon; property: "scale"; to: 1.0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+				NumberAnimation { target: tileFace.iconItem; property: "scale"; from: toggleAnim.turningOn ? 0.78 : 1.0; to: toggleAnim.turningOn ? 1.14 : 0.86; duration: toggleAnim.turningOn ? 120 : 85; easing.type: Easing.OutCubic }
+				NumberAnimation { target: tileFace.iconItem; property: "scale"; to: 1.0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
 			}
-			NumberAnimation { target: toggleWave; property: "scale"; from: 0.35; to: 2.8; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
-			NumberAnimation { target: toggleWave; property: "opacity"; from: 0.26; to: 0; duration: Theme.animNormal; easing.type: Easing.OutCubic }
-		}
-
-		ParallelAnimation {
-			id: toggleOffAnim
-			SequentialAnimation {
-				NumberAnimation { target: badgeRect; property: "scale"; to: 0.88; duration: 85; easing.type: Easing.OutCubic }
-				NumberAnimation { target: badgeRect; property: "scale"; to: 1.0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
-			}
-			SequentialAnimation {
-				NumberAnimation { target: tileIcon; property: "scale"; to: 0.86; duration: 85; easing.type: Easing.OutCubic }
-				NumberAnimation { target: tileIcon; property: "scale"; to: 1.0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
-			}
+			NumberAnimation { target: toggleWave; property: "scale"; from: 0.35; to: toggleAnim.turningOn ? 2.8 : 0.35; duration: toggleAnim.turningOn ? Theme.animNormal : 0; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+			NumberAnimation { target: toggleWave; property: "opacity"; from: toggleAnim.turningOn ? 0.26 : 0; to: 0; duration: toggleAnim.turningOn ? Theme.animNormal : 0; easing.type: Easing.OutCubic }
 		}
 
 		ListHighlight {
@@ -528,82 +686,23 @@ Drawer {
 			}
 		}
 
-		RowLayout {
-			anchors.fill: parent
-			anchors.leftMargin: 10
-			anchors.rightMargin: 10
-			spacing: 10
-
-			Rectangle {
-				id: badgeRect
-				Layout.preferredWidth: 42
-				Layout.preferredHeight: 42
-				radius: Theme.roundingSubtle
-				color: tile.active ? (tile.badgeHovered ? Theme.hoverOn(tile.tint) : tile.tint)
-					: tile.badgeHovered ? Theme.track : Theme.raisedBg
-				border.color: tile.active ? "transparent" : Theme.tileBorderHover
-				border.width: Theme.hairline
-
-				Behavior on color { ColorAnimation { duration: Theme.animFast } }
-				Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
-
-				LineIcon {
-					id: tileIcon
-					anchors.centerIn: parent
-					name: tile.icon
-					size: 22
-					color: tile.active ? Theme.bgMain : tile.badgeHovered || tile.selected ? Theme.textMain : Theme.textDim
-
-					Behavior on color { ColorAnimation { duration: Theme.animFast } }
-				}
-
-				MouseArea {
-					id: badgeArea
-					anchors.fill: parent
-					enabled: !win.editing && tile.switchable
-					hoverEnabled: true
-					cursorShape: Qt.PointingHandCursor
-					onPressed: tilePress.restart()
-					onClicked: {
-						win.selectTileIndex(tile.tileIndex);
-						tile.flip();
-					}
-				}
-			}
-
-			ColumnLayout {
-				Layout.fillWidth: true
-				spacing: 2
-
-				StyledText {
-					Layout.fillWidth: true
-					text: tile.title
-					font.bold: true
-					elide: Text.ElideRight
-				}
-
-				StyledText {
-					visible: text !== ""
-					Layout.fillWidth: true
-					text: tile.subtitle
-					tabular: true
-					font.pixelSize: Theme.fontSizeSmall
-					color: Theme.textDim
-					elide: Text.ElideRight
-				}
-			}
-
-			StyledText {
-				visible: !win.editing && tile.page !== ""
-				text: "›"
-				font.bold: true
-				color: tile.selected ? Theme.textMain : Theme.textDim
-				transform: Translate {
-					x: tile.selected && !win.editing ? 2 : 0
-					Behavior on x { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
-				}
-
-				Behavior on color { ColorAnimation { duration: Theme.animFast } }
+		TileFace {
+			id: tileFace
+			icon: tile.icon
+			title: tile.title
+			subtitle: tile.subtitle
+			active: tile.active
+			tint: tile.tint
+			highlighted: tile.selected
+			badgeInteractive: !win.editing && tile.switchable
+			badgeBorder: true
+			trailing: !win.editing && tile.page !== "" ? "›" : ""
+			trailingColor: tile.selected ? Theme.textMain : Theme.textDim
+			trailingShift: tile.selected && !win.editing ? 2 : 0
+			onBadgePressed: tilePress.restart()
+			onBadgeClicked: {
+				win.selectTileIndex(tile.tileIndex);
+				tile.flip();
 			}
 		}
 
@@ -660,194 +759,69 @@ Drawer {
 		// Normal mode: Enter clicks the tile, Space its badge, O opens its page, E enters live edit.
 		// Edit mode: HJKL/Arrows navigate grid + shelf, Shift+HJKL/Arrows reorder live, Space/Enter toggle, R resets, Esc/E done.
 		Keys.onPressed: event => {
-			var moves = [Qt.Key_H, Qt.Key_J, Qt.Key_K, Qt.Key_L, Qt.Key_Left, Qt.Key_Down, Qt.Key_Up, Qt.Key_Right];
-			if (event.isAutoRepeat && !moves.includes(event.key))
+			var key = event.key;
+			var shifted = !!(event.modifiers & Qt.ShiftModifier);
+			var dx = (key === Qt.Key_H || key === Qt.Key_Left) ? -1 : (key === Qt.Key_L || key === Qt.Key_Right) ? 1 : 0;
+			var dy = (key === Qt.Key_K || key === Qt.Key_Up) ? -1 : (key === Qt.Key_J || key === Qt.Key_Down) ? 1 : 0;
+			if (event.isAutoRepeat && dx === 0 && dy === 0)
 				return;
 
 			if (win.editing) {
-				var shifted = !!(event.modifiers & Qt.ShiftModifier);
-				switch (event.key) {
-				case Qt.Key_Escape:
-				case Qt.Key_Q:
-				case Qt.Key_E:
-					win.exitEdit();
-					break;
-				case Qt.Key_R:
-					if (Prefs.changed("quickActions")) {
-						Prefs.reset("quickActions");
-						win.editInAvailable = false;
-						win.editIndex = Math.min(win.editIndex, win.activeTileSpecs.length - 1);
-					}
-					break;
-				case Qt.Key_H:
-				case Qt.Key_Left:
-					if (shifted && !win.editInAvailable) {
-						var prevH = Math.max(0, win.editIndex - 1);
-						win.moveActiveTile(win.editIndex, prevH);
-						win.editIndex = prevH;
-					} else {
-						win.stepEditGrid(-1, 0);
-					}
-					break;
-				case Qt.Key_L:
-				case Qt.Key_Right:
-					if (shifted && !win.editInAvailable) {
-						var nextL = Math.min(win.activeTileSpecs.length - 1, win.editIndex + 1);
-						win.moveActiveTile(win.editIndex, nextL);
-						win.editIndex = nextL;
-					} else {
-						win.stepEditGrid(1, 0);
-					}
-					break;
-				case Qt.Key_K:
-				case Qt.Key_Up:
-					if (shifted && !win.editInAvailable) {
-						var prevK = Math.max(0, win.editIndex - 2);
-						win.moveActiveTile(win.editIndex, prevK);
-						win.editIndex = prevK;
-					} else if (shifted && win.editInAvailable) {
-						var pullSpec = win.inactiveTileSpecs[win.editIndex];
-						if (pullSpec) {
-							win.addAvailableTile(pullSpec.id);
-							win.editInAvailable = false;
-							win.editIndex = Math.max(0, win.activeTileSpecs.findIndex(t => t.id === pullSpec.id));
-						}
-					} else {
-						win.stepEditGrid(0, -1);
-					}
-					break;
-				case Qt.Key_J:
-				case Qt.Key_Down:
-					if (shifted && !win.editInAvailable) {
-						var onLastActiveRow = Math.floor(win.editIndex / 2) === Math.floor((win.activeTileSpecs.length - 1) / 2);
-						if (onLastActiveRow) {
-							var pushSpec = win.activeTileSpecs[win.editIndex];
-							if (pushSpec && win.activeTileSpecs.length > 1) {
-								win.removeActiveTile(pushSpec.id);
-								win.editInAvailable = true;
-								win.editIndex = Math.max(0, win.inactiveTileSpecs.findIndex(t => t.id === pushSpec.id));
-							}
-						} else {
-							var nextJ = Math.min(win.activeTileSpecs.length - 1, win.editIndex + 2);
-							win.moveActiveTile(win.editIndex, nextJ);
-							win.editIndex = nextJ;
-						}
-					} else {
-						win.stepEditGrid(0, 1);
-					}
-					break;
-				case Qt.Key_Return:
-				case Qt.Key_Enter:
-				case Qt.Key_Space:
-					if (win.editInAvailable) {
-						var addSpec = win.inactiveTileSpecs[win.editIndex];
-						if (addSpec)
-							win.addAvailableTile(addSpec.id);
-					} else {
-						var remSpec = win.activeTileSpecs[win.editIndex];
-						if (remSpec)
-							win.removeActiveTile(remSpec.id);
-					}
-					break;
-				case Qt.Key_Delete:
-				case Qt.Key_Backspace:
-					if (!win.editInAvailable) {
-						var delSpec = win.activeTileSpecs[win.editIndex];
-						if (delSpec)
-							win.removeActiveTile(delSpec.id);
-					}
-					break;
-				default:
-					return;
-				}
-				event.accepted = true;
+				if (win.handleEditKey(key, shifted, dx, dy))
+					event.accepted = true;
 				return;
 			}
 
 			var tile = win.tileAt(win.navRow, win.navCol);
-			switch (event.key) {
-			case Qt.Key_J:
-			case Qt.Key_Down:
-			case Qt.Key_K:
-			case Qt.Key_Up:
-				var down = event.key === Qt.Key_J || event.key === Qt.Key_Down;
-				win.navRow = Math.max(0, Math.min(win.rowCount - 1, win.navRow + (down ? 1 : -1)));
-				break;
-			case Qt.Key_H:
-			case Qt.Key_Left:
-				win.moveSide(-1);
-				break;
-			case Qt.Key_L:
-			case Qt.Key_Right:
-				win.moveSide(1);
-				break;
-			case Qt.Key_Return:
-			case Qt.Key_Enter:
-			case Qt.Key_Space:
+			if (dy !== 0) {
+				win.navRow = Math.max(0, Math.min(win.rowCount - 1, win.navRow + dy));
+			} else if (dx !== 0) {
+				win.moveSide(dx);
+			} else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) {
 				if (win.navRow === 0)
-					event.key === Qt.Key_Space ? Audio.toggleMute() : volRow.pageRequested();
+					key === Qt.Key_Space ? Audio.toggleMute() : volRow.pageRequested();
 				else if (win.navRow < win.sliders.length) {
-					if (event.key !== Qt.Key_Space)
+					if (key !== Qt.Key_Space)
 						briRow.pageRequested();
+				} else if (tile) {
+					key === Qt.Key_Space ? tile.flip() : tile.open();
 				}
-				else if (tile)
-					event.key === Qt.Key_Space ? tile.flip() : tile.open();
-				break;
-			case Qt.Key_O:
+			} else if (key === Qt.Key_O) {
 				if (win.navRow < win.sliders.length)
 					win.sliders[win.navRow].pageRequested();
 				else if (tile?.page)
 					tile.open();
-				break;
-			case Qt.Key_E:
+			} else if (key === Qt.Key_E) {
 				win.enterEdit();
-				break;
-			default:
-				if (event.key === volRow.key.charCodeAt(0)) {
-					win.navRow = 0;
-					(event.modifiers & Qt.ShiftModifier) ? Audio.toggleMute() : volRow.pageRequested();
-					break;
+			} else {
+				var shortcuts = [
+					{ ok: true, key: volRow.key, run: () => { win.navRow = 0; shifted ? Audio.toggleMute() : volRow.pageRequested(); } },
+					{ ok: briRow.visible, key: briRow.key, run: () => { win.navRow = 1; briRow.pageRequested(); } },
+					{ ok: awakeChip.visible, key: awakeChip.key, run: () => awakeChip.run() },
+					{ ok: recordChip.visible, key: recordChip.key, run: () => shifted ? (Modes.recording ? Modes.stopRecording() : Modes.startRecording()) : recordChip.run() }
+				];
+				var hit = shortcuts.find(s => s.ok && key === s.key.charCodeAt(0));
+				if (hit) {
+					hit.run();
+				} else {
+					var matchIdx = win.activeTileSpecs.findIndex(s => s.key !== "" && key === s.key.charCodeAt(0));
+					if (matchIdx < 0)
+						return;
+					win.selectTileIndex(matchIdx);
+					var matchedTile = tileRepeater.itemAt(matchIdx);
+					if (matchedTile)
+						shifted ? matchedTile.flip() : matchedTile.open();
 				}
-				if (briRow.visible && event.key === briRow.key.charCodeAt(0)) {
-					win.navRow = 1;
-					briRow.pageRequested();
-					break;
-				}
-				if (awakeChip.visible && event.key === awakeChip.key.charCodeAt(0)) {
-					awakeChip.run();
-					break;
-				}
-				if (recordChip.visible && event.key === recordChip.key.charCodeAt(0)) {
-					(event.modifiers & Qt.ShiftModifier) ? (Modes.recording ? Modes.stopRecording() : Modes.startRecording()) : recordChip.run();
-					break;
-				}
-				var matchIdx = win.activeTileSpecs.findIndex(s => s.key !== "" && event.key === s.key.charCodeAt(0));
-				if (matchIdx < 0)
-					return;
-				win.selectTileIndex(matchIdx);
-				var matchedTile = tileRepeater.itemAt(matchIdx);
-				if (matchedTile)
-					(event.modifiers & Qt.ShiftModifier) ? matchedTile.flip() : matchedTile.open();
 			}
 			event.accepted = true;
 		}
 
 		// Normal header: memory, optional Record/Keep awake chips, and Edit (E).
-		Flickable {
+		Scrollable {
 			id: mainFlick
 			anchors.fill: parent
-			contentWidth: width
 			contentHeight: mainCol.implicitHeight
 			interactive: contentHeight > height + 1 && win.dragId === ""
-			clip: true
-			boundsBehavior: Flickable.StopAtBounds
-			ScrollBar.vertical: ThinScrollBar {}
-
-			WheelScroll {
-				flickable: mainFlick
-				visible: mainFlick.interactive
-				enabled: mainFlick.interactive
-			}
 
 			ColumnLayout {
 				id: mainCol
@@ -861,20 +835,10 @@ Drawer {
 
 			Status {
 				visible: System.memoryPercent >= 0
-
-				LineIcon {
-					anchors.verticalCenter: parent.verticalCenter
-					name: "memory-stick"
-					color: System.memoryPercent >= 90 ? Theme.critical : System.memoryPercent >= 75 ? Theme.warning : Theme.textDim
-				}
-
-				StyledText {
-					anchors.verticalCenter: parent.verticalCenter
-					text: System.memoryPercent + "%"
-					tabular: true
-					font.pixelSize: Theme.fontSizeSmall
-					font.bold: true
-				}
+				icon: "memory-stick"
+				iconColor: System.memoryPercent >= 90 ? Theme.critical : System.memoryPercent >= 75 ? Theme.warning : Theme.textDim
+				text: System.memoryPercent + "%"
+				tabular: true
 			}
 
 			Item {
@@ -888,20 +852,10 @@ Drawer {
 				tone: Theme.critical
 				run: () => { win.subView = "record"; }
 				key: "R"
-
-				LineIcon {
-					anchors.verticalCenter: parent.verticalCenter
-					name: Modes.recording ? "circle-stop" : "video"
-					color: recordChip.active ? Theme.critical : Theme.textDim
-				}
-
-				StyledText {
-					anchors.verticalCenter: parent.verticalCenter
-					text: Modes.recording ? "Recording" : "Record"
-					font.pixelSize: Theme.fontSizeSmall
-					font.bold: true
-					color: recordChip.active ? Theme.critical : Theme.textMain
-				}
+				icon: Modes.recording ? "circle-stop" : "video"
+				iconColor: active ? Theme.critical : Theme.textDim
+				text: Modes.recording ? "Recording" : "Record"
+				textColor: active ? Theme.critical : Theme.textMain
 			}
 
 			Status {
@@ -911,31 +865,16 @@ Drawer {
 				active: cmd?.active ?? false
 				run: () => cmd?.run()
 				key: "A"
-
-				LineIcon {
-					anchors.verticalCenter: parent.verticalCenter
-					name: "coffee"
-					color: awakeChip.active ? Theme.accentBlue : Theme.textDim
-				}
-
-				StyledText {
-					anchors.verticalCenter: parent.verticalCenter
-					text: "Keep awake"
-					font.pixelSize: Theme.fontSizeSmall
-					font.bold: true
-				}
+				icon: "coffee"
+				iconColor: active ? Theme.accentBlue : Theme.textDim
+				text: "Keep awake"
 			}
 
 			Status {
 				run: () => win.enterEdit()
 				key: "E"
-
-				LineIcon {
-					anchors.verticalCenter: parent.verticalCenter
-					name: "pencil"
-					size: 14
-					color: Theme.textDim
-				}
+				icon: "pencil"
+				iconSize: 14
 			}
 		}
 
@@ -964,25 +903,12 @@ Drawer {
 
 			Status {
 				visible: Prefs.changed("quickActions")
-				run: () => {
-					Prefs.reset("quickActions");
-					win.editInAvailable = false;
-					win.editIndex = Math.min(win.editIndex, win.activeTileSpecs.length - 1);
-				}
+				run: () => win.resetQuickActions()
 				key: "R"
-
-				LineIcon {
-					anchors.verticalCenter: parent.verticalCenter
-					name: "rotate-ccw"
-					size: 14
-					color: Theme.textDim
-				}
-
-				StyledText {
-					anchors.verticalCenter: parent.verticalCenter
-					text: "Reset"
-					font.pixelSize: Theme.fontSizeSmall
-				}
+				icon: "rotate-ccw"
+				iconSize: 14
+				text: "Reset"
+				textBold: false
 			}
 
 			TextButton {
@@ -1073,20 +999,10 @@ Drawer {
 				}
 
 				// Available tiles shelf shown directly below the active grid during live edit.
-				Rectangle {
+				SectionDivider {
 					visible: editCol.showAvailableSection
 					Layout.fillWidth: true
-					Layout.preferredHeight: 1
-					color: Theme.border
-				}
-
-				StyledText {
-					visible: editCol.showAvailableSection
-					text: "AVAILABLE"
-					font.pixelSize: Theme.fontSizeTiny
-					font.bold: true
-					font.letterSpacing: 0.8
-					color: Theme.textMuted
+					title: "Available"
 				}
 
 				Rectangle {
@@ -1135,40 +1051,13 @@ Drawer {
 							Behavior on color { ColorAnimation { duration: Theme.animFast } }
 							Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
 
-							RowLayout {
-								anchors.fill: parent
-								anchors.leftMargin: 10
-								anchors.rightMargin: 10
-								spacing: 8
-
-								Rectangle {
-									Layout.preferredWidth: 28
-									Layout.preferredHeight: 28
-									radius: Theme.roundingSubtle
-									color: Theme.raisedBg
-
-									LineIcon {
-										anchors.centerIn: parent
-										name: availTile.modelData.icon
-										size: 15
-										color: availTile.selected ? Theme.textMain : Theme.textDim
-									}
-								}
-
-								StyledText {
-									Layout.fillWidth: true
-									text: availTile.modelData.title
-									font.pixelSize: Theme.fontSizeSmall
-									color: availTile.selected ? Theme.textMain : Theme.textDim
-									elide: Text.ElideRight
-								}
-
-								StyledText {
-									text: "+"
-									font.pixelSize: Theme.fontSizeLarge
-									font.bold: true
-									color: availTile.selected ? Theme.accentBlue : Theme.textMuted
-								}
+							TileFace {
+								compact: true
+								icon: availTile.modelData.icon
+								title: availTile.modelData.title
+								highlighted: availTile.selected
+								trailing: "+"
+								trailingColor: availTile.selected ? Theme.accentBlue : Theme.textMuted
 							}
 						}
 					}
@@ -1206,13 +1095,31 @@ Drawer {
 					return row * 2 + col;
 				}
 
-				function availCellAt(px: real, py: real): int {
+				function hitCell(px: real, py: real): var {
+					if (py <= tileGrid.height) {
+						var idx = cellAt(px, py);
+						if (idx < 0 || idx >= win.activeTileSpecs.length)
+							return null;
+						return {
+							inAvailable: false,
+							index: idx,
+							spec: win.activeTileSpecs[idx],
+							offX: px - (idx % 2) * cellStrideX,
+							offY: py - Math.floor(idx / 2) * cellStrideY
+						};
+					}
 					if (!availGrid.visible || py < availGrid.y || py > availGrid.y + availGrid.height)
-						return -1;
-					var col = px >= cellStrideX ? 1 : 0;
-					var row = Math.max(0, Math.floor((py - availGrid.y) / availStrideY));
-					var idx = row * 2 + col;
-					return idx >= 0 && idx < win.inactiveTileSpecs.length ? idx : -1;
+						return null;
+					var aIdx = Math.max(0, Math.floor((py - availGrid.y) / availStrideY)) * 2 + (px >= cellStrideX ? 1 : 0);
+					if (aIdx < 0 || aIdx >= win.inactiveTileSpecs.length)
+						return null;
+					return {
+						inAvailable: true,
+						index: aIdx,
+						spec: win.inactiveTileSpecs[aIdx],
+						offX: px - (aIdx % 2) * cellStrideX,
+						offY: Math.min(win.tileHeight / 2, Math.max(0, py - (availGrid.y + Math.floor(aIdx / 2) * availStrideY)))
+					};
 				}
 
 				function isOnRemove(px: real, py: real, idx: int): bool {
@@ -1234,61 +1141,30 @@ Drawer {
 				}
 
 				onPressed: mouse => {
-					if (mouse.y <= tileGrid.height) {
-						var idx = cellAt(mouse.x, mouse.y);
-						if (idx < 0 || idx >= win.activeTileSpecs.length) {
-							resetDrag();
-							return;
-						}
-						win.editInAvailable = false;
-						win.editIndex = idx;
-						pressIdx = idx;
-						pressFromAvailable = false;
-						pressX = mouse.x;
-						pressY = mouse.y;
-						var col = idx % 2;
-						var row = Math.floor(idx / 2);
-						grabOffX = mouse.x - col * cellStrideX;
-						grabOffY = mouse.y - row * cellStrideY;
-						hitRemove = isOnRemove(mouse.x, mouse.y, idx);
-						dragSpec = win.activeTileSpecs[idx];
-						mainPage.forceActiveFocus();
-						return;
-					}
-					var availIdx = availCellAt(mouse.x, mouse.y);
-					if (availIdx < 0) {
+					var hit = hitCell(mouse.x, mouse.y);
+					if (!hit) {
 						resetDrag();
 						return;
 					}
-					win.editInAvailable = true;
-					win.editIndex = availIdx;
-					pressIdx = availIdx;
-					pressFromAvailable = true;
+					win.editInAvailable = hit.inAvailable;
+					win.editIndex = hit.index;
+					pressIdx = hit.index;
+					pressFromAvailable = hit.inAvailable;
 					pressX = mouse.x;
 					pressY = mouse.y;
-					var aCol = availIdx % 2;
-					var aRow = Math.floor(availIdx / 2);
-					grabOffX = mouse.x - aCol * cellStrideX;
-					grabOffY = Math.min(win.tileHeight / 2, Math.max(0, mouse.y - (availGrid.y + aRow * availStrideY)));
-					hitRemove = false;
-					dragSpec = win.inactiveTileSpecs[availIdx];
+					grabOffX = hit.offX;
+					grabOffY = hit.offY;
+					hitRemove = !hit.inAvailable && isOnRemove(mouse.x, mouse.y, hit.index);
+					dragSpec = hit.spec;
 					mainPage.forceActiveFocus();
 				}
 
 				onPositionChanged: mouse => {
 					if (pressIdx < 0) {
-						if (mouse.y <= tileGrid.height) {
-							var hoverIdx = cellAt(mouse.x, mouse.y);
-							if (hoverIdx >= 0 && hoverIdx < win.activeTileSpecs.length) {
-								win.editInAvailable = false;
-								win.editIndex = hoverIdx;
-							}
-						} else {
-							var availHover = availCellAt(mouse.x, mouse.y);
-							if (availHover >= 0) {
-								win.editInAvailable = true;
-								win.editIndex = availHover;
-							}
+						var hover = hitCell(mouse.x, mouse.y);
+						if (hover) {
+							win.editInAvailable = hover.inAvailable;
+							win.editIndex = hover.index;
 						}
 						return;
 					}
@@ -1351,32 +1227,12 @@ Drawer {
 				border.width: Theme.borderSize
 				opacity: 0.96
 
-				RowLayout {
-					anchors.fill: parent
-					anchors.leftMargin: 10
-					anchors.rightMargin: 10
-					spacing: 10
-
-					Rectangle {
-						Layout.preferredWidth: 42
-						Layout.preferredHeight: 42
-						radius: Theme.roundingSubtle
-						color: dragOverlay.dragSpec?.active ? dragOverlay.dragSpec.tint : Theme.raisedBg
-
-						LineIcon {
-							anchors.centerIn: parent
-							name: dragOverlay.dragSpec?.icon ?? ""
-							size: 22
-							color: dragOverlay.dragSpec?.active ? Theme.bgMain : Theme.textMain
-						}
-					}
-
-					StyledText {
-						Layout.fillWidth: true
-						text: dragOverlay.dragSpec?.title ?? ""
-						font.bold: true
-						elide: Text.ElideRight
-					}
+				TileFace {
+					icon: dragOverlay.dragSpec?.icon ?? ""
+					title: dragOverlay.dragSpec?.title ?? ""
+					active: dragOverlay.dragSpec?.active ?? false
+					tint: dragOverlay.dragSpec?.tint ?? Theme.accentBlue
+					highlighted: true
 				}
 			}
 		}

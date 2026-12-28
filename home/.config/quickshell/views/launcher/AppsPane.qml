@@ -174,10 +174,8 @@ LauncherPane {
 					list.keepIndex(() => Settings.set(e, !e.value));
 					return false;
 				}
-				if (e.name === "theme.name" || e.id === "wallpaper" || e.name === "colors.accent_blue" || e.name === "colors.accent_purple") {
-					var lookMode = e.id === "wallpaper" ? "wallpaper"
-						: e.name === "colors.accent_blue" ? "accent"
-						: e.name === "colors.accent_purple" ? "accent2" : "theme";
+				var lookMode = Settings.lookModeFor(e);
+				if (lookMode !== "") {
 					Panels.open("look", lookMode);
 					return false;
 				}

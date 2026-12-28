@@ -4,7 +4,6 @@ import "../../widgets"
 import "../../widgets/Input.js" as ListNav
 import "."
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
 // Inline drawer subview for Error watcher: toggle daemon, inspect recent logged errors, clear or open log.
@@ -16,7 +15,6 @@ SubViewPage {
 	readonly property int errorCount: Modes.debugCount > 0 ? Modes.debugErrors : localCounts.errors
 	readonly property int warnCount: Modes.debugCount > 0 ? Modes.debugWarnings : localCounts.warnings
 	readonly property bool hasErrors: items.length > 0 || Modes.debugCount > 0
-	property int navRow: 0
 
 	title: "Error watcher"
 	subtitle: DebugLog.formatSummary(Modes.debug, root.errorCount, root.warnCount)
@@ -37,26 +35,21 @@ SubViewPage {
 	function clearLog(): void {
 		if (!root.hasErrors || Modes.debugClearing)
 			return;
-		navRow = 0;
+		errorList.currentIndex = 0;
 		Modes.clearDebugLog();
 	}
 
 	onVisibleChanged: {
 		Modes.setDebugLogWatching(visible);
 		if (visible)
-			navRow = 0;
-	}
-	onItemsChanged: {
-		if (navRow >= items.length)
-			navRow = Math.max(0, items.length - 1);
+			errorList.currentIndex = 0;
 	}
 	Component.onDestruction: Modes.setDebugLogWatching(false)
 
 	Keys.onPressed: event => {
-		var row = ListNav.step(event, root.items.length, root.navRow);
+		var row = ListNav.step(event, root.items.length, errorList.currentIndex);
 		if (row >= 0) {
-			root.navRow = row;
-			errorList.positionViewAtIndex(row, ListView.Contain);
+			errorList.currentIndex = row;
 		} else if (event.key === Qt.Key_G || event.key === Qt.Key_Space) {
 			event.isAutoRepeat || Modes.toggleDebug();
 		} else if (event.key === Qt.Key_C) {
@@ -104,24 +97,15 @@ SubViewPage {
 			}
 		}
 
-		ListView {
+		SelectList {
 			id: errorList
 			anchors.fill: parent
 			visible: root.items.length > 0
 			model: root.items
 			spacing: 6
-			clip: true
-			cacheBuffer: 0
-			boundsBehavior: Flickable.StopAtBounds
-			ScrollBar.vertical: ThinScrollBar {}
+			slidingHighlight: false
 
-			WheelScroll {
-				flickable: errorList
-				visible: errorList.contentHeight > errorList.height + 1
-				enabled: errorList.contentHeight > errorList.height + 1
-			}
-
-			delegate: Rectangle {
+			delegate: ActionRow {
 				id: entryRow
 
 				required property var modelData
@@ -129,25 +113,21 @@ SubViewPage {
 				readonly property bool isError: modelData.severity === "error"
 				readonly property color sevColor: isError ? Theme.critical : Theme.warning
 				readonly property bool hasLocation: modelData.location !== "" && modelData.location !== modelData.source
-				readonly property bool selected: root.navRow === index
 
-				width: errorList.width
-				implicitHeight: rowCol.implicitHeight + 16
-				radius: Theme.roundingElement
-				color: Theme.raised
-				border.color: isError ? Theme.tintBorder(Theme.critical) : Theme.tileBorder
-				border.width: Theme.hairline
-
-				ListHighlight { selected: entryRow.selected }
-				HoverSelect { onSelected: root.navRow = entryRow.index }
+				width: errorList.rowWidth
+				height: implicitHeight
+				rowHeight: 0
+				leftMargin: 10
+				rightMargin: 10
+				verticalPadding: 8
+				filled: true
+				interactive: false
+				selected: ListView.isCurrentItem
+				borderColor: isError ? Theme.tintBorder(Theme.critical) : Theme.tileBorder
+				onSelectRequested: errorList.currentIndex = entryRow.index
 
 				ColumnLayout {
-					id: rowCol
-					anchors.left: parent.left
-					anchors.right: parent.right
-					anchors.verticalCenter: parent.verticalCenter
-					anchors.leftMargin: 10
-					anchors.rightMargin: 10
+					Layout.fillWidth: true
 					spacing: 4
 
 					RowLayout {

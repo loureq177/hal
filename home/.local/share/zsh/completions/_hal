@@ -8,6 +8,8 @@ _hal_dyn() {
   (( ${#items} )) && _describe -t "$topic" "$label" items
 }
 
+_hal_acts() { local -a a=("$@"); _describe 'action' a; }
+
 _hal() {
   local -a global_opts commands
   global_opts=(
@@ -75,9 +77,8 @@ _hal() {
   local -a pos
   while (( i < CURRENT )); do
     case "${words[i]}" in
-      -j|--json|--list|-V|--version|-h|--help) ;;
+      -j|--json|--list|-V|--version|-h|--help|--color=*) ;;
       --color) (( i++ )) ;;
-      --color=*) ;;
       -*) ;;
       *) pos+=("${words[i]}") ;;
     esac
@@ -94,16 +95,19 @@ _hal() {
   fi
 
   cmd="${pos[1]}"
-  sub="${pos[2]:-}"
-  arg1="${pos[3]:-}"
-
-  # Resolve short aliases
   case "$cmd" in
     s) cmd=state ;; h) cmd=health ;; p) cmd=panel ;; a) cmd=audio ;;
     bri|b) cmd=brightness ;; w) cmd=window ;; ws) cmd=workspace ;; m) cmd=monitor ;;
-    n|notifications) cmd=notif ;; l) cmd=look ;; c) cmd=capture ;; cb) cmd=clipboard ;;
-    k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;; sb) cmd=sandbox ;; sysupdate) cmd=update ;; sysclean) cmd=clean ;;
+    n|notifications) cmd=notif ;; l) cmd=look ;; bluetooth) cmd=net ;; c) cmd=capture ;;
+    cb) cmd=clipboard ;; k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;;
+    sb) cmd=sandbox ;; sysupdate) cmd=update ;; sysclean) cmd=clean ;;
+    focus|dnd|nightlight|awake|battery-care|timer|record|dictation)
+      pos=(mode "$cmd" "${pos[@]:1}")
+      cmd=mode
+      ;;
   esac
+  sub="${pos[2]:-}"
+  arg1="${pos[3]:-}"
 
   case "$cmd" in
     help)
@@ -111,13 +115,13 @@ _hal() {
       ;;
     panel)
       case ${#pos} in
-        1) local -a a=('status:Show active panel' 'open:Open a panel' 'close:Close panel' 'toggle:Toggle a panel' 'back:Step back in drawer'); _describe 'action' a ;;
+        1) _hal_acts 'status:Show active panel' 'open:Open a panel' 'close:Close panel' 'toggle:Toggle a panel' 'back:Step back in drawer' ;;
         2) _hal_dyn panels 'panel' ;;
         3)
           case "$arg1" in
-            launcher) local -a m=(apps clipboard emoji keys settings); compadd -a m ;;
-            actions) local -a m=(main sound network bluetooth nightlight focus record); compadd -a m ;;
-            look) local -a m=(theme wallpaper accent); compadd -a m ;;
+            launcher) compadd apps clipboard emoji keys settings ;;
+            actions) compadd main sound network bluetooth nightlight focus record ;;
+            look) compadd theme wallpaper accent ;;
           esac
           ;;
       esac
@@ -130,47 +134,25 @@ _hal() {
             focus|dnd) compadd status on off toggle dim wallpaper ;;
             nightlight) compadd status on off toggle kelvin schedule ;;
             awake|battery-care) compadd status on off toggle ;;
-            timer) compadd status set stop 5m 15m 25m 45m 1h ;;
+            timer) compadd status set stop 5m 10m 15m 25m 45m 1h ;;
             record) compadd status start stop audio mic cam ;;
             dictation) compadd status toggle stop cancel ;;
             debug) compadd status on off toggle log scan clear ;;
           esac
           ;;
-        3) compadd on off ;;
+        3)
+          case "$sub" in
+            focus|dnd) compadd 15 25 45 60 on off ;;
+            nightlight) [[ "$arg1" == "kelvin" ]] && compadd 2700 3200 3800 4000 4500 5000 ;;
+            record) [[ "$arg1" == (audio|mic|cam) ]] && compadd on off ;;
+            *) compadd on off ;;
+          esac
+          ;;
       esac
-      ;;
-    focus|dnd)
-      (( ${#pos} == 1 )) && compadd status on off toggle dim wallpaper
-      (( ${#pos} == 2 )) && compadd 15 25 45 60 on off
-      ;;
-    nightlight)
-      (( ${#pos} == 1 )) && compadd status on off toggle kelvin schedule
-      (( ${#pos} == 2 && "$sub" == "kelvin" )) && compadd 2700 3200 3800 4000 4500 5000
-      ;;
-    awake|battery-care)
-      (( ${#pos} == 1 )) && compadd status on off toggle
-      ;;
-    timer)
-      (( ${#pos} == 1 )) && compadd status stop 5m 10m 15m 25m 45m 1h
-      ;;
-    record)
-      if (( ${#pos} == 1 )); then
-        compadd status start stop audio mic cam
-      elif (( ${#pos} == 2 )) && [[ "$sub" == audio || "$sub" == mic || "$sub" == cam ]]; then
-        compadd on off
-      fi
-      ;;
-    dictation)
-      (( ${#pos} == 1 )) && compadd status toggle stop cancel
-      ;;
-    lock)
       ;;
     audio)
       case ${#pos} in
-        1)
-          local -a a=('status:Show audio mixer & devices' 'vol:Set or step master volume' 'mute:Mute/unmute output' 'mic:Set mic volume' 'mic-mute:Mute/unmute mic' 'call-mute:Toggle call mute' 'stream:Control per-app stream' 'sink:Switch output device' 'source:Switch input device' 'media:Control MPRIS media')
-          _describe 'action' a
-          ;;
+        1) _hal_acts 'status:Show audio mixer & devices' 'vol:Set or step master volume' 'mute:Mute/unmute output' 'mic:Set mic volume' 'mic-mute:Mute/unmute mic' 'call-mute:Toggle call mute' 'stream:Control per-app stream' 'sink:Switch output device' 'source:Switch input device' 'media:Control MPRIS media' ;;
         2)
           case "$sub" in
             mute|mic-mute|call-mute) compadd on off toggle ;;
@@ -181,23 +163,19 @@ _hal() {
             media) compadd status play pause toggle next prev seek ;;
           esac
           ;;
-        3)
-          [[ "$sub" == "stream" ]] && compadd +5 -5 50 75 100 mute focus
-          ;;
+        3) [[ "$sub" == "stream" ]] && compadd +5 -5 50 75 100 mute focus ;;
       esac
       ;;
     media)
-      case ${#pos} in
-        1) local -a a=('status:Show active players' 'play:Resume playback' 'pause:Pause playback' 'toggle:Play/pause' 'next:Next track' 'prev:Previous track' 'seek:Seek seconds'); _describe 'action' a ;;
-        2) [[ "$sub" == "seek" ]] && compadd +10 -10 +30 -30 0 ;;
-      esac
+      (( ${#pos} == 1 )) && _hal_acts 'status:Show active players' 'play:Resume playback' 'pause:Pause playback' 'toggle:Play/pause' 'next:Next track' 'prev:Previous track' 'seek:Seek seconds'
+      (( ${#pos} == 2 )) && [[ "$sub" == "seek" ]] && compadd +10 -10 +30 -30 0
       ;;
     brightness)
       (( ${#pos} == 1 )) && compadd status set step +10 -10 20 40 60 80 100
       ;;
     window)
       case ${#pos} in
-        1) local -a a=('list:List open windows' 'active:Inspect active window' 'focus:Focus window' 'close:Close window' 'float:Toggle/set floating' 'pin:Toggle pin' 'center:Center window' 'swap:Swap in direction' 'fullscreen:Toggle fullscreen' 'move:Move to workspace' 'resize:Resize window'); _describe 'action' a ;;
+        1) _hal_acts 'list:List open windows' 'active:Inspect active window' 'focus:Focus window' 'close:Close window' 'float:Toggle/set floating' 'pin:Toggle pin' 'center:Center window' 'swap:Swap in direction' 'fullscreen:Toggle fullscreen' 'move:Move to workspace' 'resize:Resize window' ;;
         2)
           case "$sub" in
             focus|close|pin|center|fullscreen) _hal_dyn windows 'window' ;;
@@ -206,14 +184,12 @@ _hal() {
             move) _hal_dyn workspaces 'workspace' ;;
           esac
           ;;
-        3)
-          [[ "$sub" == "move" || "$sub" == "float" ]] && _hal_dyn windows 'window'
-          ;;
+        3) [[ "$sub" == (move|float) ]] && _hal_dyn windows 'window' ;;
       esac
       ;;
     workspace)
       case ${#pos} in
-        1) local -a a=('list:List workspaces' 'focus:Focus workspace' 'step:Step left or right' 'special:Manage special workspaces'); _describe 'action' a ;;
+        1) _hal_acts 'list:List workspaces' 'focus:Focus workspace' 'step:Step left or right' 'special:Manage special workspaces' ;;
         2)
           case "$sub" in
             focus) _hal_dyn workspaces 'workspace' ;;
@@ -229,21 +205,21 @@ _hal() {
       ;;
     monitor)
       case ${#pos} in
-        1) local -a a=('list:List monitors & layout' 'layout:Check layout validity' 'dpms:Toggle monitor power' 'disable:Disable a monitor' 'enable:Re-enable a disabled monitor' 'reload:Reload Hyprland'); _describe 'action' a ;;
-        2) [[ "$sub" == "dpms" ]] && compadd on off
-           [[ "$sub" == "disable" || "$sub" == "enable" ]] && _hal_dyn monitors 'monitor' ;;
+        1) _hal_acts 'list:List monitors & layout' 'layout:Check layout validity' 'dpms:Toggle monitor power' 'disable:Disable a monitor' 'enable:Re-enable a disabled monitor' 'reload:Reload Hyprland' ;;
+        2)
+          [[ "$sub" == "dpms" ]] && compadd on off
+          [[ "$sub" == (disable|enable) ]] && _hal_dyn monitors 'monitor'
+          ;;
         3) [[ "$sub" == "dpms" ]] && _hal_dyn monitors 'monitor' ;;
       esac
       ;;
     notif)
-      case ${#pos} in
-        1) local -a a=('list:List notifications' 'dismiss:Dismiss by ID' 'dismiss-app:Dismiss all from app' 'activate:Focus notification app' 'invoke:Invoke action' 'clear:Clear all'); _describe 'action' a ;;
-        2) [[ "$sub" == "dismiss" || "$sub" == "activate" || "$sub" == "invoke" ]] && _hal_dyn notifs 'notification' ;;
-      esac
+      (( ${#pos} == 1 )) && _hal_acts 'list:List notifications' 'dismiss:Dismiss by ID' 'dismiss-app:Dismiss all from app' 'activate:Focus notification app' 'invoke:Invoke action' 'clear:Clear all'
+      (( ${#pos} == 2 )) && [[ "$sub" == (dismiss|activate|invoke) ]] && _hal_dyn notifs 'notification'
       ;;
     look)
       case ${#pos} in
-        1) local -a a=('status:Show theme & wallpaper' 'dump:Dump ui.toml choices' 'themes:List themes' 'theme:Switch theme' 'accent:Show/set/reset accent' 'wallpapers:List wallpapers' 'wallpaper:Apply wallpaper' 'set:Set ui.toml key=val' 'reset:Reset ui.toml key'); _describe 'action' a ;;
+        1) _hal_acts 'status:Show theme & wallpaper' 'dump:Dump ui.toml choices' 'themes:List themes' 'theme:Switch theme' 'accent:Show/set/reset accent' 'wallpapers:List wallpapers' 'wallpaper:Apply wallpaper' 'set:Set ui.toml key=val' 'reset:Reset ui.toml key' ;;
         2)
           case "$sub" in
             theme) _hal_dyn themes 'theme' ;;
@@ -264,9 +240,7 @@ _hal() {
             tailscale) compadd toggle ;;
           esac
           ;;
-        3)
-          [[ ("$sub" == "bt" || "$sub" == "bluetooth") && ("$arg1" == "connect" || "$arg1" == "disconnect") ]] && _hal_dyn bt 'bluetooth device'
-          ;;
+        3) [[ "$sub" == (bt|bluetooth) && "$arg1" == (connect|disconnect) ]] && _hal_dyn bt 'bluetooth device' ;;
       esac
       ;;
     capture)
@@ -293,24 +267,16 @@ _hal() {
         _hal_dyn windows 'window'
       fi
       ;;
-    clipboard)
-      (( ${#pos} == 1 )) && compadd list get copy wipe
-      ;;
+    clipboard) (( ${#pos} == 1 )) && compadd list get copy wipe ;;
     cmd)
-      case ${#pos} in
-        1) compadd list run ;;
-        2) [[ "$sub" == "run" ]] && _hal_dyn launcher-cmds 'launcher command' ;;
-      esac
+      (( ${#pos} == 1 )) && compadd list run
+      (( ${#pos} == 2 )) && [[ "$sub" == "run" ]] && _hal_dyn launcher-cmds 'launcher command'
       ;;
     app)
-      case ${#pos} in
-        1) local -a a=('list:List desktop apps' 'launch:Launch app' 'defaults:Show default apps' 'default:Set default app for role'); _describe 'action' a ;;
-        2) [[ "$sub" == "launch" ]] && _hal_dyn apps 'application' ;;
-      esac
+      (( ${#pos} == 1 )) && _hal_acts 'list:List desktop apps' 'launch:Launch app' 'defaults:Show default apps' 'default:Set default app for role'
+      (( ${#pos} == 2 )) && [[ "$sub" == "launch" ]] && _hal_dyn apps 'application'
       ;;
-    debug)
-      (( ${#pos} == 1 )) && compadd status on off toggle log scan clear
-      ;;
+    debug) (( ${#pos} == 1 )) && compadd status on off toggle log scan clear ;;
     prefs)
       case ${#pos} in
         1) compadd list get set reset hidden-apps hide-app unhide-app ;;
@@ -322,27 +288,18 @@ _hal() {
           ;;
       esac
       ;;
-    weather)
-      (( ${#pos} == 1 )) && compadd status refresh
-      ;;
-    cloud)
-      (( ${#pos} == 1 )) && compadd list add remove
-      ;;
+    weather) (( ${#pos} == 1 )) && compadd status refresh ;;
+    cloud) (( ${#pos} == 1 )) && compadd list add remove ;;
     sys)
-      case ${#pos} in
-        1) compadd info battery updates reload ;;
-        2) [[ "$sub" == "reload" ]] && compadd hyprland quickshell all ;;
-      esac
+      (( ${#pos} == 1 )) && compadd info battery updates reload
+      (( ${#pos} == 2 )) && [[ "$sub" == "reload" ]] && compadd hyprland quickshell all
       ;;
-    reload)
-      (( ${#pos} == 1 )) && compadd quickshell hyprland all
-      ;;
+    reload) (( ${#pos} == 1 )) && compadd quickshell hyprland all ;;
     power)
       if [[ "${words[CURRENT]}" == -* ]]; then
         compadd -- --confirm --when-done --no-lock -j --json -h --help
       elif (( ${#pos} == 1 )); then
-        local -a a=('status:Show pending power action & sleep blockers' 'cancel:Cancel scheduled deferred power action' 'lock:Lock session' 'screensaver:Start screensaver' 'suspend:Suspend (needs --confirm)' 'logout:Log out (needs --confirm)' 'reboot:Reboot (needs --confirm)' 'poweroff:Power off (needs --confirm)')
-        _describe 'action' a
+        _hal_acts 'status:Show pending power action & sleep blockers' 'cancel:Cancel scheduled deferred power action' 'lock:Lock session' 'screensaver:Start screensaver' 'suspend:Suspend (needs --confirm)' 'logout:Log out (needs --confirm)' 'reboot:Reboot (needs --confirm)' 'poweroff:Power off (needs --confirm)'
       fi
       ;;
     run)
@@ -357,35 +314,17 @@ _hal() {
         _command_names -e
       fi
       ;;
-    screenshot)
-      (( ${#pos} == 1 )) && compadd region fullscreen
-      ;;
+    screenshot) (( ${#pos} == 1 )) && compadd region fullscreen ;;
     wallpaper)
       (( ${#pos} == 1 )) && compadd list set init thumbs
-      (( ${#pos} == 2 && "$sub" == "set" )) && _hal_dyn wallpapers 'wallpaper'
+      (( ${#pos} == 2 )) && [[ "$sub" == "set" ]] && _hal_dyn wallpapers 'wallpaper'
       ;;
-    update)
-      compadd -- --self -h --help
-      ;;
-    clean)
-      compadd -- --auto -h --help
-      ;;
-    completions)
-      (( ${#pos} == 1 )) && compadd zsh
-      ;;
+    update) compadd -- --self -h --help ;;
+    clean) compadd -- --auto -h --help ;;
+    completions) (( ${#pos} == 1 )) && compadd zsh ;;
     sandbox)
       case ${#pos} in
-        1)
-          local -a a=(
-            'start:Start isolated headless Hyprland + Quickshell sandbox'
-            'stop:Stop running sandbox and close peek viewer'
-            'status:Inspect running sandbox status'
-            'exec:Run a command inside the running sandbox'
-            'capture:Capture a PNG screenshot from the sandbox'
-            'peek:Toggle live peek window on special:sandbox'
-          )
-          _describe 'action' a
-          ;;
+        1) _hal_acts 'start:Start isolated headless Hyprland + Quickshell sandbox' 'stop:Stop running sandbox and close peek viewer' 'status:Inspect running sandbox status' 'exec:Run a command inside the running sandbox' 'capture:Capture a PNG screenshot from the sandbox' 'peek:Toggle live peek window on special:sandbox' ;;
         2)
           case "$sub" in
             start) compadd -- --monitors --repo --wallpaper --theme --no-shell --reuse ;;

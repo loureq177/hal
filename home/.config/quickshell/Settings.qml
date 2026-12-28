@@ -21,9 +21,6 @@ Singleton {
 	property string lastError: ""
 	readonly property bool loaded: hyprOptions.length > 0
 
-	readonly property string configDir: Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config"
-	readonly property string savedPath: configDir + "/hypr/settings.lua"
-
 	property var allMonitors: []
 	readonly property var monitors: allMonitors.length > 0 ? allMonitors : Hyprland.monitors.values.map(m => m?.lastIpcObject).filter(m => m && m.name && m.name !== "FALLBACK")
 	property var savedDisplays: ({})
@@ -152,16 +149,19 @@ Singleton {
 		if (!hyprDescribe.busy && hyprOptions.length === 0)
 			hyprDescribe.run();
 		Hyprland.refreshMonitors();
-		monitorsAllQuery.run();
+		_refreshMonitors();
 		refreshUi(Object.keys(root.uiChoices).length === 0);
 		Theme.refreshWallpapers();
-		if (!bedtimeGet.running)
-			bedtimeGet.running = true;
-		defaultAppsGet.run([Commands.libexec + "default-apps", "dump"]);
+		if (!bedtimeGet.busy)
+			bedtimeGet.run();
+		_refreshDefaultApps();
 		refreshQuickApps();
 	}
 
-	Component.onCompleted: refresh()
+	Component.onCompleted: {
+		powerProfilesProbe.run();
+		refresh();
+	}
 
 	function humanize(text: string): string {
 		var t = text.replace(/^col\./, "color ").replace(/^kb_/, "keyboard ").replace(/[._]/g, " ")
@@ -174,6 +174,40 @@ Singleton {
 		return label + (sub !== "" ? " › " + sub : "");
 	}
 
+	function _makeChoices(list: var, current, mapFn, sortFn, customItem): var {
+		var items = list.map(mapFn);
+		if (current !== undefined && !items.some(c => c.value === current))
+			items.push(customItem ? customItem(current) : mapFn(current));
+		if (sortFn)
+			items.sort(sortFn);
+		return items;
+	}
+
+	function _patchUi(updates: var, argv: var, key: string): void {
+		root.uiValues = root.uiValues.map(x => {
+			var u = updates[x.section + "." + x.key];
+			return u ? Object.assign({}, x, typeof u === "function" ? u(x) : u) : x;
+		});
+		uiApply.run([Commands.libexec + "apply-ui"].concat(argv), { key: key });
+	}
+
+	function _prefEntry(key: string, section: string, sub: string, label: string, desc: string, icon: string, extra): var {
+		return Object.assign({
+			id: "pref:" + key, source: "pref", key: key, section: section, sub: sub,
+			label: label, desc: desc, kind: "bool", value: Prefs.values[key], icon: icon,
+			apply: v => Prefs.set(key, v), isChanged: () => Prefs.changed(key), reset: () => Prefs.reset(key)
+		}, extra ?? ({}));
+	}
+
+	function _timeChoiceEntry(id: string, source: string, sub: string, label: string, icon: string, times: var, value: string, defVal: string, desc: string, keywords: string, applyFn, resetFn, extra): var {
+		return Object.assign({
+			id: id, source: source, section: "desktop", sub: sub,
+			label: label, icon: icon, kind: "enum", value: value, keywords: keywords, desc: desc,
+			choices: _makeChoices(times, value, t => ({ label: t, value: t })),
+			apply: applyFn, isChanged: () => value !== defVal, reset: resetFn
+		}, extra ?? ({}));
+	}
+
 	readonly property var uiEntries: uiValues.map(v => {
 		var name = v.section + "." + v.key;
 		var meta = uiMeta[name] ?? { sub: humanize(v.section), label: humanize(v.key) };
@@ -184,114 +218,95 @@ Singleton {
 				if (name === "theme.name") {
 					var wallPath = Theme.wallpaperPathFor(c.wallpaper ?? "");
 					return {
-						label: c.label,
-						value: c.value,
+						label: c.label, value: c.value,
 						thumb: wallPath ? Theme.wallpaperThumbUrl(wallPath) : "",
-						wallpaperPath: wallPath,
-						colors: c.colors ?? null,
-						palette: c.palette
+						wallpaperPath: wallPath, colors: c.colors ?? null, palette: c.palette
 					};
 				}
 				return c;
 			})
-			: meta.sizes ? meta.sizes.concat(meta.sizes.includes(v.value) ? [] : [v.value]).sort((a, b) => a - b).map(n => ({ label: n + " px", value: n }))
-			: meta.presets ? accentPresets.concat(accentPresets.some(p => p[0] === v.value) ? [] : [[v.value, "Custom"]]).map(p => ({ label: p[1], value: p[0], swatch: p[0] }))
+			: meta.sizes ? _makeChoices(meta.sizes, v.value, n => ({ label: n + " px", value: n }), (a, b) => a.value - b.value)
+			: meta.presets ? _makeChoices(accentPresets, v.value, p => ({ label: p[1], value: p[0], swatch: p[0] }), null, val => ({ label: "Custom", value: val, swatch: val }))
 			: null;
 		return {
 			id: "ui:" + name, source: "ui", name: name, section: section, sub: meta.sub,
-			group: groupOf(section, meta.sub), label: meta.label, unit: meta.unit, desc: meta.desc ?? "",
-			keywords: meta.keywords ?? "",
+			label: meta.label, unit: meta.unit, desc: meta.desc, keywords: meta.keywords,
 			kind: choices ? "enum" : v.kind === "str" ? "text" : v.kind,
 			stepless: choices !== null && !meta.sizes,
 			value: v.value, before: v.before,
 			min: meta.min ?? null, max: meta.max ?? null, step: meta.step ?? 1, choices: choices,
-			custom: meta.presets ? t => /^#?[0-9a-f]{6}$/i.test(t.trim()) ? "#" + t.trim().replace("#", "").toLowerCase() : undefined : null,
-			customLabel: val => "Custom " + val,
-			customHint: meta.presets ? "or type one: #f0883e" : "",
 			presets: !!meta.presets,
 			icon: meta.icon ?? (meta.sub === "Theme colors" ? "droplet" : "app-window"),
 			isChanged: () => v.before !== undefined && v.before !== null,
 			reset: () => {
-				root.uiValues = root.uiValues.map(x => x.section + "." + x.key === name && x.before !== undefined ? Object.assign({}, x, { value: x.before, before: undefined }) : x);
-				uiApply.run([Commands.libexec + "apply-ui", "--reset=" + name], { key: name });
+				var u = {};
+				u[name] = x => x.before !== undefined ? { value: x.before, before: undefined } : {};
+				_patchUi(u, ["--reset=" + name], name);
 			},
 			apply: val => {
+				var updates = {};
+				var argv = [];
 				if (name === "spacing.edge_gaps" && val) {
 					var curGap = root.uiValues.find(x => x.section === "spacing" && x.key === "gaps_out");
 					if (curGap && Number(curGap.value) <= 0) {
-						root.uiValues = root.uiValues.map(x => {
-							if (x.section + "." + x.key === name)
-								return Object.assign({}, x, { value: true, before: x.before ?? v.value });
-							if (x.section === "spacing" && x.key === "gaps_out")
-								return Object.assign({}, x, { value: 12, before: x.before ?? curGap.value });
-							return x;
-						});
-						uiApply.run([Commands.libexec + "apply-ui", "--set=spacing.edge_gaps=true", "--set=spacing.gaps_out=12"], { key: name });
-						return;
+						updates["spacing.gaps_out"] = x => ({ value: 12, before: x.before ?? curGap.value });
+						argv.push("--set=spacing.gaps_out=12");
 					}
+				} else if (name === "spacing.gaps_out" && Number(val) > 0
+					&& root.uiValues.some(x => x.section === "spacing" && x.key === "edge_gaps" && !x.value)) {
+					updates["spacing.edge_gaps"] = x => ({ value: true, before: x.before ?? false });
+					argv.push("--set=spacing.edge_gaps=true");
 				}
-				if (name === "spacing.gaps_out") {
-					var edgeOff = root.uiValues.some(x => x.section === "spacing" && x.key === "edge_gaps" && !x.value);
-					root.uiValues = root.uiValues.map(x => {
-						if (x.section + "." + x.key === name)
-							return Object.assign({}, x, { value: val, before: x.before ?? v.value });
-						if (edgeOff && Number(val) > 0 && x.section === "spacing" && x.key === "edge_gaps")
-							return Object.assign({}, x, { value: true, before: x.before ?? false });
-						return x;
-					});
-					var argv = [Commands.libexec + "apply-ui"];
-					if (edgeOff && Number(val) > 0)
-						argv.push("--set=spacing.edge_gaps=true");
-					argv.push("--set=" + name + "=" + String(val));
-					uiApply.run(argv, { key: name });
-					return;
-				}
-				root.uiValues = root.uiValues.map(x => x.section + "." + x.key === name ? Object.assign({}, x, { value: val, before: x.before ?? v.value }) : x);
-				uiApply.run([Commands.libexec + "apply-ui", "--set=" + name + "=" + String(val)], { key: name });
+				updates[name] = x => ({ value: val, before: x.before ?? v.value });
+				argv.push("--set=" + name + "=" + String(val));
+				_patchUi(updates, argv, name);
 			}
 		};
 	})
 
-	readonly property var hyprEntries: hyprOptions.filter(o => !notHere.includes(o.name) && !o.name.startsWith("debug:") && !Array.isArray(o.default)).map((o, order) => {
-		var parts = o.name.split(":");
-		var last = parts.pop();
-		var cur = curated[o.name];
-		var section = cur?.section ?? "advanced";
-		var sub = cur ? (cur.sub ?? "") : parts.map(humanize).join(" › ");
-		var number = typeof o.default === "number";
-		var current = o.current === "[[EMPTY]]" ? "" : o.current;
-		var choices = cur?.choices ? cur.choices.concat(cur.choices.some(c => c[0] === current) ? [] : [[current, String(current)]]).map(c => ({ label: c[1], value: c[0] }))
-			: number && Array.isArray(o.map) && o.map.length > 0
-			? o.map.map(m => ({ label: Object.keys(m)[0], value: m[Object.keys(m)[0]] })).sort((a, b) => a.value - b.value)
-			: null;
-		var float = number && ([o.default, o.current, o.min, o.max, cur?.min, cur?.max, cur?.step].some(n => typeof n === "number" && !Number.isInteger(n))
-			|| (typeof o.min === "number" && typeof o.max === "number" && o.max - o.min <= 1));
-		if (o.name === "input:kb_layout" && root.layouts.length > 0)
-			choices = (root.layouts.some(l => l.value === o.current) ? [] : [{ label: String(o.current), value: o.current }]).concat(root.layouts);
-		var kind = typeof o.default === "boolean" ? "bool"
-			: choices ? "enum"
-			: number ? (float ? "float" : "int")
-			: /^col\.|color/.test(last) ? "color" : "text";
-		return {
-			id: "hyprland:" + o.name, source: "hyprland", name: o.name, section: section, sub: sub,
-			group: groupOf(section, sub), order: cur ? Object.keys(curated).indexOf(o.name) : 1000 + order,
-			stepless: o.name === "input:kb_layout", label: cur?.label ?? humanize(last), unit: cur?.unit,
-			desc: cur?.desc ?? (o.description ? o.description.charAt(0).toUpperCase() + o.description.slice(1) : ""),
-			kind: kind, value: current, defaultValue: o.default,
-			min: cur?.min !== undefined ? cur.min : (typeof o.min === "number" ? o.min : null),
-			max: cur?.max !== undefined ? cur.max : (typeof o.max === "number" ? o.max : null),
-			step: cur?.step !== undefined ? cur.step : (float ? (o.max - o.min > 10 ? 0.5 : 0.05) : 1),
-			choices: choices, icon: cur?.icon ?? hyprIcons[parts[0]] ?? "code",
-			isChanged: () => root.saved[o.name] !== undefined,
-			reset: () => root.resetHyprOption(o.name),
-			apply: val => root.setHyprOption(o.name, kind === "color" ? M.hyprColorInput(String(val)) : val)
-		};
-	}).sort((a, b) => a.order - b.order)
+	readonly property var hyprEntries: {
+		var curatedOrder = Object.keys(curated);
+		return hyprOptions.filter(o => !notHere.includes(o.name) && !o.name.startsWith("debug:") && !Array.isArray(o.default)).map((o, order) => {
+			var parts = o.name.split(":");
+			var last = parts.pop();
+			var cur = curated[o.name];
+			var section = cur?.section ?? "advanced";
+			var sub = cur ? (cur.sub ?? "") : parts.map(humanize).join(" › ");
+			var number = typeof o.default === "number";
+			var current = o.current === "[[EMPTY]]" ? "" : o.current;
+			var choices = cur?.choices ? _makeChoices(cur.choices, current, c => ({ label: c[1], value: c[0] }), null, val => ({ label: String(val), value: val }))
+				: number && Array.isArray(o.map) && o.map.length > 0
+				? o.map.map(m => ({ label: Object.keys(m)[0], value: m[Object.keys(m)[0]] })).sort((a, b) => a.value - b.value)
+				: null;
+			var float = number && ([o.default, o.current, o.min, o.max, cur?.min, cur?.max, cur?.step].some(n => typeof n === "number" && !Number.isInteger(n))
+				|| (typeof o.min === "number" && typeof o.max === "number" && o.max - o.min <= 1));
+			if (o.name === "input:kb_layout" && root.layouts.length > 0)
+				choices = _makeChoices(root.layouts, o.current, l => l, null, val => ({ label: String(val), value: val }));
+			var kind = typeof o.default === "boolean" ? "bool"
+				: choices ? "enum"
+				: number ? (float ? "float" : "int")
+				: /^col\.|color/.test(last) ? "color" : "text";
+			return {
+				id: "hyprland:" + o.name, source: "hyprland", name: o.name, section: section, sub: sub,
+				order: cur ? curatedOrder.indexOf(o.name) : 1000 + order,
+				stepless: o.name === "input:kb_layout", label: cur?.label ?? humanize(last), unit: cur?.unit,
+				desc: cur?.desc ?? (o.description ? o.description.charAt(0).toUpperCase() + o.description.slice(1) : undefined),
+				kind: kind, value: current, defaultValue: o.default,
+				min: cur?.min !== undefined ? cur.min : (typeof o.min === "number" ? o.min : null),
+				max: cur?.max !== undefined ? cur.max : (typeof o.max === "number" ? o.max : null),
+				step: cur?.step !== undefined ? cur.step : (float ? (o.max - o.min > 10 ? 0.5 : 0.05) : 1),
+				choices: choices, icon: cur?.icon ?? hyprIcons[parts[0]] ?? "code",
+				isChanged: () => root.saved[o.name] !== undefined,
+				reset: () => root.resetHyprOption(o.name),
+				apply: val => root.setHyprOption(o.name, kind === "color" ? M.hyprColorInput(String(val)) : val)
+			};
+		}).sort((a, b) => a.order - b.order);
+	}
 
 	// Separated from displayEntries so brightness key/slider ticks do not recompute scales(m).
 	readonly property var brightnessEntry: Brightness.percent < 0 ? [] : [{
 		id: "display:brightness", source: "display", keywords: "monitors screens backlight",
-		name: "Brightness", section: "displays", sub: "Built-in display", group: "Displays › Built-in display",
+		section: "displays", sub: "Built-in display",
 		label: "Brightness", desc: "The built-in display's backlight",
 		kind: "int", unit: "%", value: Brightness.percent, min: 0, max: 100, step: 5, icon: "sun",
 		apply: v => Brightness.setPercent(v)
@@ -305,48 +320,26 @@ Singleton {
 
 	function arrangementChanged(outputs: var): bool {
 		var lkey = outputs.length > 1 ? M.layoutKey(outputs) : "";
-		if (lkey !== "" && root.savedDisplays[lkey] !== undefined)
-			return true;
-		return outputs.some(o => root.savedDisplays[o]?.position !== undefined);
+		return (lkey !== "" && root.savedDisplays[lkey] !== undefined)
+			|| outputs.some(o => root.savedDisplays[o]?.position !== undefined);
+	}
+
+	function _forgetDisplays(outputs: var, fields: var, dropKeys: var): void {
+		root.displayGen++;
+		root.savedDisplays = M.deleteDisplayFields(root.savedDisplays, outputs, fields, dropKeys);
+		root.pendingForget = root.pendingForget.concat(outputs);
+		writeDisplays();
 	}
 
 	function resetArrangement(outputs: var): void {
-		root.displayGen++;
 		var lkey = outputs.length > 1 ? M.layoutKey(outputs) : "";
-		var kept = Object.assign({}, root.savedDisplays);
-		if (lkey !== "")
-			delete kept[lkey];
-		for (const o of outputs) {
-			if (kept[o] && kept[o].position !== undefined) {
-				var d = Object.assign({}, kept[o]);
-				delete d.position;
-				if (Object.keys(d).length === 0)
-					delete kept[o];
-				else
-					kept[o] = d;
-			}
-		}
-		root.savedDisplays = kept;
-		root.pendingForget = root.pendingForget.concat(outputs);
-		writeDisplays();
+		_forgetDisplays(outputs, ["position"], lkey !== "" ? [lkey] : []);
 	}
 
 	function resetDisplayFields(output: string, fields: var): void {
-		root.displayGen++;
 		var outputs = output ? [output] : Object.keys(root.savedDisplays)
 			.filter(k => !M.isLayoutKey(k) && fields.some(f => root.savedDisplays[k][f] !== undefined));
-		var kept = Object.assign({}, root.savedDisplays);
-		for (const o of outputs) {
-			var d = Object.assign({}, kept[o]);
-			fields.forEach(k => delete d[k]);
-			if (Object.keys(d).length === 0)
-				delete kept[o];
-			else
-				kept[o] = d;
-		}
-		root.savedDisplays = kept;
-		root.pendingForget = root.pendingForget.concat(outputs);
-		writeDisplays();
+		_forgetDisplays(outputs, fields, []);
 	}
 
 	readonly property var displayEntries: {
@@ -354,8 +347,8 @@ Singleton {
 		var activeOutputs = activeMonitors.map(m => M.displayOutput(m));
 		var hasSavedPos = root.arrangementChanged(activeOutputs);
 		var arrangementEntry = activeMonitors.length > 1 || hasSavedPos ? [{
-			id: "display:arrangement", source: "display", name: "Arrangement", section: "displays", sub: "",
-			group: "Displays", label: "Arrangement", desc: "Where the screens stand to each other",
+			id: "display:arrangement", source: "display", section: "displays",
+			label: "Arrangement", desc: "Where the screens stand to each other",
 			keywords: "monitors screens layout position arrange", kind: "arrange", icon: "layout-grid",
 			value: activeMonitors.slice().sort((a, b) => a.x - b.x || a.y - b.y).map(m => M.displayName(m)).join(" · "),
 			isChanged: () => root.arrangementChanged(activeOutputs),
@@ -364,8 +357,6 @@ Singleton {
 		return root.monitors.reduce((list, m) => {
 			var output = M.displayOutput(m);
 			var validScales = M.scales(m);
-			// 0.005 absorbs Hyprland's 2-decimal IPC JSON rounding (e.g. 1.33 for 160/120) without colliding neighbors.
-			var snapScale = v => validScales.find(s => Math.abs(s - v) < 0.005) ?? v;
 			var modeNow = M.currentMode(m);
 			var modes = (m.availableModes ?? []).map(s => s.replace(/Hz$/, ""));
 			if (!modes.includes(modeNow))
@@ -374,7 +365,7 @@ Singleton {
 			var saved = root.savedDisplays[output] ?? {};
 			var item = (extra, fields) => Object.assign({
 				source: "display", keywords: "monitors screens", output: output, section: "displays", sub: sub,
-				group: "Displays › " + sub, desc: m.name + (m.description ? " · " + m.description : ""),
+				desc: m.name + (m.description ? " · " + m.description : ""),
 				kind: "enum", stepless: true,
 				isChanged: () => root.displayChanged(output, fields),
 				reset: () => root.resetDisplayFields(output, fields)
@@ -393,12 +384,13 @@ Singleton {
 					id: "display:" + m.name + ":mode", name: m.name + " mode", label: "Resolution and refresh",
 					value: modeNow, icon: "monitor",
 					choices: modes.map(s => ({ label: s.replace("x", "×").replace("@", " · ").replace(/\.00$/, "") + " Hz", value: s })),
-					apply: v => root.setDisplay(m, { mode: v, scale: snapScale(m.scale) })
+					apply: v => root.setDisplay(m, { mode: v, scale: M.snapScale(m.scale) })
 				}, ["mode", "scale"]),
 				item({
 					id: "display:" + m.name + ":scale", name: m.name + " scale", label: "Scale",
 					value: m.scale, icon: "sliders-horizontal", stepless: false, slider: true,
-					choices: validScales.map(v => Math.abs(v - m.scale) < 0.005 ? m.scale : v).concat([m.scale]).filter((v, i, all) => all.indexOf(v) === i).sort((a, b) => a - b).map(v => ({ label: Math.round(v * 100) + "%", value: v })),
+					choices: _makeChoices(validScales.map(v => Math.abs(v - m.scale) < 0.005 ? m.scale : v), m.scale,
+						v => ({ label: Math.round(v * 100) + "%", value: v }), (a, b) => a.value - b.value),
 					customLabel: v => Math.round(v * 100) + "%",
 					customHint: "or type one: 80%, 125%",
 					custom: t => {
@@ -408,7 +400,7 @@ Singleton {
 						n = n >= 10 ? n / 100 : n;
 						return validScales.reduce((best, v) => Math.abs(v - n) < Math.abs(best - n) ? v : best, 1);
 					},
-					apply: v => root.setDisplay(m, { mode: modeNow, scale: snapScale(v) })
+					apply: v => root.setDisplay(m, { mode: modeNow, scale: M.snapScale(v) })
 				}, ["mode", "scale"]),
 				item({
 					id: "display:" + m.name + ":rotation", name: m.name + " rotation", label: "Rotation",
@@ -428,11 +420,7 @@ Singleton {
 	}
 
 	readonly property var prefEntries: {
-		var entry = (key, sub, label, desc, icon, extra) => Object.assign({
-			id: "pref:" + key, source: "pref", key: key, name: label, section: "desktop", sub: sub, group: "Desktop › " + sub,
-			label: label, desc: desc, kind: "bool", value: Prefs.values[key], icon: icon,
-			apply: v => Prefs.set(key, v), isChanged: () => Prefs.changed(key), reset: () => Prefs.reset(key)
-		}, extra ?? {});
+		var entry = (key, sub, label, desc, icon, extra) => _prefEntry(key, "desktop", sub, label, desc, icon, extra);
 		return [
 			entry("barPosition", "Bar", "Bar position", "Place the bar at the top or bottom edge of each screen", "panel-top", {
 				kind: "enum", keywords: "top bottom edge dock bar position",
@@ -483,17 +471,12 @@ Singleton {
 	}
 
 	readonly property var desktopEntries: {
-		var night = (key, label, icon, times, value, defVal, apply, resetFn) => ({
-			id: "nightlight:" + key, source: "nightlight", key: key, name: label, section: "desktop", sub: "Warm light",
-			group: "Desktop › Warm light", label: label, icon: icon, kind: "enum", value: value, keywords: "warm light night light schedule blue light",
-			desc: "On its own each day; the switch in Actions overrides it until the next change",
-			choices: times.concat(times.includes(value) ? [] : [value]).map(t => ({ label: t, value: t })),
-			apply: apply, isChanged: () => value !== defVal, reset: resetFn
-		});
+		var nightDesc = "On its own each day; the switch in Actions overrides it until the next change";
+		var nightKw = "warm light night light schedule blue light";
 		return [
 			{
 				id: "actions:customize", source: "pref", name: "Customize quick actions", section: "desktop", sub: "Quick actions",
-				group: "Desktop › Quick actions", label: "Quick action tiles", icon: "sliders-horizontal",
+				label: "Quick action tiles", icon: "sliders-horizontal",
 				desc: "Choose which tiles appear in Actions and reorder them",
 				keywords: "quick actions tiles reorder customize panel",
 				kind: "enum", stepless: true, value: "",
@@ -503,7 +486,7 @@ Singleton {
 			},
 			{
 				id: "nightlight:strength", source: "nightlight", key: "strength", name: "Warm light strength",
-				section: "desktop", sub: "Warm light", group: "Desktop › Warm light",
+				section: "desktop", sub: "Warm light",
 				label: "Strength", icon: "moon", kind: "int", unit: "%",
 				// 100 K across 5500–2500 K is 3.33%: step 3 shifts exactly 100 K per keypress without stalling.
 				value: Modes.nightLightStrength, min: 0, max: 100, step: 3,
@@ -513,19 +496,21 @@ Singleton {
 				isChanged: () => Modes.nightLightKelvin !== Modes.defaultNightLightKelvin,
 				reset: () => Modes.resetNightLightKelvin()
 			},
-			night("on", "Turns on at", "sunset", halfHours(16, 23), Modes.nightStart, Modes.defaultNightStart,
-				v => Modes.setSchedule(v, Modes.dayStart), () => Modes.setSchedule(Modes.defaultNightStart, Modes.dayStart)),
-			night("off", "Turns off at", "sunrise", halfHours(4, 10), Modes.dayStart, Modes.defaultDayStart,
-				v => Modes.setSchedule(Modes.nightStart, v), () => Modes.setSchedule(Modes.nightStart, Modes.defaultDayStart))
+			_timeChoiceEntry("nightlight:on", "nightlight", "Warm light", "Turns on at", "sunset", halfHours(16, 23),
+				Modes.nightStart, Modes.defaultNightStart, nightDesc, nightKw,
+				v => Modes.setSchedule(v, Modes.dayStart), () => Modes.setSchedule(Modes.defaultNightStart, Modes.dayStart), { key: "on" }),
+			_timeChoiceEntry("nightlight:off", "nightlight", "Warm light", "Turns off at", "sunrise", halfHours(4, 10),
+				Modes.dayStart, Modes.defaultDayStart, nightDesc, nightKw,
+				v => Modes.setSchedule(Modes.nightStart, v), () => Modes.setSchedule(Modes.nightStart, Modes.defaultDayStart), { key: "off" })
 		].concat(bedtimeEntries, [{
-			id: "debug:mode", source: "debug", name: "Error watcher", section: "desktop", sub: "Error watcher", group: "Desktop › Error watcher",
+			id: "debug:mode", source: "debug", section: "desktop", sub: "Error watcher",
 			label: "Error watcher", icon: "bug", kind: "bool", value: Modes.debug, keywords: "debug error watcher errors warnings log diagnostics watch",
 			desc: "Watch Quickshell, Hyprland, and session logs for runtime errors, notify, and write ~/.local/state/shell-debug/errors.jsonl",
 			apply: v => Modes.setDebug(v),
 			isChanged: () => Modes.debug,
 			reset: () => Modes.setDebug(false)
 		}, {
-			id: "apps:hidden", source: "apps", name: "Hidden apps", section: "apps", sub: "Launcher", group: "Apps › Launcher",
+			id: "apps:hidden", source: "apps", section: "apps", sub: "Launcher",
 			label: "Hidden apps", icon: "eye-off", kind: "enum", stepless: true, value: "", keywords: "launcher hide show apps",
 			valueText: Prefs.hiddenApps.length === 0 ? "None" : Prefs.hiddenApps.length + " hidden",
 			desc: "Delete twice on an app in the launcher hides it; pick one here to show it again",
@@ -538,18 +523,11 @@ Singleton {
 	property var bedtime: null
 	readonly property string bedtimeBin: Commands.localBin + "bedtime"
 
-	readonly property var bedtimeEntries: {
-		if (!bedtime)
-			return [];
-		var times = halfHours(20, 23);
-		return [{
-			id: "bedtime", source: "bedtime", name: "Bedtime at", section: "desktop", sub: "Bedtime", group: "Desktop › Bedtime",
-			label: "Bedtime at", icon: "moon", kind: "enum", value: bedtime.at, keywords: "bedtime curfew night sleep dim",
-			desc: "Each night until 07:00, with a warning 15 minutes before",
-			choices: times.concat(times.includes(bedtime.at) ? [] : [bedtime.at]).map(t => ({ label: t, value: t })),
-			apply: v => setBedtime(v), isChanged: () => bedtime.at !== bedtime.def, reset: () => setBedtime(bedtime.def)
-		}];
-	}
+	readonly property var bedtimeEntries: bedtime ? [_timeChoiceEntry(
+		"bedtime", "bedtime", "Bedtime", "Bedtime at", "moon", halfHours(20, 23),
+		bedtime.at, bedtime.def, "Each night until 07:00, with a warning 15 minutes before",
+		"bedtime curfew night sleep dim", v => setBedtime(v), () => setBedtime(bedtime.def)
+	)] : []
 
 	function setBedtime(at: string): void {
 		root.bedtime = Object.assign({}, root.bedtime, { at: at });
@@ -557,10 +535,10 @@ Singleton {
 	}
 
 	readonly property var wallpaperEntries: Theme.wallpapers.length === 0 ? [] : [{
-		id: "wallpaper", source: "wallpaper", name: "Wallpaper", section: "appearance", sub: "Wallpaper", group: "Appearance › Wallpaper",
+		id: "wallpaper", source: "wallpaper", section: "appearance", sub: "Wallpaper",
 		label: "Wallpaper", icon: "image", kind: "enum", value: Theme.wallpaperPath, keywords: "background picture",
 		desc: "Your own go in ~/Pictures/Wallpapers",
-		choices: Theme.wallpapers.map(p => ({ label: p.split("/").pop().replace(/\.[^.]+$/, "").replace(/[-_]/g, " "), value: p, thumb: Theme.wallpaperThumbUrl(p) })),
+		choices: Theme.wallpapers.map(p => ({ label: Theme.wallpaperStem(p).replace(/[-_]/g, " "), value: p, thumb: Theme.wallpaperThumbUrl(p) })),
 		apply: v => Theme.setWallpaper(v)
 	}]
 
@@ -573,8 +551,8 @@ Singleton {
 
 	property var defaultApps: []
 	readonly property var defaultAppEntries: defaultApps.map(a => ({
-		id: "defaultapp:" + a.role, source: "defaultapp", name: a.label, section: "apps", sub: "Default apps",
-		group: "Apps › Default apps", label: a.label, desc: a.desc, icon: a.icon,
+		id: "defaultapp:" + a.role, source: "defaultapp", section: "apps", sub: "Default apps",
+		label: a.label, desc: a.desc, icon: a.icon,
 		keywords: "default app handler mime " + a.role + " " + a.label.toLowerCase(),
 		kind: "enum", stepless: true, value: a.value, choices: a.choices, emptyLabel: "Not set",
 		apply: v => {
@@ -586,12 +564,22 @@ Singleton {
 	property var quickAppsData: ({ specials: [], available: [], freeKeys: [] })
 
 	function refreshQuickApps(): void {
-		quickAppsDump.run([Commands.libexec + "apply-apps", "--dump"]);
+		quickAppsDump.runJson([Commands.libexec + "apply-apps", "--dump"], {
+			onOk: parsed => {
+				if (parsed && Array.isArray(parsed.specials))
+					root.quickAppsData = parsed;
+			},
+			onErr: (code, err) => {
+				if (code === 0 && err)
+					root.lastError = "apply-apps: " + err;
+			}
+		});
 	}
 
-	function setQuickAppKey(name: string, key: string): void {
-		root.quickAppsData = M.quickAppWithKey(root.quickAppsData, name, key);
-		quickAppsApply.run([Commands.libexec + "apply-apps", "--set-key", name, key], { key: "key:" + name });
+	function _runQuickApps(argv: var, key: string, nextData): void {
+		if (nextData !== undefined)
+			root.quickAppsData = nextData;
+		quickAppsApply.run([Commands.libexec + "apply-apps"].concat(argv), { key: key });
 	}
 
 	function bindQuickAppKey(name: string, key: string): bool {
@@ -601,34 +589,8 @@ Singleton {
 			return false;
 		}
 		root.lastError = "";
-		setQuickAppKey(name, key);
+		_runQuickApps(["--set-key", name, key], "key:" + name, M.quickAppWithKey(root.quickAppsData, name, key));
 		return true;
-	}
-
-	function setQuickAppApp(name: string, appName: string): void {
-		var cur = (root.quickAppsData.specials ?? []).find(s => s.name === name);
-		if (cur && cur.app === appName)
-			return;
-		root.quickAppsData = Object.assign({}, root.quickAppsData, {
-			specials: (root.quickAppsData.specials ?? []).map(s => s.name === name ? Object.assign({}, s, { app: appName }) : s)
-		});
-		quickAppsApply.run([Commands.libexec + "apply-apps", "--set-app", name, appName], { key: "app:" + name });
-	}
-
-	function addQuickApp(catId: string, appName: string): void {
-		var argv = [Commands.libexec + "apply-apps", "--add-special", catId];
-		if (appName)
-			argv.push("--app", appName);
-		quickAppsApply.run(argv, { key: "add:" + catId });
-	}
-
-	function addDesktopQuickApp(desktopId: string): void {
-		quickAppsApply.run([Commands.libexec + "apply-apps", "--add-desktop", desktopId], { key: "desktop:" + desktopId });
-	}
-
-	function removeQuickApp(name: string): void {
-		root.quickAppsData = M.quickAppWithout(root.quickAppsData, name);
-		quickAppsApply.run([Commands.libexec + "apply-apps", "--remove-special", name], { key: "rm:" + name });
 	}
 
 	readonly property var quickAppEntries: {
@@ -639,72 +601,53 @@ Singleton {
 			if (s.desktop)
 				pinnedDesktops[s.desktop] = true;
 		}
+		var row = (sub, extra) => Object.assign({
+			source: "quickapp", section: "quickapps", sub: sub,
+			kind: "enum", stepless: true, icon: "app-window"
+		}, extra);
 		var configured = [];
 		for (const s of specials) {
 			var desktopIcon = s.desktop ? (DesktopEntries.byId(s.desktop)?.icon ?? "") : "";
-			configured.push({
-				id: "quickapp:" + s.name,
-				source: "quickapp",
-				name: s.name,
-				section: "quickapps",
-				sub: "Configured",
-				group: "Quick Apps › Configured",
-				label: s.title,
-				desc: s.fixed ? s.app + " · fixed" : (s.app !== s.title ? s.app : ""),
+			configured.push(row("Configured", {
+				id: "quickapp:" + s.name, name: s.name, label: s.title,
+				desc: s.fixed ? s.app + " · fixed" : (s.app !== s.title ? s.app : undefined),
 				keywords: "quick app special workspace shortcut " + s.name + " " + s.app.toLowerCase() + " " + s.key.toLowerCase(),
-				icon: s.icon || "app-window",
-				appIcon: desktopIcon || s.appIcon || "",
-				kind: "shortcut",
-				stepless: true,
-				readOnly: !!s.fixed,
-				value: s.key,
-				valueText: "SUPER+SHIFT+" + s.key,
-				remove: s.fixed ? null : () => root.removeQuickApp(s.name),
-				apply: v => root.setQuickAppKey(s.name, String(v))
-			});
+				icon: s.icon || "app-window", appIcon: desktopIcon || s.appIcon || "",
+				kind: "shortcut", readOnly: !!s.fixed, value: s.key, valueText: "SUPER+SHIFT+" + s.key,
+				remove: s.fixed ? null : () => root._runQuickApps(["--remove-special", s.name], "rm:" + s.name, M.quickAppWithout(root.quickAppsData, s.name)),
+				apply: v => root._runQuickApps(["--set-key", s.name, String(v)], "key:" + s.name, M.quickAppWithKey(root.quickAppsData, s.name, String(v)))
+			}));
 			if (!s.fixed && Array.isArray(s.apps) && s.apps.length > 1) {
-				configured.push({
-					id: "quickapp:app:" + s.name,
-					source: "quickapp",
-					name: s.name + " app",
-					section: "quickapps",
-					sub: "Configured",
-					group: "Quick Apps › Configured",
-					label: s.title + " app",
+				configured.push(row("Configured", {
+					id: "quickapp:app:" + s.name, name: s.name + " app", label: s.title + " app",
 					desc: s.apps.join(", "),
 					keywords: "quick app switch " + s.name + " " + s.apps.join(" ").toLowerCase(),
-					icon: s.icon || "app-window",
-					kind: "enum",
-					stepless: true,
-					value: s.app,
+					icon: s.icon || "app-window", value: s.app,
 					choices: s.apps.map(a => ({ label: a, value: a })),
-					apply: v => root.setQuickAppApp(s.name, String(v))
-				});
+					apply: v => {
+						var appName = String(v);
+						if (s.app === appName)
+							return;
+						root._runQuickApps(["--set-app", s.name, appName], "app:" + s.name, M.quickAppWithApp(root.quickAppsData, s.name, appName));
+					}
+				}));
 			}
 		}
 		var presetAddable = available.map(c => {
 			var apps = Array.isArray(c.apps) ? c.apps : [];
 			var singleApp = apps.length <= 1;
-			return {
-				id: "quickapp:add:" + c.id,
-				source: "quickapp",
-				name: "add " + c.id,
-				section: "quickapps",
-				sub: "Add",
-				group: "Quick Apps › Add",
-				label: c.title,
+			return row("Add", {
+				id: "quickapp:add:" + c.id, name: "add " + c.id, label: c.title,
 				desc: apps.join(", ") + (c.key ? " · SUPER+SHIFT+" + c.key : ""),
 				keywords: "add quick app special workspace preset " + c.id + " " + apps.join(" ").toLowerCase(),
-				icon: c.icon || "app-window",
-				kind: "enum",
-				stepless: true,
-				value: "",
-				valueText: singleApp ? "" : apps.length + " apps",
+				icon: c.icon || "app-window", value: "", valueText: singleApp ? "" : apps.length + " apps",
 				choices: singleApp ? null : apps.map(a => ({ label: a, value: a })),
-				directAdd: singleApp,
-				directValue: apps[0] ?? c.id,
-				apply: v => root.addQuickApp(c.id, singleApp ? (apps[0] ?? "") : String(v))
-			};
+				directAdd: singleApp, directValue: apps[0] ?? c.id,
+				apply: v => {
+					var appName = singleApp ? (apps[0] ?? "") : String(v);
+					root._runQuickApps(["--add-special", c.id].concat(appName ? ["--app", appName] : []), "add:" + c.id);
+				}
+			});
 		});
 		var desktopAddable = (DesktopEntries.applications.values ?? [])
 			.filter(e => e && e.id && !pinnedDesktops[e.id])
@@ -712,26 +655,13 @@ Singleton {
 			.sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id))
 			.map(e => {
 				var label = e.name || e.id;
-				return {
-					id: "quickapp:desktop:" + e.id,
-					source: "quickapp",
-					name: e.id,
-					section: "quickapps",
-					sub: "Add",
-					group: "Quick Apps › Add",
-					label: label,
+				return row("Add", {
+					id: "quickapp:desktop:" + e.id, name: e.id, label: label,
 					desc: e.genericName && e.genericName !== label ? e.genericName : "",
 					keywords: "add quick app special workspace installed pwa " + e.id.toLowerCase() + " " + label.toLowerCase(),
-					icon: "app-window",
-					appIcon: e.icon || "",
-					kind: "enum",
-					stepless: true,
-					value: "",
-					valueText: "",
-					directAdd: true,
-					directValue: e.id,
-					apply: () => root.addDesktopQuickApp(e.id)
-				};
+					appIcon: e.icon || "", value: "", valueText: "", directAdd: true, directValue: e.id,
+					apply: () => root._runQuickApps(["--add-desktop", e.id], "desktop:" + e.id)
+				});
 			});
 		return configured.concat(presetAddable, desktopAddable);
 	}
@@ -782,8 +712,8 @@ Singleton {
 		setPowerProfile(next);
 	}
 	readonly property var powerProfileEntries: powerProfiles.length < 2 ? [] : [{
-		id: "power:profile", source: "power", name: "Power profile", section: "idle", sub: "Power",
-		group: "Idle & sleep › Power", label: "Power profile", icon: "gauge",
+		id: "power:profile", source: "power", section: "idle", sub: "Power",
+		label: "Power profile", icon: "gauge",
 		desc: "Balances CPU performance, fan noise and battery life",
 		keywords: "power profile performance balanced saver battery cpu tdp",
 		kind: "enum", value: powerProfile,
@@ -792,30 +722,20 @@ Singleton {
 	}]
 
 	readonly property var idleEntries: [
-		{
-			id: "pref:screensaverEnabled", source: "pref", key: "screensaverEnabled", name: "Screensaver",
-			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-			label: "Enabled", desc: "Use the generative screensaver when idle and on the lock screen (plain dark lock screen when off)",
-			keywords: "screensaver idle lock topo animation", kind: "bool", value: Prefs.values.screensaverEnabled, icon: "terminal",
-			apply: v => Prefs.set("screensaverEnabled", v), isChanged: () => Prefs.changed("screensaverEnabled"), reset: () => Prefs.reset("screensaverEnabled")
-		}
-	].concat(Battery.present ? [{
-		id: "pref:screensaverOnBattery", source: "pref", key: "screensaverOnBattery", name: "Screensaver on battery",
-		section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-		label: "Run on battery", desc: "Also start the idle screensaver while on battery (locked screens turn off after 15 s on battery, 5 min on AC)",
-		keywords: "screensaver battery unplugged idle power", kind: "bool", value: Prefs.values.screensaverOnBattery, icon: "battery-medium",
-		apply: v => Prefs.set("screensaverOnBattery", v), isChanged: () => Prefs.changed("screensaverOnBattery"), reset: () => Prefs.reset("screensaverOnBattery")
-	}] : [], [
-		{
-			id: "pref:screensaverClock", source: "pref", key: "screensaverClock", name: "Screensaver clock",
-			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-			label: "Clock", desc: "Show a minimal clock in the bottom corner of the screensaver and lock screen",
-			keywords: "screensaver clock lock time", kind: "bool", value: Prefs.values.screensaverClock, icon: "clock",
-			apply: v => Prefs.set("screensaverClock", v), isChanged: () => Prefs.changed("screensaverClock"), reset: () => Prefs.reset("screensaverClock")
-		},
+		_prefEntry("screensaverEnabled", "idle", "Screensaver", "Enabled",
+			"Use the generative screensaver when idle and on the lock screen (plain dark lock screen when off)", "terminal",
+			{ name: "Screensaver", keywords: "screensaver idle lock topo animation" })
+	].concat(Battery.present ? [
+		_prefEntry("screensaverOnBattery", "idle", "Screensaver", "Run on battery",
+			"Also start the idle screensaver while on battery (locked screens turn off after 15 s on battery, 5 min on AC)", "battery-medium",
+			{ name: "Screensaver on battery", keywords: "screensaver battery unplugged idle power" })
+	] : [], [
+		_prefEntry("screensaverClock", "idle", "Screensaver", "Clock",
+			"Show a minimal clock in the bottom corner of the screensaver and lock screen", "clock",
+			{ name: "Screensaver clock", keywords: "screensaver clock lock time" }),
 		{
 			id: "screensaver:preview", source: "screensaver", name: "Preview screensaver",
-			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
+			section: "idle", sub: "Screensaver",
 			label: "Preview", desc: "Launch the screensaver now (press any key or move to wake)",
 			keywords: "screensaver preview test launch", kind: "enum", stepless: true, value: "", valueText: "Launch", icon: "eye"
 		}
@@ -829,14 +749,14 @@ Singleton {
 		var value = root.idleSaved[key] ?? root.idleDefaults[key];
 		var times = [60, 120, 180, 240, 300, 600, 900, 1200, 1800, 2700, 3600, 7200, 14400];
 		return {
-			id: "idle:" + key, source: "idle", key: key, name: label, section: "idle", sub: sub, group: "Idle & sleep › " + sub,
+			id: "idle:" + key, source: "idle", key: key, section: "idle", sub: sub,
 			label: label, desc: "Without input; Keep awake in Actions holds it off", keywords: "timeout suspend lock screen saver",
 			kind: "enum", value: value, icon: icon,
-			choices: times.concat(times.includes(value) ? [] : [value]).sort((a, b) => a - b).map(t => ({ label: duration(t), value: t })),
+			choices: _makeChoices(times, value, t => ({ label: duration(t), value: t }), (a, b) => a.value - b.value),
 			apply: v => root.setIdle(key, v), isChanged: () => root.idleSaved[key] !== undefined, reset: () => root.setIdle(key, root.idleDefaults[key])
 		};
 	}), powerProfileEntries, Modes.batteryCareSupported ? [{
-		id: "power:batterycare", source: "power", name: "Battery care", section: "idle", sub: "Battery", group: "Idle & sleep › Battery",
+		id: "power:batterycare", source: "power", section: "idle", sub: "Battery",
 		label: "Battery care", desc: "Stops charging short of full to preserve battery health", keywords: "battery charge limit threshold conservation",
 		kind: "bool", value: Modes.batteryCare, icon: "battery-medium",
 		apply: () => Commands.script("battery-care")
@@ -854,7 +774,7 @@ Singleton {
 		var beforeSize = beforeMatch ? Math.round(Number(beforeMatch[2])) : null;
 		return [{
 			id: "ui:font.ui_size", source: "ui", name: "font.ui_size", section: "appearance", sub: "Text",
-			group: groupOf("appearance", "Text"), label: "App font size", unit: "pt",
+			label: "App font size", unit: "pt",
 			desc: "Text size for GTK and Qt apps (keeps " + family + ")",
 			keywords: "font size text scale gtk qt app display",
 			kind: "int", stepless: false, value: curSize, min: 8, max: 20, step: 1, icon: "type",
@@ -862,19 +782,23 @@ Singleton {
 			reset: () => {
 				if (beforeSize !== null) {
 					var restored = family + " " + beforeSize;
-					root.uiValues = root.uiValues.map(x => x.section === "font" && x.key === "ui" ? Object.assign({}, x, { value: restored }) : x);
-					uiApply.run([Commands.libexec + "apply-ui", "--set=font.ui=" + restored], { key: "font.ui" });
+					_patchUi({ "font.ui": { value: restored } }, ["--set=font.ui=" + restored], "font.ui");
 				}
 			},
 			apply: val => {
 				var next = family + " " + Math.round(val);
-				root.uiValues = root.uiValues.map(x => x.section === "font" && x.key === "ui" ? Object.assign({}, x, { value: next, before: x.before ?? uiFont.value }) : x);
-				uiApply.run([Commands.libexec + "apply-ui", "--set=font.ui=" + next], { key: "font.ui" });
+				_patchUi({ "font.ui": x => ({ value: next, before: x.before ?? uiFont.value }) }, ["--set=font.ui=" + next], "font.ui");
 			}
 		}];
 	}
 
-	readonly property var entries: displayEntries.concat(brightnessEntry, wallpaperEntries, uiEntries, appFontSizeEntry, defaultAppEntries, quickAppEntries, prefEntries, desktopEntries, idleEntries, hyprEntries)
+	readonly property var entries: displayEntries.concat(
+		brightnessEntry, wallpaperEntries, uiEntries, appFontSizeEntry, defaultAppEntries,
+		quickAppEntries, prefEntries, desktopEntries, idleEntries, hyprEntries
+	).map(e => Object.assign({}, e, {
+		sub: e.sub ?? "", group: groupOf(e.section, e.sub ?? ""),
+		name: e.name ?? e.label, desc: e.desc ?? "", keywords: e.keywords ?? ""
+	}))
 
 	function inputText(e: var): string { return M.inputText(e); }
 	function range(e: var): string { return M.range(e); }
@@ -882,6 +806,19 @@ Singleton {
 	function changed(e: var): bool { return e.isChanged ? e.isChanged() : false; }
 	function canStep(e: var): bool { return M.canStep(e); }
 	function hasSlider(e: var): bool { return M.hasSlider(e); }
+	function lookModeFor(e: var): string {
+		if (!e)
+			return "";
+		if (e.id === "wallpaper")
+			return "wallpaper";
+		if (e.name === "theme.name")
+			return "theme";
+		if (e.name === "colors.accent_blue")
+			return "accent";
+		if (e.name === "colors.accent_purple")
+			return "accent2";
+		return "";
+	}
 	function step(e: var, delta: int): bool {
 		if (!M.canStep(e))
 			return false;
@@ -934,16 +871,7 @@ Singleton {
 			reloadWhenSaved = true;
 			write();
 		}
-		var outputSet = {};
-		for (const k of Object.keys(root.savedDisplays)) {
-			if (M.isLayoutKey(k)) {
-				for (const o of Object.keys(root.savedDisplays[k] ?? {}))
-					outputSet[o] = true;
-			} else {
-				outputSet[k] = true;
-			}
-		}
-		var outputs = Object.keys(outputSet);
+		var outputs = M.savedDisplayOutputs(root.savedDisplays);
 		if (outputs.length > 0) {
 			root.savedDisplays = {};
 			root.pendingForget = root.pendingForget.concat(outputs);
@@ -966,76 +894,38 @@ Singleton {
 			setBedtime(root.bedtime.def);
 	}
 
-	CommandRunner {
-		id: uiApply
+	component ApplyRunner: CommandRunner {
+		property string fallbackError: ""
+		property bool reportStderrOnOk: false
 		onFinished: (code, out, err) => {
-			if (err.trim() !== "")
-				root.lastError = err.trim().split("\n").pop();
+			var msg = (code !== 0 ? (err || out) : reportStderrOnOk ? err : "").trim().split("\n").pop();
+			if (msg || (code !== 0 && fallbackError !== ""))
+				root.lastError = msg || fallbackError;
 		}
+	}
+
+	ApplyRunner {
+		id: uiApply
+		reportStderrOnOk: true
 		onSettled: code => {
 			if (code !== 0)
 				uiDump.answer = undefined;
 			root.refreshUi(Object.keys(root.uiChoices).length === 0);
 		}
 	}
+	ApplyRunner { id: bedtimeSet; onSettled: { if (!bedtimeGet.busy) bedtimeGet.run(); } }
 
-	CommandRunner {
-		id: bedtimeSet
-		onSettled: {
-			if (!bedtimeGet.running)
-				bedtimeGet.running = true;
-		}
+	function _refreshDefaultApps(): void {
+		defaultAppsGet.runJson([Commands.libexec + "default-apps", "dump"], {
+			onOk: parsed => { root.defaultApps = Array.isArray(parsed) ? parsed : []; },
+			onErr: (code, err) => { if (code === 0 && err) root.lastError = "default-apps: " + err; }
+		});
 	}
 
-	CommandRunner {
-		id: defaultAppsGet
-		mode: "replace"
-		onFinished: (code, out) => {
-			if (code !== 0 || out.trim() === "")
-				return;
-			try {
-				var parsed = JSON.parse(out);
-				root.defaultApps = Array.isArray(parsed) ? parsed : [];
-			} catch (e) {
-				root.lastError = "default-apps: " + e;
-			}
-		}
-	}
-
-	CommandRunner {
-		id: defaultAppsSet
-		onFinished: (code, out, err) => {
-			if (code !== 0)
-				root.lastError = (err || out).trim() || "Could not update default app";
-		}
-		onSettled: defaultAppsGet.run([Commands.libexec + "default-apps", "dump"])
-	}
-
-	CommandRunner {
-		id: quickAppsDump
-		mode: "replace"
-		onFinished: (code, out) => {
-			if (code !== 0 || out.trim() === "")
-				return;
-			try {
-				var parsed = JSON.parse(out);
-				if (parsed && Array.isArray(parsed.specials))
-					root.quickAppsData = parsed;
-			} catch (e) {
-				root.lastError = "apply-apps: " + e;
-			}
-		}
-	}
-
-	CommandRunner {
-		id: quickAppsApply
-		mode: "latest"
-		onFinished: (code, out, err) => {
-			if (code !== 0)
-				root.lastError = (err || out).trim().split("\n").pop() || "Could not update quick apps";
-		}
-		onSettled: root.refreshQuickApps()
-	}
+	CommandRunner { id: defaultAppsGet; mode: "replace" }
+	ApplyRunner { id: defaultAppsSet; fallbackError: "Could not update default app"; onSettled: root._refreshDefaultApps() }
+	CommandRunner { id: quickAppsDump; mode: "replace" }
+	ApplyRunner { id: quickAppsApply; fallbackError: "Could not update quick apps"; onSettled: root.refreshQuickApps() }
 
 	Connections {
 		target: Prefs
@@ -1045,11 +935,10 @@ Singleton {
 		}
 	}
 
-	Process {
+	CommandRunner {
 		id: powerProfilesProbe
-		running: true
 		command: ["systemctl", "is-active", "--quiet", "power-profiles-daemon.service"]
-		onExited: code => { root.powerProfilesAvailable = code === 0; }
+		onFinished: code => { root.powerProfilesAvailable = code === 0; }
 	}
 
 	Timer {
@@ -1133,38 +1022,16 @@ Singleton {
 		write();
 	}
 
-	function setDisplayEnabled(m: var, enabled: bool): void {
-		var out = M.displayOutput(m);
-		if (!enabled && root.monitors.filter(mon => M.isActiveMonitor(mon)).length <= 1) {
-			root.lastError = "Cannot disable the only active display";
-			return;
-		}
-		if (enabled) {
-			root.displayGen++;
-			// Clear `disabled` in displays.lua first; displaysFile.onSaved runs workspaces.forget() once flushed.
-			var cleared = Object.assign({}, root.savedDisplays);
-			if (cleared[out]) {
-				var cur = Object.assign({}, cleared[out]);
-				delete cur.disabled;
-				if (Object.keys(cur).length === 0)
-					delete cleared[out];
-				else
-					cleared[out] = cur;
-			}
-			root.savedDisplays = cleared;
-			root.pendingForget = root.pendingForget.concat([out]);
-			root.writeDisplays();
-			return;
-		}
+	function _applyDisplayLua(lua: string, onOk, refreshNow: bool): void {
 		var gen = root.displayGen;
-		Hypr.evalLua(M.monitorCall(m, root.savedDisplays, { disabled: true }), said => {
+		Hypr.evalLua(lua, said => {
 			if (gen !== root.displayGen)
 				return;
 			if (said === "ok") {
-				var next = Object.assign({}, root.savedDisplays);
-				next[out] = Object.assign({}, next[out], { disabled: true });
-				root.savedDisplays = next;
+				onOk();
 				root.writeDisplays();
+				if (refreshNow)
+					Hyprland.refreshMonitors();
 			} else {
 				root.lastError = said.replace(/^error: .*?:1: /, "");
 			}
@@ -1172,8 +1039,25 @@ Singleton {
 		});
 	}
 
+	function setDisplayEnabled(m: var, enabled: bool): void {
+		var out = M.displayOutput(m);
+		if (!enabled && root.monitors.filter(mon => M.isActiveMonitor(mon)).length <= 1) {
+			root.lastError = "Cannot disable the only active display";
+			return;
+		}
+		if (enabled) {
+			// Clear `disabled` in displays.lua first; displaysFile.onSaved runs workspaces.forget() once flushed.
+			_forgetDisplays([out], ["disabled"], []);
+			return;
+		}
+		_applyDisplayLua(M.monitorCall(m, root.savedDisplays, { disabled: true }), () => {
+			var next = Object.assign({}, root.savedDisplays);
+			next[out] = Object.assign({}, next[out], { disabled: true });
+			root.savedDisplays = next;
+		}, false);
+	}
+
 	function setDisplay(m: var, change: var): void {
-		var gen = root.displayGen;
 		var out = M.displayOutput(m);
 		var places = (change.scale !== undefined || change.mode !== undefined || change.transform !== undefined)
 			? M.reflowLayout(root.monitors, out, change)
@@ -1185,26 +1069,14 @@ Singleton {
 				return M.monitorCall(mon, root.savedDisplays, c);
 			}).join(" ")
 			: M.monitorCall(m, root.savedDisplays, change);
-		Hypr.evalLua(lua, said => {
-			if (gen !== root.displayGen)
-				return;
-			if (said === "ok") {
-				var next = Object.assign({}, root.savedDisplays);
-				next[out] = Object.assign({}, next[out], change);
-				if (places)
-					next = M.applyPlaces(next, places);
-				root.savedDisplays = next;
-				root.writeDisplays();
-				Hyprland.refreshMonitors();
-			} else {
-				root.lastError = said.replace(/^error: .*?:1: /, "");
-			}
-			monitorsAfter.restart();
-		});
+		_applyDisplayLua(lua, () => {
+			var next = Object.assign({}, root.savedDisplays);
+			next[out] = Object.assign({}, next[out], change);
+			root.savedDisplays = places ? M.applyPlaces(next, places) : next;
+		}, true);
 	}
 
 	function arrange(places: var): void {
-		var gen = root.displayGen;
 		var targets = root.monitors.filter(m => places[M.displayOutput(m)] !== undefined);
 		var rects = targets.map(m => {
 			var parts = String(places[M.displayOutput(m)]).split("x").map(Number);
@@ -1215,19 +1087,10 @@ Singleton {
 			root.lastError = "Screens must touch without overlapping";
 			return;
 		}
-		var calls = targets.map(m => M.monitorCall(m, root.savedDisplays, { position: places[M.displayOutput(m)] }));
-		Hypr.evalLua(calls.join(" "), said => {
-			if (gen !== root.displayGen)
-				return;
-			if (said === "ok") {
-				root.savedDisplays = M.applyPlaces(root.savedDisplays, places);
-				root.writeDisplays();
-				Hyprland.refreshMonitors();
-			} else {
-				root.lastError = said.replace(/^error: .*?:1: /, "");
-			}
-			monitorsAfter.restart();
-		});
+		var lua = targets.map(m => M.monitorCall(m, root.savedDisplays, { position: places[M.displayOutput(m)] })).join(" ");
+		_applyDisplayLua(lua, () => {
+			root.savedDisplays = M.applyPlaces(root.savedDisplays, places);
+		}, true);
 	}
 
 	function writeDisplays(): void {
@@ -1242,14 +1105,23 @@ Singleton {
 			+ "-- there (hyprland.lua). A line taken out goes back to the config's.\n", root.saved, true));
 	}
 
-	Process {
+	CommandRunner {
 		id: bedtimeGet
 		command: ["sh", "-c", "[ -x \"$0\" ] && exec \"$0\" get", root.bedtimeBin]
-		stdout: StdioCollector {
-			onStreamFinished: {
-				var [at, def] = this.text.trim().split("\n");
-				root.bedtime = at && def ? { at: Modes.padClock(at), def: Modes.padClock(def) } : null;
-			}
+		onFinished: (code, out) => {
+			var [at, def] = out.trim().split("\n");
+			root.bedtime = at && def ? { at: Modes.padClock(at), def: Modes.padClock(def) } : null;
+		}
+	}
+
+	function _parseJsonCached(runner: var, code: int, out: string, label: string, onOk): void {
+		if (code !== 0 || !out.trim() || out === runner.answer)
+			return;
+		try {
+			onOk(JSON.parse(out));
+			runner.answer = out;
+		} catch (e) {
+			root.lastError = label + ": " + e;
 		}
 	}
 
@@ -1257,37 +1129,23 @@ Singleton {
 		id: hyprDescribe
 		property var answer
 		command: ["hyprctl", "descriptions", "-j"]
-		onFinished: (code, out) => {
-			if (code !== 0 || !out.trim() || out === hyprDescribe.answer)
-				return;
-			try {
-				root.hyprOptions = JSON.parse(out);
-				hyprDescribe.answer = out;
-			} catch (e) {
-				root.lastError = "hyprctl descriptions: " + e;
-			}
-		}
+		onFinished: (code, out) => root._parseJsonCached(hyprDescribe, code, out, "hyprctl descriptions", d => { root.hyprOptions = d; })
 	}
 
-	CommandRunner {
-		id: monitorsAllQuery
-		command: ["hyprctl", "monitors", "all", "-j"]
-		onFinished: (code, out) => {
-			if (code !== 0)
-				return;
-			try {
-				var list = JSON.parse(out);
+	function _refreshMonitors(): void {
+		monitorsAllQuery.runJson(["hyprctl", "monitors", "all", "-j"], {
+			onOk: list => {
 				if (Array.isArray(list))
 					root.allMonitors = list.filter(m => m && m.name && m.name !== "FALLBACK");
-			} catch (e) {}
-		}
+			}
+		});
 	}
+
+	CommandRunner { id: monitorsAllQuery }
 
 	Connections {
 		target: Hypr
-		function onMonitorsChanged() {
-			monitorsAllQuery.run();
-		}
+		function onMonitorsChanged() { root._refreshMonitors(); }
 	}
 
 	function refreshUi(withChoices: bool): void {
@@ -1297,21 +1155,13 @@ Singleton {
 	CommandRunner {
 		id: uiDump
 		property var answer
-		onFinished: (code, out) => {
-			if (code !== 0 || out === uiDump.answer)
-				return;
-			try {
-				var d = JSON.parse(out);
-				root.uiValues = d.values;
-				if (d.choices)
-					root.uiChoices = d.choices;
-				else if (d.accents)
-					root.uiChoices = Object.assign({}, root.uiChoices, { accents: d.accents });
-				uiDump.answer = out;
-			} catch (e) {
-				root.lastError = "apply-ui --dump: " + e;
-			}
-		}
+		onFinished: (code, out) => root._parseJsonCached(uiDump, code, out, "apply-ui --dump", d => {
+			root.uiValues = d.values;
+			if (d.choices)
+				root.uiChoices = d.choices;
+			else if (d.accents)
+				root.uiChoices = Object.assign({}, root.uiChoices, { accents: d.accents });
+		})
 	}
 
 	Timer {
@@ -1319,13 +1169,13 @@ Singleton {
 		interval: 300
 		onTriggered: {
 			Hyprland.refreshMonitors();
-			monitorsAllQuery.run();
+			root._refreshMonitors();
 		}
 	}
 
 	FileView {
 		id: displaysFile
-		path: root.configDir + "/hypr/displays.lua"
+		path: Prefs.configDir + "/hypr/displays.lua"
 		blockLoading: true
 		printErrors: false
 		onSaved: {
@@ -1340,7 +1190,7 @@ Singleton {
 
 	FileView {
 		id: savedFile
-		path: root.savedPath
+		path: Prefs.configDir + "/hypr/settings.lua"
 		blockLoading: true
 		printErrors: false
 		onSaved: {
@@ -1353,7 +1203,7 @@ Singleton {
 	}
 
 	FileView {
-		path: root.configDir + "/hypr/hypridle.conf"
+		path: Prefs.configDir + "/hypr/hypridle.conf"
 		blockLoading: true
 		printErrors: false
 		onLoaded: root.idleDefaults = M.parseIdle(this.text())
@@ -1361,7 +1211,7 @@ Singleton {
 
 	FileView {
 		id: idleFile
-		path: root.configDir + "/hypr/idle.conf"
+		path: Prefs.configDir + "/hypr/idle.conf"
 		blockLoading: true
 		printErrors: false
 		onLoaded: root.idleSaved = M.parseIdle(this.text())

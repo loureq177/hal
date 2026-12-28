@@ -162,34 +162,18 @@ test("Search.calculate evaluates arithmetic, units, functions, and rejects inval
 });
 
 test("Search.timerSeconds, focusSeconds, and spokenDuration parse durations consistently", () => {
-	assert.equal(Search.timerSeconds("timer 25"), 1500);
-	assert.equal(Search.timerSeconds("timer 15 min"), 900);
-	assert.equal(Search.timerSeconds("/timer 1h 30"), 5400);
-	assert.equal(Search.timerSeconds("timer 90s"), 90);
-	assert.equal(Search.timerSeconds("timer 2m30"), 150);
-	assert.equal(Search.timerSeconds("timer 2min30"), 150);
-	assert.equal(Search.timerSeconds("timer 0"), 0);
-	assert.equal(Search.timerSeconds("timer abc"), 0);
+	for (const [input, want] of [
+		["timer 25", 1500], ["timer 15 min", 900], ["/timer 1h 30", 5400], ["timer 90s", 90],
+		["timer 2m30", 150], ["timer 2min30", 150], ["timer 0", 0], ["timer abc", 0],
+	]) assert.equal(Search.timerSeconds(input), want);
 
-	assert.equal(Search.focusSeconds("focus 15 min"), 900);
-	assert.equal(Search.focusSeconds("focus 15 mins"), 900);
-	assert.equal(Search.focusSeconds("focus 15 minute"), 900);
-	assert.equal(Search.focusSeconds("focus 15 minutes"), 900);
-	assert.equal(Search.focusSeconds("/focus 1h 30m"), 5400);
-	assert.equal(Search.focusSeconds("focus 1h 30"), 5400);
-	assert.equal(Search.focusSeconds("focus 1 hour"), 3600);
-	assert.equal(Search.focusSeconds("focus 2 hours"), 7200);
-	assert.equal(Search.focusSeconds("focus 90s"), 90);
-	assert.equal(Search.focusSeconds("focus 90 sec"), 90);
-	assert.equal(Search.focusSeconds("focus 25"), 1500);
-	assert.equal(Search.focusSeconds("focus 2 min 30"), 150);
-	assert.equal(Search.focusSeconds("focus 0"), 0);
-	assert.equal(Search.focusSeconds("focus"), 0);
-	assert.equal(Search.focusSeconds("focus abc"), 0);
-	assert.equal(Search.focusSeconds("focus 15 30"), 0);
-	assert.equal(Search.focusSeconds("focus 15 foo"), 0);
-	assert.equal(Search.focusSeconds("focus 30s 15"), 0);
-	assert.equal(Search.focusSeconds("timer 15 min"), 0);
+	for (const [input, want] of [
+		["focus 15 min", 900], ["focus 15 mins", 900], ["focus 15 minute", 900], ["focus 15 minutes", 900],
+		["/focus 1h 30m", 5400], ["focus 1h 30", 5400], ["focus 1 hour", 3600], ["focus 2 hours", 7200],
+		["focus 90s", 90], ["focus 90 sec", 90], ["focus 25", 1500], ["focus 2 min 30", 150],
+		["focus 0", 0], ["focus", 0], ["focus abc", 0], ["focus 15 30", 0],
+		["focus 15 foo", 0], ["focus 30s 15", 0], ["timer 15 min", 0],
+	]) assert.equal(Search.focusSeconds(input), want);
 
 	assert.equal(Search.spokenDuration(150), "2 min 30 s");
 	assert.equal(Search.spokenDuration(5400), "1 h 30 min");
@@ -795,92 +779,69 @@ const mkPlayer = (dbusName, identity, desktopEntry, isPlaying, canPause = true) 
 	canPause,
 });
 
+const mkPlayers = {
+	spotify: (playing = true) => mkPlayer("org.mpris.MediaPlayer2.spotify", "Spotify", "spotify", playing),
+	browser: (playing = true, inst = 1234) => mkPlayer(`org.mpris.MediaPlayer2.chromium.instance${inst}`, "Ardia", "ardia", playing),
+	firefox: (playing = true, name = "Mozilla Firefox") => mkPlayer("org.mpris.MediaPlayer2.firefox.instance42", name, "firefox", playing),
+	vlc: (playing = true) => mkPlayer("org.mpris.MediaPlayer2.vlc", "VLC media player", "vlc", playing),
+	radio: () => mkPlayer("org.mpris.MediaPlayer2.radio", "Radio", "radio", true, false),
+	playerctld: () => mkPlayer("org.mpris.MediaPlayer2.playerctld", "playerctld", "playerctld", true),
+};
+const makePlaybackHarness = () => {
+	let st = AudioModel.createSingletonState();
+	return (players, streams, now, seedOnly = false, locked = false) => {
+		const r = AudioModel.reconcileSingletonPlayback(st, players, streams, now, seedOnly, locked);
+		st = r.nextState;
+		return r.toPause.map((p) => p.dbusName);
+	};
+};
+
 test("AudioModel singleton playback seeds startup without pausing and pauses previous MPRIS player when newcomer starts", () => {
-	const spotify = (playing) => mkPlayer("org.mpris.MediaPlayer2.spotify", "Spotify", "spotify", playing);
-	const browser = (playing) => mkPlayer("org.mpris.MediaPlayer2.chromium.instance1234", "Ardia", "ardia", playing);
-	const vlc = (playing) => mkPlayer("org.mpris.MediaPlayer2.vlc", "VLC media player", "vlc", playing);
+	const { spotify, browser, vlc, radio } = mkPlayers;
+	const step = makePlaybackHarness();
 
 	// Startup seed: already-playing players (even multiple) are recorded without pausing.
-	let st = AudioModel.createSingletonState();
-	let r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), browser(true)], [], 1000, true);
-	same(r.toPause, []);
-	st = r.nextState;
-
+	same(step([spotify(true), browser(true)], [], 1000, true), []);
 	// Once startup settle finishes, still no pause if nothing new started.
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), browser(true)], [], 2000, false);
-	same(r.toPause, []);
-	st = r.nextState;
-
+	same(step([spotify(true), browser(true)], [], 2000), []);
 	// Browser stops; Spotify keeps playing.
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), browser(false)], [], 2500, false);
-	same(r.toPause, []);
-	st = r.nextState;
-
+	same(step([spotify(true), browser(false)], [], 2500), []);
 	// Video starts in browser while Spotify plays -> pause Spotify, keep browser playing.
-	r = AudioModel.reconcileSingletonPlayback(st, [browser(true), spotify(true)], [], 3000, false);
-	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
-	st = r.nextState;
-
+	same(step([browser(true), spotify(true)], [], 3000), ["org.mpris.MediaPlayer2.spotify"]);
 	// Reverse direction: after Spotify settles and user resumes it, browser pauses.
-	r = AudioModel.reconcileSingletonPlayback(st, [browser(true), spotify(false)], [], 3300, false);
-	same(r.toPause, []);
-	st = r.nextState;
-
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), browser(true)], [], 5000, false);
-	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.chromium.instance1234"]);
-	st = r.nextState;
+	same(step([browser(true), spotify(false)], [], 3300), []);
+	same(step([spotify(true), browser(true)], [], 5000), ["org.mpris.MediaPlayer2.chromium.instance1234"]);
 
 	// Unpausable player is skipped cleanly when a third player starts.
-	const unpausable = mkPlayer("org.mpris.MediaPlayer2.radio", "Radio", "radio", true, false);
-	st = AudioModel.reconcileSingletonPlayback(AudioModel.createSingletonState(), [unpausable], [], 6000, false).nextState;
-	r = AudioModel.reconcileSingletonPlayback(st, [vlc(true), unpausable], [], 7000, false);
-	same(r.toPause, []);
+	const stepUnpausable = makePlaybackHarness();
+	stepUnpausable([radio()], [], 6000);
+	same(stepUnpausable([vlc(true), radio()], [], 7000), []);
 });
 
 test("AudioModel singleton playback avoids duplicate pauses on slow players and handles rapid toggling", () => {
-	const spotify = (playing) => mkPlayer("org.mpris.MediaPlayer2.spotify", "Spotify", "spotify", playing);
-	const firefox = (playing) => mkPlayer("org.mpris.MediaPlayer2.firefox.instance42", "Mozilla Firefox", "firefox", playing);
-	const vlc = (playing) => mkPlayer("org.mpris.MediaPlayer2.vlc", "VLC media player", "vlc", playing);
-
-	let st = AudioModel.createSingletonState();
-	st = AudioModel.reconcileSingletonPlayback(st, [spotify(true)], [], 1000, false).nextState;
+	const { spotify, firefox, vlc } = mkPlayers;
+	const step = makePlaybackHarness();
+	step([spotify(true)], [], 1000);
 
 	// Firefox starts -> pauses Spotify.
-	let r = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(true)], [], 2000, false);
-	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
-	st = r.nextState;
-
+	same(step([firefox(true), spotify(true)], [], 2000), ["org.mpris.MediaPlayer2.spotify"]);
 	// Rapid state burst before Spotify reports isPlaying=false -> no duplicate pause, Firefox untouched.
-	r = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(true)], [], 2100, false);
-	same(r.toPause, []);
-	st = r.nextState;
-
+	same(step([firefox(true), spotify(true)], [], 2100), []);
 	// Once Spotify stops, rapid A -> B -> A toggling within < 1000ms clears cooldown on stop and
 	// pauses the other player instead of leaving both playing.
-	r = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(false)], [], 2200, false);
-	same(r.toPause, []);
-	st = r.nextState;
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(true)], [], 2400, false);
-	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.firefox.instance42"]);
-	st = r.nextState;
-
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(false)], [], 2500, false);
-	same(r.toPause, []);
-	st = r.nextState;
-	r = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(true)], [], 2700, false);
-	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
-	st = r.nextState;
-
+	same(step([firefox(true), spotify(false)], [], 2200), []);
+	same(step([spotify(true), firefox(true)], [], 2400), ["org.mpris.MediaPlayer2.firefox.instance42"]);
+	same(step([spotify(true), firefox(false)], [], 2500), []);
+	same(step([firefox(true), spotify(true)], [], 2700), ["org.mpris.MediaPlayer2.spotify"]);
 	// Third player starting while Spotify is still pausing only pauses Firefox (no duplicate pause to Spotify).
-	r = AudioModel.reconcileSingletonPlayback(st, [vlc(true), firefox(true), spotify(true)], [], 2800, false);
-	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.firefox.instance42"]);
+	same(step([vlc(true), firefox(true), spotify(true)], [], 2800), ["org.mpris.MediaPlayer2.firefox.instance42"]);
 });
 
 test("AudioModel singleton playback pauses MPRIS for non-MPRIS qualified streams without self-pausing or pausing on notifications", () => {
-	const spotify = mkPlayer("org.mpris.MediaPlayer2.spotify", "Spotify", "spotify", true);
-	const browser = mkPlayer("org.mpris.MediaPlayer2.chromium.instance777", "Ardia", "ardia", false);
+	const spotify = mkPlayers.spotify(true);
+	const browser = mkPlayers.browser(false, 777);
 	const speech = mkPlayer("org.mpris.MediaPlayer2.speech-dispatcher", "speech-dispatcher", "speech-dispatcher", true);
-	const playerctld = mkPlayer("org.mpris.MediaPlayer2.playerctld", "playerctld", "playerctld", true);
+	const playerctld = mkPlayers.playerctld();
 
 	assert.equal(AudioModel.isIgnoredMprisPlayer(speech), true);
 	assert.equal(AudioModel.isIgnoredMprisPlayer(playerctld), true);
@@ -897,28 +858,15 @@ test("AudioModel singleton playback pauses MPRIS for non-MPRIS qualified streams
 	assert.equal(AudioModel.findMprisForStream(mpvStream, [spotify, browser]), null);
 
 	// Seed with Spotify playing (and ignored system MPRIS entries present).
-	let st = AudioModel.reconcileSingletonPlayback(AudioModel.createSingletonState(), [spotify, browser, speech, playerctld], [], 1000, false).nextState;
-
+	const step = makePlaybackHarness();
+	step([spotify, browser, speech, playerctld], [], 1000);
 	// Spotify's own PipeWire stream, a paused browser's lingering stream, and notification/system chimes
 	// must NOT pause Spotify.
-	let r = AudioModel.reconcileSingletonPlayback(
-		st,
-		[spotify, browser, speech, playerctld],
-		[spotifyStream, browserStream, notifyStream, chimeStream],
-		2000,
-		false
-	);
-	same(r.toPause, []);
-	st = r.nextState;
-
+	same(step([spotify, browser, speech, playerctld], [spotifyStream, browserStream, notifyStream, chimeStream], 2000), []);
 	// A qualified non-MPRIS video/game stream (mpv without MPRIS) starts -> pauses Spotify.
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify, browser], [spotifyStream, mpvStream], 3000, false);
-	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
-	st = r.nextState;
-
+	same(step([spotify, browser], [spotifyStream, mpvStream], 3000), ["org.mpris.MediaPlayer2.spotify"]);
 	// Steady-state re-evaluation while mpv keeps playing does not re-trigger pause.
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify, browser], [mpvStream], 4500, false);
-	same(r.toPause, []);
+	same(step([spotify, browser], [mpvStream], 4500), []);
 });
 
 test("AudioModel blocks playback-starting media actions while locked and pauses all playing players on lock", () => {
@@ -934,62 +882,31 @@ test("AudioModel blocks playback-starting media actions while locked and pauses 
 	assert.equal(AudioModel.normalizeMediaAction("Toggle"), "play-pause");
 	assert.equal(AudioModel.normalizeMediaAction("prev"), "previous");
 
-	const spotify = (playing) => mkPlayer("org.mpris.MediaPlayer2.spotify", "Spotify", "spotify", playing);
-	const firefox = (playing) => mkPlayer("org.mpris.MediaPlayer2.firefox.instance42", "Firefox", "firefox", playing);
-	const unpausable = mkPlayer("org.mpris.MediaPlayer2.radio", "Radio", "radio", true, false);
-	const playerctld = mkPlayer("org.mpris.MediaPlayer2.playerctld", "playerctld", "playerctld", true);
+	const { spotify, radio, playerctld } = mkPlayers;
+	const firefox = (playing) => mkPlayers.firefox(playing, "Firefox");
 	const mpvStream = mkStream(14, "mpv", { "application.name": "mpv", "application.process.binary": "mpv", "media.role": "video" });
 
 	// Locking when already paused is a strict no-op (never emits anything to toggle).
-	let st = AudioModel.createSingletonState();
-	let r = AudioModel.reconcileSingletonPlayback(st, [spotify(false), firefox(false)], [], 1000, false, true);
-	same(r.toPause, []);
-	st = r.nextState;
+	same(makePlaybackHarness()([spotify(false), firefox(false)], [], 1000, false, true), []);
 
 	// Locking with multiple MPRIS players playing pauses ALL pausable real players, even during startup seedOnly,
 	// while skipping unpausable and ignored players and tolerating non-MPRIS streams.
-	r = AudioModel.reconcileSingletonPlayback(
-		AudioModel.createSingletonState(),
-		[spotify(true), firefox(true), unpausable, playerctld],
-		[mpvStream],
-		2000,
-		true,
-		true
-	);
+	const step = makePlaybackHarness();
 	same(
-		r.toPause.map((p) => p.dbusName),
+		step([spotify(true), firefox(true), radio(), playerctld()], [mpvStream], 2000, true, true),
 		["org.mpris.MediaPlayer2.spotify", "org.mpris.MediaPlayer2.firefox.instance42"]
 	);
-	st = r.nextState;
-
 	// Burst while slow players have not yet reported stopped does not spam duplicate pauses.
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(true)], [mpvStream], 2100, false, true);
-	same(r.toPause, []);
-	st = r.nextState;
-
+	same(step([spotify(true), firefox(true)], [mpvStream], 2100, false, true), []);
 	// Once stopped, an external attempt to start playback while still locked is paused immediately.
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify(false), firefox(false)], [], 2200, false, true);
-	same(r.toPause, []);
-	st = r.nextState;
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(false)], [], 2300, false, true);
-	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
-	st = r.nextState;
-
+	same(step([spotify(false), firefox(false)], [], 2200, false, true), []);
+	same(step([spotify(true), firefox(false)], [], 2300, false, true), ["org.mpris.MediaPlayer2.spotify"]);
 	// Rapid unlock -> play -> re-lock -> unlock cycle leaves normal singleton playback working cleanly.
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify(false), firefox(false)], [], 2400, false, false);
-	same(r.toPause, []);
-	st = r.nextState;
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(false)], [], 2500, false, false);
-	same(r.toPause, []);
-	st = r.nextState;
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(false)], [], 2550, false, true);
-	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
-	st = r.nextState;
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify(false), firefox(false)], [], 2600, false, false);
-	same(r.toPause, []);
-	st = r.nextState;
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(true)], [], 2700, false, false);
-	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.firefox.instance42"]);
+	same(step([spotify(false), firefox(false)], [], 2400, false, false), []);
+	same(step([spotify(true), firefox(false)], [], 2500, false, false), []);
+	same(step([spotify(true), firefox(false)], [], 2550, false, true), ["org.mpris.MediaPlayer2.spotify"]);
+	same(step([spotify(false), firefox(false)], [], 2600, false, false), []);
+	same(step([spotify(true), firefox(true)], [], 2700, false, false), ["org.mpris.MediaPlayer2.firefox.instance42"]);
 });
 
 test("AudioModel.visibleDevices hides raw mic wrapped behind echo-cancel while preserving external mics and fallback safety", () => {
@@ -1220,107 +1137,53 @@ test("DebugLogModel summarizes entries and formats Error watcher status subtitle
 
 // --- LockHudModel.js ---------------------------------------------------------
 const LockHudModel = loadQmlJs("LockHudModel.js");
+const PowerModel = loadQmlJs("PowerModel.js");
+const busctlJson = (rows) => JSON.stringify({ type: "a(ssssuu)", data: [rows] });
 
 test("LockHudModel formats battery chip state and hides when battery is absent", () => {
 	assert.equal(LockHudModel.formatBattery(false, 80, false, false, false), null);
-	same(LockHudModel.formatBattery(true, 76, false, false, false), {
-		label: "76%",
-		icon: "battery-medium",
-		tone: "normal",
-		percent: 76,
-	});
-	same(LockHudModel.formatBattery(true, 28, false, false, false), {
-		label: "28%",
-		icon: "battery-medium",
-		tone: "warning",
-		percent: 28,
-	});
-	same(LockHudModel.formatBattery(true, 8, false, false, false), {
-		label: "8%",
-		icon: "battery-medium",
-		tone: "critical",
-		percent: 8,
-	});
-	// Charging or plugged suppresses low/critical warning tint.
-	same(LockHudModel.formatBattery(true, 8, true, true, false), {
-		label: "8%",
-		icon: "zap",
-		tone: "charging",
-		percent: 8,
-	});
-	same(LockHudModel.formatBattery(true, 80, true, false, true), {
-		label: "80%",
-		icon: "shield",
-		tone: "normal",
-		percent: 80,
-	});
-	same(LockHudModel.formatBattery(true, 100, true, false, false), {
-		label: "100%",
-		icon: "plug",
-		tone: "normal",
-		percent: 100,
-	});
+	// Normal, warning, critical, and charging/plugged states (charging/plugged suppresses low tint).
+	for (const [args, want] of [
+		[[true, 76, false, false, false], { label: "76%", icon: "battery-medium", tone: "normal", percent: 76 }],
+		[[true, 28, false, false, false], { label: "28%", icon: "battery-medium", tone: "warning", percent: 28 }],
+		[[true, 8, false, false, false], { label: "8%", icon: "battery-medium", tone: "critical", percent: 8 }],
+		[[true, 8, true, true, false], { label: "8%", icon: "zap", tone: "charging", percent: 8 }],
+		[[true, 80, true, false, true], { label: "80%", icon: "shield", tone: "normal", percent: 80 }],
+		[[true, 100, true, false, false], { label: "100%", icon: "plug", tone: "normal", percent: 100 }],
+	]) same(LockHudModel.formatBattery(...args), want);
 	// Out-of-range percentages clamp cleanly.
 	assert.equal(LockHudModel.formatBattery(true, 104.6, false, false, false).label, "100%");
 	assert.equal(LockHudModel.formatBattery(true, -5, false, false, false).label, "0%");
 });
 
 test("LockHudModel formats privacy-safe unread notification badge count", () => {
-	assert.equal(LockHudModel.formatUnreadCount(0), "");
-	assert.equal(LockHudModel.formatUnreadCount(-3), "");
-	assert.equal(LockHudModel.formatUnreadCount(null), "");
-	assert.equal(LockHudModel.formatUnreadCount(1), "1");
-	assert.equal(LockHudModel.formatUnreadCount(99), "99");
-	assert.equal(LockHudModel.formatUnreadCount(100), "99+");
-	assert.equal(LockHudModel.formatUnreadCount(250), "99+");
+	for (const [input, want] of [[0, ""], [-3, ""], [null, ""], [1, "1"], [99, "99"], [100, "99+"], [250, "99+"]])
+		assert.equal(LockHudModel.formatUnreadCount(input), want);
 });
 
-test("LockHudModel filters logind sleep-block inhibitors and ignores delay and awake idle locks", () => {
-	const busctlPayload = JSON.stringify({
-		type: "a(ssssuu)",
-		data: [[
-			["sleep", "hypridle", "Delay sleep", "delay", 1000, 2624],
-			["idle:handle-lid-switch", "awake", "Awake mode", "block", 1000, 1075090],
-			["shutdown", "Chromium", "Saving state", "delay", 1000, 97944],
-		]],
-	});
-	assert.equal(LockHudModel.parseSleepBlockInhibitors(busctlPayload), null);
-	assert.equal(LockHudModel.parseSleepBlockInhibitors(""), null);
-	assert.equal(LockHudModel.parseSleepBlockInhibitors("not-json"), null);
+test("LockHudModel formats logind sleep-block inhibitors and ignores delay and awake idle locks", () => {
+	const working = (raw) => LockHudModel.formatWorkingLabel(PowerModel.parseSleepBlockers(raw).blockers);
+	const idleOnly = busctlJson([
+		["sleep", "hypridle", "Delay sleep", "delay", 1000, 2624],
+		["idle:handle-lid-switch", "awake", "Awake mode", "block", 1000, 1075090],
+		["shutdown", "Chromium", "Saving state", "delay", 1000, 97944],
+	]);
+	for (const raw of [idleOnly, "", "not-json"]) assert.equal(working(raw), "");
 
-	const activePayload = JSON.stringify({
-		type: "a(ssssuu)",
-		data: [[
-			["sleep", "NetworkManager", "Pause networks", "delay", 0, 475],
-			["idle:handle-lid-switch", "awake", "Awake mode", "block", 1000, 1075090],
-			["sleep", "T3 Code", "Agents are working", "block", 1000, 2218601],
-			["sleep:idle", "t3 code", "Duplicate case-insensitive", "block", 1000, 2218602],
-		]],
-	});
-	same(LockHudModel.parseSleepBlockInhibitors(activePayload), {
-		label: "T3 Code working",
-		who: "T3 Code",
-		count: 1,
-	});
+	assert.equal(working(busctlJson([
+		["sleep", "NetworkManager", "Pause networks", "delay", 0, 475],
+		["idle:handle-lid-switch", "awake", "Awake mode", "block", 1000, 1075090],
+		["sleep", "T3 Code", "Agents are working", "block", 1000, 2218601],
+		["sleep:idle", "t3 code", "Duplicate case-insensitive", "block", 1000, 2218602],
+	])), "T3 Code working");
 
-	const multiPayload = JSON.stringify({
-		type: "a(ssssuu)",
-		data: [[
-			["sleep", "T3 Code", "Agents are working", "block", 1000, 10],
-			["handle-lid-switch:sleep", "Backup", "Syncing snapshot", "block", 1000, 11],
-		]],
-	});
-	same(LockHudModel.parseSleepBlockInhibitors(multiPayload), {
-		label: "T3 Code +1 working",
-		who: "T3 Code",
-		count: 2,
-	});
+	assert.equal(working(busctlJson([
+		["sleep", "T3 Code", "Agents are working", "block", 1000, 10],
+		["handle-lid-switch:sleep", "Backup", "Syncing snapshot", "block", 1000, 11],
+	])), "T3 Code +1 working");
 
-	const longNamePayload = JSON.stringify({
-		type: "a(ssssuu)",
-		data: [[["sleep", "Very Long Background Worker Name", "Busy", "block", 1000, 12]]],
-	});
-	assert.equal(LockHudModel.parseSleepBlockInhibitors(longNamePayload).label, "Very Long Backgroun… working");
+	const longName = busctlJson([["sleep", "Very Long Background Worker Name", "Busy", "block", 1000, 12]]);
+	assert.equal(working(longName), "Very Long Backgroun… working");
 });
 
 test("LockHudModel extracts multi-layout keyboard short codes and hides single-layout setups", () => {
@@ -1367,20 +1230,16 @@ test("LockHudModel extracts multi-layout keyboard short codes and hides single-l
 });
 
 // --- PowerModel.js -----------------------------------------------------------
-const PowerModel = loadQmlJs("PowerModel.js");
 
 test("PowerModel.parseSleepBlockers filters to sleep block inhibitors and rejects invalid payloads", () => {
-	const sample = JSON.stringify({
-		type: "a(ssssuu)",
-		data: [[
-			["sleep", "NetworkManager", "Network needs to turn off", "delay", 0, 475],
-			["sleep", "hypridle", "Hypridle wants to delay sleep", "delay", 1000, 2624],
-			["idle:handle-lid-switch", "awake", "Awake mode", "block", 1000, 1075090],
-			["shutdown", "Chromium", "Saving browser state", "block", 1000, 97944],
-			["sleep", "T3 Code", "Agents are working", "block", 1000, 2218601],
-			["sleep:shutdown", "Claude Code", "", "block", 1000, 2218999],
-		]],
-	});
+	const sample = busctlJson([
+		["sleep", "NetworkManager", "Network needs to turn off", "delay", 0, 475],
+		["sleep", "hypridle", "Hypridle wants to delay sleep", "delay", 1000, 2624],
+		["idle:handle-lid-switch", "awake", "Awake mode", "block", 1000, 1075090],
+		["shutdown", "Chromium", "Saving browser state", "block", 1000, 97944],
+		["sleep", "T3 Code", "Agents are working", "block", 1000, 2218601],
+		["sleep:shutdown", "Claude Code", "", "block", 1000, 2218999],
+	]);
 
 	const parsed = PowerModel.parseSleepBlockers(sample);
 	assert.equal(parsed.ok, true);
@@ -1388,18 +1247,15 @@ test("PowerModel.parseSleepBlockers filters to sleep block inhibitors and reject
 		{ who: "T3 Code", why: "Agents are working", label: "T3 Code: Agents are working", pid: 2218601 },
 		{ who: "Claude Code", why: "", label: "Claude Code", pid: 2218999 },
 	]);
-	assert.equal(PowerModel.summarizeBlockers(parsed.blockers), "T3 Code & Claude Code");
-	assert.equal(PowerModel.summarizeBlockers([]), "");
-	assert.equal(PowerModel.summarizeBlockers([{ who: "T3 Code" }, { who: "T3 Code" }]), "T3 Code");
-	assert.equal(
-		PowerModel.summarizeBlockers([{ who: "A" }, { who: "B" }, { who: "C" }, { who: "D" }]),
-		"A, B & 2 more"
-	);
+	for (const [blockers, want] of [
+		[parsed.blockers, "T3 Code & Claude Code"],
+		[[], ""],
+		[[{ who: "T3 Code" }, { who: "T3 Code" }], "T3 Code"],
+		[[{ who: "A" }, { who: "B" }, { who: "C" }, { who: "D" }], "A, B & 2 more"],
+	]) assert.equal(PowerModel.summarizeBlockers(blockers), want);
 
 	// Malformed or empty output returns ok:false so transient probe errors never look clear.
-	same(PowerModel.parseSleepBlockers(""), { ok: false, blockers: [] });
-	same(PowerModel.parseSleepBlockers("not-json"), { ok: false, blockers: [] });
-	same(PowerModel.parseSleepBlockers("{}"), { ok: false, blockers: [] });
+	for (const bad of ["", "not-json", "{}"]) same(PowerModel.parseSleepBlockers(bad), { ok: false, blockers: [] });
 });
 
 test("PowerModel debounces firing across 2 clear polls and guards cancel/re-queue generations", () => {
@@ -1468,27 +1324,16 @@ test("PowerModel debounces firing across 2 clear polls and guards cancel/re-queu
 });
 
 test("PowerModel.executionPlan locks before forced suspend and skips hyprshutdown while locked", () => {
-	const forcedUnlocked = PowerModel.executionPlan("suspend", false, true);
-	assert.equal(forcedUnlocked.mode, "suspend");
-	assert.equal(forcedUnlocked.lockFirst, true);
-	assert.deepEqual([...forcedUnlocked.command], ["systemctl", "suspend", "-i", "--no-ask-password"]);
-
-	const forcedLocked = PowerModel.executionPlan("suspend", true, true);
-	assert.equal(forcedLocked.lockFirst, false);
-	assert.deepEqual([...forcedLocked.command], ["systemctl", "suspend", "-i", "--no-ask-password"]);
-
-	const lockedReboot = PowerModel.executionPlan("reboot", true, false);
-	assert.equal(lockedReboot.mode, "direct");
-	assert.deepEqual([...lockedReboot.command], ["systemctl", "reboot", "--no-wall"]);
-
-	const lockedPoweroff = PowerModel.executionPlan("poweroff", true, false);
-	assert.equal(lockedPoweroff.mode, "direct");
-	assert.deepEqual([...lockedPoweroff.command], ["systemctl", "poweroff", "--no-wall"]);
-
-	const unlockedReboot = PowerModel.executionPlan("reboot", false, false);
-	assert.equal(unlockedReboot.mode, "hyprshutdown");
-	assert.equal(unlockedReboot.postCmd, "systemctl reboot --no-wall");
-
+	for (const [args, want] of [
+		[["suspend", false, true], { mode: "suspend", lockFirst: true, command: ["systemctl", "suspend", "-i", "--no-ask-password"] }],
+		[["suspend", true, true], { mode: "suspend", lockFirst: false, command: ["systemctl", "suspend", "-i", "--no-ask-password"] }],
+		[["reboot", true, false], { mode: "direct", command: ["systemctl", "reboot", "--no-wall"] }],
+		[["poweroff", true, false], { mode: "direct", command: ["systemctl", "poweroff", "--no-wall"] }],
+		[["reboot", false, false], { mode: "hyprshutdown", postCmd: "systemctl reboot --no-wall" }],
+	]) {
+		const plan = PowerModel.executionPlan(...args);
+		for (const [k, v] of Object.entries(want)) same(plan[k], v);
+	}
 	assert.equal(PowerModel.executionPlan("bogus", false, false), null);
 });
 

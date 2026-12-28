@@ -319,6 +319,31 @@ PanelWindow {
 		}
 	}
 
+	component RevealSlot: Item {
+		id: revealRoot
+		property bool shown: false
+		property real gap: 0
+		property real revealed: shown ? 1 : 0
+		default property alias content: revealBox.data
+
+		anchors.verticalCenter: parent.verticalCenter
+		width: (revealBox.implicitWidth + gap) * revealed
+		height: revealBox.implicitHeight
+		visible: revealed > 0
+		opacity: revealed
+		clip: true
+
+		Behavior on revealed {
+			NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
+		}
+
+		Item {
+			id: revealBox
+			implicitWidth: childrenRect.width
+			implicitHeight: childrenRect.height
+		}
+	}
+
 	component Pill: Rectangle {
 		id: pill
 
@@ -336,7 +361,10 @@ PanelWindow {
 		property bool edgeRight: false
 		// Optional hover hint shown beside the special icons.
 		property string hoverHint: ""
+		property string tipText: ""
+		property bool tipEnabled: true
 		readonly property bool hovered: pillArea.containsMouse
+		readonly property bool tipActive: hovered && tipEnabled && tipText !== ""
 		readonly property bool wanted: shown && (icon !== "" || value !== "" || custom)
 		property real revealed: 0
 		default property alias content: pillRow.data
@@ -344,6 +372,12 @@ PanelWindow {
 		signal rightClicked()
 		signal released()
 
+		onTipActiveChanged: {
+			if (tipActive)
+				bar.tipHovered = pill;
+			else if (bar.tipHovered === pill)
+				bar.tipHovered = null;
+		}
 		onHoveredChanged: {
 			if (hoverHint === "")
 				return;
@@ -357,6 +391,10 @@ PanelWindow {
 				bar.specialHint = hoverHint;
 		}
 		Component.onDestruction: {
+			if (bar.tipHovered === pill)
+				bar.tipHovered = null;
+			if (bar.lastTipTarget === pill)
+				bar.lastTipTarget = system;
 			if (hoverHint !== "" && bar.specialHint === hoverHint)
 				bar.specialHint = "";
 		}
@@ -490,56 +528,13 @@ PanelWindow {
 	}
 
 	// One shared tooltip popup for bar modules and tray pills.
-	property Item trayHovered: null
+	property Pill tipHovered: null
 	property Item lastTipTarget: system
 	property string lastTipText: ""
-	readonly property Item activeTipTarget: trayHovered && !trayMenu.visible ? trayHovered
-		: launcherPill.hovered && Prefs.values.barLauncher && Panels.active !== "launcher" ? launcherPill
-		: recPill.hovered && Modes.recording && !(Panels.active === "actions" && Panels.mode === "record") ? recPill
-		: powerPill.hovered && Commands.pendingPowerAction !== "" ? powerPill
-		: callPill.hovered && Modes.inCall ? callPill
-		: audioPill.hovered && Audio.playing && !(Panels.active === "actions" && Panels.mode === "sound") ? audioPill
-		: weatherPill.hovered && Weather.current !== null && Prefs.values.weather && Panels.active !== "weather" ? weatherPill
-		: awakePill.hovered && Modes.awake ? awakePill
-		: debugPill.hovered && Modes.debug && !(Panels.active === "actions" && Panels.mode === "debug") ? debugPill
-		: btPill.hovered && System.btConnected.length > 0 && Panels.active !== "actions" ? btPill
-		: system.hovered && Panels.active !== "actions" ? system
-		: null
-	readonly property string activeTipText: activeTipTarget === launcherPill
-		? (Keybinds.chordFor("Essential: Launcher") ? "Launcher · " + Keybinds.prose(Keybinds.chordFor("Essential: Launcher")) : "Launcher")
-		: activeTipTarget === recPill
-		? "Recording · click for controls · right-click to stop"
-		: activeTipTarget === powerPill
-		? [(Commands.pendingPowerMeta?.pendingLabel ?? "Scheduled power action"), Commands.sleepBlockerSummary !== "" ? "Waiting for " + Commands.sleepBlockerSummary : "Finishing up…", "Click to cancel"].join(" · ")
-		: activeTipTarget === callPill
-		? [Audio.micInUse ? (Audio.inputMuted ? "Mic muted · click to unmute" : "Mic active · click to mute") : "", Modes.camera ? "Camera active" : "", Modes.sharing ? "Screen shared" : ""].filter(t => t !== "").join("\n")
-		: activeTipTarget === audioPill
-		? Audio.playingStreams.map(n => {
-			var title = Audio.streamTitle(n);
-			var sub = Audio.streamSubtitle(n);
-			return sub !== "" ? title + " · " + sub : title;
-		}).concat(Audio.muted ? ["Muted"] : []).join("\n")
-		: activeTipTarget === weatherPill
-		? [Weather.location, Weather.current?.feelsLike ? "Feels like " + Weather.current.feelsLike : ""].filter(t => t !== "").join(" · ") || "Weather"
-		: activeTipTarget === awakePill
-		? "Keep awake · click to turn off"
-		: activeTipTarget === debugPill
-		? "Error watcher · " + (Modes.debugCount === 0 ? "no errors" : Modes.debugErrors + " errors, " + Modes.debugWarnings + " warnings") + " · click: view · right-click: clear"
-		: activeTipTarget === btPill
-		? System.btConnected.map(d => {
-			var pct = System.btBattery(d);
-			return System.btName(d) + (pct >= 0 ? " · " + pct + "%" : "");
-		}).join("\n")
-		: activeTipTarget === system
-			? (Battery.present
-				? [Battery.summary, [Modes.awake ? "Keep awake" : "", Modes.batteryCare ? "Battery care" : ""].filter(t => t !== "").join(" · ")].filter(t => t !== "").join("\n")
-				: [System.wiredUp && !System.wifiUp ? "Ethernet" : System.wifi ? System.wifiStatus : (System.online ? "Ethernet" : "Disconnected"), Modes.awake ? "Keep awake" : ""].filter(t => t !== "").join(" · "))
-		: activeTipTarget === trayHovered && trayHovered?.modelData
-			? (trayHovered.modelData.tooltipTitle || trayHovered.modelData.title || trayHovered.modelData.id || "")
-		: ""
-	onActiveTipTargetChanged: {
-		if (activeTipTarget)
-			lastTipTarget = activeTipTarget;
+	readonly property string activeTipText: tipHovered?.tipText ?? ""
+	onTipHoveredChanged: {
+		if (tipHovered)
+			lastTipTarget = tipHovered;
 	}
 	onActiveTipTextChanged: {
 		if (activeTipText !== "")
@@ -548,7 +543,7 @@ PanelWindow {
 
 	BarTip {
 		target: bar.lastTipTarget
-		shown: bar.activeTipTarget !== null
+		shown: bar.tipHovered !== null
 		text: bar.lastTipText
 	}
 
@@ -590,8 +585,7 @@ PanelWindow {
 				id: corner
 				required property int index
 				readonly property real r: Theme.roundingShown
-				readonly property real power: Theme.ui.rounding.power ?? 2
-				readonly property real k: r * (1 - (8 * Math.pow(2, -1 / Math.max(1, power)) - 4) / 3)
+				readonly property real k: Theme.squircleHandle(r, Theme.ui.rounding.power ?? 2)
 				readonly property bool leftSide: index === 0
 
 				x: leftSide ? 0 : parent.width - width
@@ -635,7 +629,6 @@ PanelWindow {
 
 	Item {
 		id: strip
-		readonly property real ratio: Math.max(1, QsWindow.window?.devicePixelRatio ?? Screen.devicePixelRatio)
 		x: Theme.barMarginX
 		y: bar.bottom
 			? parent.height - Theme.barHeight - Theme.barMarginY + (1 - bar.shown) * bar.bandHeight
@@ -656,6 +649,8 @@ PanelWindow {
 				textColor: isActive ? Theme.accentBlue : Theme.textMain
 				isActive: Panels.active === "launcher"
 				panel: "launcher"
+				tipEnabled: shown && !isActive
+				tipText: Keybinds.chordFor("Essential: Launcher") ? "Launcher · " + Keybinds.prose(Keybinds.chordFor("Essential: Launcher")) : "Launcher"
 				onActivated: Panels.toggle("launcher", "apps")
 			}
 
@@ -1036,18 +1031,8 @@ PanelWindow {
 					required property SystemTrayItem modelData
 
 					custom: true
-					onHoveredChanged: {
-						if (hovered)
-							bar.trayHovered = trayPill;
-						else if (bar.trayHovered === trayPill)
-							bar.trayHovered = null;
-					}
-					Component.onDestruction: {
-						if (bar.trayHovered === trayPill)
-							bar.trayHovered = null;
-						if (bar.lastTipTarget === trayPill)
-							bar.lastTipTarget = system;
-					}
+					tipEnabled: !trayMenu.visible
+					tipText: modelData ? (modelData.tooltipTitle || modelData.title || modelData.id || "") : ""
 					onActivated: modelData.onlyMenu ? showMenu() : modelData.activate()
 					onRightClicked: modelData.hasMenu ? showMenu() : modelData.secondaryActivate()
 
@@ -1070,6 +1055,8 @@ PanelWindow {
 				tone: Theme.critical
 				isActive: true
 				panel: "actions"
+				tipEnabled: shown && !(Panels.active === "actions" && Panels.mode === "record")
+				tipText: "Recording · click for controls · right-click to stop"
 				onActivated: Panels.toggle("actions", "record")
 				onRightClicked: Modes.stopRecording()
 
@@ -1107,6 +1094,8 @@ PanelWindow {
 				isActive: true
 				tone: (meta?.danger ?? false) ? Theme.critical : Theme.warning
 				textColor: (meta?.danger ?? false) ? Theme.critical : Theme.warning
+				tipEnabled: shown
+				tipText: [(meta?.pendingLabel ?? "Scheduled power action"), Commands.sleepBlockerSummary !== "" ? "Waiting for " + Commands.sleepBlockerSummary : "Finishing up…", "Click to cancel"].join(" · ")
 				onActivated: Commands.cancelPendingPower(true)
 				onRightClicked: Commands.cancelPendingPower(true)
 			}
@@ -1120,6 +1109,8 @@ PanelWindow {
 				isActive: live || Modes.camera || Modes.sharing
 				tone: live ? Theme.critical : Theme.accentPurple
 				interactive: Audio.micInUse
+				tipEnabled: shown
+				tipText: [Audio.micInUse ? (Audio.inputMuted ? "Mic muted · click to unmute" : "Mic active · click to mute") : "", Modes.camera ? "Camera active" : "", Modes.sharing ? "Screen shared" : ""].filter(t => t !== "").join("\n")
 				onActivated: Audio.toggleCallMute()
 
 				LineIcon {
@@ -1163,6 +1154,12 @@ PanelWindow {
 				tone: Theme.accentBlue
 				textColor: soundOpen ? Theme.accentBlue : (Audio.muted ? Theme.textDim : Theme.accentGreen)
 				panel: "actions"
+				tipEnabled: shown && !soundOpen
+				tipText: Audio.playingStreams.map(n => {
+					var title = Audio.streamTitle(n);
+					var sub = Audio.streamSubtitle(n);
+					return sub !== "" ? title + " · " + sub : title;
+				}).concat(Audio.muted ? ["Muted"] : []).join("\n")
 				onActivated: Panels.toggle("actions", "sound")
 				onRightClicked: Audio.togglePrimaryPlayback()
 
@@ -1185,31 +1182,15 @@ PanelWindow {
 						Repeater {
 							model: Audio.playingIcons
 
-							delegate: Item {
-								id: srcBadge
+							delegate: AppIcon {
 								required property var modelData
 								anchors.verticalCenter: parent.verticalCenter
-								width: 15
-								height: 15
-
-								IconImage {
-									anchors.centerIn: parent
-									visible: srcBadge.modelData.icon !== ""
-									implicitSize: 15
-									backer.sourceSize: actualSize > 0
-										? Qt.size(Math.ceil(actualSize * strip.ratio), Math.ceil(actualSize * strip.ratio))
-										: Qt.size(0, 0)
-									source: srcBadge.modelData.icon
-									asynchronous: true
-								}
-
-								LineIcon {
-									anchors.centerIn: parent
-									visible: srcBadge.modelData.icon === ""
-									name: "music"
-									size: 14
-									color: audioPill.textColor
-								}
+								source: modelData.icon
+								lineIcon: "music"
+								iconSize: 15
+								lineSize: 14
+								color: audioPill.textColor
+								hiDpi: true
 							}
 						}
 
@@ -1273,6 +1254,8 @@ PanelWindow {
 				value: Weather.current ? Weather.current.tempNum + "°" : ""
 				isActive: Panels.active === "weather"
 				panel: "weather"
+				tipEnabled: shown && !isActive
+				tipText: [Weather.location, Weather.current?.feelsLike ? "Feels like " + Weather.current.feelsLike : ""].filter(t => t !== "").join(" · ") || "Weather"
 				onActivated: Panels.toggle("weather")
 			}
 
@@ -1280,6 +1263,8 @@ PanelWindow {
 				id: awakePill
 				shown: Modes.awake
 				icon: "coffee"
+				tipEnabled: shown
+				tipText: "Keep awake · click to turn off"
 				onActivated: Commands.run("awake")
 			}
 
@@ -1292,6 +1277,8 @@ PanelWindow {
 				tone: Modes.debugErrors > 0 ? Theme.critical : Theme.warning
 				textColor: Modes.debugErrors > 0 ? Theme.critical : Modes.debugWarnings > 0 ? Theme.warning : Theme.textDim
 				panel: "actions"
+				tipEnabled: shown && !isActive
+				tipText: "Error watcher · " + (Modes.debugCount === 0 ? "no errors" : Modes.debugErrors + " errors, " + Modes.debugWarnings + " warnings") + " · click: view · right-click: clear"
 				onActivated: Panels.toggle("actions", "debug")
 				onRightClicked: Modes.clearDebugLog()
 			}
@@ -1302,6 +1289,11 @@ PanelWindow {
 				icon: System.btIcon
 				isActive: Panels.active === "actions" && Panels.mode === "bluetooth"
 				panel: "actions"
+				tipEnabled: shown && Panels.active !== "actions"
+				tipText: System.btConnected.map(d => {
+					var pct = System.btBattery(d);
+					return System.btName(d) + (pct >= 0 ? " · " + pct + "%" : "");
+				}).join("\n")
 				onActivated: Panels.toggle("actions", "bluetooth")
 			}
 
@@ -1318,6 +1310,10 @@ PanelWindow {
 					&& !(Modes.recording && Panels.mode === "record")
 					&& !(audioPill.shown && Panels.mode === "sound")
 				panel: "actions"
+				tipEnabled: Panels.active !== "actions"
+				tipText: Battery.present
+					? [Battery.summary, [Modes.awake ? "Keep awake" : "", Modes.batteryCare ? "Battery care" : ""].filter(t => t !== "").join(" · ")].filter(t => t !== "").join("\n")
+					: [System.wiredUp && !System.wifiUp ? "Ethernet" : System.wifi ? System.wifiStatus : (System.online ? "Ethernet" : "Disconnected"), Modes.awake ? "Keep awake" : ""].filter(t => t !== "").join(" · ")
 				onActivated: Panels.active === "actions" && (Panels.mode === "bluetooth" || (Modes.recording && Panels.mode === "record") || (audioPill.shown && Panels.mode === "sound")) ? Panels.open("actions") : Panels.toggle("actions")
 
 				// Only when down; online, only with no battery indicator to open Actions by.
@@ -1334,22 +1330,11 @@ PanelWindow {
 					anchors.verticalCenter: parent.verticalCenter
 					visible: system.showBattery
 
-					Item {
-						id: chargeBolt
-						property real revealed: !system.showBatteryIcon && system.showBatteryPercent && Battery.plugged ? 1 : 0
-						anchors.verticalCenter: parent.verticalCenter
-						width: (boltIcon.width + 4) * revealed
-						height: boltIcon.height
-						visible: revealed > 0
-						opacity: revealed
-						clip: true
-
-						Behavior on revealed {
-							NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
-						}
+					RevealSlot {
+						shown: !system.showBatteryIcon && system.showBatteryPercent && Battery.plugged
+						gap: 4
 
 						LineIcon {
-							id: boltIcon
 							readonly property bool careHeld: Modes.batteryCare && !Battery.charging
 							name: careHeld ? "shield" : "zap"
 							size: 14
@@ -1358,22 +1343,11 @@ PanelWindow {
 					}
 
 					// Expands to the left of the battery icon, matching how the date expands left of the clock.
-					Item {
-						id: batteryNumber
-						property real revealed: system.showBatteryPercent ? 1 : 0
-						anchors.verticalCenter: parent.verticalCenter
-						width: (batteryText.implicitWidth + 6 * batteryIconWrap.revealed) * revealed
-						height: batteryText.implicitHeight
-						visible: revealed > 0
-						opacity: revealed
-						clip: true
-
-						Behavior on revealed {
-							NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
-						}
+					RevealSlot {
+						shown: system.showBatteryPercent
+						gap: 6 * batteryIconWrap.revealed
 
 						StyledText {
-							id: batteryText
 							text: Battery.percent + "%"
 							tabular: true
 							font.pixelSize: Theme.fontSizeBar
@@ -1382,22 +1356,11 @@ PanelWindow {
 						}
 					}
 
-					Item {
+					RevealSlot {
 						id: batteryIconWrap
-						property real revealed: system.showBatteryIcon ? 1 : 0
-						anchors.verticalCenter: parent.verticalCenter
-						width: batteryIcon.width * revealed
-						height: batteryIcon.height
-						visible: revealed > 0
-						opacity: revealed
-						clip: true
-
-						Behavior on revealed {
-							NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
-						}
+						shown: system.showBatteryIcon
 
 						BatteryIcon {
-							id: batteryIcon
 							color: batteryRow.tint
 						}
 					}
@@ -1432,44 +1395,22 @@ PanelWindow {
 					anchors.verticalCenter: parent.verticalCenter
 					spacing: 0
 
-					Item {
-						id: weekdayWrap
-						property real revealed: clock.showWeekday ? 1 : 0
-						anchors.verticalCenter: parent.verticalCenter
-						width: (weekdayText.implicitWidth + 5) * revealed
-						height: weekdayText.implicitHeight
-						visible: revealed > 0
-						opacity: revealed
-						clip: true
-
-						Behavior on revealed {
-							NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
-						}
+					RevealSlot {
+						shown: clock.showWeekday
+						gap: 5
 
 						StyledText {
-							id: weekdayText
 							text: Panels.now.toLocaleDateString(Qt.locale(), "ddd")
 							font.bold: true
 							font.pixelSize: Theme.fontSizeBar
 						}
 					}
 
-					Item {
-						id: dayWrap
-						property real revealed: clock.showDate ? 1 : 0
-						anchors.verticalCenter: parent.verticalCenter
-						width: (dayText.implicitWidth + 10) * revealed
-						height: dayText.implicitHeight
-						visible: revealed > 0
-						opacity: revealed
-						clip: true
-
-						Behavior on revealed {
-							NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
-						}
+					RevealSlot {
+						shown: clock.showDate
+						gap: 10
 
 						StyledText {
-							id: dayText
 							text: Panels.now.toLocaleDateString(Qt.locale(), "d MMM")
 							font.bold: true
 							font.pixelSize: Theme.fontSizeBar

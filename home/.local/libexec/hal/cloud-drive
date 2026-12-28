@@ -42,39 +42,27 @@ CLOUDS: list[tuple[str, str, str, str]] = [
 
 GOOGLE_CLIENT_ID_RE = re.compile(r"^\d+-[0-9a-zA-Z_-]+\.apps\.googleusercontent\.com$")
 NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]*$")
+_STYLES = {"bold": "1", "dim": "2", "blue": "34", "green": "32", "yellow": "33"}
 
 
-def _ansi(code: str) -> str:
-    return code if sys.stdout.isatty() else ""
-
-
-def _style(text: str, code: str) -> str:
-    prefix = _ansi(code)
-    return f"{prefix}{text}\033[0m" if prefix else text
-
-
-def bold(text: str) -> str:
-    return _style(text, "\033[1m")
-
-
-def dim(text: str) -> str:
-    return _style(text, "\033[2m")
-
-
-def blue(text: str) -> str:
-    return _style(text, "\033[34m")
-
-
-def green(text: str) -> str:
-    return _style(text, "\033[32m")
-
-
-def yellow(text: str) -> str:
-    return _style(text, "\033[33m")
+def _style(text: str, name: str) -> str:
+    return f"\033[{_STYLES[name]}m{text}\033[0m" if sys.stdout.isatty() else text
 
 
 def die(message: str) -> None:
     sys.exit(f"cloud-drive: {message}")
+
+
+def _require_tty(message: str) -> None:
+    if not sys.stdin.isatty():
+        die(message)
+
+
+def _run_rclone_auth(argv: list[str]) -> bool:
+    try:
+        return subprocess.run(argv).returncode == 0
+    except KeyboardInterrupt:
+        return False
 
 
 def unit(name: str) -> str:
@@ -178,10 +166,8 @@ def list_drives() -> None:
         state = "" if active else f" (not mounted: journalctl --user -u {unit(name)})"
         print(f"{name:<16} {HOME / name}{state}")
         if shared_client(name, config):
-            print(
-                f"{'':<16} {yellow('uses rclone shared Google client (retired/throttled):')} "
-                f"cloud-drive client {name}"
-            )
+            warn = _style("uses rclone shared Google client (retired/throttled):", "yellow")
+            print(f"{'':<16} {warn} cloud-drive client {name}")
     if not found:
         print("No cloud drives configured yet. Run: hal cloud add")
 
@@ -193,84 +179,73 @@ def open_page(url: str) -> None:
 
 def prompt(text: str, default: str = "") -> str:
     suffix = f" [{default}]" if default else ""
-    value = input(f"{text}{suffix}: ").strip()
-    return value or default
+    return input(f"{text}{suffix}: ").strip() or default
+
+
+GOOGLE_SETUP_STEPS = (
+    (
+        "Create a project",
+        f"{CONSOLE}/projectcreate",
+        "Name it anything (e.g. linux-drive) -> Create -> select it in the top bar.",
+    ),
+    ("Enable Google Drive API", f"{CONSOLE}/apis/library/drive.googleapis.com", "Click Enable."),
+    (
+        "Google Auth Platform (the annoying part)",
+        f"{CONSOLE}/auth/overview",
+        "1) Click Get started:\n"
+        "        - App Information: any name + your email -> Next\n"
+        "        - Audience: External -> Next\n"
+        "        - Contact Information: your email -> Next\n"
+        "        - Finish: tick 'I agree' -> Continue -> Create\n"
+        "     2) Left menu -> Branding (required to unlock Publish):\n"
+        "        - Home page: https://example.com\n"
+        "        - Privacy policy: https://example.com/privacy\n"
+        "        - Authorized domains -> + Add domain: example.com -> Save\n"
+        "        (Google doesn't check these for a personal unverified app)\n"
+        "     3) Left menu -> Audience -> Publish app -> Confirm\n"
+        "        (safe: nobody gets access to your Drive; this just stops 7-day token expiry;\n"
+        "        ignore any 'verification' banner).",
+    ),
+    (
+        "Create Desktop OAuth client",
+        f"{CONSOLE}/auth/clients/create",
+        "Application type: Desktop app -> Create -> copy Client ID & Client secret\n"
+        "     (if you close the popup, open Clients in the left menu and click your client).",
+    ),
+)
 
 
 def ask_google_client(known: tuple[str, str] | None = None) -> tuple[str, str]:
-    if not sys.stdin.isatty():
-        die("Google Drive needs your personal OAuth client ID; run 'hal cloud add' in a terminal")
-
+    _require_tty("Google Drive needs your personal OAuth client ID; run 'hal cloud add' in a terminal")
     if known:
         cid, sec = known
-        print(f"\nFound saved Google OAuth client: {dim(cid)}")
-        choice = prompt("Reuse this client? (Y/n)", "Y").lower()
-        if choice in ("", "y", "yes"):
+        print(f"\nFound saved Google OAuth client: {_style(cid, 'dim')}")
+        if prompt("Reuse this client? (Y/n)", "Y").lower() in ("", "y", "yes"):
             return cid, sec
 
-    steps = [
-        (
-            "Create a project",
-            f"{CONSOLE}/projectcreate",
-            "Name it anything (e.g. linux-drive) -> Create -> select it in the top bar.",
-        ),
-        (
-            "Enable Google Drive API",
-            f"{CONSOLE}/apis/library/drive.googleapis.com",
-            "Click Enable.",
-        ),
-        (
-            "Google Auth Platform (the annoying part)",
-            f"{CONSOLE}/auth/overview",
-            "1) Click Get started:\n"
-            "        - App Information: any name + your email -> Next\n"
-            "        - Audience: External -> Next\n"
-            "        - Contact Information: your email -> Next\n"
-            "        - Finish: tick 'I agree' -> Continue -> Create\n"
-            "     2) Left menu -> Branding (required to unlock Publish):\n"
-            "        - Home page: https://example.com\n"
-            "        - Privacy policy: https://example.com/privacy\n"
-            "        - Authorized domains -> + Add domain: example.com -> Save\n"
-            "        (Google doesn't check these for a personal unverified app)\n"
-            "     3) Left menu -> Audience -> Publish app -> Confirm\n"
-            "        (safe: nobody gets access to your Drive; this just stops 7-day token expiry;\n"
-            "        ignore any 'verification' banner).",
-        ),
-        (
-            "Create Desktop OAuth client",
-            f"{CONSOLE}/auth/clients/create",
-            "Application type: Desktop app -> Create -> copy Client ID & Client secret\n"
-            "     (if you close the popup, open Clients in the left menu and click your client).",
-        ),
-    ]
-
-    print(f"\n{bold('Google Drive: 2-minute one-time personal OAuth setup')}")
+    print(f"\n{_style('Google Drive: 2-minute one-time personal OAuth setup', 'bold')}")
     print(
         "Google blocks shared open-source client IDs, so each user uses their own free Google Cloud\n"
         "project. It is saved locally and reused automatically for future drives.\n"
     )
-    for i, (title, url, detail) in enumerate(steps, 1):
-        print(f"  {blue(f'{i}/4')} {bold(title)}")
-        print(f"     {detail}")
-        print(f"     {dim(url)}")
-        ans = input("     Press Enter to open in browser (or 's' to skip opening): ").strip().lower()
-        if ans != "s":
+    for i, (title, url, detail) in enumerate(GOOGLE_SETUP_STEPS, 1):
+        print(f"  {_style(f'{i}/4', 'blue')} {_style(title, 'bold')}\n     {detail}\n     {_style(url, 'dim')}")
+        if input("     Press Enter to open in browser (or 's' to skip opening): ").strip().lower() != "s":
             open_page(url)
         print()
 
     while True:
         cid = input("Client ID (ends in .apps.googleusercontent.com): ").strip().strip("\"'")
         sec = getpass.getpass("Client secret (hidden, starts with GOCSPX-): ").strip().strip("\"'")
-        err = validate_google_credentials(cid, sec)
-        if err:
-            print(yellow(err))
+        if err := validate_google_credentials(cid, sec):
+            print(_style(err, "yellow"))
             continue
         break
 
     save_client(cid, sec)
     print(
-        f"\n{yellow('Heads up:')} Google will show \"Google hasn't verified this app\" — it's your own app.\n"
-        f"Click {bold('Advanced')} -> {bold('Go to <your app> (unsafe)')} to finish signing in.\n"
+        f"\n{_style('Heads up:', 'yellow')} Google will show \"Google hasn't verified this app\" — it's your own app.\n"
+        f"Click {_style('Advanced', 'bold')} -> {_style('Go to <your app> (unsafe)', 'bold')} to finish signing in.\n"
     )
     return cid, sec
 
@@ -278,17 +253,13 @@ def ask_google_client(known: tuple[str, str] | None = None) -> tuple[str, str]:
 def google_args(kind: str, config: dict[str, dict[str, str]]) -> list[str]:
     known = own_client(config)
     cid, sec = known if known and not sys.stdin.isatty() else ask_google_client(known)
-    args = [f"client_id={cid}", f"client_secret={sec}"]
-    if kind == "drive":
-        args.append("scope=drive")
-    return args
+    return [f"client_id={cid}", f"client_secret={sec}", *(["scope=drive"] if kind == "drive" else [])]
 
 
 def webdav_args() -> list[str]:
-    if not sys.stdin.isatty():
-        die("WebDAV/Nextcloud setup needs an interactive terminal")
-    print(f"\n{bold('Nextcloud / WebDAV setup')}")
-    print(dim("Tip: for Nextcloud, just paste your base URL (e.g. https://cloud.example.com) and use an App Password."))
+    _require_tty("WebDAV/Nextcloud setup needs an interactive terminal")
+    print(f"\n{_style('Nextcloud / WebDAV setup', 'bold')}")
+    print(_style("Tip: for Nextcloud, just paste your base URL (e.g. https://cloud.example.com) and use an App Password.", "dim"))
     raw_url = prompt("Server URL")
     user = prompt("Username")
     password = getpass.getpass("Password / App password (hidden): ").strip()
@@ -300,26 +271,22 @@ def webdav_args() -> list[str]:
 
 
 def protondrive_args() -> list[str]:
-    if not sys.stdin.isatty():
-        die("Proton Drive setup needs an interactive terminal")
-    print(f"\n{bold('Proton Drive setup')}")
+    _require_tty("Proton Drive setup needs an interactive terminal")
+    print(f"\n{_style('Proton Drive setup', 'bold')}")
     user = prompt("Proton email / username")
     password = getpass.getpass("Proton password (hidden): ").strip()
     otp = prompt("2FA code (leave blank if disabled)")
     if not user or not password:
         die("username and password are required")
-    args = [f"username={user}", f"password={password}"]
-    if otp:
-        args.append(f"2fa={otp}")
-    return args
+    return [f"username={user}", f"password={password}", *([f"2fa={otp}"] if otp else [])]
 
 
 def ask_interactive() -> tuple[str, str] | None:
     config = remotes()
-    print(f"\n{bold('Connect a cloud drive')}")
-    print(dim("Mounts as ~/Folder via rclone. Files download on open and uploads sync in seconds.\n"))
+    print(f"\n{_style('Connect a cloud drive', 'bold')}")
+    print(_style("Mounts as ~/Folder via rclone. Files download on open and uploads sync in seconds.\n", "dim"))
     for i, (title, _, _, hint) in enumerate(CLOUDS, 1):
-        print(f"  {blue(str(i))}. {bold(title)}  {dim(f'— {hint}')}")
+        print(f"  {_style(str(i), 'blue')}. {_style(title, 'bold')}  {_style(f'— {hint}', 'dim')}")
     print()
 
     while True:
@@ -329,14 +296,13 @@ def ask_interactive() -> tuple[str, str] | None:
         if raw.isdigit() and 1 <= int(raw) <= len(CLOUDS):
             title, kind, fallback_name, _ = CLOUDS[int(raw) - 1]
             break
-        print(yellow(f"Enter a number between 1 and {len(CLOUDS)}."))
+        print(_style(f"Enter a number between 1 and {len(CLOUDS)}.", "yellow"))
 
     if kind == "other":
         print("\nStarting interactive rclone config. Create your remote, then we'll mount it here.")
         before = set(remotes())
         subprocess.run(["rclone", "config"])
-        after = set(remotes())
-        created = sorted(after - before)
+        created = sorted(set(remotes()) - before)
         if not created:
             die("no new rclone remote created")
         name = created[0] if len(created) == 1 else prompt(f"Remote to mount ({', '.join(created)})", created[0])
@@ -346,21 +312,38 @@ def ask_interactive() -> tuple[str, str] | None:
     while True:
         name = prompt(f"Folder name in ~ for {title}", default_name)
         if name in config:
-            print(yellow(f"rclone already has a remote '{name}': pick another name (or use --from {name})"))
+            print(_style(f"rclone already has a remote '{name}': pick another name (or use --from {name})", "yellow"))
             continue
-        err = bad_name(name, config)
-        if err:
-            print(yellow(err))
+        if err := bad_name(name, config):
+            print(_style(err, "yellow"))
             continue
         return name, kind
+
+
+def _create_remote(name: str, kind: str, config: dict[str, dict[str, str]]) -> None:
+    if kind in GOOGLE_TYPES:
+        extra = google_args(kind, config)
+    elif kind == "webdav":
+        extra = webdav_args()
+    elif kind == "protondrive":
+        extra = protondrive_args()
+    else:
+        extra = []
+
+    if kind in OAUTH_TYPES:
+        title = next((t for t, k, _, _ in CLOUDS if k == kind), kind)
+        print(f"Sign in to {title} in the browser that opens...")
+    done = _run_rclone_auth(["rclone", "config", "create", name, kind, *extra])
+    if not done or (kind in OAUTH_TYPES and not remotes().get(name, {}).get("token")):
+        subprocess.run(["rclone", "config", "delete", name], capture_output=True)
+        die(f"sign-in did not complete, nothing added (retry: hal cloud add {name} {kind})")
 
 
 def add(name: str, kind: str = "drive", source: str = "") -> None:
     if not shutil.which("rclone"):
         die("rclone is not installed (sudo pacman -S rclone fuse3)")
     config = remotes()
-    err = bad_name(name, config)
-    if err:
+    if err := bad_name(name, config):
         die(err)
     if source and source not in config:
         die(f"rclone has no remote '{source}' (available: {', '.join(config) or 'none'})")
@@ -370,31 +353,12 @@ def add(name: str, kind: str = "drive", source: str = "") -> None:
     elif source:
         subprocess.run(["rclone", "config", "create", name, "alias", f"remote={source}:"], check=True, capture_output=True)
     else:
-        if kind in GOOGLE_TYPES:
-            extra = google_args(kind, config)
-        elif kind == "webdav":
-            extra = webdav_args()
-        elif kind == "protondrive":
-            extra = protondrive_args()
-        else:
-            extra = []
-
-        if kind in OAUTH_TYPES:
-            title = next((t for t, k, _, _ in CLOUDS if k == kind), kind)
-            print(f"Sign in to {title} in the browser that opens...")
-        try:
-            done = subprocess.run(["rclone", "config", "create", name, kind, *extra]).returncode == 0
-        except KeyboardInterrupt:
-            done = False
-
-        if not done or (kind in OAUTH_TYPES and not remotes().get(name, {}).get("token")):
-            subprocess.run(["rclone", "config", "delete", name], capture_output=True)
-            die(f"sign-in did not complete, nothing added (retry: hal cloud add {name} {kind})")
+        _create_remote(name, kind, config)
 
     (HOME / name).mkdir(exist_ok=True)
     if not systemctl("enable", "--now", unit(name)):
         die(f"{name} failed to mount (check: journalctl --user -u {unit(name)})")
-    print(f"{green('✓')} Mounted {name} at {HOME / name}")
+    print(f"{_style('✓', 'green')} Mounted {name} at {HOME / name}")
 
 
 def migrate_client(name: str) -> None:
@@ -408,15 +372,12 @@ def migrate_client(name: str) -> None:
     for m in mounts:
         systemctl("stop", unit(m))
     print(f"Sign in to {base} again in the browser that opens...")
-    try:
-        done = subprocess.run(["rclone", "config", "update", base, *extra]).returncode == 0
-    except KeyboardInterrupt:
-        done = False
+    done = _run_rclone_auth(["rclone", "config", "update", base, *extra])
     for m in mounts:
         systemctl("start", unit(m))
     if not done:
         die(f"sign-in did not complete; {base} kept its previous credentials")
-    print(f"{green('✓')} Updated {base} to your personal Google OAuth client")
+    print(f"{_style('✓', 'green')} Updated {base} to your personal Google OAuth client")
 
 
 def remove(name: str) -> None:
@@ -425,17 +386,30 @@ def remove(name: str) -> None:
         (HOME / name).rmdir()
     if subprocess.run(["rclone", "config", "delete", name], capture_output=True).returncode != 0:
         die(f"rclone has no remote '{name}'")
-    print(f"{green('✓')} Removed {name} locally (cloud files were not touched)")
+    print(f"{_style('✓', 'green')} Removed {name} locally (cloud files were not touched)")
 
 
 def print_help() -> None:
-    lines = Path(__file__).read_text(encoding="utf-8").splitlines()[1:]
     help_lines: list[str] = []
-    for line in lines:
+    for line in Path(__file__).read_text(encoding="utf-8").splitlines()[1:]:
         if not line.startswith("#"):
             break
         help_lines.append(line[2:] if line.startswith("# ") else line[1:])
     print("\n".join(help_lines))
+
+
+def _cmd_add(args: list[str]) -> None:
+    if not args:
+        _require_tty("usage: cloud-drive add NAME [TYPE | --from REMOTE]")
+        if picked := ask_interactive():
+            add(*picked)
+        return
+    if args[1:2] == ["--from"]:
+        if len(args) < 3:
+            die(f"--from needs an existing remote ({', '.join(remotes()) or 'none yet'})")
+        add(args[0], source=args[2])
+    else:
+        add(args[0], *args[1:2])
 
 
 def main() -> None:
@@ -446,19 +420,8 @@ def main() -> None:
             print_help()
         elif command == "list":
             list_drives()
-        elif command == "add" and not args:
-            if not sys.stdin.isatty():
-                die("usage: cloud-drive add NAME [TYPE | --from REMOTE]")
-            picked = ask_interactive()
-            if picked:
-                add(*picked)
         elif command == "add":
-            if args[1:2] == ["--from"]:
-                if len(args) < 3:
-                    die(f"--from needs an existing remote ({', '.join(remotes()) or 'none yet'})")
-                add(args[0], source=args[2])
-            else:
-                add(args[0], *args[1:2])
+            _cmd_add(args)
         elif command == "client" and len(args) == 1:
             migrate_client(args[0])
         elif command == "remove" and len(args) == 1:

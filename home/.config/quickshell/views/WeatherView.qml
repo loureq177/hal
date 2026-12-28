@@ -2,7 +2,6 @@ import ".."
 import "../widgets"
 import "../WeatherModel.js" as WeatherModel
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
 
@@ -39,26 +38,16 @@ Drawer {
 			Weather.refresh();
 			event.accepted = true;
 		} else if (event.key === Qt.Key_S && !event.isAutoRepeat) {
-			Panels.open("launcher", "settings", { query: "weather city" });
+			Panels.open("launcher", "settings", { query: "weather city", back: { panel: "weather" } });
 			event.accepted = true;
 		}
 	}
 
-	Flickable {
+	Scrollable {
 		id: weatherFlick
 		anchors.fill: parent
-		contentWidth: width
 		contentHeight: weatherCol.implicitHeight
 		interactive: contentHeight > height + 1
-		clip: true
-		boundsBehavior: Flickable.StopAtBounds
-		ScrollBar.vertical: ThinScrollBar {}
-
-		WheelScroll {
-			flickable: weatherFlick
-			visible: weatherFlick.interactive
-			enabled: weatherFlick.interactive
-		}
 
 		Column {
 			id: weatherCol

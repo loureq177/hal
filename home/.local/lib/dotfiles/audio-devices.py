@@ -13,12 +13,13 @@ from typing import Any, NamedTuple
 sys.dont_write_bytecode = True
 
 ECHO_CANCEL_RE = re.compile(r"^echo[-_]cancel", re.IGNORECASE)
+_HEADPHONE_DESC_RE = re.compile(r"headphone|headset|earbud|airpod")
+_WEBCAM_DESC_RE = re.compile(r"\b(?:webcam|camera)\b")
 
 
 def active_port(node: dict[str, Any]) -> dict[str, Any] | None:
     ports = node.get("ports") or []
-    active_name = node.get("active_port")
-    if active_name:
+    if active_name := node.get("active_port"):
         for p in ports:
             if p.get("name") == active_name:
                 return p
@@ -47,31 +48,19 @@ def classify_icon(node: dict[str, Any], is_sink: bool) -> str:
     desc = str(node.get("description") or "").lower()
 
     if is_sink:
+        haystack = f"{port_name} {icon_name}"
         if (
             port_type in ("headphones", "headset", "handsfree")
-            or "headphone" in port_name
-            or "headset" in port_name
             or form_factor in ("headphone", "headset", "hands-free")
-            or "headphone" in icon_name
-            or "headset" in icon_name
-            or re.search(r"headphone|headset|earbud|airpod", desc)
+            or any(k in haystack for k in ("headphone", "headset"))
+            or _HEADPHONE_DESC_RE.search(desc)
         ):
             return "headphones"
-        if (
-            port_type in ("hdmi", "tv", "displayport")
-            or "hdmi" in port_name
-            or form_factor == "tv"
-            or "display" in icon_name
-        ):
+        if port_type in ("hdmi", "tv", "displayport") or "hdmi" in port_name or form_factor == "tv" or "display" in icon_name:
             return "monitor"
         return "speaker"
 
-    if (
-        form_factor == "webcam"
-        or "camera" in icon_name
-        or "webcam" in icon_name
-        or re.search(r"\b(webcam|camera)\b", desc)
-    ):
+    if form_factor == "webcam" or any(k in icon_name for k in ("camera", "webcam")) or _WEBCAM_DESC_RE.search(desc):
         return "webcam"
     if port_type in ("headset", "handsfree") or form_factor in ("headset", "hands-free") or "headset" in icon_name:
         return "headphones"
@@ -83,13 +72,8 @@ def pactl_json(kind: str) -> list[dict[str, Any]]:
         return []
     try:
         res = subprocess.run(["pactl", "-f", "json", "list", kind], capture_output=True, text=True, timeout=3)
-    except (OSError, subprocess.SubprocessError):
-        return []
-    if res.returncode != 0 or not res.stdout.strip():
-        return []
-    try:
-        data = json.loads(res.stdout)
-    except json.JSONDecodeError:
+        data = json.loads(res.stdout) if res.returncode == 0 and res.stdout.strip() else []
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
         return []
     return data if isinstance(data, list) else []
 
@@ -104,18 +88,13 @@ def _link_group(props: dict[str, Any]) -> str:
 
 def _is_echo_cancel_source(node: dict[str, Any]) -> bool:
     props = node.get("properties") or {}
-    if not _is_virtual_node(props):
-        return False
-    group = _link_group(props)
-    name = str(node.get("name") or "")
-    return bool(ECHO_CANCEL_RE.match(group) or ECHO_CANCEL_RE.match(name))
+    return _is_virtual_node(props) and bool(
+        ECHO_CANCEL_RE.match(_link_group(props)) or ECHO_CANCEL_RE.match(str(node.get("name") or ""))
+    )
 
 
 def _is_sink_monitor_stream(props: dict[str, Any]) -> bool:
-    return (
-        str(props.get("stream.capture.sink", "")).lower() == "true"
-        or str(props.get("stream.monitor", "")).lower() == "true"
-    )
+    return any(str(props.get(k, "")).lower() == "true" for k in ("stream.capture.sink", "stream.monitor"))
 
 
 class _SourceIndex(NamedTuple):
@@ -138,15 +117,13 @@ def _index_sources(sources: list[dict[str, Any]]) -> _SourceIndex:
         props = src.get("properties") or {}
         if _is_echo_cancel_source(src):
             ec_names.add(name)
-            group = _link_group(props)
-            if group:
+            if group := _link_group(props):
                 ec_by_group[group] = name
         if isinstance(src.get("index"), int):
             by_index[src["index"]] = src
         by_target_key[name] = src
         for key in ("object.serial", "object.id"):
-            val = str(props.get(key) or "").strip()
-            if val:
+            if val := str(props.get(key) or "").strip():
                 by_target_key[val] = src
 
     return _SourceIndex(ec_by_group, ec_names, by_index, by_target_key)
@@ -156,11 +133,9 @@ def _match_echo_cancel_capture(stream: dict[str, Any], index: _SourceIndex, fall
     props = stream.get("properties") or {}
     if _is_sink_monitor_stream(props):
         return ""
-    ec_source = index.ec_by_group.get(_link_group(props), "")
-    if ec_source:
+    if ec_source := index.ec_by_group.get(_link_group(props), ""):
         return ec_source
-    stream_name = str(props.get("node.name") or "")
-    return fallback_ec if fallback_ec and ECHO_CANCEL_RE.match(stream_name) else ""
+    return fallback_ec if fallback_ec and ECHO_CANCEL_RE.match(str(props.get("node.name") or "")) else ""
 
 
 def echo_cancel_wrapped_sources(
@@ -179,36 +154,32 @@ def echo_cancel_wrapped_sources(
             continue
         linked_idx = stream.get("source")
         raw = index.by_index.get(linked_idx) if isinstance(linked_idx, int) else None
-        if raw is None:
-            target_obj = str((stream.get("properties") or {}).get("target.object") or "").strip()
-            raw = index.by_target_key.get(target_obj) if target_obj else None
+        if raw is None and (target_obj := str((stream.get("properties") or {}).get("target.object") or "").strip()):
+            raw = index.by_target_key.get(target_obj)
         if raw is None:
             continue
         raw_name = str(raw.get("name") or "")
         if raw_name and raw_name not in index.ec_names and not _is_virtual_node(raw.get("properties") or {}):
             wrapped[raw_name] = ec_source
-
     return wrapped
 
 
 def inspect_devices() -> dict[str, dict[str, Any]]:
     result: dict[str, dict[str, Any]] = {}
-    sinks = pactl_json("sinks")
-    sources = pactl_json("sources")
-    has_echo_cancel = any(_is_echo_cancel_source(s) for s in sources)
-    wrapped_sources = echo_cancel_wrapped_sources(sources, pactl_json("source-outputs")) if has_echo_cancel else {}
-
+    sinks, sources = pactl_json("sinks"), pactl_json("sources")
+    wrapped = (
+        echo_cancel_wrapped_sources(sources, pactl_json("source-outputs"))
+        if any(_is_echo_cancel_source(s) for s in sources)
+        else {}
+    )
     for is_sink, nodes in ((True, sinks), (False, sources)):
         for node in nodes:
             name = str(node.get("name") or "")
             if not name or (not is_sink and name.endswith(".monitor")):
                 continue
-            entry: dict[str, Any] = {
-                "icon": classify_icon(node, is_sink=is_sink),
-                "available": is_port_available(node),
-            }
-            if not is_sink and name in wrapped_sources:
-                entry["wrappedBy"] = wrapped_sources[name]
+            entry: dict[str, Any] = {"icon": classify_icon(node, is_sink=is_sink), "available": is_port_available(node)}
+            if not is_sink and name in wrapped:
+                entry["wrappedBy"] = wrapped[name]
             result[name] = entry
     return result
 

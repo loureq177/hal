@@ -1,6 +1,5 @@
 import ".."
 import QtQuick
-import QtQuick.Effects
 
 // A card sliding in from the right under the bar while Panels has `name` open; replaced
 // by another, it fades in place. Esc or Q puts it away.
@@ -74,20 +73,7 @@ FocusScope {
 		System.boostGpu("drawer-h " + root.name, false);
 	}
 
-	RectangularShadow {
-		x: cardRect.x
-		y: cardRect.y
-		width: cardRect.width
-		height: cardRect.height - Math.max(0, cardRect.y + cardRect.height + offset.y + blur - parent.height)
-		opacity: cardRect.opacity
-		visible: cardRect.visible
-		radius: Theme.roundingShown
-		offset.y: 8
-		blur: 32
-		color: Theme.alpha(Theme.shadow, 0.45)
-	}
-
-	Rectangle {
+	Item {
 		id: cardRect
 
 		x: parent.width - width - Theme.panelMargin + root.offset
@@ -95,16 +81,13 @@ FocusScope {
 		width: Math.min(root.cardWidth, parent.width - Theme.panelMargin * 2)
 		height: Math.min(root.maxHeight, root.contentHeight + Theme.paddingCard * 2)
 		opacity: root.handoff ? root.progress : 1
-		color: "transparent"
-		clip: true
 
 		// The windows' corners, not a circle's.
 		Squircle {
 			anchors.fill: parent
 			z: -1
-			color: Theme.surface
-			borderColor: Theme.border
-			borderWidth: Theme.borderSize
+			shadow: true
+			shadowClipBottom: true
 		}
 
 		Behavior on height {
@@ -124,11 +107,16 @@ FocusScope {
 
 		// Laid out at the height the card goes to: it reveals the body, never squeezes it.
 		Item {
-			id: bodySlot
-			x: Theme.paddingCard
-			y: Theme.paddingCard
-			width: cardRect.width - 2 * Theme.paddingCard
-			height: Math.min(root.maxHeight, root.contentHeight + Theme.paddingCard * 2) - 2 * Theme.paddingCard
+			anchors.fill: parent
+			clip: true
+
+			Item {
+				id: bodySlot
+				x: Theme.paddingCard
+				y: Theme.paddingCard
+				width: cardRect.width - 2 * Theme.paddingCard
+				height: Math.min(root.maxHeight, root.contentHeight + Theme.paddingCard * 2) - 2 * Theme.paddingCard
+			}
 		}
 	}
 }

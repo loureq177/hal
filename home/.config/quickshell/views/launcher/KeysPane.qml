@@ -8,16 +8,14 @@ LauncherPane {
 	id: pane
 
 	property string section: ""
-	property string focusPane: "rail"
 
 	readonly property string q: query.trim()
 	readonly property bool showRail: q === "" && railItems.length > 0
-	readonly property bool railFocused: showRail && focusPane === "rail"
 
 	icon: "keyboard"
 	placeholder: "Search shortcuts…"
 	grid: showRail
-	canGoBack: q !== "" || focusPane === "list" || Panels.returnTo !== null
+	canGoBack: q !== "" || layout.focusPane === "list" || Panels.returnTo !== null
 	preferredHeight: showRail ? Theme.listHeight : Math.min(Theme.listHeight, list.preferredHeight + layout.footerHeight)
 
 	readonly property var categoryIcons: ({
@@ -85,34 +83,12 @@ LauncherPane {
 		return actionIcons[e.id] ?? Commands.all.find(c => c.bind === e.id)?.icon ?? "keyboard";
 	}
 
-	function step(delta: int, repeat: bool): void {
-		if (railFocused)
-			layout.railView.step(delta, repeat);
-		else
-			list.step(delta, repeat);
-	}
-
-	function stepColumn(delta: int, repeat: bool): void {
-		if (repeat || !showRail)
-			return;
-		if (delta > 0 && railFocused && list.count > 0)
-			focusPane = "list";
-		else if (delta < 0 && !railFocused)
-			focusPane = "rail";
-	}
-
-	function tab(delta: int, repeat: bool): void {
-		if (showRail) {
-			if (!repeat)
-				focusPane = focusPane === "rail" ? (list.count > 0 ? "list" : "rail") : "rail";
-		} else {
-			list.step(delta, repeat);
-		}
-	}
-
+	function step(delta: int, repeat: bool): void { layout.step(delta, repeat); }
+	function stepColumn(delta: int, repeat: bool): void { layout.stepColumn(delta, repeat); }
+	function tab(delta: int, repeat: bool): void { layout.tab(delta, repeat); }
 	function activate(): void {
-		if (railFocused && list.count > 0)
-			focusPane = "list";
+		if (layout.railFocused)
+			layout.focusList();
 	}
 
 	function back(): bool {
@@ -120,17 +96,13 @@ LauncherPane {
 			pane.queryRequested("");
 			return true;
 		}
-		if (focusPane === "list" && showRail) {
-			focusPane = "rail";
-			return true;
-		}
-		return Panels.goBack();
+		return layout.backToRail() || Panels.goBack();
 	}
 
 	function home(): bool {
-		if (q === "" && focusPane === "rail")
+		if (q === "" && layout.focusPane === "rail")
 			return false;
-		focusPane = "rail";
+		layout.focusRail();
 		if (query !== "")
 			pane.queryRequested("");
 		return true;
@@ -138,9 +110,7 @@ LauncherPane {
 
 	function opened(params): void {
 		section = railItems[0]?.key ?? "";
-		focusPane = "rail";
-		layout.railView.rewind();
-		list.rewind();
+		layout.reset();
 	}
 
 	onActiveCategoryChanged: list.rewind()
@@ -152,25 +122,25 @@ LauncherPane {
 		railVisible: pane.showRail
 		items: pane.railItems
 		activeKey: pane.activeCategory
-		railFocused: pane.railFocused
+		listView: list
 		footerDetail: pane.showRail
 			? pane.activeCategory + " · " + list.count + (list.count === 1 ? " shortcut" : " shortcuts")
 			: list.count + (list.count === 1 ? " match" : " matches")
-		footerHint: pane.railFocused ? "→ / Enter list · ↑↓ categories"
+		footerHint: layout.railFocused ? "→ / Enter list · ↑↓ categories"
 			: pane.showRail ? "← / Esc categories · ↑↓ scroll"
 			: "Esc clear search"
 		onPicked: key => {
 			pane.section = key;
-			pane.focusPane = "rail";
+			layout.focusRail();
 		}
 
 		ResultList {
 			id: list
 			anchors.fill: parent
-			focused: !pane.railFocused
+			focused: !layout.railFocused
 			onPointerPicked: {
-				if (pane.railFocused)
-					pane.focusPane = "list";
+				if (layout.railFocused)
+					layout.focusList();
 			}
 			items: {
 				var source = pane.showRail

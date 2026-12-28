@@ -14,6 +14,17 @@ Scope {
 		return JSON.stringify({ ok: false, error: String(msg) });
 	}
 
+	function listOk(items, extra): string {
+		return ok(Object.assign({ count: items.length }, extra ?? ({}), { items: items }));
+	}
+
+	function runOp(ops, key: string, unknownErr: string, snapFn): string {
+		if (!Object.keys(ops).includes(key))
+			return err(unknownErr);
+		var res = ops[key]();
+		return snapFn ? (res ? err(res) : ok(snapFn())) : res;
+	}
+
 	function parseBool(raw): var {
 		var s = String(raw || "").trim().toLowerCase();
 		if (s === "on" || s === "true" || s === "1" || s === "yes")
@@ -23,62 +34,72 @@ Scope {
 		return null;
 	}
 
-	function extractActions(raw): var {
+	function applyToggle(raw, current: bool, toggleFn): void {
+		var want = parseBool(raw);
+		if (want === null || current !== want)
+			toggleFn();
+	}
+
+	function listModelToArray(model, fn): var {
+		if (!model)
+			return [];
+		if (Array.isArray(model))
+			return model.filter(Boolean).map(fn);
 		var out = [];
-		if (!raw)
-			return out;
-		if (typeof raw.count === "number" && typeof raw.get === "function") {
-			for (var i = 0; i < raw.count; i++) {
-				var a = raw.get(i);
-				out.push({ id: String(a.identifier ?? ""), text: String(a.text ?? "") });
-			}
-		} else if (Array.isArray(raw)) {
-			for (var j = 0; j < raw.length; j++) {
-				var b = raw[j];
-				out.push({ id: String(b.identifier ?? ""), text: String(b.text ?? "") });
-			}
+		if (typeof model.count === "number" && typeof model.get === "function") {
+			for (var i = 0; i < model.count; i++)
+				out.push(fn(model.get(i)));
 		}
 		return out;
 	}
 
+	function findByIdOrText(list, raw, idOf, textOf): var {
+		var q = String(raw || "").trim().toLowerCase();
+		if (q === "")
+			return null;
+		return (list || []).find(item => item && (
+			String(idOf(item) ?? "").toLowerCase() === q
+			|| String(textOf(item) ?? "").toLowerCase().includes(q)
+		)) ?? null;
+	}
+
+	function parseDeltaOrAbs(raw, current: real, min, max): var {
+		var s = String(raw || "").trim();
+		var n = parseInt(s, 10);
+		if (isNaN(n))
+			return null;
+		var delta = s.startsWith("+") || s.startsWith("-");
+		var lo = min ?? 0;
+		var hi = max ?? 100;
+		return { value: Math.max(lo, Math.min(hi, delta ? current + n : n)), delta: delta, rawNum: n };
+	}
+
+	function requirePref(key: string): string {
+		if (!key)
+			return "pref key required";
+		return key in Prefs.defaults ? "" : "unknown pref key: " + key;
+	}
+
+	function panelSnapshot(): var {
+		return { active: Panels.active, mode: Panels.mode, locked: Panels.locked, screensaver: Panels.screensaver };
+	}
+
+	function powerSnapshot(): var {
+		return {
+			pending: Commands.pendingPowerAction,
+			label: Commands.pendingPowerMeta?.pendingLabel ?? "",
+			blockers: Commands.sleepBlockers,
+			summary: Commands.sleepBlockerSummary
+		};
+	}
+
+	function lookSnapshot(): var {
+		return { theme: Theme.ui?.theme?.name ?? "", wallpaper: Theme.wallpaperPath, wallpaperName: Theme.wallpaperName };
+	}
+
 	function audioSnapshot(): var {
-		var streams = [];
-		var list = Audio.streams || [];
-		for (var i = 0; i < list.length; i++) {
-			var n = list[i];
-			if (!n)
-				continue;
-			streams.push({
-				id: n.id,
-				title: Audio.streamTitle(n),
-				subtitle: Audio.streamSubtitle(n),
-				volume: Audio.streamVolume(n),
-				muted: !!(n.audio && n.audio.muted),
-				playing: Audio.isStreamPlaying(n)
-			});
-		}
 		var sinkId = Audio.sink?.id ?? -1;
 		var sourceId = Audio.source?.id ?? -1;
-		var sinks = (Audio.devices(true) || []).map(d => ({ id: d.value, label: d.label, active: d.value === sinkId }));
-		var sources = (Audio.devices(false) || []).map(d => ({ id: d.value, label: d.label, active: d.value === sourceId }));
-		var players = [];
-		var plist = Audio.mprisPlayers || [];
-		for (var pi = 0; pi < plist.length; pi++) {
-			var p = plist[pi];
-			if (!p)
-				continue;
-			players.push({
-				dbusName: String(p.dbusName ?? ""),
-				identity: String(p.identity ?? ""),
-				title: String(p.trackTitle ?? ""),
-				artist: String(p.trackArtist ?? ""),
-				album: String(p.trackAlbum ?? ""),
-				playing: !!p.isPlaying,
-				position: Math.round(p.position || 0),
-				length: Math.round(p.length || 0),
-				canSeek: !!p.canSeek
-			});
-		}
 		return {
 			ready: Audio.ready,
 			volume: Audio.volume,
@@ -90,10 +111,27 @@ Scope {
 			playing: Audio.playing,
 			sinkId: sinkId,
 			sourceId: sourceId,
-			streams: streams,
-			players: players,
-			sinks: sinks,
-			sources: sources
+			streams: (Audio.streams || []).filter(Boolean).map(n => ({
+				id: n.id,
+				title: Audio.streamTitle(n),
+				subtitle: Audio.streamSubtitle(n),
+				volume: Audio.streamVolume(n),
+				muted: !!(n.audio && n.audio.muted),
+				playing: Audio.isStreamPlaying(n)
+			})),
+			players: (Audio.mprisPlayers || []).filter(Boolean).map(p => ({
+				dbusName: String(p.dbusName ?? ""),
+				identity: String(p.identity ?? ""),
+				title: String(p.trackTitle ?? ""),
+				artist: String(p.trackArtist ?? ""),
+				album: String(p.trackAlbum ?? ""),
+				playing: !!p.isPlaying,
+				position: Math.round(p.position || 0),
+				length: Math.round(p.length || 0),
+				canSeek: !!p.canSeek
+			})),
+			sinks: (Audio.devices(true) || []).map(d => ({ id: d.value, label: d.label, active: d.value === sinkId })),
+			sources: (Audio.devices(false) || []).map(d => ({ id: d.value, label: d.label, active: d.value === sourceId }))
 		};
 	}
 
@@ -127,18 +165,6 @@ Scope {
 	}
 
 	function netSnapshot(): var {
-		var connected = [];
-		var btList = System.btConnected || [];
-		for (var i = 0; i < btList.length; i++) {
-			var d = btList[i];
-			if (!d)
-				continue;
-			connected.push({
-				name: System.btName(d),
-				address: String(d.address ?? ""),
-				battery: System.btBattery(d)
-			});
-		}
 		return {
 			online: System.online,
 			wifiOn: System.wifiOn,
@@ -148,17 +174,18 @@ Scope {
 			wifiSignal: System.wifiSignal,
 			btEnabled: System.btEnabled,
 			btStatus: System.btStatus,
-			btConnected: connected
+			btConnected: (System.btConnected || []).filter(Boolean).map(d => ({
+				name: System.btName(d),
+				address: String(d.address ?? ""),
+				battery: System.btBattery(d)
+			}))
 		};
 	}
 
 	function prefsSnapshot(): var {
 		var out = {};
-		var keys = Object.keys(Prefs.defaults || {});
-		for (var i = 0; i < keys.length; i++) {
-			var k = keys[i];
+		for (var k of Object.keys(Prefs.defaults || {}))
 			out[k] = Prefs.values[k];
-		}
 		return out;
 	}
 
@@ -167,24 +194,11 @@ Scope {
 
 		function state(): string {
 			return root.ok({
-				panel: {
-					active: Panels.active,
-					mode: Panels.mode,
-					locked: Panels.locked,
-					screensaver: Panels.screensaver
-				},
-				power: {
-					pending: Commands.pendingPowerAction,
-					label: Commands.pendingPowerMeta?.pendingLabel ?? "",
-					blockers: Commands.sleepBlockers,
-					summary: Commands.sleepBlockerSummary
-				},
+				panel: root.panelSnapshot(),
+				power: root.powerSnapshot(),
 				modes: root.modesSnapshot(),
 				audio: root.audioSnapshot(),
-				brightness: {
-					available: Brightness.percent >= 0,
-					percent: Brightness.percent
-				},
+				brightness: { available: Brightness.percent >= 0, percent: Brightness.percent },
 				battery: {
 					present: Battery.present,
 					percent: Battery.percent,
@@ -194,44 +208,28 @@ Scope {
 					critical: Battery.critical,
 					low: Battery.low
 				},
-				system: {
-					memoryPercent: System.memoryPercent,
-					net: root.netSnapshot()
-				},
+				system: { memoryPercent: System.memoryPercent, net: root.netSnapshot() },
 				notifications: {
 					count: Notifications.history.count,
 					toastsCount: Notifications.toasts.count,
 					heldCount: (Notifications.heldDuringQuiet || []).length
 				},
-				look: {
-					theme: Theme.ui?.theme?.name ?? "",
-					wallpaper: Theme.wallpaperPath,
-					wallpaperName: Theme.wallpaperName
-				},
-				hypr: {
-					specials: Hypr.specials,
-					activeSpecials: Hypr.activeSpecials
-				},
-				weather: {
-					location: Weather.location,
-					current: Weather.current,
-					today: Weather.today
-				}
+				look: root.lookSnapshot(),
+				hypr: { specials: Hypr.specials, activeSpecials: Hypr.activeSpecials },
+				weather: { location: Weather.location, current: Weather.current, today: Weather.today }
 			});
 		}
 
 		function panel(action: string, name: string, mode: string): string {
 			var act = String(action || "status").toLowerCase();
 			if (act === "status")
-				return root.ok({ active: Panels.active, mode: Panels.mode, locked: Panels.locked, screensaver: Panels.screensaver });
+				return root.ok(root.panelSnapshot());
 			if (act === "close") {
 				Panels.close(name || undefined);
 				return root.ok({ active: Panels.active, mode: Panels.mode });
 			}
-			if (act === "back") {
-				var went = Panels.goBack();
-				return root.ok({ back: went, active: Panels.active, mode: Panels.mode });
-			}
+			if (act === "back")
+				return root.ok({ back: Panels.goBack(), active: Panels.active, mode: Panels.mode });
 			if (act === "open" || act === "toggle") {
 				if (!name)
 					return root.err("panel name required");
@@ -257,18 +255,10 @@ Scope {
 
 		function power(action: string, target: string, opts: string): string {
 			var act = String(action || "status").toLowerCase();
-			if (act === "status") {
-				return root.ok({
-					pending: Commands.pendingPowerAction,
-					label: Commands.pendingPowerMeta?.pendingLabel ?? "",
-					blockers: Commands.sleepBlockers,
-					summary: Commands.sleepBlockerSummary
-				});
-			}
-			if (act === "cancel") {
-				var cancelled = Commands.cancelPendingPower(true);
-				return root.ok({ cancelled: cancelled, pending: Commands.pendingPowerAction });
-			}
+			if (act === "status")
+				return root.ok(root.powerSnapshot());
+			if (act === "cancel")
+				return root.ok({ cancelled: Commands.cancelPendingPower(true), pending: Commands.pendingPowerAction });
 			if (act === "queue") {
 				var targetAct = String(target || "").toLowerCase();
 				var lockNow = String(opts || "").toLowerCase() !== "no-lock";
@@ -289,146 +279,79 @@ Scope {
 			if (dom === "status")
 				return root.ok(root.modesSnapshot());
 			if (dom === "focus" || dom === "dnd") {
-				if (act === "status")
-					return root.ok({ focus: Modes.focus, focusLeft: Modes.focusLeft, focusUntil: Modes.focusUntil, focusDim: !!Prefs.values.focusDim, focusWallpaper: !!Prefs.values.focusWallpaper });
-				if (act === "on") {
-					var mins = parseInt(value || "0", 10);
-					Modes.focusFor(isNaN(mins) || mins < 0 ? 0 : mins, 0);
-				} else if (act === "off") {
-					Modes.focus = false;
-				} else if (act === "toggle") {
-					if (Modes.focus)
-						Modes.focus = false;
-					else
-						Modes.focusFor(0, 0);
-				} else if (act === "dim") {
-					var dv = root.parseBool(value);
-					if (dv === null)
-						return root.err("expected on/off for focus dim");
-					Prefs.set("focusDim", dv);
-					if (Modes.focus)
-						Modes.dimOthers(dv);
-				} else if (act === "wallpaper") {
-					var wv = root.parseBool(value);
-					if (wv === null)
-						return root.err("expected on/off for focus wallpaper");
-					Prefs.set("focusWallpaper", wv);
-				} else {
-					return root.err("unknown focus action: " + act);
-				}
-				return root.ok({ focus: Modes.focus, focusLeft: Modes.focusLeft, focusDim: !!Prefs.values.focusDim, focusWallpaper: !!Prefs.values.focusWallpaper });
+				var snap = () => ({ focus: Modes.focus, focusLeft: Modes.focusLeft, focusUntil: Modes.focusUntil, focusDim: !!Prefs.values.focusDim, focusWallpaper: !!Prefs.values.focusWallpaper });
+				var setPref = () => {
+					var bv = root.parseBool(value);
+					if (bv === null)
+						return "expected on/off for focus " + act;
+					Prefs.set(act === "dim" ? "focusDim" : "focusWallpaper", bv);
+				};
+				return root.runOp({
+					status: () => null,
+					on: () => { var m = parseInt(value || "0", 10); Modes.focusFor(isNaN(m) || m < 0 ? 0 : m, 0); },
+					off: () => { Modes.focus = false; },
+					toggle: () => { if (Modes.focus) Modes.focus = false; else Modes.focusFor(0, 0); },
+					dim: setPref, wallpaper: setPref
+				}, act, "unknown focus action: " + act, snap);
 			}
 			if (dom === "nightlight") {
-				if (act === "status")
-					return root.ok({ nightLight: Modes.nightLight, kelvin: Modes.nightLightKelvin, strength: Modes.nightLightStrength, nightStart: Modes.nightStart, dayStart: Modes.dayStart });
-				if (act === "on") {
-					if (!Modes.nightLight)
-						Modes.toggleNightLight();
-				} else if (act === "off") {
-					if (Modes.nightLight)
-						Modes.toggleNightLight();
-				} else if (act === "toggle") {
-					Modes.toggleNightLight();
-				} else if (act === "kelvin") {
-					var k = parseInt(value || "", 10);
-					if (isNaN(k) || k < 1500 || k > 6500)
-						return root.err("kelvin must be 1500..6500");
-					Modes.setNightLightKelvin(k);
-				} else if (act === "schedule") {
-					var parts = String(value || "").split(",");
-					if (parts.length !== 2 || !Modes.setSchedule(parts[0].trim(), parts[1].trim()))
-						return root.err("schedule expects HH:MM,HH:MM (24-hour)");
-				} else {
-					return root.err("unknown nightlight action: " + act);
-				}
-				return root.ok({ nightLight: Modes.nightLight, kelvin: Modes.nightLightKelvin, nightStart: Modes.nightStart, dayStart: Modes.dayStart });
+				var nsnap = () => ({ nightLight: Modes.nightLight, kelvin: Modes.nightLightKelvin, strength: Modes.nightLightStrength, nightStart: Modes.nightStart, dayStart: Modes.dayStart });
+				var tog = () => { root.applyToggle(act, Modes.nightLight, () => Modes.toggleNightLight()); };
+				return root.runOp({
+					status: () => null, on: tog, off: tog, toggle: tog,
+					kelvin: () => {
+						var k = parseInt(value || "", 10);
+						if (isNaN(k) || k < 1500 || k > 6500)
+							return "kelvin must be 1500..6500";
+						Modes.setNightLightKelvin(k);
+					},
+					schedule: () => {
+						var parts = String(value || "").split(",");
+						if (parts.length !== 2 || !Modes.setSchedule(parts[0].trim(), parts[1].trim()))
+							return "schedule expects HH:MM,HH:MM (24-hour)";
+					}
+				}, act, "unknown nightlight action: " + act, nsnap);
 			}
 			if (dom === "record" || dom === "recording") {
-				if (act === "status")
-					return root.ok({ recording: Modes.recording, state: Modes.recordingState });
-				if (act === "start")
-					Modes.startRecording();
-				else if (act === "stop")
-					Modes.stopRecording();
-				else if (act === "audio" || act === "mic" || act === "cam") {
+				var rsnap = () => ({ recording: Modes.recording, state: Modes.recordingState });
+				var src = () => {
 					var rv = root.parseBool(value);
 					if (rv === null)
-						return root.err("expected on/off for record " + act);
+						return "expected on/off for record " + act;
 					Modes.setRecordSource(act, rv);
-				} else {
-					return root.err("unknown record action: " + act);
-				}
-				return root.ok({ recording: Modes.recording, state: Modes.recordingState });
+				};
+				return root.runOp({
+					status: () => null,
+					start: () => { Modes.startRecording(); },
+					stop: () => { Modes.stopRecording(); },
+					audio: src, mic: src, cam: src
+				}, act, "unknown record action: " + act, rsnap);
 			}
 			return root.err("unknown mode domain: " + dom);
 		}
 
 		function audio(action: string, target: string, value: string): string {
 			var act = String(action || "status").toLowerCase();
-			if (act === "status")
-				return root.ok(root.audioSnapshot());
-			if (act === "vol" || act === "volume") {
-				var s = String(value || target || "").trim();
-				if (s.startsWith("+") || s.startsWith("-")) {
-					var d = parseInt(s, 10);
-					if (isNaN(d))
-						return root.err("invalid volume delta: " + s);
-					Audio.step(d);
-				} else {
-					var v = parseInt(s, 10);
-					if (isNaN(v))
-						return root.err("invalid volume: " + s);
-					Audio.setVolume(Math.max(0, Math.min(100, v)));
-				}
+			var arg = value || target;
+			var volOp = () => {
+				var raw = String(arg || "").trim();
+				var parsed = root.parseDeltaOrAbs(raw, Audio.volume);
+				if (!parsed)
+					return root.err((raw.startsWith("+") || raw.startsWith("-") ? "invalid volume delta: " : "invalid volume: ") + raw);
+				if (parsed.delta) Audio.step(parsed.rawNum); else Audio.setVolume(parsed.value);
 				return root.ok({ volume: Audio.volume, muted: Audio.muted });
-			}
-			if (act === "mute") {
-				var m = root.parseBool(value || target);
-				if (m === null)
-					Audio.toggleMute();
-				else if (Audio.muted !== m)
-					Audio.toggleMute();
-				return root.ok({ volume: Audio.volume, muted: Audio.muted });
-			}
-			if (act === "mic" || act === "mic-volume") {
-				var mv = parseInt(String(value || target || ""), 10);
-				if (isNaN(mv))
+			};
+			var micOp = () => {
+				var mv = root.parseDeltaOrAbs(arg, Audio.inputVolume);
+				if (!mv)
 					return root.err("invalid mic volume");
-				Audio.setInputVolume(Math.max(0, Math.min(100, mv)));
+				Audio.setInputVolume(mv.value);
 				return root.ok({ inputVolume: Audio.inputVolume, inputMuted: Audio.inputMuted });
-			}
-			if (act === "mic-mute") {
-				var mm = root.parseBool(value || target);
-				if (mm === null)
-					Audio.toggleInputMute();
-				else if (Audio.inputMuted !== mm)
-					Audio.toggleInputMute();
-				return root.ok({ inputVolume: Audio.inputVolume, inputMuted: Audio.inputMuted });
-			}
-			if (act === "call-mute") {
-				var cm = root.parseBool(value || target);
-				if (cm === null)
-					Audio.toggleCallMute();
-				else
-					Audio.setCallMute(cm);
-				return root.ok({ mutedForCall: Audio.mutedForCall, inputMuted: Audio.inputMuted });
-			}
-			if (act === "stream-volume" || act === "stream-mute" || act === "stream-focus") {
-				var list = Audio.streams || [];
-				var needle = String(target || "").trim().toLowerCase();
-				if (needle === "")
+			};
+			var streamOp = () => {
+				if (String(target || "").trim() === "")
 					return root.err("audio stream target required");
-				var idNum = parseInt(needle, 10);
-				var match = null;
-				for (var i = 0; i < list.length; i++) {
-					var n = list[i];
-					if (!n)
-						continue;
-					if ((!isNaN(idNum) && n.id === idNum) || Audio.streamTitle(n).toLowerCase().indexOf(needle) >= 0) {
-						match = n;
-						break;
-					}
-				}
+				var match = root.findByIdOrText(Audio.streams, target, n => n.id, n => Audio.streamTitle(n));
 				if (!match)
 					return root.err("audio stream not found: " + target);
 				if (act === "stream-focus") {
@@ -436,69 +359,46 @@ Scope {
 					return root.ok({ focused: match.id, title: Audio.streamTitle(match) });
 				}
 				if (act === "stream-volume") {
-					var rawSv = String(value || "").trim();
-					var sv = parseInt(rawSv, 10);
-					if (isNaN(sv))
+					var sv = root.parseDeltaOrAbs(value, Audio.streamVolume(match));
+					if (!sv)
 						return root.err("invalid stream volume");
-					var nextSv = (rawSv.startsWith("+") || rawSv.startsWith("-")) ? (Audio.streamVolume(match) + sv) : sv;
-					Audio.setStreamVolume(match, Math.max(0, Math.min(100, nextSv)));
+					Audio.setStreamVolume(match, sv.value);
 				} else {
-					var sm = root.parseBool(value);
-					var curMuted = !!(match.audio && match.audio.muted);
-					if (sm === null || curMuted !== sm)
-						Audio.toggleStreamMute(match);
+					root.applyToggle(value, !!(match.audio && match.audio.muted), () => Audio.toggleStreamMute(match));
 				}
 				return root.ok({ id: match.id, title: Audio.streamTitle(match), volume: Audio.streamVolume(match), muted: !!(match.audio && match.audio.muted) });
-			}
-			if (act === "sink" || act === "source") {
-				var devs = Audio.devices(act === "sink") || [];
-				var q = String(target || "").trim().toLowerCase();
-				if (q === "")
+			};
+			var deviceOp = () => {
+				if (String(target || "").trim() === "")
 					return root.err(act + " device target required");
-				var did = parseInt(q, 10);
-				var chosen = null;
-				for (var j = 0; j < devs.length; j++) {
-					if ((!isNaN(did) && devs[j].value === did) || String(devs[j].label || "").toLowerCase().indexOf(q) >= 0) {
-						chosen = devs[j];
-						break;
-					}
-				}
+				var chosen = root.findByIdOrText(Audio.devices(act === "sink"), target, d => d.value, d => d.label);
 				if (!chosen)
 					return root.err(act + " device not found: " + target);
 				Audio.choose(chosen.value);
 				return root.ok({ selected: chosen.value, label: chosen.label });
-			}
-			if (act === "media") {
-				var ma = String(target || "status").trim().toLowerCase();
-				if (ma === "status") {
-					var snap = root.audioSnapshot();
-					return root.ok({ playing: snap.playing, players: snap.players });
+			};
+			return root.runOp({
+				status: () => root.ok(root.audioSnapshot()),
+				vol: volOp, volume: volOp,
+				mute: () => { root.applyToggle(arg, Audio.muted, () => Audio.toggleMute()); return root.ok({ volume: Audio.volume, muted: Audio.muted }); },
+				mic: micOp, "mic-volume": micOp,
+				"mic-mute": () => { root.applyToggle(arg, Audio.inputMuted, () => Audio.toggleInputMute()); return root.ok({ inputVolume: Audio.inputVolume, inputMuted: Audio.inputMuted }); },
+				"call-mute": () => {
+					var cm = root.parseBool(arg);
+					if (cm === null) Audio.toggleCallMute(); else Audio.setCallMute(cm);
+					return root.ok({ mutedForCall: Audio.mutedForCall, inputMuted: Audio.inputMuted });
+				},
+				"stream-volume": streamOp, "stream-mute": streamOp, "stream-focus": streamOp,
+				sink: deviceOp, source: deviceOp,
+				media: () => {
+					if (String(target || "status").trim().toLowerCase() === "status") {
+						var snap = root.audioSnapshot();
+						return root.ok({ playing: snap.playing, players: snap.players });
+					}
+					var res = Audio.mediaControl(target, value);
+					return res.error ? root.err(res.error) : root.ok(res.data);
 				}
-				var norm = Audio.normalizeMediaAction(ma);
-				if (norm === "")
-					return root.err("unknown media action: " + target);
-				if (!Audio.canRunMediaAction(norm))
-					return root.err("media playback is blocked while shell is locked");
-				if (norm === "seek") {
-					var ps = Audio.mprisPlayers || [];
-					var pl = ps[0] ?? null;
-					if (!pl)
-						return root.err("no active media player");
-					if (!pl.canSeek)
-						return root.err("player does not support seeking");
-					var rawSec = String(value || "").trim();
-					var sec = parseFloat(rawSec);
-					if (isNaN(sec))
-						return root.err("invalid seek seconds: " + value);
-					var dest = (rawSec.startsWith("+") || rawSec.startsWith("-")) ? ((pl.position || 0) + sec) : sec;
-					var maxLen = pl.length || 0;
-					pl.position = maxLen > 0 ? Math.max(0, Math.min(maxLen, dest)) : Math.max(0, dest);
-					return root.ok({ identity: String(pl.identity ?? ""), position: Math.round(pl.position || 0), length: Math.round(maxLen) });
-				}
-				Audio.mediaControl(norm);
-				return root.ok({ action: norm });
-			}
-			return root.err("unknown audio action: " + act);
+			}, act, "unknown audio action: " + act);
 		}
 
 		function brightness(action: string, value: string): string {
@@ -507,18 +407,11 @@ Scope {
 				return root.ok({ available: Brightness.percent >= 0, percent: Brightness.percent });
 			if (Brightness.percent < 0)
 				return root.err("no backlight device available");
-			if (act === "set") {
-				var v = parseInt(value || "", 10);
-				if (isNaN(v))
-					return root.err("invalid brightness percent");
-				Brightness.setPercent(Math.max(0, Math.min(100, v)));
-				return root.ok({ percent: Brightness.percent });
-			}
-			if (act === "step") {
-				var d = parseInt(value || "", 10);
-				if (isNaN(d))
-					return root.err("invalid brightness step");
-				Brightness.step(d);
+			if (act === "set" || act === "step") {
+				var parsed = root.parseDeltaOrAbs(value, Brightness.percent);
+				if (!parsed)
+					return root.err(act === "set" ? "invalid brightness percent" : "invalid brightness step");
+				if (act === "set") Brightness.setPercent(parsed.value); else Brightness.step(parsed.rawNum);
 				return root.ok({ percent: Brightness.percent });
 			}
 			return root.err("unknown brightness action: " + act);
@@ -526,63 +419,41 @@ Scope {
 
 		function notifications(action: string, target: string, arg: string): string {
 			var act = String(action || "list").toLowerCase();
-			if (act === "list") {
-				var items = [];
-				for (var i = 0; i < Notifications.history.count; i++) {
-					var r = Notifications.history.get(i);
-					items.push({
-						id: r.nid,
-						app: String(r.appName ?? ""),
-						summary: String(r.summary ?? ""),
-						body: String(r.body ?? ""),
-						urgency: r.urgency,
-						time: r.time,
-						actions: root.extractActions(r.actions)
-					});
-				}
-				return root.ok({ count: items.length, toastsCount: Notifications.toasts.count, items: items });
-			}
-			if (act === "clear") {
-				Notifications.clear();
-				return root.ok({ count: Notifications.history.count });
-			}
-			if (act === "dismiss") {
+			var byId = () => {
 				var nid = parseInt(target || "", 10);
-				if (isNaN(nid))
-					return root.err("notification id required");
+				if (isNaN(nid) || (act === "invoke" && !arg))
+					return root.err(act === "invoke" ? "notification id and action identifier required" : "notification id required");
 				if (Notifications.indexIn(Notifications.history, nid) < 0)
 					return root.err("notification not found: " + nid);
-				Notifications.dismiss(nid);
-				return root.ok({ dismissed: nid });
-			}
-			if (act === "dismiss-app") {
-				if (!target)
-					return root.err("app name required");
-				Notifications.dismissApp(target);
-				return root.ok({ dismissedApp: target });
-			}
-			if (act === "activate") {
-				var aid = parseInt(target || "", 10);
-				if (isNaN(aid))
-					return root.err("notification id required");
-				if (Notifications.indexIn(Notifications.history, aid) < 0)
-					return root.err("notification not found: " + aid);
-				Notifications.activate(aid);
-				return root.ok({ activated: aid });
-			}
-			if (act === "invoke") {
-				var iid = parseInt(target || "", 10);
-				if (isNaN(iid) || !arg)
-					return root.err("notification id and action identifier required");
-				if (Notifications.indexIn(Notifications.history, iid) < 0)
-					return root.err("notification not found: " + iid);
-				var live = Notifications.live(iid);
-				if (!live || !live.actions.some(a => a.identifier === arg))
-					return root.err("notification action not found: " + iid + "/" + arg);
-				Notifications.invoke(iid, arg);
-				return root.ok({ invoked: iid, action: arg });
-			}
-			return root.err("unknown notifications action: " + act);
+				if (act === "invoke") {
+					var live = Notifications.live(nid);
+					if (!live || !live.actions.some(a => a.identifier === arg))
+						return root.err("notification action not found: " + nid + "/" + arg);
+					Notifications.invoke(nid, arg);
+					return root.ok({ invoked: nid, action: arg });
+				}
+				if (act === "dismiss") {
+					Notifications.dismiss(nid);
+					return root.ok({ dismissed: nid });
+				}
+				Notifications.activate(nid);
+				return root.ok({ activated: nid });
+			};
+			return root.runOp({
+				list: () => root.listOk(root.listModelToArray(Notifications.history, r => ({
+					id: r.nid, app: String(r.appName ?? ""), summary: String(r.summary ?? ""),
+					body: String(r.body ?? ""), urgency: r.urgency, time: r.time,
+					actions: root.listModelToArray(r.actions, a => ({ id: String(a.identifier ?? ""), text: String(a.text ?? "") }))
+				})), { toastsCount: Notifications.toasts.count }),
+				clear: () => { Notifications.clear(); return root.ok({ count: Notifications.history.count }); },
+				"dismiss-app": () => {
+					if (!target)
+						return root.err("app name required");
+					Notifications.dismissApp(target);
+					return root.ok({ dismissedApp: target });
+				},
+				dismiss: byId, activate: byId, invoke: byId
+			}, act, "unknown notifications action: " + act);
 		}
 
 		function net(domain: string, action: string, target: string): string {
@@ -590,83 +461,44 @@ Scope {
 			var act = String(action || "status").toLowerCase();
 			if (dom === "status")
 				return root.ok(root.netSnapshot());
+			var toggleKey = act === "toggle" || root.parseBool(act) !== null ? "toggle" : act;
 			if (dom === "wifi") {
-				if (act === "list") {
-					var nets = [];
-					var raw = System.wifi?.networks?.values ?? [];
-					for (var i = 0; i < raw.length; i++) {
-						var w = raw[i];
-						if (!w)
-							continue;
-						nets.push({
-							ssid: String(w.name ?? ""),
-							connected: !!w.connected,
-							known: !!w.known,
-							signal: Math.round(System.signalPercent(w))
-						});
-					}
-					return root.ok({ enabled: System.wifiOn, status: System.wifiStatus, networks: nets });
-				}
-				var wwant = root.parseBool(act);
-				if (act === "toggle")
-					System.toggleWifi();
-				else if (wwant !== null) {
-					if (System.wifiOn !== wwant)
-						System.toggleWifi();
-				} else if (act !== "status") {
-					return root.err("unknown wifi action: " + act);
-				}
-				return root.ok({ wifiOn: System.wifiOn, wifiStatus: System.wifiStatus });
+				var wifiSnap = () => ({ wifiOn: System.wifiOn, wifiStatus: System.wifiStatus });
+				return root.runOp({
+					status: () => root.ok(wifiSnap()),
+					toggle: () => { root.applyToggle(act, System.wifiOn, () => System.toggleWifi()); return root.ok(wifiSnap()); },
+					list: () => root.ok({
+						enabled: System.wifiOn, status: System.wifiStatus,
+						networks: (System.wifi?.networks?.values ?? []).filter(Boolean).map(w => ({
+							ssid: String(w.name ?? ""), connected: !!w.connected, known: !!w.known, signal: Math.round(System.signalPercent(w))
+						}))
+					})
+				}, toggleKey, "unknown wifi action: " + act);
 			}
 			if (dom === "bt" || dom === "bluetooth") {
+				var btSnap = () => ({ btEnabled: System.btEnabled, btStatus: System.btStatus });
 				var devs = System.btAdapter?.devices?.values ?? [];
-				if (act === "list") {
-					var out = [];
-					for (var j = 0; j < devs.length; j++) {
-						var d = devs[j];
-						if (!d)
-							continue;
-						out.push({
-							name: System.btName(d),
-							address: String(d.address ?? ""),
-							paired: !!d.paired,
-							connected: !!d.connected,
-							battery: System.btBattery(d)
-						});
-					}
-					return root.ok({ enabled: System.btEnabled, status: System.btStatus, devices: out });
-				}
-				var bwant = root.parseBool(act);
-				if (act === "toggle") {
-					System.toggleBt();
-				} else if (bwant !== null) {
-					if (System.btEnabled !== bwant)
-						System.toggleBt();
-				} else if (act === "connect" || act === "disconnect") {
-					var q = String(target || "").trim().toLowerCase();
-					if (q === "")
+				var connOp = () => {
+					if (String(target || "").trim() === "")
 						return root.err("bluetooth device target required");
-					var found = null;
-					for (var k = 0; k < devs.length; k++) {
-						var bd = devs[k];
-						if (!bd)
-							continue;
-						if (String(bd.address ?? "").toLowerCase() === q || System.btName(bd).toLowerCase().indexOf(q) >= 0) {
-							found = bd;
-							break;
-						}
-					}
+					var found = root.findByIdOrText(devs, target, d => d.address, d => System.btName(d));
 					if (!found)
 						return root.err("bluetooth device not found: " + target);
-					if (act === "connect")
-						found.connect();
-					else
-						found.disconnect();
+					if (act === "connect") found.connect(); else found.disconnect();
 					return root.ok({ action: act, name: System.btName(found), address: String(found.address ?? "") });
-				} else if (act !== "status") {
-					return root.err("unknown bluetooth action: " + act);
-				}
-				return root.ok({ btEnabled: System.btEnabled, btStatus: System.btStatus });
+				};
+				return root.runOp({
+					status: () => root.ok(btSnap()),
+					toggle: () => { root.applyToggle(act, System.btEnabled, () => System.toggleBt()); return root.ok(btSnap()); },
+					list: () => root.ok({
+						enabled: System.btEnabled, status: System.btStatus,
+						devices: devs.filter(Boolean).map(d => ({
+							name: System.btName(d), address: String(d.address ?? ""),
+							paired: !!d.paired, connected: !!d.connected, battery: System.btBattery(d)
+						}))
+					}),
+					connect: connOp, disconnect: connOp
+				}, toggleKey, "unknown bluetooth action: " + act);
 			}
 			return root.err("unknown net domain: " + dom);
 		}
@@ -691,7 +523,7 @@ Scope {
 		function look(action: string, value: string): string {
 			var act = String(action || "status").toLowerCase();
 			if (act === "status")
-				return root.ok({ theme: Theme.ui?.theme?.name ?? "", wallpaper: Theme.wallpaperPath, wallpaperName: Theme.wallpaperName });
+				return root.ok(root.lookSnapshot());
 			if (act === "wallpaper") {
 				if (!value)
 					return root.err("wallpaper path or stem required");
@@ -707,38 +539,26 @@ Scope {
 
 		function prefs(action: string, key: string, value: string): string {
 			var act = String(action || "list").toLowerCase();
-			if (act === "list")
-				return root.ok(root.prefsSnapshot());
-			if (act === "hidden-apps")
-				return root.ok({ hiddenApps: Prefs.hiddenApps });
-			if (act === "hide-app") {
+			var appVisOp = () => {
 				if (!key)
 					return root.err("app id required");
-				Prefs.hideApp(key);
-				return root.ok({ hidden: key });
-			}
-			if (act === "unhide-app") {
-				if (!key)
-					return root.err("app id required");
+				if (act === "hide-app") {
+					Prefs.hideApp(key);
+					return root.ok({ hidden: key });
+				}
 				Prefs.unhideApp(key);
 				return root.ok({ unhidden: key });
-			}
-			if (!key)
-				return root.err("pref key required");
-			if (act === "get") {
-				if (!(key in Prefs.defaults))
-					return root.err("unknown pref key: " + key);
-				return root.ok({ key: key, value: Prefs.values[key], defaultValue: Prefs.defaults[key] });
-			}
-			if (act === "reset") {
-				if (!(key in Prefs.defaults))
-					return root.err("unknown pref key: " + key);
-				Prefs.reset(key);
-				return root.ok({ key: key, value: Prefs.values[key] });
-			}
-			if (act === "set") {
-				if (!(key in Prefs.defaults))
-					return root.err("unknown pref key: " + key);
+			};
+			var prefKeyOp = () => {
+				var keyErr = root.requirePref(key);
+				if (keyErr)
+					return root.err(keyErr);
+				if (act === "get")
+					return root.ok({ key: key, value: Prefs.values[key], defaultValue: Prefs.defaults[key] });
+				if (act === "reset") {
+					Prefs.reset(key);
+					return root.ok({ key: key, value: Prefs.values[key] });
+				}
 				var parsed;
 				try {
 					parsed = JSON.parse(value);
@@ -750,8 +570,13 @@ Scope {
 					return root.err("invalid type for pref " + key + " (expected " + (Array.isArray(defVal) ? "array" : typeof defVal) + ")");
 				Prefs.set(key, parsed);
 				return root.ok({ key: key, value: Prefs.values[key] });
-			}
-			return root.err("unknown prefs action: " + act);
+			};
+			return root.runOp({
+				list: () => root.ok(root.prefsSnapshot()),
+				"hidden-apps": () => root.ok({ hiddenApps: Prefs.hiddenApps }),
+				"hide-app": appVisOp, "unhide-app": appVisOp,
+				get: prefKeyOp, reset: prefKeyOp, set: prefKeyOp
+			}, act, "unknown prefs action: " + act);
 		}
 
 		function weather(action: string): string {
@@ -772,43 +597,26 @@ Scope {
 
 		function keybinds(filter: string): string {
 			var q = String(filter || "").trim().toLowerCase();
-			var items = [];
-			var list = Keybinds.entries || [];
-			for (var i = 0; i < list.length; i++) {
-				var e = list[i];
-				if (!e)
-					continue;
-				var hay = (String(e.category || "") + " " + String(e.action || "") + " " + String(e.chord || "")).toLowerCase();
-				if (q && hay.indexOf(q) < 0)
-					continue;
-				items.push({
-					category: String(e.category ?? ""),
-					action: String(e.action ?? ""),
-					chord: String(e.chord ?? "")
-				});
-			}
-			return root.ok({ count: items.length, items: items });
+			return root.listOk((Keybinds.entries || []).filter(e =>
+				e && (!q || (String(e.category || "") + " " + String(e.action || "") + " " + String(e.chord || "")).toLowerCase().includes(q))
+			).map(e => ({
+				category: String(e.category ?? ""),
+				action: String(e.action ?? ""),
+				chord: String(e.chord ?? "")
+			})));
 		}
 
 		function commands(action: string, target: string): string {
 			var act = String(action || "list").toLowerCase();
 			if (act === "list") {
-				var out = [];
-				var list = Commands.all || [];
-				for (var i = 0; i < list.length; i++) {
-					var c = list[i];
-					if (!c)
-						continue;
-					out.push({
-						id: String(c.id ?? ""),
-						group: String(c.group ?? ""),
-						name: Commands.label(c),
-						desc: typeof c.desc === "function" ? String(c.desc()) : String(c.desc ?? ""),
-						active: !!c.active,
-						bind: String(c.bind ?? "")
-					});
-				}
-				return root.ok({ count: out.length, items: out });
+				return root.listOk((Commands.all || []).filter(Boolean).map(c => ({
+					id: String(c.id ?? ""),
+					group: String(c.group ?? ""),
+					name: Commands.label(c),
+					desc: typeof c.desc === "function" ? String(c.desc()) : String(c.desc ?? ""),
+					active: !!c.active,
+					bind: String(c.bind ?? "")
+				})));
 			}
 			if (act === "run") {
 				if (!target)
@@ -824,58 +632,25 @@ Scope {
 
 		function apps(action: string, query: string): string {
 			var act = String(action || "list").toLowerCase();
-			var all = DesktopEntries.applications.values ?? [];
+			var all = (DesktopEntries.applications.values ?? []).filter(Boolean);
 			var hidden = Prefs.hiddenAppIds || [];
 			if (act === "list") {
 				var q = String(query || "").trim().toLowerCase();
-				var out = [];
-				for (var i = 0; i < all.length; i++) {
-					var e = all[i];
-					if (!e)
-						continue;
-					var eid = String(e.id ?? "");
-					var ename = String(e.name ?? "");
-					var ecom = String(e.comment ?? "");
-					if (q && (eid + " " + ename + " " + ecom).toLowerCase().indexOf(q) < 0)
-						continue;
-					out.push({
-						id: eid,
-						name: ename,
-						comment: ecom,
-						hidden: hidden.indexOf(eid) >= 0
-					});
-				}
-				out.sort((a, b) => a.name.localeCompare(b.name));
-				return root.ok({ count: out.length, items: out });
+				return root.listOk(all.map(e => ({
+					id: String(e.id ?? ""),
+					name: String(e.name ?? ""),
+					comment: String(e.comment ?? ""),
+					hidden: hidden.includes(String(e.id ?? ""))
+				})).filter(e => !q || (e.id + " " + e.name + " " + e.comment).toLowerCase().includes(q))
+					.sort((a, b) => a.name.localeCompare(b.name)));
 			}
 			if (act === "launch") {
 				if (!query)
 					return root.err("app id or name required");
-				var exact = DesktopEntries.byId(query);
-				var chosen = exact;
-				if (!chosen) {
-					var needle = String(query).toLowerCase();
-					for (var j = 0; j < all.length; j++) {
-						var cand = all[j];
-						if (!cand)
-							continue;
-						if (String(cand.id ?? "").toLowerCase() === needle || String(cand.name ?? "").toLowerCase() === needle) {
-							chosen = cand;
-							break;
-						}
-					}
-					if (!chosen) {
-						for (var k = 0; k < all.length; k++) {
-							var cand2 = all[k];
-							if (!cand2)
-								continue;
-							if (String(cand2.id ?? "").toLowerCase().indexOf(needle) >= 0 || String(cand2.name ?? "").toLowerCase().indexOf(needle) >= 0) {
-								chosen = cand2;
-								break;
-							}
-						}
-					}
-				}
+				var needle = String(query).toLowerCase();
+				var chosen = DesktopEntries.byId(query)
+					?? all.find(c => String(c.id ?? "").toLowerCase() === needle || String(c.name ?? "").toLowerCase() === needle)
+					?? all.find(c => String(c.id ?? "").toLowerCase().includes(needle) || String(c.name ?? "").toLowerCase().includes(needle));
 				if (!chosen)
 					return root.err("app not found: " + query);
 				Hypr.exec(Commands.entryCommand(chosen));

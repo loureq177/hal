@@ -1,22 +1,16 @@
 import ".."
 import "../PowerModel.js" as Power
 import "../widgets"
-import "../widgets/Input.js" as Pointer
-import Quickshell.Wayland
 import QtQuick
-import QtQuick.Effects
 
 // Five floating session tiles (Lock, Suspend, Log out, Reboot, Power off) with
 // single-letter hotkeys (L/S/O/R/P) and inline second-press confirmation for destructive actions.
-StandbyWindow {
+OverlayPanel {
 	id: root
 
-	readonly property bool shown: Panels.active === "power"
-	property real progress: 0
 	property int currentIndex: 0
 	// Reboot and Power off stay immediate by default; press W to toggle "When done" for deferrable actions.
 	property bool deferWhenDone: false
-	readonly property bool animating: openAnim.running
 	readonly property bool deferActive: Commands.sleepBlocked && deferWhenDone && Commands.pendingPowerAction === ""
 	readonly property bool hasPendingPower: Commands.pendingPowerAction !== ""
 
@@ -41,33 +35,19 @@ StandbyWindow {
 			run: c.run
 		}))
 
-	open: !Panels.locked && (shown || progress > 0)
-	backdropOpacity: progress
-	backdropEnabled: shown
-	onBackdropPressed: Panels.close("power")
-	WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-	WlrLayershell.namespace: "quickshell"
-
-	onAnimatingChanged: System.boostGpu("power", animating)
-	Component.onDestruction: System.boostGpu("power", false)
+	panelName: "power"
+	dimBackdrop: true
 
 	onShownChanged: {
 		if (shown) {
-			screen = Panels.screen;
 			currentIndex = 0;
 			deferWhenDone = false;
 			confirm.reset();
 			Commands.refreshSleepBlockers();
-			Pointer.hold(Theme.animNormal);
-			stage.forceActiveFocus();
+			focusStage();
 		} else {
 			confirm.reset();
 		}
-		openAnim.stop();
-		openAnim.to = shown ? 1 : 0;
-		openAnim.duration = shown ? Theme.animNormal : Theme.animFast;
-		openAnim.easing.type = shown ? Easing.BezierSpline : Easing.InCubic;
-		openAnim.start();
 	}
 
 	function step(delta: int): void {
@@ -100,73 +80,48 @@ StandbyWindow {
 		item.run();
 	}
 
-	Connections {
-		target: Panels
-		function onLockedChanged() {
-			if (Panels.locked) {
-				openAnim.stop();
-				root.progress = 0;
-			}
-		}
-	}
-
 	Confirm {
 		id: confirm
 	}
 
-	NumberAnimation {
-		id: openAnim
-		target: root
-		property: "progress"
-		easing.bezierCurve: Theme.easeOutQuint
+	onKeyPressed: event => {
+		var key = event.key;
+		if (key === Qt.Key_Escape || key === Qt.Key_Q) {
+			if (!event.isAutoRepeat) {
+				if (confirm.armed !== "")
+					confirm.reset();
+				else
+					Panels.close("power");
+			}
+		} else if (key === Qt.Key_Right || (key === Qt.Key_L && (event.modifiers & Qt.ControlModifier))) {
+			root.step(1);
+		} else if (key === Qt.Key_Tab || key === Qt.Key_Backtab) {
+			root.step(key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1);
+		} else if (key === Qt.Key_Left || key === Qt.Key_H) {
+			root.step(-1);
+		} else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
+			if (!event.isAutoRepeat)
+				root.trigger(root.currentIndex, false);
+		} else if (!event.isAutoRepeat && event.modifiers === Qt.NoModifier) {
+			if (key === Qt.Key_W && Commands.sleepBlocked && !root.hasPendingPower) {
+				confirm.reset();
+				root.deferWhenDone = !root.deferWhenDone;
+			} else if (key === Qt.Key_X && root.hasPendingPower) {
+				Commands.cancelPendingPower(true);
+			} else {
+				var idx = root.actions.findIndex(a => a.key !== "" && key === a.key.charCodeAt(0));
+				if (idx < 0)
+					return;
+				root.trigger(idx, false);
+			}
+		} else {
+			return;
+		}
+		event.accepted = true;
 	}
 
-	FocusScope {
-		id: stage
-		width: root.fullWidth
-		height: root.fullHeight
-		visible: root.open
-		focus: true
-		opacity: root.progress
-
-		Keys.onPressed: event => {
-			var key = event.key;
-			if (key === Qt.Key_Escape || key === Qt.Key_Q) {
-				if (!event.isAutoRepeat) {
-					if (confirm.armed !== "")
-						confirm.reset();
-					else
-						Panels.close("power");
-				}
-			} else if (key === Qt.Key_Right || (key === Qt.Key_L && (event.modifiers & Qt.ControlModifier))) {
-				root.step(1);
-			} else if (key === Qt.Key_Tab || key === Qt.Key_Backtab) {
-				root.step(key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1);
-			} else if (key === Qt.Key_Left || key === Qt.Key_H) {
-				root.step(-1);
-			} else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
-				if (!event.isAutoRepeat)
-					root.trigger(root.currentIndex, false);
-			} else if (!event.isAutoRepeat && event.modifiers === Qt.NoModifier) {
-				if (key === Qt.Key_W && Commands.sleepBlocked && !root.hasPendingPower) {
-					confirm.reset();
-					root.deferWhenDone = !root.deferWhenDone;
-				} else if (key === Qt.Key_X && root.hasPendingPower) {
-					Commands.cancelPendingPower(true);
-				} else {
-					var idx = root.actions.findIndex(a => a.key !== "" && key === a.key.charCodeAt(0));
-					if (idx < 0)
-						return;
-					root.trigger(idx, false);
-				}
-			} else {
-				return;
-			}
-			event.accepted = true;
-		}
-
-		// Floating row of 5 sculptural Squircle tiles — no enclosing box.
-		Row {
+	// Floating row of 5 sculptural Squircle tiles — no enclosing box.
+	Row {
 			id: tileRow
 			anchors.centerIn: parent
 			anchors.verticalCenterOffset: Math.round((1 - root.progress) * 24)
@@ -205,16 +160,12 @@ StandbyWindow {
 							NumberAnimation { duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
 						}
 
-						RectangularShadow {
-							anchors.fill: parent
-							radius: Theme.roundingShown
-							offset.y: slot.selected ? 14 : 6
-							blur: slot.selected ? 28 : 16
-							color: Theme.alpha(Theme.shadow, slot.selected ? 0.52 : 0.34)
-						}
-
 						Squircle {
 							anchors.fill: parent
+							shadow: true
+							shadowOffsetY: slot.selected ? 14 : 6
+							shadowBlur: slot.selected ? 28 : 16
+							shadowOpacity: slot.selected ? 0.52 : 0.34
 							color: slot.armed ? Theme.tint(slot.tone) : Theme.surface
 							borderColor: slot.armed ? slot.tone
 								: slot.selected ? Theme.alpha(slot.tone, 0.72)
@@ -339,18 +290,13 @@ StandbyWindow {
 					NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
 				}
 
-				RectangularShadow {
-					anchors.fill: parent
-					radius: Theme.roundingElement
-					offset.y: 8
-					blur: 20
-					color: Theme.alpha(Theme.shadow, 0.36)
-				}
-
 				Squircle {
 					anchors.fill: parent
 					radius: Theme.roundingElement
-					color: Theme.surface
+					shadow: true
+					shadowOffsetY: 8
+					shadowBlur: 20
+					shadowOpacity: 0.36
 					borderColor: Theme.tintBorder(powerStatusWrap.accent)
 					borderWidth: Theme.hairline > 0 ? Theme.hairline : 1
 				}
@@ -433,5 +379,4 @@ StandbyWindow {
 				}
 			}
 		}
-	}
 }

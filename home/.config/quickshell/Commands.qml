@@ -52,13 +52,18 @@ Singleton {
 		interval: 40
 		onTriggered: root.runPendingAfterClose()
 	}
+	function _invokeAfterClose(task): void {
+		if (typeof task === "function")
+			task();
+		else if (task)
+			Hypr.exec(task);
+	}
 	function runPendingAfterClose(): void {
 		closeDelay.stop();
 		closeSettle.stop();
-		var argv = root.pendingAfterClose;
+		var task = root.pendingAfterClose;
 		root.pendingAfterClose = null;
-		if (argv)
-			Hypr.exec(argv);
+		_invokeAfterClose(task);
 	}
 	Connections {
 		target: Panels
@@ -69,13 +74,13 @@ Singleton {
 			}
 		}
 	}
-	function afterClose(argv: var): void {
+	function afterClose(argvOrFn: var): void {
 		Panels.close();
 		if (Panels.windowsShown === 0) {
-			Hypr.exec(argv);
+			_invokeAfterClose(argvOrFn);
 			return;
 		}
-		pendingAfterClose = argv;
+		pendingAfterClose = argvOrFn;
 		closeSettle.stop();
 		closeDelay.restart();
 	}
@@ -144,25 +149,33 @@ Singleton {
 			root._executePowerAction(res.fire);
 	}
 
+	function _runSuspend(plan: var, force: bool, blockers: var): void {
+		if (!plan.lockFirst) {
+			if (force) {
+				suspendForce.blockers = blockers;
+				suspendForce.run();
+			} else {
+				Quickshell.execDetached(plan.command);
+			}
+			return;
+		}
+		suspendDelay.pendingForce = force;
+		suspendDelay.pendingBlockers = blockers;
+		suspendDelay.pendingCommand = plan.command;
+		Panels.lockScreen(false);
+		suspendDelay.restart();
+	}
+
 	function _executePowerAction(actionId: string): void {
 		var plan = Power.executionPlan(actionId, Panels.locked, false);
 		if (!plan)
 			return;
-		if (plan.mode === "suspend") {
-			if (!plan.lockFirst) {
-				Quickshell.execDetached(plan.command);
-			} else {
-				suspendDelay.pendingForce = false;
-				suspendDelay.pendingBlockers = [];
-				suspendDelay.pendingCommand = plan.command;
-				Panels.lockScreen(false);
-				suspendDelay.restart();
-			}
-		} else if (plan.mode === "direct") {
+		if (plan.mode === "suspend")
+			_runSuspend(plan, false, []);
+		else if (plan.mode === "direct")
 			Quickshell.execDetached(plan.command);
-		} else if (plan.mode === "hyprshutdown") {
+		else if (plan.mode === "hyprshutdown")
 			shutdown(plan.postCmd, plan.label);
-		}
 	}
 
 	function refreshSleepBlockers(): void {
@@ -219,18 +232,7 @@ Singleton {
 				}
 				return;
 			}
-			var forcePlan = Power.executionPlan("suspend", Panels.locked, true);
-			var labels = blockers.map(b => b.label);
-			if (!forcePlan.lockFirst) {
-				suspendForce.blockers = labels;
-				suspendForce.run();
-			} else {
-				suspendDelay.pendingForce = true;
-				suspendDelay.pendingBlockers = labels;
-				suspendDelay.pendingCommand = forcePlan.command;
-				Panels.lockScreen(false);
-				suspendDelay.restart();
-			}
+			root._runSuspend(Power.executionPlan("suspend", Panels.locked, true), true, blockers.map(b => b.label));
 		}
 	}
 

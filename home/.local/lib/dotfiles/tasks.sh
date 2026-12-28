@@ -60,7 +60,7 @@ _task_spawn() {
 
 _task_settle() {
     local i=$1 line rc
-    line=$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g' "$TASKS_DIR/$i.out" | awk 'NF { l = $0 } END { print l }')
+    line=$(strip_ansi "$TASKS_DIR/$i.out" | awk 'NF { l = $0 } END { print l }')
     line=${line#"${line%%[![:space:]]*}"}
     _TASK_KIND[i]=ok
     case $line in
@@ -77,15 +77,10 @@ _task_settle() {
 }
 
 _task_row() {
-    local i=$1 frame=$2 width=$3 cols=$4 mark text="" start end ds elapsed color=""
+    local i=$1 frame=$2 width=$3 cols=$4 mark text="" start end="" elapsed color=""
     start=$(<"$TASKS_DIR/$i.start")
-    end=$([[ -f "$TASKS_DIR/$i.end" ]] && cat "$TASKS_DIR/$i.end" || printf '%s' "${EPOCHREALTIME/[.,]/}")
-    ds=$(((end - start) / 100000))
-    if ((ds < 600)); then
-        elapsed=$(printf '%d.%ds' $((ds / 10)) $((ds % 10)))
-    else
-        elapsed=$(printf '%dm %02ds' $((ds / 600)) $((ds / 10 % 60)))
-    fi
+    [[ -f "$TASKS_DIR/$i.end" ]] && end=$(<"$TASKS_DIR/$i.end")
+    elapsed=$(_elapsed "$start" "$end")
     if [[ -z "${_TASK_KIND[i]:-}" ]]; then
         local off=$((frame + i * 3))
         mark="${_T_SWEEP[off % ${#_T_SWEEP[@]}]}${_T_SPIN[off % ${#_T_SPIN[@]}]}$_C_NC"
@@ -167,9 +162,8 @@ run_tasks() {
     for ((i = 0; i < n; i++)); do
         out=$(<"$TASKS_DIR/$i.out")
         if [[ -n "$TASKS_LOG" ]]; then
-            {
-                printf '== %s (exit %s)\n%s\n\n' "${_TASK_LABELS[i]}" "$(<"$TASKS_DIR/$i.rc")" "$out"
-            } | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/.*\r(.)/\1/; s/\r$//' >>"$TASKS_LOG"
+            printf '== %s (exit %s)\n%s\n\n' "${_TASK_LABELS[i]}" "$(<"$TASKS_DIR/$i.rc")" "$out" |
+                sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/.*\r(.)/\1/; s/\r$//' >>"$TASKS_LOG"
         fi
         if [[ "${_TASK_KIND[i]}" == fail ]]; then
             TASKS_FAILED=$((TASKS_FAILED + 1))

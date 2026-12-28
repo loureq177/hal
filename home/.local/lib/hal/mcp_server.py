@@ -48,6 +48,7 @@ Rules & Conventions:
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 _MUTATING = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
 _DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
+_SYSTEM_READ_ACTIONS = frozenset({"status", "list", "info", "get", "defaults", "hidden-apps", "log", "scan", "battery", "updates"})
 
 mcp = FastMCP(name="hal", instructions=MCP_INSTRUCTIONS, version=VERSION)
 _alert_lock = threading.Lock()
@@ -79,8 +80,10 @@ async def _emit_mcp_alerts(ctx: Context | None, alerts: list[dict[str, Any]]) ->
         print(f"hal mcp: failed to emit alert notification: {exc}", file=sys.stderr)
 
 
-async def _call_mutating(ctx: Context | None, fn: Any, *args: Any, **kwargs: Any) -> Any:
+async def _dispatch_tool(ctx: Context | None, mutating: bool, fn: Any, *args: Any, **kwargs: Any) -> Any:
     result = _call(fn, *args, **kwargs)
+    if not mutating:
+        return result
     with _alert_lock:
         alerts = health.collect_alerts(_alert_cursor)
     existing = result.get("alerts") if isinstance(result, dict) else None
@@ -89,9 +92,7 @@ async def _call_mutating(ctx: Context | None, fn: Any, *args: Any, **kwargs: Any
     if not alerts:
         return result
     await _emit_mcp_alerts(ctx, alerts)
-    if isinstance(result, dict):
-        return {**result, "alerts": alerts}
-    return {"result": result, "alerts": alerts}
+    return {**result, "alerts": alerts} if isinstance(result, dict) else {"result": result, "alerts": alerts}
 
 
 @mcp.resource("hal://state", name="Desktop State", mime_type="application/json")
@@ -127,9 +128,7 @@ async def hal_window(
     ctx: Context | None = None,
 ) -> Any:
     """Inspect and control Hyprland windows. Selectors accept 0x address, class substring, or title substring (empty string = active window)."""
-    if action in {"list", "active"}:
-        return _call(hypr.op_window, action, target, value, extra)
-    return await _call_mutating(ctx, hypr.op_window, action, target, value, extra)
+    return await _dispatch_tool(ctx, action not in {"list", "active"}, hypr.op_window, action, target, value, extra)
 
 
 @mcp.tool(annotations=_MUTATING)
@@ -142,9 +141,7 @@ async def hal_workspace(
 ) -> Any:
     """Inspect and control Hyprland workspaces (list, focus, step left/right, special) and monitors (kind='monitor': list, layout, dpms on/off, reload)."""
     op = hypr.op_monitor if kind == "monitor" else hypr.op_workspace
-    if action.lower() in {"list", "layout"}:
-        return _call(op, action, target, extra)
-    return await _call_mutating(ctx, op, action, target, extra)
+    return await _dispatch_tool(ctx, action.lower() not in {"list", "layout"}, op, action, target, extra)
 
 
 @mcp.tool(annotations=_MUTATING)
@@ -155,9 +152,7 @@ async def hal_panel(
     ctx: Context | None = None,
 ) -> Any:
     """Inspect or control Quickshell panels: launcher, actions, notifications, weather, look, and power."""
-    if action == "status":
-        return _call(shell.op_panel, action, name, mode)
-    return await _call_mutating(ctx, shell.op_panel, action, name, mode)
+    return await _dispatch_tool(ctx, action != "status", shell.op_panel, action, name, mode)
 
 
 @mcp.tool(annotations=_MUTATING)
@@ -168,9 +163,7 @@ async def hal_mode(
     ctx: Context | None = None,
 ) -> Any:
     """Control desktop modes: focus/dnd, nightlight, awake, battery-care, timer, record, dictation, and debug."""
-    if domain == "status" or action.lower() == "status":
-        return _call(shell.op_mode, domain, action, value)
-    return await _call_mutating(ctx, shell.op_mode, domain, action, value)
+    return await _dispatch_tool(ctx, domain != "status" and action.lower() != "status", shell.op_mode, domain, action, value)
 
 
 @mcp.tool(annotations=_MUTATING)
@@ -184,12 +177,9 @@ async def hal_audio(
     """Control audio (vol/mute/mic/mic-mute/call-mute/stream-*/sink/source/media) and display brightness (kind='brightness': status|set|step)."""
     act = action.lower()
     if kind == "brightness":
-        if act == "status":
-            return _call(shell.op_brightness, action, value or target)
-        return await _call_mutating(ctx, shell.op_brightness, action, value or target)
-    if act == "status" or (act == "media" and target.lower() in {"", "status"}):
-        return _call(shell.op_audio, action, target, value)
-    return await _call_mutating(ctx, shell.op_audio, action, target, value)
+        return await _dispatch_tool(ctx, act != "status", shell.op_brightness, action, value or target)
+    mutating = act != "status" and not (act == "media" and target.lower() in {"", "status"})
+    return await _dispatch_tool(ctx, mutating, shell.op_audio, action, target, value)
 
 
 @mcp.tool(annotations=_MUTATING)
@@ -200,9 +190,7 @@ async def hal_notifications(
     ctx: Context | None = None,
 ) -> Any:
     """Read and act on desktop notifications (list, dismiss, dismiss-app, activate, invoke, clear)."""
-    if action == "list":
-        return _call(shell.op_notif, action, target, arg)
-    return await _call_mutating(ctx, shell.op_notif, action, target, arg)
+    return await _dispatch_tool(ctx, action != "list", shell.op_notif, action, target, arg)
 
 
 @mcp.tool(annotations=_MUTATING)
@@ -230,9 +218,8 @@ async def hal_system(
     handler = routes.get(subsystem)
     if handler is None:
         raise ToolError(f"unknown subsystem: {subsystem}")
-    if subsystem == "keys" or action.lower() in {"status", "list", "info", "get", "defaults", "hidden-apps", "log", "scan", "battery", "updates"}:
-        return _call(handler)
-    return await _call_mutating(ctx, handler)
+    mutating = subsystem != "keys" and action.lower() not in _SYSTEM_READ_ACTIONS
+    return await _dispatch_tool(ctx, mutating, handler)
 
 
 @mcp.tool(annotations=_DESTRUCTIVE)
@@ -243,9 +230,7 @@ async def hal_power(
     ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Session, sleep-inhibitor status, deferred power, and power actions. Destructive actions (suspend, logout, reboot, poweroff) require confirm=true."""
-    if action == "status":
-        return _call(system.op_power, action, confirm=confirm, when_done=when_done)
-    return await _call_mutating(ctx, system.op_power, action, confirm=confirm, when_done=when_done)
+    return await _dispatch_tool(ctx, action != "status", system.op_power, action, confirm=confirm, when_done=when_done)
 
 
 @mcp.tool(annotations=_MUTATING)
@@ -260,16 +245,8 @@ async def hal_capture(
     ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Local-only non-blocking screenshot (screen, window, region) or OCR via grim + tesseract. Contains live private desktop state; never upload outputs publicly."""
-    return await _call_mutating(
-        ctx,
-        system.op_capture,
-        kind,
-        geom=geom,
-        monitor=monitor,
-        window=window,
-        output=output,
-        lang=lang,
-        to_clipboard=clipboard,
+    return await _dispatch_tool(
+        ctx, True, system.op_capture, kind, geom=geom, monitor=monitor, window=window, output=output, lang=lang, to_clipboard=clipboard
     )
 
 

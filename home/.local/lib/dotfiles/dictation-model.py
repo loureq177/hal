@@ -36,12 +36,18 @@ def cores() -> int:
     base = "/sys/devices/system/cpu"
     seen = set()
     for cpu in os.listdir(base):
-        try:
-            with open(f"{base}/{cpu}/topology/core_cpus_list") as f:
-                seen.add(f.read().strip())
-        except OSError:
-            pass
+        with contextlib.suppress(OSError), open(f"{base}/{cpu}/topology/core_cpus_list") as f:
+            seen.add(f.read().strip())
     return len(seen) or os.cpu_count() or 4
+
+
+def _socket_alive() -> bool:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        try:
+            probe.connect(SOCKET)
+            return True
+        except OSError:
+            return False
 
 
 def bind() -> socket.socket | None:
@@ -50,21 +56,41 @@ def bind() -> socket.socket | None:
         sock.bind(SOCKET)
     except OSError:
         # One answers already (or is loading), or a dead one left its socket behind.
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
-            try:
-                probe.connect(SOCKET)
-                sock.close()
-                return None
-            except OSError:
-                with contextlib.suppress(FileNotFoundError):
-                    os.unlink(SOCKET)
-                try:
-                    sock.bind(SOCKET)
-                except OSError:
-                    sock.close()
-                    return None
+        if _socket_alive():
+            sock.close()
+            return None
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(SOCKET)
+        try:
+            sock.bind(SOCKET)
+        except OSError:
+            sock.close()
+            return None
     sock.listen(4)
     return sock
+
+
+def _handle_conn(conn: socket.socket, model, use_vad: bool) -> None:
+    with conn:
+        conn.settimeout(10)
+        try:
+            path = conn.makefile("r", encoding="utf-8").readline().strip()
+        except (OSError, TimeoutError, UnicodeDecodeError):
+            return
+        # An empty line is another `serve` checking that one runs.
+        if not path:
+            return
+        try:
+            text = (
+                " ".join(s.text.strip() for s in model.recognize(path) if s.text.strip())
+                if use_vad
+                else model.recognize(path)
+            )
+            reply = f"ok\n{text}"
+        except Exception as e:  # a bad file must not take the model down
+            reply = f"error\n{e}"
+        with contextlib.suppress(OSError):
+            conn.sendall(reply.encode())
 
 
 def serve() -> None:
@@ -94,31 +120,11 @@ def serve() -> None:
                 conn, _ = sock.accept()
             except TimeoutError:
                 break
-            with conn:
-                conn.settimeout(10)
-                try:
-                    path = conn.makefile("r", encoding="utf-8").readline().strip()
-                except (OSError, TimeoutError, UnicodeDecodeError):
-                    continue
-                # An empty line is another `serve` checking that one runs.
-                if not path:
-                    continue
-                try:
-                    if use_vad:
-                        text = " ".join(s.text.strip() for s in model.recognize(path) if s.text.strip())
-                    else:
-                        text = model.recognize(path)
-                    reply = "ok\n" + text
-                except Exception as e:  # a bad file must not take the model down
-                    reply = f"error\n{e}"
-                with contextlib.suppress(OSError):
-                    conn.sendall(reply.encode())
+            _handle_conn(conn, model, use_vad)
     finally:
-        try:
+        with contextlib.suppress(OSError):
             if os.stat(SOCKET).st_ino == mine:
                 os.unlink(SOCKET)
-        except OSError:
-            pass
         sock.close()
 
 
@@ -148,41 +154,27 @@ def wav_data_offset(buf: bytes) -> int | None:
         return None
     pos = 12
     while pos + 8 <= len(buf):
-        cid = buf[pos : pos + 4]
         size = int.from_bytes(buf[pos + 4 : pos + 8], "little")
-        if cid == b"data":
+        if buf[pos : pos + 4] == b"data":
             return pos + 8
         pos += 8 + size + (size & 1)
     return None
 
 
-def _goertzel_mags(samples: array.array | list[int], rate: int = SAMPLE_RATE) -> list[float]:
+def _goertzel_mags(samples: array.array | list[int]) -> list[float]:
     """Raw Hann-windowed Goertzel magnitudes for BAND_FREQS (rejects DC and sub-100 Hz rumble)."""
-    n = len(samples)
-    if n < 32:
+    if len(samples) < SPECTRUM_WINDOW:
         return [0.0] * len(BAND_FREQS)
-    if n > SPECTRUM_WINDOW:
-        samples = samples[-SPECTRUM_WINDOW:]
-        n = SPECTRUM_WINDOW
-    mean = sum(samples) / n
-    hann = _HANN if n == SPECTRUM_WINDOW else tuple(
-        0.5 * (1.0 - math.cos(2.0 * math.pi * i / max(1, n - 1))) for i in range(n)
-    )
-    windowed = [(samples[i] - mean) * hann[i] / 32768.0 for i in range(n)]
-    coeffs = _GOERTZEL_COEFFS if rate == SAMPLE_RATE else tuple(
-        2.0 * math.cos(2.0 * math.pi * f / rate) for f in BAND_FREQS
-    )
-    scale = 2.0 / n
+    window = samples[-SPECTRUM_WINDOW:]
+    mean = sum(window) / SPECTRUM_WINDOW
+    windowed = [(window[i] - mean) * _HANN[i] / 32768.0 for i in range(SPECTRUM_WINDOW)]
+    scale = 2.0 / SPECTRUM_WINDOW
     mags: list[float] = []
-    for coeff in coeffs:
-        s0 = 0.0
-        s1 = 0.0
+    for coeff in _GOERTZEL_COEFFS:
+        s0 = s1 = 0.0
         for x in windowed:
-            s2 = x + coeff * s0 - s1
-            s1 = s0
-            s0 = s2
-        power = max(0.0, s0 * s0 + s1 * s1 - coeff * s0 * s1)
-        mags.append(math.sqrt(power) * scale)
+            s0, s1 = x + coeff * s0 - s1, s0
+        mags.append(math.sqrt(max(0.0, s0 * s0 + s1 * s1 - coeff * s0 * s1)) * scale)
     return mags
 
 
@@ -196,8 +188,7 @@ def voice_level(samples: array.array | list[int]) -> float:
     if rms <= 0.0:
         return 0.0
     # Perceptual cube-root compression with noise gate (~-51 dB floor).
-    val = (rms ** (1.0 / 3.0) - 0.14) / 0.42
-    return round(max(0.0, min(1.0, val)), 3)
+    return round(max(0.0, min(1.0, (rms ** (1.0 / 3.0) - 0.14) / 0.42)), 3)
 
 
 class _SileroVad:
@@ -222,15 +213,13 @@ class _SileroVad:
         self._pending = np.zeros(0, dtype=np.float32)
         self._streak = 0
 
-    def feed(self, frame: array.array, _mags: list[float]) -> tuple[bool, float]:
+    def feed(self, frame: array.array) -> tuple[bool, float]:
         np = self._np
         arr = np.asarray(frame, dtype=np.float32) / 32768.0
         self._pending = np.concatenate((self._pending, arr)) if self._pending.size else arr
-        speech = False
-        elapsed = 0.0
+        speech, elapsed = False, 0.0
         while self._pending.size >= self.CHUNK:
-            chunk = self._pending[: self.CHUNK]
-            self._pending = self._pending[self.CHUNK :]
+            chunk, self._pending = self._pending[: self.CHUNK], self._pending[self.CHUNK :]
             inp = np.concatenate((self._ctx, chunk))[None, :]
             self._ctx = chunk[-self.CONTEXT :]
             out, self._state = self._sess.run(None, {"input": inp, "state": self._state, "sr": self._sr})
@@ -259,7 +248,8 @@ class _VoiceBandVad:
         self._floor: float | None = None
         self._streak = 0
 
-    def feed(self, frame: array.array, mags: list[float]) -> tuple[bool, float]:
+    def feed(self, frame: array.array) -> tuple[bool, float]:
+        mags = _goertzel_mags(frame)
         # Bands 1..10 span 190..3350 Hz (speech formants), excluding DC/rumble and HF hiss.
         voice = math.sqrt(sum(m * m for m in mags[1:11]) / 10.0)
         if self._floor is None:
@@ -268,22 +258,15 @@ class _VoiceBandVad:
             self._floor = 0.7 * self._floor + 0.3 * voice
         elif voice < 1.8 * self._floor:
             self._floor = min(self.FLOOR_CAP, 0.96 * self._floor + 0.04 * voice)
-
-        thresh = max(2.8 * self._floor, self.MIN_THRESH)
-        if voice > thresh:
-            self._streak += 1
-        else:
-            self._streak = 0
+        self._streak = self._streak + 1 if voice > max(2.8 * self._floor, self.MIN_THRESH) else 0
         return self._streak >= 2, len(frame) / SAMPLE_RATE
 
 
 def _make_vad() -> _SileroVad | _VoiceBandVad:
     model_path = os.path.join(VAD, "silero_vad.onnx")
     if os.path.isfile(model_path):
-        try:
+        with contextlib.suppress(Exception):
             return _SileroVad(model_path)
-        except Exception:
-            pass
     return _VoiceBandVad()
 
 
@@ -298,67 +281,68 @@ def _write_wave(path: str, seq: int, samples: list[float]) -> None:
             os.unlink(tmp)
 
 
+def _pid_matches(pidfile: str, pid: str) -> bool:
+    try:
+        with open(pidfile) as f:
+            return f.read().strip() == pid
+    except OSError:
+        return False
+
+
+def _rec_alive(pid: str) -> bool:
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _read_wav_frame(wav: str, pos: int | None, frame_bytes: int) -> tuple[int | None, bytes]:
+    try:
+        with open(wav, "rb") as f:
+            if pos is None:
+                pos = wav_data_offset(f.read(4096))
+                if pos is None:
+                    return None, b""
+            f.seek(pos)
+            return pos, f.read(frame_bytes)
+    except OSError:
+        return pos, b""
+
+
+def _finish_watch(me: str, pid: str, spoke: bool) -> None:
+    with contextlib.suppress(OSError):
+        os.unlink(BANDS_FILE)
+    os.execv(me, [me, "stop" if spoke else "cancel", "--pid", str(pid)])
+
+
 # Reads the recording as it grows in 50 ms frames (16 kHz s16 mono): streams a rolling
 # waveform history for the top-bar timeline visualizer and tracks silence via Silero VAD
 # (with a voice-band energy fallback when ONNX Runtime or the VAD model is unavailable).
 def watch(wav: str, pidfile: str, pid: str, quiet: float, me: str) -> None:
-    def ours() -> bool:
-        try:
-            with open(pidfile) as f:
-                return f.read().strip() == pid
-        except OSError:
-            return False
-
-    def rec_alive() -> bool:
-        try:
-            os.kill(int(pid), 0)
-            return True
-        except (OSError, ValueError):
-            return False
-
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     pos: int | None = None
     frame_bytes = 1600  # 800 s16 samples = 50 ms at 16 kHz
     vad = _make_vad()
     history = [0.0] * WAVE_SAMPLES
-    seq = 0
-    spoke, still = False, 0.0
+    seq, spoke, still = 0, False, 0.0
     try:
-        while ours():
-            if not rec_alive():
-                with contextlib.suppress(OSError):
-                    os.unlink(BANDS_FILE)
-                os.execv(me, [me, "stop" if spoke else "cancel", "--pid", str(pid)])
-            try:
-                with open(wav, "rb") as f:
-                    if pos is None:
-                        pos = wav_data_offset(f.read(4096))
-                        if pos is None:
-                            time.sleep(0.04)
-                            continue
-                    f.seek(pos)
-                    data = f.read(frame_bytes)
-            except OSError:
-                data = b""
-            if len(data) < frame_bytes:
-                time.sleep(0.03)
+        while _pid_matches(pidfile, pid):
+            if not _rec_alive(pid):
+                _finish_watch(me, pid, spoke)
+            pos, data = _read_wav_frame(wav, pos, frame_bytes)
+            if pos is None or len(data) < frame_bytes:
+                time.sleep(0.04 if pos is None else 0.03)
                 continue
             pos += frame_bytes
             frame = array.array("h", data)
-            mags = _goertzel_mags(frame)
-            history.pop(0)
-            history.append(voice_level(frame))
+            history = [*history[1:], voice_level(frame)]
             seq += 1
             _write_wave(BANDS_FILE, seq, history)
-            is_speech, dt = vad.feed(frame, mags)
-            if is_speech:
-                spoke, still = True, 0.0
-            else:
-                still += dt
+            is_speech, dt = vad.feed(frame)
+            spoke, still = (True, 0.0) if is_speech else (spoke, still + dt)
             if still >= quiet:
-                with contextlib.suppress(OSError):
-                    os.unlink(BANDS_FILE)
-                os.execv(me, [me, "stop" if spoke else "cancel", "--pid", str(pid)])
+                _finish_watch(me, pid, spoke)
     finally:
         with contextlib.suppress(OSError):
             os.unlink(BANDS_FILE)
