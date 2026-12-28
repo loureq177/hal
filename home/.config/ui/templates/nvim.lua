@@ -43,173 +43,84 @@ local function apply_palette()
 	vim.o.background = "dark"
 	vim.g.colors_name = "desktop-" .. theme
 
-	local hi = function(group, spec)
-		vim.api.nvim_set_hl(0, group, spec)
+	-- Editor UI, syntax, Treesitter, LSP, Git/diffs, and plugin highlights grouped by shared spec
+	-- (Ghostty's background-opacity-cells handles glass uniformly).
+	for _, entry in ipairs({
+		{ { "Normal", "NormalNC" }, { fg = c.text, bg = c.bg_main } },
+		{
+			{
+				"NormalSB", "NormalFloat", "SnacksPicker", "SnacksPickerList", "SnacksPickerInput",
+				"NeoTreeNormal", "NeoTreeNormalNC", "TelescopeNormal",
+			},
+			{ fg = c.text, bg = c.bg_deep },
+		},
+		{ { "FloatBorder", "SnacksPickerBorder", "SnacksPickerInputBorder", "TelescopeBorder" }, { fg = c.border, bg = c.bg_deep } },
+		{ { "FloatTitle" }, { fg = c.accent, bg = c.bg_deep, bold = true } },
+		{ { "CursorLine", "CursorColumn", "ColorColumn", "PmenuSbar" }, { bg = c.bg_card } },
+		{ { "CursorLineNr", "Directory", "Title", "@markup.heading", "SnacksDashboardHeader" }, { fg = c.accent, bold = true } },
+		{ { "LineNr", "NonText", "Whitespace", "SpecialKey", "Conceal" }, { fg = c.muted } },
+		{ { "SignColumn", "EndOfBuffer", "FoldColumn" }, { fg = c.muted, bg = c.bg_main } },
+		{ { "Visual" }, { bg = c.selection } },
+		{ { "Search" }, { fg = c.bg_main, bg = c.warning } },
+		{ { "IncSearch", "CurSearch" }, { fg = c.bg_main, bg = c.accent, bold = true } },
+		{ { "MatchParen" }, { fg = c.orange, bg = c.bg_hover, bold = true } },
+		{ { "Pmenu", "StatusLine" }, { fg = c.text, bg = c.bg_card } },
+		{ { "PmenuSel" }, { fg = c.accent, bg = c.bg_hover, bold = true } },
+		{ { "PmenuThumb" }, { bg = c.border } },
+		{ { "StatusLineNC" }, { fg = c.muted, bg = c.bg_deep } },
+		{ { "TabLine" }, { fg = c.dim, bg = c.bg_deep } },
+		{ { "TabLineSel" }, { fg = c.accent, bg = c.bg_card, bold = true } },
+		{ { "TabLineFill" }, { bg = c.bg_deep } },
+		{ { "WinSeparator", "VertSplit" }, { fg = c.border } },
+		{ { "Folded" }, { fg = c.dim, bg = c.bg_card } },
+		{ { "ModeMsg" }, { fg = c.dim, bold = true } },
+		{ { "ErrorMsg" }, { fg = c.critical, bold = true } },
+		{ { "WarningMsg" }, { fg = c.warning, bold = true } },
+		{ { "Comment", "LspInlayHint" }, { fg = c.muted, italic = true } },
+		{ { "@comment" }, { link = "Comment" } },
+		{ { "Question", "MoreMsg", "String", "Character", "@string", "@markup.raw", "@diff.plus", "Added", "GitSignsAdd" }, { fg = c.green } },
+		{
+			{ "Constant", "Number", "Boolean", "Float", "SpecialChar", "@string.escape", "@number", "@boolean", "@constant", "@constant.builtin" },
+			{ fg = c.orange },
+		},
+		{ { "Identifier", "@variable", "SnacksDashboardDesc", "WhichKeyDesc" }, { fg = c.text } },
+		{ { "Function", "Tag", "@function", "@function.method", "WhichKey", "NeoTreeDirectoryName", "NeoTreeDirectoryIcon" }, { fg = c.accent } },
+		{
+			{
+				"Statement", "Conditional", "Repeat", "Label", "Keyword", "Include", "StorageClass",
+				"@keyword", "@keyword.return", "@keyword.function", "@keyword.operator", "@tag", "WhichKeyGroup",
+			},
+			{ fg = c.pink },
+		},
+		{ { "Operator", "Special", "@function.builtin", "@variable.member", "@property", "@string.special", "@operator", "DiagnosticInfo" }, { fg = c.teal } },
+		{ { "Exception", "Error", "@variable.builtin", "@diff.minus", "DiagnosticError", "Removed", "GitSignsDelete" }, { fg = c.critical } },
+		{ { "PreProc", "Define", "Macro", "DiagnosticHint", "SnacksDashboardIcon" }, { fg = c.accent2 } },
+		{
+			{ "Type", "Structure", "Typedef", "@type", "@type.builtin", "@constructor", "@tag.attribute", "@diff.delta", "DiagnosticWarn", "Changed", "GitSignsChange" },
+			{ fg = c.warning },
+		},
+		{ { "Delimiter", "@variable.parameter", "@punctuation.delimiter", "@punctuation.bracket", "@tag.delimiter", "SnacksDashboardFooter" }, { fg = c.dim } },
+		{ { "Underlined", "@markup.link" }, { fg = c.teal, underline = true } },
+		{ { "Todo" }, { fg = c.bg_main, bg = c.warning, bold = true } },
+		{ { "@markup.strong" }, { bold = true } },
+		{ { "@markup.italic" }, { italic = true } },
+		{ { "DiagnosticUnderlineError" }, { sp = c.critical, undercurl = true } },
+		{ { "DiagnosticUnderlineWarn" }, { sp = c.warning, undercurl = true } },
+		{ { "DiagnosticUnderlineInfo" }, { sp = c.teal, undercurl = true } },
+		{ { "DiagnosticUnderlineHint" }, { sp = c.accent2, undercurl = true } },
+		{ { "LspReferenceText", "LspReferenceRead", "LspReferenceWrite" }, { bg = c.bg_hover } },
+		-- Git & diffs (tinted backgrounds only so syntax highlighting stays intact)
+		{ { "DiffAdd" }, { bg = c.diff_add_bg } },
+		{ { "DiffChange" }, { bg = c.diff_chg_bg } },
+		{ { "DiffDelete" }, { bg = c.diff_del_bg } },
+		{ { "DiffText" }, { bg = c.diff_txt_bg } },
+		{ { "SnacksDashboardKey" }, { fg = c.orange, bold = true } },
+		{ { "NeoTreeEndOfBuffer" }, { fg = c.bg_deep, bg = c.bg_deep } },
+	}) do
+		for _, group in ipairs(entry[1]) do
+			vim.api.nvim_set_hl(0, group, entry[2])
+		end
 	end
-
-	-- Editor UI (Ghostty's background-opacity-cells handles glass uniformly)
-	hi("Normal", { fg = c.text, bg = c.bg_main })
-	hi("NormalNC", { fg = c.text, bg = c.bg_main })
-	hi("NormalSB", { fg = c.text, bg = c.bg_deep })
-	hi("NormalFloat", { fg = c.text, bg = c.bg_deep })
-	hi("FloatBorder", { fg = c.border, bg = c.bg_deep })
-	hi("FloatTitle", { fg = c.accent, bg = c.bg_deep, bold = true })
-	hi("CursorLine", { bg = c.bg_card })
-	hi("CursorColumn", { bg = c.bg_card })
-	hi("ColorColumn", { bg = c.bg_card })
-	hi("CursorLineNr", { fg = c.accent, bold = true })
-	hi("LineNr", { fg = c.muted })
-	hi("SignColumn", { fg = c.muted, bg = c.bg_main })
-	hi("EndOfBuffer", { fg = c.muted, bg = c.bg_main })
-	hi("Visual", { bg = c.selection })
-	hi("Search", { fg = c.bg_main, bg = c.warning })
-	hi("IncSearch", { fg = c.bg_main, bg = c.accent, bold = true })
-	hi("CurSearch", { fg = c.bg_main, bg = c.accent, bold = true })
-	hi("MatchParen", { fg = c.orange, bg = c.bg_hover, bold = true })
-	hi("Pmenu", { fg = c.text, bg = c.bg_card })
-	hi("PmenuSel", { fg = c.accent, bg = c.bg_hover, bold = true })
-	hi("PmenuSbar", { bg = c.bg_card })
-	hi("PmenuThumb", { bg = c.border })
-	hi("StatusLine", { fg = c.text, bg = c.bg_card })
-	hi("StatusLineNC", { fg = c.muted, bg = c.bg_deep })
-	hi("TabLine", { fg = c.dim, bg = c.bg_deep })
-	hi("TabLineSel", { fg = c.accent, bg = c.bg_card, bold = true })
-	hi("TabLineFill", { bg = c.bg_deep })
-	hi("WinSeparator", { fg = c.border })
-	hi("VertSplit", { fg = c.border })
-	hi("Folded", { fg = c.dim, bg = c.bg_card })
-	hi("FoldColumn", { fg = c.muted, bg = c.bg_main })
-	hi("NonText", { fg = c.muted })
-	hi("Whitespace", { fg = c.muted })
-	hi("SpecialKey", { fg = c.muted })
-	hi("Conceal", { fg = c.muted })
-	hi("Directory", { fg = c.accent, bold = true })
-	hi("Title", { fg = c.accent, bold = true })
-	hi("Question", { fg = c.green })
-	hi("MoreMsg", { fg = c.green })
-	hi("ModeMsg", { fg = c.dim, bold = true })
-	hi("ErrorMsg", { fg = c.critical, bold = true })
-	hi("WarningMsg", { fg = c.warning, bold = true })
-
-	-- Syntax
-	hi("Comment", { fg = c.muted, italic = true })
-	hi("Constant", { fg = c.orange })
-	hi("String", { fg = c.green })
-	hi("Character", { fg = c.green })
-	hi("Number", { fg = c.orange })
-	hi("Boolean", { fg = c.orange })
-	hi("Float", { fg = c.orange })
-	hi("Identifier", { fg = c.text })
-	hi("Function", { fg = c.accent })
-	hi("Statement", { fg = c.pink })
-	hi("Conditional", { fg = c.pink })
-	hi("Repeat", { fg = c.pink })
-	hi("Label", { fg = c.pink })
-	hi("Operator", { fg = c.teal })
-	hi("Keyword", { fg = c.pink })
-	hi("Exception", { fg = c.critical })
-	hi("PreProc", { fg = c.accent2 })
-	hi("Include", { fg = c.pink })
-	hi("Define", { fg = c.accent2 })
-	hi("Macro", { fg = c.accent2 })
-	hi("Type", { fg = c.warning })
-	hi("StorageClass", { fg = c.pink })
-	hi("Structure", { fg = c.warning })
-	hi("Typedef", { fg = c.warning })
-	hi("Special", { fg = c.teal })
-	hi("SpecialChar", { fg = c.orange })
-	hi("Tag", { fg = c.accent })
-	hi("Delimiter", { fg = c.dim })
-	hi("Underlined", { fg = c.teal, underline = true })
-	hi("Error", { fg = c.critical })
-	hi("Todo", { fg = c.bg_main, bg = c.warning, bold = true })
-
-	-- Treesitter
-	hi("@comment", { link = "Comment" })
-	hi("@keyword", { fg = c.pink })
-	hi("@keyword.return", { fg = c.pink })
-	hi("@keyword.function", { fg = c.pink })
-	hi("@keyword.operator", { fg = c.pink })
-	hi("@function", { fg = c.accent })
-	hi("@function.builtin", { fg = c.teal })
-	hi("@function.method", { fg = c.accent })
-	hi("@variable", { fg = c.text })
-	hi("@variable.builtin", { fg = c.critical })
-	hi("@variable.parameter", { fg = c.dim })
-	hi("@variable.member", { fg = c.teal })
-	hi("@property", { fg = c.teal })
-	hi("@string", { fg = c.green })
-	hi("@string.escape", { fg = c.orange })
-	hi("@string.special", { fg = c.teal })
-	hi("@number", { fg = c.orange })
-	hi("@boolean", { fg = c.orange })
-	hi("@constant", { fg = c.orange })
-	hi("@constant.builtin", { fg = c.orange })
-	hi("@type", { fg = c.warning })
-	hi("@type.builtin", { fg = c.warning })
-	hi("@constructor", { fg = c.warning })
-	hi("@operator", { fg = c.teal })
-	hi("@punctuation.delimiter", { fg = c.dim })
-	hi("@punctuation.bracket", { fg = c.dim })
-	hi("@tag", { fg = c.pink })
-	hi("@tag.attribute", { fg = c.warning })
-	hi("@tag.delimiter", { fg = c.dim })
-	hi("@markup.heading", { fg = c.accent, bold = true })
-	hi("@markup.strong", { bold = true })
-	hi("@markup.italic", { italic = true })
-	hi("@markup.link", { fg = c.teal, underline = true })
-	hi("@markup.raw", { fg = c.green })
-	hi("@diff.plus", { fg = c.green })
-	hi("@diff.minus", { fg = c.critical })
-	hi("@diff.delta", { fg = c.warning })
-
-	-- Diagnostics & LSP
-	hi("DiagnosticError", { fg = c.critical })
-	hi("DiagnosticWarn", { fg = c.warning })
-	hi("DiagnosticInfo", { fg = c.teal })
-	hi("DiagnosticHint", { fg = c.accent2 })
-	hi("DiagnosticUnderlineError", { sp = c.critical, undercurl = true })
-	hi("DiagnosticUnderlineWarn", { sp = c.warning, undercurl = true })
-	hi("DiagnosticUnderlineInfo", { sp = c.teal, undercurl = true })
-	hi("DiagnosticUnderlineHint", { sp = c.accent2, undercurl = true })
-	hi("LspReferenceText", { bg = c.bg_hover })
-	hi("LspReferenceRead", { bg = c.bg_hover })
-	hi("LspReferenceWrite", { bg = c.bg_hover })
-	hi("LspInlayHint", { fg = c.muted, italic = true })
-
-	-- Git & diffs (tinted backgrounds only so syntax highlighting stays intact)
-	hi("DiffAdd", { bg = c.diff_add_bg })
-	hi("DiffChange", { bg = c.diff_chg_bg })
-	hi("DiffDelete", { bg = c.diff_del_bg })
-	hi("DiffText", { bg = c.diff_txt_bg })
-	hi("Added", { fg = c.green })
-	hi("Changed", { fg = c.warning })
-	hi("Removed", { fg = c.critical })
-	hi("GitSignsAdd", { fg = c.green })
-	hi("GitSignsChange", { fg = c.warning })
-	hi("GitSignsDelete", { fg = c.critical })
-
-	-- LazyVim / Snacks / UI plugins
-	hi("SnacksDashboardHeader", { fg = c.accent, bold = true })
-	hi("SnacksDashboardKey", { fg = c.orange, bold = true })
-	hi("SnacksDashboardIcon", { fg = c.accent2 })
-	hi("SnacksDashboardDesc", { fg = c.text })
-	hi("SnacksDashboardFooter", { fg = c.dim })
-	hi("SnacksPicker", { fg = c.text, bg = c.bg_deep })
-	hi("SnacksPickerList", { fg = c.text, bg = c.bg_deep })
-	hi("SnacksPickerBorder", { fg = c.border, bg = c.bg_deep })
-	hi("SnacksPickerInput", { fg = c.text, bg = c.bg_deep })
-	hi("SnacksPickerInputBorder", { fg = c.border, bg = c.bg_deep })
-	hi("WhichKey", { fg = c.accent })
-	hi("WhichKeyGroup", { fg = c.pink })
-	hi("WhichKeyDesc", { fg = c.text })
-	hi("NeoTreeNormal", { fg = c.text, bg = c.bg_deep })
-	hi("NeoTreeNormalNC", { fg = c.text, bg = c.bg_deep })
-	hi("NeoTreeEndOfBuffer", { fg = c.bg_deep, bg = c.bg_deep })
-	hi("NeoTreeDirectoryName", { fg = c.accent })
-	hi("NeoTreeDirectoryIcon", { fg = c.accent })
-	hi("TelescopeNormal", { fg = c.text, bg = c.bg_deep })
-	hi("TelescopeBorder", { fg = c.border, bg = c.bg_deep })
 
 	-- Terminal ANSI palette
 	local term = {

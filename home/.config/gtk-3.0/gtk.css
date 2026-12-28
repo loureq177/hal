@@ -18,10 +18,7 @@
 
 /* --- the window ---------------------------------------------------------- */
 
-dialog.background {
-    background-color: @ui_bg;
-    color: @ui_text;
-}
+dialog.background { background-color: @ui_bg; color: @ui_text; }
 
 dialog headerbar {
     background: @ui_card;
@@ -30,10 +27,7 @@ dialog headerbar {
     min-height: 44px;
 }
 
-dialog headerbar .title {
-    color: @ui_text;
-    font-weight: 600;
-}
+dialog headerbar .title { color: @ui_text; font-weight: 600; }
 
 dialog headerbar button,
 filechooser button {
@@ -46,16 +40,8 @@ filechooser button {
     -gtk-icon-shadow: none;
 }
 
-dialog headerbar button:hover,
-filechooser button:hover {
-    background: @ui_border;
-}
-
-dialog headerbar button:disabled,
-filechooser button:disabled {
-    background: transparent;
-    color: @ui_muted;
-}
+dialog headerbar button:hover, filechooser button:hover { background: @ui_border; }
+dialog headerbar button:disabled, filechooser button:disabled { background: transparent; color: @ui_muted; }
 
 /* Open, Save, Select: the button Enter presses. */
 dialog headerbar button.suggested-action,
@@ -66,17 +52,9 @@ filechooser button.suggested-action {
     font-weight: 600;
 }
 
-dialog headerbar button.suggested-action:hover,
-filechooser button.suggested-action:hover {
-    background: shade(@ui_accent, 1.12);
-}
-
+dialog headerbar button.suggested-action:hover, filechooser button.suggested-action:hover { background: shade(@ui_accent, 1.12); }
 dialog headerbar button.suggested-action:disabled,
-filechooser button.suggested-action:disabled {
-    background: transparent;
-    border-color: @ui_border;
-    color: @ui_muted;
-}
+filechooser button.suggested-action:disabled { background: transparent; border-color: @ui_border; color: @ui_muted; }
 
 dialog popover.background {
     background: @ui_card;
@@ -88,15 +66,8 @@ dialog popover.background {
 
 /* --- places ---------------------------------------------------------------- */
 
-filechooser placessidebar,
-filechooser placessidebar list {
-    background: @ui_card;
-}
-
-filechooser paned > separator {
-    background: @ui_border;
-    min-width: 1px;
-}
+filechooser placessidebar, filechooser placessidebar list { background: @ui_card; }
+filechooser paned > separator { background: @ui_border; min-width: 1px; }
 
 filechooser placessidebar row {
     border-radius: 8px;
@@ -105,46 +76,17 @@ filechooser placessidebar row {
     min-height: 32px;
 }
 
-filechooser placessidebar row > revealer {
-    padding: 0 8px;
-}
-
-filechooser placessidebar row:hover {
-    background: @ui_hover;
-    color: @ui_text;
-}
-
-filechooser placessidebar row:selected {
-    background: alpha(@ui_accent, 0.16);
-    color: @ui_accent;
-}
-
-filechooser placessidebar row:selected image {
-    color: @ui_accent;
-}
-
-filechooser placessidebar separator {
-    background: @ui_border;
-    margin: 6px 12px;
-}
+filechooser placessidebar row > revealer { padding: 0 8px; }
+filechooser placessidebar row:hover { background: @ui_hover; color: @ui_text; }
+filechooser placessidebar row:selected { background: alpha(@ui_accent, 0.16); color: @ui_accent; }
+filechooser placessidebar row:selected image { color: @ui_accent; }
+filechooser placessidebar separator { background: @ui_border; margin: 6px 12px; }
 
 /* --- path bar and search -------------------------------------------------- */
 
-filechooser #pathbarbox {
-    background: @ui_bg;
-    border-bottom: 1px solid @ui_border;
-}
-
-filechooser .path-bar button {
-    background: transparent;
-    border-color: transparent;
-    color: @ui_dim;
-}
-
-filechooser .path-bar button:hover {
-    background: @ui_hover;
-    color: @ui_text;
-}
+filechooser #pathbarbox { background: @ui_bg; border-bottom: 1px solid @ui_border; }
+filechooser .path-bar button { background: transparent; border-color: transparent; color: @ui_dim; }
+filechooser .path-bar button:hover { background: @ui_hover; color: @ui_text; }
 
 /* The folder you are in. */
 filechooser .path-bar button:checked {
@@ -164,35 +106,16 @@ dialog popover entry {
     caret-color: @ui_accent;
 }
 
-filechooser entry:focus,
-dialog popover entry:focus {
-    border-color: @ui_accent;
-}
-
-filechooser entry selection,
-dialog popover entry selection {
-    background: alpha(@ui_accent, 0.35);
-    color: @ui_text;
-}
+filechooser entry:focus, dialog popover entry:focus { border-color: @ui_accent; }
+filechooser entry selection, dialog popover entry selection { background: alpha(@ui_accent, 0.35); color: @ui_text; }
 
 /* --- the file list ---------------------------------------------------------- */
 
 filechooser stack.view,
-filechooser treeview.view {
-    background: @ui_bg;
-    color: @ui_text;
-    outline-color: alpha(@ui_accent, 0.5);
-}
+filechooser treeview.view { background: @ui_bg; color: @ui_text; outline-color: alpha(@ui_accent, 0.5); }
 
-filechooser treeview.view:hover {
-    background: @ui_card;
-}
-
-filechooser treeview.view:selected,
-filechooser treeview.view:selected:focus {
-    background: alpha(@ui_accent, 0.20);
-    color: @ui_text;
-}
+filechooser treeview.view:hover { background: @ui_card; }
+filechooser treeview.view:selected, filechooser treeview.view:selected:focus { background: alpha(@ui_accent, 0.20); color: @ui_text; }
 
 filechooser treeview.view header button {
     background: @ui_bg;
@@ -204,21 +127,11 @@ filechooser treeview.view header button {
     padding: 6px 6px;
 }
 
-filechooser treeview.view header button:hover {
-    background: @ui_card;
-    color: @ui_text;
-}
-
-filechooser treeview.view.dnd {
-    border: 1px solid @ui_accent;
-}
+filechooser treeview.view header button:hover { background: @ui_card; color: @ui_text; }
+filechooser treeview.view.dnd { border: 1px solid @ui_accent; }
 
 /* "Open files read-only", the file type filter. */
-filechooser actionbar > revealer > box {
-    background: @ui_card;
-    border-top: 1px solid @ui_border;
-    color: @ui_dim;
-}
+filechooser actionbar > revealer > box { background: @ui_card; border-top: 1px solid @ui_border; color: @ui_dim; }
 
 filechooser check {
     background: @ui_card;
@@ -228,15 +141,8 @@ filechooser check {
     color: @ui_bg;
 }
 
-filechooser check:checked {
-    background: @ui_accent;
-    border-color: @ui_accent;
-}
-
-filechooser scrollbar {
-    background: transparent;
-    border: none;
-}
+filechooser check:checked { background: @ui_accent; border-color: @ui_accent; }
+filechooser scrollbar { background: transparent; border: none; }
 
 filechooser scrollbar slider {
     background: @ui_border;
@@ -246,18 +152,9 @@ filechooser scrollbar slider {
     min-height: 6px;
 }
 
-filechooser scrollbar slider:hover {
-    background: @ui_muted;
-}
+filechooser scrollbar slider:hover { background: @ui_muted; }
 
 /* --- tooltips: as the shell's (every GTK 3 program's too) ------------------ */
 
-tooltip.background {
-    background-color: alpha(@ui_card, 0.95);
-    border: 1px solid @ui_border;
-    border-radius: 8px;
-}
-
-tooltip label {
-    color: @ui_text;
-}
+tooltip.background { background-color: alpha(@ui_card, 0.95); border: 1px solid @ui_border; border-radius: 8px; }
+tooltip label { color: @ui_text; }
