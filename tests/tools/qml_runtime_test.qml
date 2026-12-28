@@ -37,7 +37,11 @@ ShellRoot {
 		HotkeyHint { key: "K" }
 		TextButton { text: "Apply"; icon: "check"; key: "A" }
 		IconButton { icon: "x" }
-		PillBar { model: [{ key: "a", label: "A" }] }
+		PillBar {
+			id: samplePillBar
+			width: 240
+			model: [{ key: "a", label: "Auto" }, { key: "b", label: "Cloudflare" }]
+		}
 		ScrubSlider { width: 80; height: 20; fraction: 0.5 }
 		Toggle { on: true }
 		SectionDivider { title: "General" }
@@ -49,6 +53,7 @@ ShellRoot {
 		LockStatusHud {}
 		Confirm { armed: "test" }
 		SelectList {
+			id: sampleSelectList
 			width: 240
 			height: 120
 			model: ["one", "two"]
@@ -92,6 +97,28 @@ ShellRoot {
 			var beforeMid = Modes._nightSlot(new Date(2026, 11, 28, 23, 30, 0));
 			var afterMid = Modes._nightSlot(new Date(2026, 11, 29, 0, 15, 0));
 			var accelChoices = Settings.curated["input:accel_profile"]?.choices ?? [];
+			var pillLabelWidths = [];
+			for (var i = 0; i < samplePillBar.children.length; i++) {
+				var pill = samplePillBar.children[i];
+				if (!pill?.children)
+					continue;
+				for (var j = 0; j < pill.children.length; j++) {
+					var row = pill.children[j];
+					if (row?.spacing === 6 && row.children) {
+						for (var k = 0; k < row.children.length; k++)
+							if (row.children[k]?.text !== undefined)
+								pillLabelWidths.push(row.children[k].width);
+					}
+				}
+			}
+			var wheelChild = null;
+			for (var c = 0; c < sampleSelectList.children.length; c++) {
+				if (sampleSelectList.children[c]?.notchStep !== undefined)
+					wheelChild = sampleSelectList.children[c];
+			}
+			var wheelScrollStacked = wheelChild !== null
+				&& wheelChild.z >= 0
+				&& sampleSelectList.contentItem.z > wheelChild.z;
 			return JSON.stringify({
 				ok: true,
 				singletonCount: singletons.length,
@@ -100,6 +127,8 @@ ShellRoot {
 				specialFsHidden: specialFsHidden,
 				nightSlotSameAcrossMidnight: beforeMid.inNight && afterMid.inNight && beforeMid.key === afterMid.key,
 				accelHasEmpty: accelChoices.some(c => c[0] === ""),
+				pillLabelWidths: pillLabelWidths,
+				wheelScrollStacked: wheelScrollStacked,
 				themeBgMain: String(Theme.bgMain),
 				themeTextMain: String(Theme.textMain),
 				specialsCount: Prefs.specials.length,

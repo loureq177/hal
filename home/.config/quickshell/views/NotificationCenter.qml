@@ -463,8 +463,6 @@ Drawer {
 		focus: true
 
 		Keys.onPressed: event => {
-			if (event.isAutoRepeat)
-				return;
 			var vis = win.visibleCards();
 			if (vis.length === 0)
 				return;
@@ -476,6 +474,8 @@ Drawer {
 				event.accepted = true;
 				return;
 			}
+			if (event.isAutoRepeat)
+				return;
 			if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
 				win.activate(vis[curIdx].nid);
 				event.accepted = true;

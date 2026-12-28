@@ -363,8 +363,8 @@ PanelWindow {
 		property string hoverHint: ""
 		property string tipText: ""
 		property bool tipEnabled: true
-		readonly property bool hovered: pillArea.containsMouse
-		readonly property bool tipActive: hovered && tipEnabled && tipText !== ""
+		readonly property bool hovered: pill.interactive && pillArea.containsMouse
+		readonly property bool tipActive: pillArea.containsMouse && tipEnabled && tipText !== ""
 		readonly property bool wanted: shown && (icon !== "" || value !== "" || custom)
 		property real revealed: 0
 		default property alias content: pillRow.data
@@ -456,10 +456,10 @@ PanelWindow {
 				leftMargin: pill.edgeLeft ? -Theme.barMarginX : 0
 				rightMargin: pill.edgeRight ? -Theme.barMarginX : 0
 			}
-			enabled: pill.interactive
+			enabled: pill.interactive || (pill.tipEnabled && pill.tipText !== "")
 			hoverEnabled: true
-			cursorShape: Qt.PointingHandCursor
-			acceptedButtons: Qt.LeftButton | Qt.RightButton
+			cursorShape: pill.interactive ? Qt.PointingHandCursor : Qt.ArrowCursor
+			acceptedButtons: pill.interactive ? (Qt.LeftButton | Qt.RightButton) : Qt.NoButton
 			onPressed: mouse => {
 				pillPress.restart();
 				if (pill.panel === "" || mouse.button !== Qt.LeftButton)

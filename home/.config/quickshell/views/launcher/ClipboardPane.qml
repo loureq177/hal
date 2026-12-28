@@ -96,6 +96,7 @@ LauncherPane {
 	function closed(): void {
 		saveEdited();
 		wipeConfirm.reset();
+		listProc.cancel();
 		decoder.cancel();
 		snipper.cancel();
 		snipper.wanted = [];

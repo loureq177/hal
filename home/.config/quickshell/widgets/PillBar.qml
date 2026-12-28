@@ -59,13 +59,15 @@ RowLayout {
 			}
 
 			HoverSelect {
-				enabled: bar.useHoverSelect
-				onSelected: bar.rowHovered()
+				enabled: bar.useHoverSelect && bar.interactive
+				onSelected: {
+					bar.rowHovered();
+					bar.hovered(pill.index, pill.modelData);
+				}
 			}
 
 			Row {
 				anchors.centerIn: parent
-				width: pill.hasIcon ? implicitWidth : Math.min(implicitWidth, parent.width - 12)
 				spacing: 6
 
 				LineIcon {
@@ -78,7 +80,7 @@ RowLayout {
 
 				StyledText {
 					anchors.verticalCenter: parent.verticalCenter
-					width: pill.hasIcon ? implicitWidth : parent.width
+					width: Math.max(0, Math.min(implicitWidth, pill.width - 12 - (pill.hasIcon ? 22 : 0)))
 					horizontalAlignment: Text.AlignHCenter
 					text: pill.modelData.label ?? ""
 					font.pixelSize: bar.fontSize
@@ -104,7 +106,10 @@ RowLayout {
 				enabled: bar.interactive
 				hoverEnabled: true
 				cursorShape: Qt.PointingHandCursor
-				onEntered: bar.hovered(pill.index, pill.modelData)
+				onEntered: {
+					if (!bar.useHoverSelect)
+						bar.hovered(pill.index, pill.modelData);
+				}
 				onClicked: bar.picked(pill.index, pill.modelData)
 			}
 		}
