@@ -14,6 +14,3 @@ max-complexity = 10
 # D-Bus and GTK/GObject bindings mandate PascalCase method/module names.
 "home/.local/libexec/hal/bt-agent" = ["N802"]
 "tests/tools/unit_py.py" = ["N802", "N806"]
-
-# Legacy complexity/import ratchet: shrink this list as each file is refactored; never add new files.
-"tests/tools/qml_check.py" = ["C901"]
