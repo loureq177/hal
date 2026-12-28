@@ -10,7 +10,9 @@ Singleton {
 	id: root
 
 	readonly property string configDir: Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config"
-	readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/quickshell"
+	readonly property string stateDir: Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state"
+	readonly property string cacheDir: Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache"
+	readonly property string runDir: Quickshell.env("XDG_RUNTIME_DIR")
 	readonly property string appsDataDir: (Quickshell.env("XDG_DATA_HOME") || Quickshell.env("HOME") + "/.local/share") + "/applications"
 
 	// --- User preferences (prefs.json) ---------------------------------------
@@ -166,7 +168,7 @@ Singleton {
 		var next = Object.assign({}, root.uses);
 		next[key] = { n: (next[key]?.n ?? 0) + 1, last: Date.now() };
 		root.uses = next;
-		usageSave.restart();
+		usageStore.schedule(() => root.uses);
 	}
 
 	function usageScore(key: string): real {
@@ -177,24 +179,11 @@ Singleton {
 		return u.n * (days < 1 ? 4 : days < 7 ? 2 : days < 30 ? 1 : 0.5);
 	}
 
-	Timer {
-		id: usageSave
-		interval: 1000
-		onTriggered: usageFile.setText(JSON.stringify(root.uses))
-	}
-
-	FileView {
-		id: usageFile
-		path: root.stateDir + "/usage.json"
-		blockLoading: true
-		printErrors: false
-		onLoaded: {
-			try {
-				root.uses = JSON.parse(text()) ?? {};
-			} catch (e) {
-				root.uses = {};
-			}
-		}
+	JsonStore {
+		id: usageStore
+		path: root.stateDir + "/quickshell/usage.json"
+		saveDelayMs: 1000
+		onLoaded: data => { root.uses = data ?? ({}); }
 	}
 
 	// --- Hidden desktop entries (X-Shell-Hidden in ~/.local/share/applications)

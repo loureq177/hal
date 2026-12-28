@@ -38,6 +38,29 @@ QtObject {
 			_stopActive();
 	}
 
+	function runJson(argv, opts): void {
+		var o = opts ?? ({});
+		run(argv, {
+			stdin: o.stdin,
+			key: o.key,
+			done: (code, out, err) => {
+				if (code !== 0 || out.trim() === "") {
+					if (o.onErr)
+						o.onErr(code, err, out);
+					return;
+				}
+				try {
+					var parsed = JSON.parse(out);
+					if (o.onOk)
+						o.onOk(parsed, out);
+				} catch (e) {
+					if (o.onErr)
+						o.onErr(code, String(e), out);
+				}
+			},
+		});
+	}
+
 	function cancel(): void {
 		var res = Q.cancel(_state);
 		_busy = Q.isBusy(_state);

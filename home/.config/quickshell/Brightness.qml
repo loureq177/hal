@@ -1,7 +1,6 @@
 pragma Singleton
 import Quickshell
 import Quickshell.Hyprland
-import Quickshell.Io
 import QtQuick
 import "widgets"
 
@@ -22,20 +21,20 @@ Singleton {
 	property var holders: ({})
 	readonly property bool adjusting: Object.keys(holders).length > 0
 
+	function _setKey(map: var, key: string, active: bool): var {
+		var next = Object.assign({}, map);
+		if (active)
+			next[key] = true;
+		else
+			delete next[key];
+		return next;
+	}
+
 	function track(name: string, active: bool): void {
-		if (!!watchers[name] !== active) {
-			var nextW = Object.assign({}, watchers);
-			if (active)
-				nextW[name] = true;
-			else
-				delete nextW[name];
-			watchers = nextW;
-		}
-		if (!active && holders[name]) {
-			var nextH = Object.assign({}, holders);
-			delete nextH[name];
-			holders = nextH;
-		}
+		if (!!watchers[name] !== active)
+			watchers = _setKey(watchers, name, active);
+		if (!active && holders[name])
+			holders = _setKey(holders, name, false);
 	}
 
 	function read(): void {
@@ -43,9 +42,9 @@ Singleton {
 			readAfterWrite = true;
 			return;
 		}
-		if (!query.running) {
+		if (!query.busy) {
 			queryGen = writeGen;
-			query.running = true;
+			query.run();
 		}
 	}
 
@@ -54,13 +53,8 @@ Singleton {
 			return;
 		writeGen++;
 		percent = Math.max(0, Math.min(100, Math.round(value)));
-		var watched = Object.keys(watchers);
-		if (watched.length > 0) {
-			var next = Object.assign({}, holders);
-			for (const name of watched)
-				next[name] = true;
-			holders = next;
-		}
+		if (Object.keys(watchers).length > 0)
+			holders = Object.assign({}, holders, watchers);
 		write();
 	}
 
@@ -91,19 +85,16 @@ Singleton {
 
 	Component.onCompleted: read()
 
-	Process {
+	CommandRunner {
 		id: query
-
 		command: ["brightnessctl", "-c", "backlight", "-m"]
-		stdout: StdioCollector {
-			// "amdgpu_bl1,backlight,128,50%,255"
-			onStreamFinished: {
-				if (writer.busy || root.queryGen !== root.writeGen)
-					return;
-				var value = parseInt(this.text.split("\n")[0].split(",")[3]);
-				if (!isNaN(value))
-					root.percent = root.written = Math.max(0, Math.min(100, value));
-			}
+		// "amdgpu_bl1,backlight,128,50%,255"
+		onFinished: (code, out) => {
+			if (code !== 0 || writer.busy || root.queryGen !== root.writeGen)
+				return;
+			var value = parseInt(out.split("\n")[0].split(",")[3]);
+			if (!isNaN(value))
+				root.percent = root.written = Math.max(0, Math.min(100, value));
 		}
 	}
 

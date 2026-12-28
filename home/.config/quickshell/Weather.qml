@@ -1,6 +1,5 @@
 pragma Singleton
 import Quickshell
-import Quickshell.Io
 import QtQuick
 import "widgets"
 import "WeatherModel.js" as WeatherModel
@@ -30,7 +29,6 @@ Singleton {
 
 	// Open-Meteo answered curl's own User-Agent with 403 (2026-11-20); a name of its own passes.
 	readonly property var curl: ["curl", "-fsS", "-A", "weather-widget/1.0"]
-	readonly property string cacheDir: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/quickshell"
 
 	function show(report, loc, keepError): void {
 		if (loc !== undefined)
@@ -44,6 +42,14 @@ Singleton {
 		retries = 0;
 	}
 
+	function _consumePendingRefresh(): bool {
+		if (!root.refreshPending)
+			return false;
+		root.refreshPending = false;
+		Qt.callLater(root.refresh);
+		return true;
+	}
+
 	// Single-flight JSON fetcher (GET or POST with JSON body) via CommandRunner.
 	function fetchJson(url: string, timeoutSec: int, onOk, onErr, postBody): void {
 		if (fetcher.busy || wifiScanner.busy) {
@@ -53,28 +59,33 @@ Singleton {
 		var args = root.curl.concat(["--max-time", String(timeoutSec)]);
 		if (postBody !== undefined && postBody !== null)
 			args = args.concat(["-X", "POST", "-H", "Content-Type: application/json", "-d", JSON.stringify(postBody)]);
-		fetcher.run(args.concat([url]), {
-			done: (code, out) => {
-				if (root.refreshPending) {
-					root.refreshPending = false;
-					Qt.callLater(root.refresh);
-					return;
-				}
-				if (code !== 0 || out.trim() === "") {
-					if (onErr)
-						onErr();
-					return;
-				}
-				try {
-					var parsed = JSON.parse(out);
-					if (onOk)
-						Qt.callLater(() => onOk(parsed));
-				} catch (e) {
-					if (onErr)
-						onErr();
-				}
+		fetcher.runJson(args.concat([url]), {
+			onOk: parsed => {
+				if (!root._consumePendingRefresh() && onOk)
+					Qt.callLater(() => onOk(parsed));
+			},
+			onErr: () => {
+				if (!root._consumePendingRefresh() && onErr)
+					onErr();
 			}
 		});
+	}
+
+	function _fetchFirst(urls: var, timeoutSec: int, extract, onOk, onFail, postBody): void {
+		var step = i => {
+			if (i >= urls.length) {
+				onFail();
+				return;
+			}
+			root.fetchJson(urls[i], timeoutSec, data => {
+				var res = extract(data);
+				if (res !== null && res !== undefined && res !== "")
+					onOk(res);
+				else
+					step(i + 1);
+			}, () => step(i + 1), postBody);
+		};
+		step(0);
 	}
 
 	function refresh(): void {
@@ -112,11 +123,8 @@ Singleton {
 	function detectAuto(keepError: bool): void {
 		wifiScanner.run(["nmcli", "-t", "-f", "BSSID,SIGNAL", "dev", "wifi", "list"], {
 			done: (code, out) => {
-				if (root.refreshPending) {
-					root.refreshPending = false;
-					Qt.callLater(root.refresh);
+				if (root._consumePendingRefresh())
 					return;
-				}
 				var aps = code === 0 ? WeatherModel.parseWifiAps(out) : [];
 				if (aps.length === 0) {
 					Qt.callLater(() => root.fetchByIp(keepError));
@@ -133,29 +141,18 @@ Singleton {
 	}
 
 	function fetchByWifi(aps: var, keepError: bool): void {
-		var body = { wifiAccessPoints: aps, fallbacks: { ipf: false } };
 		var strongest = aps[0].macAddress;
-		var onCoords = (lat, lon) => root.reverseGeocode(lat, lon, strongest, keepError);
-		var tryBeaconDb = () => {
-			root.fetchJson("https://api.beacondb.net/v1/geolocate", 4,
-				found => {
-					var loc = found?.location;
-					if (loc && typeof loc.lat === "number" && typeof loc.lng === "number")
-						onCoords(loc.lat, loc.lng);
-					else
-						root.fetchByIp(keepError);
-				},
-				() => root.fetchByIp(keepError), body);
-		};
-		fetchJson("https://api.positon.xyz/v1/geolocate?key=test", 4,
+		_fetchFirst(
+			["https://api.positon.xyz/v1/geolocate?key=test", "https://api.beacondb.net/v1/geolocate"],
+			4,
 			found => {
 				var loc = found?.location;
-				if (loc && typeof loc.lat === "number" && typeof loc.lng === "number")
-					onCoords(loc.lat, loc.lng);
-				else
-					tryBeaconDb();
+				return loc && typeof loc.lat === "number" && typeof loc.lng === "number" ? loc : null;
 			},
-			() => tryBeaconDb(), body);
+			loc => root.reverseGeocode(loc.lat, loc.lng, strongest, keepError),
+			() => root.fetchByIp(keepError),
+			{ wifiAccessPoints: aps, fallbacks: { ipf: false } }
+		);
 	}
 
 	function reverseGeocode(lat: real, lon: real, bssid: string, keepError: bool): void {
@@ -164,20 +161,16 @@ Singleton {
 				root.wifiPlace = { bssid: bssid, name: name, latitude: lat, longitude: lon };
 			root.fetchForecast(lat, lon, name, keepError);
 		};
-		var tryNominatim = () => {
-			root.fetchJson("https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&accept-language=en&lat=" + lat + "&lon=" + lon, 4,
-				data => finish(WeatherModel.parseReverseCity(data)),
-				() => finish(""));
-		};
-		fetchJson("https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=en&latitude=" + lat + "&longitude=" + lon, 4,
-			data => {
-				var name = WeatherModel.parseReverseCity(data);
-				if (name !== "")
-					finish(name);
-				else
-					tryNominatim();
-			},
-			() => tryNominatim());
+		_fetchFirst(
+			[
+				"https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=en&latitude=" + lat + "&longitude=" + lon,
+				"https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&accept-language=en&lat=" + lat + "&lon=" + lon
+			],
+			4,
+			data => WeatherModel.parseReverseCity(data),
+			finish,
+			() => finish("")
+		);
 	}
 
 	function fetchByIp(keepError: bool): void {
@@ -204,7 +197,7 @@ Singleton {
 					if (!report || !report.current || !report.hourly || !report.daily)
 						throw new Error("Unexpected forecast payload");
 					root.show(report, loc, keepError);
-					cacheFile.setText(JSON.stringify({ time: Date.now(), location: root.location, report: report }));
+					cacheStore.write({ time: Date.now(), location: root.location, report: report });
 				} catch (e) {
 					root.fail("Forecast unavailable");
 				}
@@ -222,19 +215,15 @@ Singleton {
 	}
 
 	Component.onCompleted: {
-		try {
-			var kept = JSON.parse(cacheFile.text());
-			if (Date.now() - kept.time < 2 * 3600 * 1000)
-				show(kept.report, kept.location, false);
-		} catch (e) {}
+		var kept = cacheStore.read(null);
+		if (kept && Date.now() - kept.time < 2 * 3600 * 1000)
+			show(kept.report, kept.location, false);
 		refresh();
 	}
 
-	FileView {
-		id: cacheFile
-		path: root.cacheDir + "/weather.json"
-		blockLoading: true
-		printErrors: false
+	JsonStore {
+		id: cacheStore
+		path: Prefs.cacheDir + "/quickshell/weather.json"
 	}
 
 	Connections {

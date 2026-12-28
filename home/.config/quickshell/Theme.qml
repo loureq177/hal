@@ -40,15 +40,7 @@ Singleton {
 		if (!ui)
 			return;
 		lastUi = ui;
-		if (committedTheme !== "" && ui?.theme?.name === committedTheme) {
-			committedTheme = "";
-			previewColors = null;
-		}
-		if (committedAccentKey !== "" && ui?.colors?.[committedAccentKey] === committedAccentValue) {
-			committedAccentKey = "";
-			committedAccentValue = "";
-			previewColors = null;
-		}
+		_syncCommittedPreview();
 	}
 
 	FileView {
@@ -77,23 +69,34 @@ Singleton {
 		mode: "latest"
 	}
 
+	function _syncCommittedPreview(): void {
+		if ((committedTheme !== "" && ui?.theme?.name === committedTheme)
+			|| (committedAccentKey !== "" && ui?.colors?.[committedAccentKey] === committedAccentValue)) {
+			committedTheme = committedAccentKey = committedAccentValue = "";
+			previewColors = null;
+		}
+		if (committedWallpaper !== "" && wallpaperPath === committedWallpaper)
+			committedWallpaper = previewWallpaperPath = "";
+	}
+
+	function _finishCommit(): void {
+		desktopPreviewActive = false;
+		desktopPreview.cancel();
+		_syncCommittedPreview();
+	}
+
 	function setPreview(colors: var, wallPath: string, themeName: string): void {
-		committedTheme = "";
-		committedWallpaper = "";
-		committedAccentKey = "";
-		committedAccentValue = "";
+		committedTheme = committedWallpaper = committedAccentKey = committedAccentValue = "";
 		previewColors = colors ?? null;
 		previewWallpaperPath = wallPath ?? "";
-		if (themeName && themeName !== "") {
+		if (themeName) {
 			desktopPreviewActive = true;
 			desktopPreview.run([Commands.libexec + "apply-ui", "--preview=" + themeName]);
 		}
 	}
 
 	function setAccentPreview(colorKey: string, hexColor: string): void {
-		committedTheme = "";
-		committedAccentKey = "";
-		committedAccentValue = "";
+		committedTheme = committedAccentKey = committedAccentValue = "";
 		var next = Object.assign({}, ui?.colors);
 		next[colorKey] = hexColor;
 		previewColors = next;
@@ -109,28 +112,13 @@ Singleton {
 	function commitAccentPreview(colorKey: string, hexColor: string): void {
 		committedAccentKey = colorKey;
 		committedAccentValue = hexColor;
-		desktopPreviewActive = false;
-		desktopPreview.cancel();
-		if (ui?.colors?.[colorKey] === hexColor) {
-			committedAccentKey = "";
-			committedAccentValue = "";
-			previewColors = null;
-		}
+		_finishCommit();
 	}
 
 	function commitPreview(themeName: string, wallPath: string): void {
 		committedTheme = themeName;
 		committedWallpaper = wallPath;
-		desktopPreviewActive = false;
-		desktopPreview.cancel();
-		if (themeName !== "" && ui?.theme?.name === themeName) {
-			committedTheme = "";
-			previewColors = null;
-		}
-		if (wallPath !== "" && wallpaperPath === wallPath) {
-			committedWallpaper = "";
-			previewWallpaperPath = "";
-		}
+		_finishCommit();
 	}
 
 	function clearPreview(): void {
@@ -276,19 +264,21 @@ Singleton {
 	// --- Wallpaper state (~/.cache/wallpaper/current & `wallpaper` CLI) ------
 	property string wallpaperPath: ""
 	readonly property string wallpaperUrl: fileUrl(previewWallpaperPath !== "" ? previewWallpaperPath : wallpaperPath)
-	readonly property string wallpaperName: wallpaperPath.replace(/^.*\//, "").replace(/\.[^.]*$/, "")
+	readonly property string wallpaperName: wallpaperStem(wallpaperPath)
 	property var wallpapers: []
 	property var wallpaperThumbs: ({})
 	signal wallpaperSwitched()
+
+	function wallpaperStem(path: string): string {
+		return String(path || "").replace(/^.*\//, "").replace(/\.[^.]*$/, "");
+	}
 
 	function fileUrl(path: string): string {
 		return path === "" ? "" : "file://" + path.split("/").map(encodeURIComponent).join("/");
 	}
 
 	function wallpaperPathFor(stem: string): string {
-		if (!stem)
-			return "";
-		return wallpapers.find(p => p.replace(/^.*\//, "").replace(/\.[^.]*$/, "") === stem) ?? "";
+		return stem ? (wallpapers.find(p => wallpaperStem(p) === stem) ?? "") : "";
 	}
 
 	function wallpaperThumbUrl(path: string): string {
@@ -296,8 +286,8 @@ Singleton {
 	}
 
 	function refreshWallpapers(): void {
-		if (!wallpaperListProc.running)
-			wallpaperListProc.running = true;
+		if (!wallpaperListProc.busy)
+			wallpaperListProc.run();
 	}
 
 	function setWallpaper(p: string): void {
@@ -305,34 +295,32 @@ Singleton {
 	}
 
 	function wallpaperDecodeSize(screen): size {
-		if (!screen)
-			return Qt.size(0, 0);
-		return Qt.size(screen.width * screen.devicePixelRatio, screen.height * screen.devicePixelRatio);
+		return screen ? Qt.size(screen.width * screen.devicePixelRatio, screen.height * screen.devicePixelRatio) : Qt.size(0, 0);
 	}
 
-	Process {
+	CommandRunner {
 		id: wallpaperListProc
 		command: [Commands.libexec + "wallpaper", "thumbs"]
-		stdout: StdioCollector {
-			onStreamFinished: {
-				var list = [];
-				var thumbs = {};
-				for (var line of this.text.split("\n")) {
-					if (line === "")
-						continue;
-					var tab = line.indexOf("\t");
-					var orig = tab >= 0 ? line.slice(0, tab) : line;
-					list.push(orig);
-					thumbs[orig] = tab >= 0 ? line.slice(tab + 1) : orig;
-				}
-				theme.wallpaperThumbs = thumbs;
-				theme.wallpapers = list;
+		onFinished: (code, out) => {
+			if (code !== 0)
+				return;
+			var list = [];
+			var thumbs = {};
+			for (var line of out.split("\n")) {
+				if (line === "")
+					continue;
+				var tab = line.indexOf("\t");
+				var orig = tab >= 0 ? line.slice(0, tab) : line;
+				list.push(orig);
+				thumbs[orig] = tab >= 0 ? line.slice(tab + 1) : orig;
 			}
+			theme.wallpaperThumbs = thumbs;
+			theme.wallpapers = list;
 		}
 	}
 
 	FileView {
-		path: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/wallpaper/current"
+		path: Prefs.cacheDir + "/wallpaper/current"
 		blockLoading: true
 		printErrors: false
 		watchChanges: true
@@ -341,14 +329,13 @@ Singleton {
 			var next = this.text().trim();
 			if (next === "")
 				return;
-			if (theme.committedWallpaper !== "" && next === theme.committedWallpaper) {
-				theme.committedWallpaper = "";
-				theme.previewWallpaperPath = "";
-			}
-			if (next === theme.wallpaperPath)
+			if (next === theme.wallpaperPath) {
+				theme._syncCommittedPreview();
 				return;
+			}
 			var first = theme.wallpaperPath === "";
 			theme.wallpaperPath = next;
+			theme._syncCommittedPreview();
 			if (!first)
 				theme.wallpaperSwitched();
 		}
