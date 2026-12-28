@@ -216,28 +216,24 @@ function M.create(env)
 		})
 	end
 
-	-- Validates that `monitors` (plus optional `opts.anchor = { mon, pos }`) form a gap-free,
-	-- overlap-free layout under `planned` positions (falling back to live x/y unless `opts.planned_only`).
+	local function with_syncing(fn)
+		local prev = syncing
+		syncing = true
+		local result = fn()
+		syncing = prev
+		return result
+	end
+
+	-- Validates that `monitors` form a gap-free, overlap-free layout under `planned`
+	-- positions (falling back to live x/y unless `opts.planned_only`).
 	local function validate_layout_rects(monitors, planned, saved, opts)
 		opts = opts or {}
-		local rects, matched, skip_name = {}, 0, nil
-		if opts.anchor ~= nil then
-			local mon, pos = opts.anchor.mon, opts.anchor.pos
-			if mon == nil then
-				return true
-			end
-			local tx, ty = parse_pos(pos)
-			if tx == nil then
-				return true
-			end
-			local tw, th = planned_size(mon, saved)
-			table.insert(rects, { x = tx, y = ty, w = tw, h = th })
-			skip_name = mon.name
-		elseif opts.strict and (planned == nil or next(planned) == nil) then
+		if opts.strict and (planned == nil or next(planned) == nil) then
 			return false
 		end
+		local rects, matched = {}, 0
 		for _, m in ipairs(monitors) do
-			if m.name ~= skip_name and is_live_monitor(m, true) then
+			if is_live_monitor(m, true) then
 				local px, py = parse_pos(planned and planned[monitor_output(m)])
 				if px ~= nil and py ~= nil then
 					matched = matched + 1
@@ -651,6 +647,31 @@ function M.create(env)
 		return by_name, target
 	end
 
+	-- Collects matching non-special workspaces before dispatching: moving onto `target_name`
+	-- destroys its previous empty workspace synchronously, expiring its userdata mid-iteration.
+	local function move_workspaces(pred, target_name)
+		local list = {}
+		for _, ws in ipairs(api.get_workspaces()) do
+			if ws.id ~= nil and not ws.special and pred(ws) then
+				table.insert(list, ws)
+			end
+		end
+		if list[1] == nil then
+			return false
+		end
+		return with_syncing(function()
+			local moved = false
+			for _, ws in ipairs(list) do
+				local id = ws.id
+				if id ~= nil then
+					api.dispatch(api.dsp.workspace.move({ workspace = id, monitor = target_name }))
+					moved = true
+				end
+			end
+			return moved
+		end)
+	end
+
 	-- Moves any non-special workspace orphaned by an unplugged monitor (ws.monitor == nil
 	-- or pointing at a vanished output) onto an active monitor so SUPER+1..9 can focus it.
 	function S.adopt_orphans()
@@ -658,34 +679,9 @@ function M.create(env)
 		if target == nil then
 			return false
 		end
-		-- Snapshot candidates before dispatching: moving a workspace onto `target` can destroy
-		-- `target`'s previous empty workspace synchronously, expiring its userdata mid-iteration.
-		local orphans = {}
-		for _, ws in ipairs(api.get_workspaces()) do
-			if
-				ws.id ~= nil
-				and not ws.special
-				and ws.id ~= PARKED_WS
-				and (ws.monitor == nil or by_name[ws.monitor.name] == nil)
-			then
-				table.insert(orphans, ws)
-			end
-		end
-		if orphans[1] == nil then
-			return false
-		end
-		local prev_syncing = syncing
-		syncing = true
-		local adopted = false
-		for _, ws in ipairs(orphans) do
-			local id = ws.id
-			if id ~= nil then
-				api.dispatch(api.dsp.workspace.move({ workspace = id, monitor = target.name }))
-				adopted = true
-			end
-		end
-		syncing = prev_syncing
-		return adopted
+		return move_workspaces(function(ws)
+			return ws.id ~= PARKED_WS and (ws.monitor == nil or by_name[ws.monitor.name] == nil)
+		end, target.name)
 	end
 
 	local lid_watch
@@ -776,92 +772,31 @@ function M.create(env)
 		return true
 	end
 
-	-- Applied again only when it changes: a rule for the panel is itself a monitor change.
-	function S.place(closed_override)
-		local adopted = S.adopt_orphans()
-		local closed = type(closed_override) == "boolean" and closed_override or lid_closed()
-		local saved = load_displays()
-		if ensure_visible_monitor(saved, closed) then
-			if adopted then
-				S.compact()
-			end
-			return
+	local function panel_fits(p, others, pos, lay, saved)
+		if p == nil or parse_pos(pos) == nil then
+			return true
 		end
-		local b = built_in()
-		if b == nil then
-			sync_peers_layout(externals(), saved)
-			if adopted then
-				S.compact()
-			end
-			return
+		local mons, plan = { p }, { [monitor_output(p)] = pos }
+		for _, m in ipairs(others) do
+			table.insert(mons, m)
 		end
-		local p, others = panel(), externals()
-		local is_parked = closed and others[1] ~= nil
-		local position
-		if is_parked then
-			position = PARKED
-			sync_peers_layout(others, saved)
-		else
-			local b_out = p ~= nil and monitor_output(p) or b.output
-			local active_outputs = active_outputs_of(others, true)
-			table.insert(active_outputs, b_out)
-			local layout = saved_positions_for(saved, active_outputs)
-			local saved_pos = layout[b_out] or layout[b.output]
-			local default_pos = panel_position()
-			if saved_pos ~= nil and validate_layout_rects(others, layout, saved, { anchor = { mon = p, pos = saved_pos } }) then
-				position = saved_pos
-				apply_peers_layout(others, layout, layout_key(active_outputs), saved)
-			else
-				applied_layout = nil
-				position = validate_layout_rects(others, nil, saved, { anchor = { mon = p, pos = default_pos } })
-						and default_pos
-					or "auto"
+		for k, v in pairs(lay or {}) do
+			if plan[k] == nil then
+				plan[k] = v
 			end
 		end
-		if position ~= applied then
-			applied = position
-			rule(b, position, saved, nil, others[1] == nil)
-		end
-		local was_parked = parked
-		parked = is_parked and p and p.name or nil
-		if lid_watch ~= nil then
-			lid_watch:set_enabled(parked ~= nil)
-		end
-		if p == nil then
-			if adopted then
-				S.compact()
-			end
-			return
-		end
-		local moved = adopted
-		if is_parked then
-			local target = others[1]
-			local target_ws = target.active_workspace
-			local prev_ws = not p.focused and api.get_active_workspace() or nil
-			local prev_win = not p.focused and api.get_active_window() or nil
-			-- Collect before dispatching: moving onto `target` destroys `target`'s previous empty
-			-- workspace synchronously, making its userdata expire (every field reads as nil).
-			local to_move = {}
-			for _, ws in ipairs(api.get_workspaces()) do
-				if
-					ws.id ~= nil
-					and not ws.special
-					and (ws.windows or 0) > 0
-					and ws.monitor ~= nil
-					and ws.monitor.name == p.name
-				then
-					table.insert(to_move, ws)
-				end
-			end
-			local prev_syncing = syncing
-			syncing = true
-			for _, ws in ipairs(to_move) do
-				local id = ws.id
-				if id ~= nil then
-					api.dispatch(api.dsp.workspace.move({ workspace = id, monitor = target.name }))
-					moved = true
-				end
-			end
+		return validate_layout_rects(mons, plan, saved)
+	end
+
+	local function park_panel(p, others)
+		local target = others[1]
+		local target_ws = target.active_workspace
+		local prev_ws = not p.focused and api.get_active_workspace() or nil
+		local prev_win = not p.focused and api.get_active_window() or nil
+		return with_syncing(function()
+			local moved = move_workspaces(function(ws)
+				return (ws.windows or 0) > 0 and ws.monitor ~= nil and ws.monitor.name == p.name
+			end, target.name)
 			-- Park the closed panel's leftover empty workspace out of the 1..N range.
 			for _, ws in ipairs(api.get_workspaces()) do
 				if
@@ -888,8 +823,62 @@ function M.create(env)
 			elseif p.focused then
 				api.dispatch(api.dsp.focus({ monitor = target.name }))
 			end
-			syncing = prev_syncing
+			return moved
+		end)
+	end
+
+	-- Applied again only when it changes: a rule for the panel is itself a monitor change.
+	function S.place(closed_override)
+		local adopted = S.adopt_orphans()
+		local closed = type(closed_override) == "boolean" and closed_override or lid_closed()
+		local saved = load_displays()
+		local function finish(changed)
+			if changed then
+				S.compact()
+			end
 		end
+		if ensure_visible_monitor(saved, closed) then
+			return finish(adopted)
+		end
+		local b = built_in()
+		if b == nil then
+			sync_peers_layout(externals(), saved)
+			return finish(adopted)
+		end
+		local p, others = panel(), externals()
+		local is_parked = closed and others[1] ~= nil
+		local position
+		if is_parked then
+			position = PARKED
+			sync_peers_layout(others, saved)
+		else
+			local b_out = p ~= nil and monitor_output(p) or b.output
+			local active_outputs = active_outputs_of(others, true)
+			table.insert(active_outputs, b_out)
+			local layout = saved_positions_for(saved, active_outputs)
+			local saved_pos = layout[b_out] or layout[b.output]
+			local default_pos = panel_position()
+			if saved_pos ~= nil and panel_fits(p, others, saved_pos, layout, saved) then
+				position = saved_pos
+				apply_peers_layout(others, layout, layout_key(active_outputs), saved)
+			else
+				applied_layout = nil
+				position = panel_fits(p, others, default_pos, nil, saved) and default_pos or "auto"
+			end
+		end
+		if position ~= applied then
+			applied = position
+			rule(b, position, saved, nil, others[1] == nil)
+		end
+		local was_parked = parked
+		parked = is_parked and p and p.name or nil
+		if lid_watch ~= nil then
+			lid_watch:set_enabled(parked ~= nil)
+		end
+		if p == nil then
+			return finish(adopted)
+		end
+		local moved = (is_parked and park_panel(p, others)) or adopted
 		dpms(closed and "off" or "on", p.name)
 		if not closed and was_parked ~= nil and api.timer ~= nil then
 			api.timer(function()
@@ -901,9 +890,7 @@ function M.create(env)
 				end
 			end, { timeout = 250, type = "oneshot" })
 		end
-		if parked ~= was_parked or moved then
-			S.compact()
-		end
+		finish(parked ~= was_parked or moved)
 	end
 
 	-- A dock's outputs share one link: turned on together, the second one keeps no picture while
@@ -1017,50 +1004,54 @@ function M.create(env)
 			return
 		end
 		local active = api.get_active_window()
-		local prev_syncing = syncing
-		syncing = true
-		for i, name in ipairs(empty) do
-			local shown
-			while spare[1] ~= nil and (shown == nil or i == #empty) do
-				local w = table.remove(spare, 1)
-				local ws = w.workspace
-				if ws ~= nil and ws.id ~= nil then
-					shown = shown or w
-					api.dispatch(api.dsp.workspace.move({ workspace = ws.id, monitor = name }))
+		with_syncing(function()
+			for i, name in ipairs(empty) do
+				local shown
+				while spare[1] ~= nil and (shown == nil or i == #empty) do
+					local w = table.remove(spare, 1)
+					local ws = w.workspace
+					if ws ~= nil and ws.id ~= nil then
+						shown = shown or w
+						api.dispatch(api.dsp.workspace.move({ workspace = ws.id, monitor = name }))
+					end
+				end
+				local shown_ws = shown and shown.workspace or nil
+				if shown_ws ~= nil and shown_ws.id ~= nil then
+					api.dispatch(api.dsp.focus({ workspace = shown_ws.id }))
 				end
 			end
-			local shown_ws = shown and shown.workspace or nil
-			if shown_ws ~= nil and shown_ws.id ~= nil then
-				api.dispatch(api.dsp.focus({ workspace = shown_ws.id }))
+			if active ~= nil and active.address ~= nil then
+				api.dispatch(api.dsp.focus({ window = active }))
 			end
-		end
-		if active ~= nil and active.address ~= nil then
-			api.dispatch(api.dsp.focus({ window = active }))
-		end
-		syncing = prev_syncing
+		end)
 		S.compact()
 	end
 
 	-- Whether Hyprland's focus and swap find a window on that side: a tiled one past `win`'s
 	-- edge and level with it. Not from a floating or fullscreen `win`; floating ones never count.
 	local function anything_beyond(win, dir)
-		if win == nil or win.workspace == nil or win.floating or (win.fullscreen or 0) > 0 then
+		if
+			entry_side[dir] == nil
+			or win == nil
+			or win.workspace == nil
+			or win.floating
+			or (win.fullscreen or 0) > 0
+			or type(win.at) ~= "table"
+			or type(win.size) ~= "table"
+		then
 			return false
 		end
 		local horiz = dir == "left" or dir == "right"
+		local p, o = horiz and "x" or "y", horiz and "y" or "x"
+		local neg = dir == "left" or dir == "up"
 		for _, w in ipairs(api.get_windows({ workspace = win.workspace, mapped = true, floating = false })) do
-			local past, level
-			if horiz then
-				past = dir == "left" and w.at.x + w.size.x <= win.at.x
-					or dir == "right" and w.at.x >= win.at.x + win.size.x
-				level = math.min(w.at.y + w.size.y, win.at.y + win.size.y) - math.max(w.at.y, win.at.y)
-			else
-				past = dir == "up" and w.at.y + w.size.y <= win.at.y
-					or dir == "down" and w.at.y >= win.at.y + win.size.y
-				level = math.min(w.at.x + w.size.x, win.at.x + win.size.x) - math.max(w.at.x, win.at.x)
-			end
-			if not w.hidden and past and level > 1 then
-				return true
+			if not w.hidden and type(w.at) == "table" and type(w.size) == "table" then
+				local past = (neg and w.at[p] + w.size[p] <= win.at[p])
+					or (not neg and w.at[p] >= win.at[p] + win.size[p])
+				local level = math.min(w.at[o] + w.size[o], win.at[o] + win.size[o]) - math.max(w.at[o], win.at[o])
+				if past and level > 1 then
+					return true
+				end
 			end
 		end
 		return false
@@ -1135,11 +1126,6 @@ function M.create(env)
 				end
 			end, { timeout = 100, type = "oneshot" })
 		end
-	end
-
-	local function send(win, workspaces, n)
-		local ws = workspaces[n]
-		move(win, ws and ws.id or n < 1 and new_first(workspaces) or new_last(workspaces))
 	end
 
 	local function focus_workspace(id)
@@ -1295,7 +1281,9 @@ function M.create(env)
 		S.adopt_orphans()
 		local win = api.get_active_window()
 		if win ~= nil then
-			send(win, row(), n)
+			local workspaces = row()
+			local ws = workspaces[n]
+			move(win, ws and ws.id or new_last(workspaces))
 		end
 	end
 
