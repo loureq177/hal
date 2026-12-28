@@ -305,7 +305,7 @@ Singleton {
 
 	function refreshWallpapers(): void {
 		if (!wallpaperListProc.busy)
-			wallpaperListProc.run();
+			wallpaperListProc.run([Commands.libexec + "wallpaper", "thumbs"]);
 	}
 
 	function setWallpaper(p: string): void {
@@ -318,7 +318,6 @@ Singleton {
 
 	CommandRunner {
 		id: wallpaperListProc
-		command: [Commands.libexec + "wallpaper", "thumbs"]
 		onFinished: (code, out) => {
 			if (code !== 0)
 				return;
