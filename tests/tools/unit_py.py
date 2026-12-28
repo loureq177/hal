@@ -480,6 +480,19 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         r_abc = self.run_apply_ui("--no-reload", "--set=spacing.gaps_in=abc")
         self.assertNotEqual(r_abc.returncode, 0)
 
+    def test_rejects_invalid_hex_color_without_corrupting_toml(self):
+        orig = (self.cfg / "ui/ui.toml").read_text(encoding="utf-8")
+        for bad in ("not_a_color", "#123", "#gggggg", "58a6ff"):
+            r = self.run_apply_ui("--no-reload", f"--set=colors.accent_blue={bad}")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("invalid hex color", r.stderr)
+        self.assertEqual((self.cfg / "ui/ui.toml").read_text(encoding="utf-8"), orig)
+
+        r_ok = self.run_apply_ui("--no-reload", "--set=colors.accent_blue= #112233 ")
+        self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
+        with (self.cfg / "ui/ui.toml").open("rb") as f:
+            self.assertEqual(tomllib.load(f)["colors"]["accent_blue"], "#112233")
+
     def test_set_value_handles_backslashes(self):
         r = self.run_apply_ui("--no-reload", r"--set=font.family=Foo\1Bar")
         self.assertEqual(r.returncode, 0, r.stderr)

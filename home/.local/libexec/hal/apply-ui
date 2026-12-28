@@ -66,6 +66,7 @@ COMMENT = {".lua": "--"}
 BAR_MARGIN_Y = 2
 BAR_GAP_TRIM = 2
 BAR_TOP_GAP = BAR_MARGIN_Y + BAR_GAP_TRIM
+HEX_COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}")
 
 
 def header(source, suffix):
@@ -337,6 +338,11 @@ def set_value(assignment, remember=True):
         if not math.isfinite(number):
             sys.exit(f"apply-ui: non-finite number for {name}: {raw!r}")
         value = str(int(number)) if isinstance(old, int) else repr(number)
+    elif section == "colors":
+        cleaned = raw.strip()
+        if not HEX_COLOR_RE.fullmatch(cleaned):
+            sys.exit(f"apply-ui: invalid hex color for {name}: {raw!r} (expected #RRGGBB)")
+        value = json.dumps(cleaned)
     else:
         value = json.dumps(raw)
     lines = text.splitlines(keepends=True)

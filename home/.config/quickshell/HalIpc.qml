@@ -232,16 +232,15 @@ Scope {
 				var went = Panels.goBack();
 				return root.ok({ back: went, active: Panels.active, mode: Panels.mode });
 			}
-			if (act === "open") {
+			if (act === "open" || act === "toggle") {
 				if (!name)
 					return root.err("panel name required");
-				Panels.open(name, mode || "");
-				return root.ok({ active: Panels.active, mode: Panels.mode });
-			}
-			if (act === "toggle") {
-				if (!name)
-					return root.err("panel name required");
-				Panels.toggle(name, mode || "");
+				if (!Panels.validPanels.includes(name))
+					return root.err("unknown panel: " + name + " (expected " + Panels.validPanels.join("|") + ")");
+				if (act === "open")
+					Panels.open(name, mode || "");
+				else
+					Panels.toggle(name, mode || "");
 				return root.ok({ active: Panels.active, mode: Panels.mode });
 			}
 			if (act === "lock") {
@@ -551,6 +550,8 @@ Scope {
 				var nid = parseInt(target || "", 10);
 				if (isNaN(nid))
 					return root.err("notification id required");
+				if (Notifications.indexIn(Notifications.history, nid) < 0)
+					return root.err("notification not found: " + nid);
 				Notifications.dismiss(nid);
 				return root.ok({ dismissed: nid });
 			}
@@ -564,6 +565,8 @@ Scope {
 				var aid = parseInt(target || "", 10);
 				if (isNaN(aid))
 					return root.err("notification id required");
+				if (Notifications.indexIn(Notifications.history, aid) < 0)
+					return root.err("notification not found: " + aid);
 				Notifications.activate(aid);
 				return root.ok({ activated: aid });
 			}
@@ -571,6 +574,11 @@ Scope {
 				var iid = parseInt(target || "", 10);
 				if (isNaN(iid) || !arg)
 					return root.err("notification id and action identifier required");
+				if (Notifications.indexIn(Notifications.history, iid) < 0)
+					return root.err("notification not found: " + iid);
+				var live = Notifications.live(iid);
+				if (!live || !live.actions.some(a => a.identifier === arg))
+					return root.err("notification action not found: " + iid + "/" + arg);
 				Notifications.invoke(iid, arg);
 				return root.ok({ invoked: iid, action: arg });
 			}
