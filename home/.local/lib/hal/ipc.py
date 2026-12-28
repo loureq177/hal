@@ -24,32 +24,46 @@ def state_dir() -> Path:
 def _libexec_dir() -> Path:
     # Works both from a repo checkout and stowed $HOME prefix.
     sibling = Path(__file__).resolve().parents[2] / "libexec/hal"
-    if sibling.is_dir():
-        return sibling
-    return Path.home() / ".local/libexec/hal"
+    return sibling if sibling.is_dir() else Path.home() / ".local/libexec/hal"
+
+
+def _first_executable(paths: tuple[Path, ...]) -> str | None:
+    for path in paths:
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return None
 
 
 def libexec(name: str) -> str:
-    candidate = _libexec_dir() / name
-    if candidate.is_file() and os.access(candidate, os.X_OK):
-        return str(candidate)
-    fallback = Path.home() / ".local/libexec/hal" / name
-    if fallback.is_file() and os.access(fallback, os.X_OK):
-        return str(fallback)
-    found = shutil.which(name)
+    found = _first_executable((_libexec_dir() / name, Path.home() / ".local/libexec/hal" / name)) or shutil.which(name)
     if found:
         return found
     raise HalError(f"required helper not found: {name}")
 
 
 def find_bin(name: str) -> str:
-    found = shutil.which(name)
+    found = shutil.which(name) or _first_executable((_libexec_dir() / name,))
     if found:
         return found
-    candidate = _libexec_dir() / name
-    if candidate.is_file() and os.access(candidate, os.X_OK):
-        return str(candidate)
     raise HalError(f"required program not found: {name}")
+
+
+def read_proc_stat(pid: int, *, proc_root: Path = Path("/proc")) -> tuple[str, str, int] | None:
+    """Read (comm, state, ppid) from /proc/<pid>/stat, or None if unavailable."""
+    try:
+        text = (proc_root / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    lparen, rparen = text.find("("), text.rfind(")")
+    if lparen < 0 or rparen <= lparen:
+        return None
+    rest = text[rparen + 2 :].split()
+    if len(rest) < 2:
+        return None
+    try:
+        return text[lparen + 1 : rparen], rest[0], int(rest[1])
+    except ValueError:
+        return None
 
 
 def run(
@@ -58,9 +72,10 @@ def run(
     input_bytes: bytes | None = None,
     timeout: float = 10.0,
     check: bool = False,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     try:
-        proc = subprocess.run(argv, input=input_bytes, capture_output=True, timeout=timeout)
+        proc = subprocess.run(argv, input=input_bytes, capture_output=True, timeout=timeout, env=env)
     except FileNotFoundError as exc:
         raise HalError(f"program not found: {argv[0]}") from exc
     except subprocess.TimeoutExpired as exc:
@@ -69,6 +84,12 @@ def run(
         detail = (proc.stderr or proc.stdout).decode(errors="replace").strip()
         raise HalError(detail or f"command failed ({proc.returncode}): {' '.join(argv)}")
     return proc
+
+
+def run_json(argv: list[str], *, timeout: float = 10.0, env: dict[str, str] | None = None) -> Any:
+    proc = run(argv, timeout=timeout, check=True, env=env)
+    text = proc.stdout.decode(errors="replace").strip()
+    return json.loads(text) if text else None
 
 
 def qs_hal(fn: str, *args: str, timeout: float = 6.0) -> Any:
@@ -112,22 +133,20 @@ def hypr_socket_query(command: str, *, timeout: float = 1.0) -> str | None:
         return None
 
 
-def hypr_json(cmd: str, *, timeout: float = 5.0) -> Any:
-    proc = run([find_bin("hyprctl"), cmd, "-j"], timeout=timeout, check=True)
-    text = proc.stdout.decode(errors="replace").strip()
-    return json.loads(text) if text else None
+def hypr_json(cmd: str, *, timeout: float = 5.0, env: dict[str, str] | None = None) -> Any:
+    return run_json([find_bin("hyprctl"), cmd, "-j"], timeout=timeout, env=env)
 
 
-def hypr_dispatch(lua_expr: str) -> str:
-    proc = run([find_bin("hyprctl"), "dispatch", lua_expr], timeout=5.0)
+def hypr_dispatch(lua_expr: str, *, env: dict[str, str] | None = None) -> str:
+    proc = run([find_bin("hyprctl"), "dispatch", lua_expr], timeout=5.0, env=env)
     out = proc.stdout.decode(errors="replace").strip()
     if proc.returncode != 0 or (out and out != "ok"):
         raise HalError(out or proc.stderr.decode(errors="replace").strip() or "hyprctl dispatch failed")
     return out or "ok"
 
 
-def hypr_eval(lua_expr: str) -> str:
-    proc = run([find_bin("hyprctl"), "eval", lua_expr], timeout=5.0)
+def hypr_eval(lua_expr: str, *, env: dict[str, str] | None = None) -> str:
+    proc = run([find_bin("hyprctl"), "eval", lua_expr], timeout=5.0, env=env)
     out = proc.stdout.decode(errors="replace").strip()
     if proc.returncode != 0:
         raise HalError(out or proc.stderr.decode(errors="replace").strip() or "hyprctl eval failed")
@@ -172,8 +191,7 @@ def monitors_valid(monitors: list[dict[str, Any]]) -> dict[str, Any]:
     ]
     connected = True
     if len(active) > 1:
-        seen = {0}
-        queue = [0]
+        seen, queue = {0}, [0]
         while queue:
             cur = queue.pop(0)
             for j in range(len(active)):

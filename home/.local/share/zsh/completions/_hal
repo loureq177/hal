@@ -75,9 +75,8 @@ _hal() {
   local -a pos
   while (( i < CURRENT )); do
     case "${words[i]}" in
-      -j|--json|--list|-V|--version|-h|--help) ;;
+      -j|--json|--list|-V|--version|-h|--help|--color=*) ;;
       --color) (( i++ )) ;;
-      --color=*) ;;
       -*) ;;
       *) pos+=("${words[i]}") ;;
     esac
@@ -94,16 +93,19 @@ _hal() {
   fi
 
   cmd="${pos[1]}"
-  sub="${pos[2]:-}"
-  arg1="${pos[3]:-}"
-
-  # Resolve short aliases
   case "$cmd" in
     s) cmd=state ;; h) cmd=health ;; p) cmd=panel ;; a) cmd=audio ;;
     bri|b) cmd=brightness ;; w) cmd=window ;; ws) cmd=workspace ;; m) cmd=monitor ;;
-    n|notifications) cmd=notif ;; l) cmd=look ;; c) cmd=capture ;; cb) cmd=clipboard ;;
-    k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;; sb) cmd=sandbox ;; sysupdate) cmd=update ;; sysclean) cmd=clean ;;
+    n|notifications) cmd=notif ;; l) cmd=look ;; bluetooth) cmd=net ;; c) cmd=capture ;;
+    cb) cmd=clipboard ;; k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;;
+    sb) cmd=sandbox ;; sysupdate) cmd=update ;; sysclean) cmd=clean ;;
+    focus|dnd|nightlight|awake|battery-care|timer|record|dictation)
+      pos=(mode "$cmd" "${pos[@]:1}")
+      cmd=mode
+      ;;
   esac
+  sub="${pos[2]:-}"
+  arg1="${pos[3]:-}"
 
   case "$cmd" in
     help)
@@ -115,9 +117,9 @@ _hal() {
         2) _hal_dyn panels 'panel' ;;
         3)
           case "$arg1" in
-            launcher) local -a m=(apps clipboard emoji keys settings); compadd -a m ;;
-            actions) local -a m=(main sound network bluetooth nightlight focus record); compadd -a m ;;
-            look) local -a m=(theme wallpaper accent); compadd -a m ;;
+            launcher) compadd apps clipboard emoji keys settings ;;
+            actions) compadd main sound network bluetooth nightlight focus record ;;
+            look) compadd theme wallpaper accent ;;
           esac
           ;;
       esac
@@ -130,40 +132,21 @@ _hal() {
             focus|dnd) compadd status on off toggle dim wallpaper ;;
             nightlight) compadd status on off toggle kelvin schedule ;;
             awake|battery-care) compadd status on off toggle ;;
-            timer) compadd status set stop 5m 15m 25m 45m 1h ;;
+            timer) compadd status set stop 5m 10m 15m 25m 45m 1h ;;
             record) compadd status start stop audio mic cam ;;
             dictation) compadd status toggle stop cancel ;;
             debug) compadd status on off toggle log scan clear ;;
           esac
           ;;
-        3) compadd on off ;;
+        3)
+          case "$sub" in
+            focus|dnd) compadd 15 25 45 60 on off ;;
+            nightlight) [[ "$arg1" == "kelvin" ]] && compadd 2700 3200 3800 4000 4500 5000 ;;
+            record) [[ "$arg1" == (audio|mic|cam) ]] && compadd on off ;;
+            *) compadd on off ;;
+          esac
+          ;;
       esac
-      ;;
-    focus|dnd)
-      (( ${#pos} == 1 )) && compadd status on off toggle dim wallpaper
-      (( ${#pos} == 2 )) && compadd 15 25 45 60 on off
-      ;;
-    nightlight)
-      (( ${#pos} == 1 )) && compadd status on off toggle kelvin schedule
-      (( ${#pos} == 2 && "$sub" == "kelvin" )) && compadd 2700 3200 3800 4000 4500 5000
-      ;;
-    awake|battery-care)
-      (( ${#pos} == 1 )) && compadd status on off toggle
-      ;;
-    timer)
-      (( ${#pos} == 1 )) && compadd status stop 5m 10m 15m 25m 45m 1h
-      ;;
-    record)
-      if (( ${#pos} == 1 )); then
-        compadd status start stop audio mic cam
-      elif (( ${#pos} == 2 )) && [[ "$sub" == audio || "$sub" == mic || "$sub" == cam ]]; then
-        compadd on off
-      fi
-      ;;
-    dictation)
-      (( ${#pos} == 1 )) && compadd status toggle stop cancel
-      ;;
-    lock)
       ;;
     audio)
       case ${#pos} in
@@ -207,7 +190,7 @@ _hal() {
           esac
           ;;
         3)
-          [[ "$sub" == "move" || "$sub" == "float" ]] && _hal_dyn windows 'window'
+          [[ "$sub" == (move|float) ]] && _hal_dyn windows 'window'
           ;;
       esac
       ;;
@@ -230,15 +213,17 @@ _hal() {
     monitor)
       case ${#pos} in
         1) local -a a=('list:List monitors & layout' 'layout:Check layout validity' 'dpms:Toggle monitor power' 'disable:Disable a monitor' 'enable:Re-enable a disabled monitor' 'reload:Reload Hyprland'); _describe 'action' a ;;
-        2) [[ "$sub" == "dpms" ]] && compadd on off
-           [[ "$sub" == "disable" || "$sub" == "enable" ]] && _hal_dyn monitors 'monitor' ;;
+        2)
+          [[ "$sub" == "dpms" ]] && compadd on off
+          [[ "$sub" == (disable|enable) ]] && _hal_dyn monitors 'monitor'
+          ;;
         3) [[ "$sub" == "dpms" ]] && _hal_dyn monitors 'monitor' ;;
       esac
       ;;
     notif)
       case ${#pos} in
         1) local -a a=('list:List notifications' 'dismiss:Dismiss by ID' 'dismiss-app:Dismiss all from app' 'activate:Focus notification app' 'invoke:Invoke action' 'clear:Clear all'); _describe 'action' a ;;
-        2) [[ "$sub" == "dismiss" || "$sub" == "activate" || "$sub" == "invoke" ]] && _hal_dyn notifs 'notification' ;;
+        2) [[ "$sub" == (dismiss|activate|invoke) ]] && _hal_dyn notifs 'notification' ;;
       esac
       ;;
     look)
@@ -265,7 +250,7 @@ _hal() {
           esac
           ;;
         3)
-          [[ ("$sub" == "bt" || "$sub" == "bluetooth") && ("$arg1" == "connect" || "$arg1" == "disconnect") ]] && _hal_dyn bt 'bluetooth device'
+          [[ "$sub" == (bt|bluetooth) && "$arg1" == (connect|disconnect) ]] && _hal_dyn bt 'bluetooth device'
           ;;
       esac
       ;;
@@ -293,9 +278,7 @@ _hal() {
         _hal_dyn windows 'window'
       fi
       ;;
-    clipboard)
-      (( ${#pos} == 1 )) && compadd list get copy wipe
-      ;;
+    clipboard) (( ${#pos} == 1 )) && compadd list get copy wipe ;;
     cmd)
       case ${#pos} in
         1) compadd list run ;;
@@ -308,9 +291,7 @@ _hal() {
         2) [[ "$sub" == "launch" ]] && _hal_dyn apps 'application' ;;
       esac
       ;;
-    debug)
-      (( ${#pos} == 1 )) && compadd status on off toggle log scan clear
-      ;;
+    debug) (( ${#pos} == 1 )) && compadd status on off toggle log scan clear ;;
     prefs)
       case ${#pos} in
         1) compadd list get set reset hidden-apps hide-app unhide-app ;;
@@ -322,21 +303,15 @@ _hal() {
           ;;
       esac
       ;;
-    weather)
-      (( ${#pos} == 1 )) && compadd status refresh
-      ;;
-    cloud)
-      (( ${#pos} == 1 )) && compadd list add remove
-      ;;
+    weather) (( ${#pos} == 1 )) && compadd status refresh ;;
+    cloud) (( ${#pos} == 1 )) && compadd list add remove ;;
     sys)
       case ${#pos} in
         1) compadd info battery updates reload ;;
         2) [[ "$sub" == "reload" ]] && compadd hyprland quickshell all ;;
       esac
       ;;
-    reload)
-      (( ${#pos} == 1 )) && compadd quickshell hyprland all
-      ;;
+    reload) (( ${#pos} == 1 )) && compadd quickshell hyprland all ;;
     power)
       if [[ "${words[CURRENT]}" == -* ]]; then
         compadd -- --confirm --when-done --no-lock -j --json -h --help
@@ -357,22 +332,14 @@ _hal() {
         _command_names -e
       fi
       ;;
-    screenshot)
-      (( ${#pos} == 1 )) && compadd region fullscreen
-      ;;
+    screenshot) (( ${#pos} == 1 )) && compadd region fullscreen ;;
     wallpaper)
       (( ${#pos} == 1 )) && compadd list set init thumbs
-      (( ${#pos} == 2 && "$sub" == "set" )) && _hal_dyn wallpapers 'wallpaper'
+      (( ${#pos} == 2 )) && [[ "$sub" == "set" ]] && _hal_dyn wallpapers 'wallpaper'
       ;;
-    update)
-      compadd -- --self -h --help
-      ;;
-    clean)
-      compadd -- --auto -h --help
-      ;;
-    completions)
-      (( ${#pos} == 1 )) && compadd zsh
-      ;;
+    update) compadd -- --self -h --help ;;
+    clean) compadd -- --auto -h --help ;;
+    completions) (( ${#pos} == 1 )) && compadd zsh ;;
     sandbox)
       case ${#pos} in
         1)

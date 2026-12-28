@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from hal import HalError, ipc
 from hal.fmt import Style
+
+
+class CmdSpec(NamedTuple):
+    name: str
+    aliases: tuple[str, ...]
+    usage: str
+    summary: str
+
 
 # Direct bash-dispatched libexec tools (kept in sync with home/.local/bin/hal).
 LIBEXEC_PASSTHROUGH: dict[str, tuple[str, str, list[str]]] = {
@@ -22,58 +29,48 @@ LIBEXEC_PASSTHROUGH: dict[str, tuple[str, str, list[str]]] = {
     "apply-apps": ("apply-apps", "Render apps.toml browser and special workspace configs", []),
 }
 
-# (name, aliases, usage, summary)
-_CMD_ROWS: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
-    ("state", ("s",), "hal state", "Full live snapshot of shell & Hyprland"),
-    ("health", ("h",), "hal health", "Check Hyprland, Lua, Quickshell IPC, runtime logs, monitors & systemd"),
-    ("panel", ("p",), "hal panel [status|open|close|toggle|back] [NAME] [MODE]", "Control Quickshell panels"),
-    ("mode", (), "hal mode <status|focus|dnd|nightlight|awake|battery-care|timer|record|dictation|debug> [ACT] [VAL]", "Control desktop modes"),
-    ("audio", ("a",), "hal audio [status|vol|mute|mic|mic-mute|call-mute|stream|sink|source] [ARGS...]", "Master/mic volume, streams & devices"),
-    ("media", (), "hal media [status|play|pause|toggle|next|prev|seek] [SEC]", "MPRIS playback controls"),
-    ("brightness", ("bri", "b"), "hal brightness [status|set|step|<PCT>|±N]", "Display backlight level"),
-    ("window", ("w",), "hal window [list|active|focus|close|float|pin|center|swap|fullscreen|move|resize] [ARGS...]", "Manage Hyprland windows"),
-    ("workspace", ("ws",), "hal workspace [list|focus|step|special] [ARGS...]", "Switch workspaces & specials"),
-    ("monitor", ("m",), "hal monitor [list|layout|dpms|disable|enable|reload] [ARGS...]", "Inspect monitors, disable/enable & DPMS"),
-    ("notif", ("n",), "hal notif [list|dismiss|dismiss-app|activate|invoke|clear] [ARGS...]", "Manage desktop notifications"),
-    ("look", ("l",), "hal look [status|dump|themes|theme|accent|wallpapers|wallpaper|set|reset] [VAL]", "Themes, accents, wallpapers & ui.toml"),
-    ("net", (), "hal net [status|wifi|bt|dns|tailscale|vpn] [ACT] [TARGET]", "Wi-Fi, Bluetooth, DNS, Tailscale & VPN"),
-    ("capture", ("c",), "hal capture [screen|window|region|ocr] [--monitor M|--geom G|--window W|--output P|--lang L|--clipboard]", "Non-blocking screenshot & OCR"),
-    ("clipboard", ("cb",), "hal clipboard [list [N]|get [ID]|copy <TEXT>|wipe]", "Clipboard history"),
-    ("keys", ("k",), "hal keys [FILTER]", "Search Hyprland & shell keybinds"),
-    ("cmd", (), "hal cmd [list|run <ID>]", "List or run Quickshell launcher commands"),
-    ("app", (), "hal app [list|launch|defaults|default] [ARGS...]", "Desktop apps & default app roles"),
-    ("debug", (), "hal debug [status|on|off|toggle|log|scan|clear]", "Track or scan shell/system runtime errors"),
-    ("prefs", ("cfg",), "hal prefs [list|get|set|reset|hidden-apps|hide-app|unhide-app] [ARGS...]", "Quickshell preferences"),
-    ("weather", (), "hal weather [status|refresh]", "Local weather forecast"),
-    ("cloud", (), "hal cloud [list|add|remove] [ARGS...]", "Manage rclone cloud drives"),
-    ("sys", (), "hal sys [info|battery|updates|reload] [TARGET]", "System info, updates & reloads"),
-    ("reload", ("r",), "hal reload [quickshell|hyprland|all]", "Reload Quickshell, Hyprland, or both"),
-    ("power", (), "hal power [status|cancel|lock|screensaver|suspend|logout|reboot|poweroff] [--confirm] [--when-done] [--no-lock]", "Session, deferred power & sleep blockers"),
-    ("run", (), "hal run [--who NAME] [--why REASON] -- <CMD...>", "Run a command while holding a sleep inhibitor"),
-    ("update", ("sysupdate",), "hal update [--self]", "Update hal, Arch, Flatpak, firmware, Neovim, uv & zsh"),
-    ("clean", ("sysclean",), "hal clean [--auto]", "Clean caches, orphans, logs, clipboard & trash"),
-    ("events", (), "hal events [--count N]", "Stream Hyprland socket2 events as NDJSON"),
-    ("eval", (), "hal eval <LUA>", "Evaluate Lua inside running Hyprland"),
-    ("sandbox", ("sb",), "hal sandbox <start|stop|status|exec|capture|peek> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
-    ("completions", (), "hal completions [zsh]", "Print zsh completion script"),
-    ("mcp", (), "hal mcp", "Run self-steering FastMCP stdio server"),
+COMMANDS: tuple[CmdSpec, ...] = (
+    CmdSpec("state", ("s",), "hal state", "Full live snapshot of shell & Hyprland"),
+    CmdSpec("health", ("h",), "hal health", "Check Hyprland, Lua, Quickshell IPC, runtime logs, monitors & systemd"),
+    CmdSpec("panel", ("p",), "hal panel [status|open|close|toggle|back] [NAME] [MODE]", "Control Quickshell panels"),
+    CmdSpec("mode", (), "hal mode <status|focus|dnd|nightlight|awake|battery-care|timer|record|dictation|debug> [ACT] [VAL]", "Control desktop modes"),
+    CmdSpec("audio", ("a",), "hal audio [status|vol|mute|mic|mic-mute|call-mute|stream|sink|source] [ARGS...]", "Master/mic volume, streams & devices"),
+    CmdSpec("media", (), "hal media [status|play|pause|toggle|next|prev|seek] [SEC]", "MPRIS playback controls"),
+    CmdSpec("brightness", ("bri", "b"), "hal brightness [status|set|step|<PCT>|±N]", "Display backlight level"),
+    CmdSpec("window", ("w",), "hal window [list|active|focus|close|float|pin|center|swap|fullscreen|move|resize] [ARGS...]", "Manage Hyprland windows"),
+    CmdSpec("workspace", ("ws",), "hal workspace [list|focus|step|special] [ARGS...]", "Switch workspaces & specials"),
+    CmdSpec("monitor", ("m",), "hal monitor [list|layout|dpms|disable|enable|reload] [ARGS...]", "Inspect monitors, disable/enable & DPMS"),
+    CmdSpec("notif", ("n",), "hal notif [list|dismiss|dismiss-app|activate|invoke|clear] [ARGS...]", "Manage desktop notifications"),
+    CmdSpec("look", ("l",), "hal look [status|dump|themes|theme|accent|wallpapers|wallpaper|set|reset] [VAL]", "Themes, accents, wallpapers & ui.toml"),
+    CmdSpec("net", (), "hal net [status|wifi|bt|dns|tailscale|vpn] [ACT] [TARGET]", "Wi-Fi, Bluetooth, DNS, Tailscale & VPN"),
+    CmdSpec("capture", ("c",), "hal capture [screen|window|region|ocr] [--monitor M|--geom G|--window W|--output P|--lang L|--clipboard]", "Non-blocking screenshot & OCR"),
+    CmdSpec("clipboard", ("cb",), "hal clipboard [list [N]|get [ID]|copy <TEXT>|wipe]", "Clipboard history"),
+    CmdSpec("keys", ("k",), "hal keys [FILTER]", "Search Hyprland & shell keybinds"),
+    CmdSpec("cmd", (), "hal cmd [list|run <ID>]", "List or run Quickshell launcher commands"),
+    CmdSpec("app", (), "hal app [list|launch|defaults|default] [ARGS...]", "Desktop apps & default app roles"),
+    CmdSpec("debug", (), "hal debug [status|on|off|toggle|log|scan|clear]", "Track or scan shell/system runtime errors"),
+    CmdSpec("prefs", ("cfg",), "hal prefs [list|get|set|reset|hidden-apps|hide-app|unhide-app] [ARGS...]", "Quickshell preferences"),
+    CmdSpec("weather", (), "hal weather [status|refresh]", "Local weather forecast"),
+    CmdSpec("cloud", (), "hal cloud [list|add|remove] [ARGS...]", "Manage rclone cloud drives"),
+    CmdSpec("sys", (), "hal sys [info|battery|updates|reload] [TARGET]", "System info, updates & reloads"),
+    CmdSpec("reload", ("r",), "hal reload [quickshell|hyprland|all]", "Reload Quickshell, Hyprland, or both"),
+    CmdSpec("power", (), "hal power [status|cancel|lock|screensaver|suspend|logout|reboot|poweroff] [--confirm] [--when-done] [--no-lock]", "Session, deferred power & sleep blockers"),
+    CmdSpec("run", (), "hal run [--who NAME] [--why REASON] -- <CMD...>", "Run a command while holding a sleep inhibitor"),
+    CmdSpec("update", ("sysupdate",), "hal update [--self]", "Update hal, Arch, Flatpak, firmware, Neovim, uv & zsh"),
+    CmdSpec("clean", ("sysclean",), "hal clean [--auto]", "Clean caches, orphans, logs, clipboard & trash"),
+    CmdSpec("events", (), "hal events [--count N]", "Stream Hyprland socket2 events as NDJSON"),
+    CmdSpec("eval", (), "hal eval <LUA>", "Evaluate Lua inside running Hyprland"),
+    CmdSpec("sandbox", ("sb",), "hal sandbox <start|stop|status|exec|capture|peek> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
+    CmdSpec("completions", (), "hal completions [zsh]", "Print zsh completion script"),
+    CmdSpec("mcp", (), "hal mcp", "Run self-steering FastMCP stdio server"),
 )
-
-COMMANDS: list[dict[str, Any]] = [
-    {"name": name, "aliases": list(aliases), "usage": usage, "summary": summary}
-    for name, aliases, usage, summary in _CMD_ROWS
-]
-COMMAND_BY_NAME: dict[str, dict[str, Any]] = {cmd["name"]: cmd for cmd in COMMANDS}
-ALIAS_MAP: dict[str, str] = {"notifications": "notif", "bluetooth": "net"}
-for _cmd_spec in COMMANDS:
-    ALIAS_MAP[_cmd_spec["name"]] = _cmd_spec["name"]
-    for _alias in _cmd_spec["aliases"]:
-        ALIAS_MAP[_alias] = _cmd_spec["name"]
-for _cmd, (_target, _desc, _aliases) in LIBEXEC_PASSTHROUGH.items():
-    ALIAS_MAP.setdefault(_cmd, _cmd)
-    for _alias in _aliases:
-        ALIAS_MAP.setdefault(_alias, _cmd)
-
+COMMAND_BY_NAME: dict[str, CmdSpec] = {cmd.name: cmd for cmd in COMMANDS}
+ALIAS_MAP: dict[str, str] = {
+    "notifications": "notif",
+    "bluetooth": "net",
+    **{alias: cmd for cmd, (_s, _d, aliases) in LIBEXEC_PASSTHROUGH.items() for alias in (cmd, *aliases)},
+    **{alias: cmd.name for cmd in COMMANDS for alias in (cmd.name, *cmd.aliases)},
+}
 MODE_SHORTHANDS = {"focus", "dnd", "nightlight", "awake", "battery-care", "timer", "record", "dictation"}
 
 
@@ -85,16 +82,20 @@ def resolve_command(raw: str) -> str:
 
 
 def _command_entries() -> list[tuple[str, str]]:
-    entries = [(cmd["name"], cmd["summary"]) for cmd in COMMANDS]
-    seen = {cmd["name"] for cmd in COMMANDS}
-    for name, (_script, desc, _aliases) in LIBEXEC_PASSTHROUGH.items():
-        if name not in seen:
-            entries.append((name, desc))
-            seen.add(name)
+    entries = [(cmd.name, cmd.summary) for cmd in COMMANDS]
+    entries.extend((name, desc) for name, (_s, desc, _a) in LIBEXEC_PASSTHROUGH.items() if name not in COMMAND_BY_NAME)
     entries.append(("help", "Show help for a command"))
     entries.extend((mode, f"Shorthand for mode {mode}") for mode in sorted(MODE_SHORTHANDS))
     entries.append(("lock", "Shorthand for power lock"))
     return entries
+
+
+def _format_command_rows(style: Style) -> list[str]:
+    rows = []
+    for cmd in COMMANDS:
+        label = ", ".join((cmd.name, *cmd.aliases))
+        rows.append(f"  {style.literal}{label}{style.reset}{' ' * max(2, 22 - len(label))}{cmd.summary}")
+    return rows
 
 
 def render_main_help(style: Style) -> str:
@@ -111,10 +112,8 @@ def render_main_help(style: Style) -> str:
         f"  {style.literal}-h, --help{style.reset}          Print help (or 'hal help <command>')",
         "",
         f"{style.header}Commands:{style.reset}",
+        *_format_command_rows(style),
     ]
-    for cmd in COMMANDS:
-        label = ", ".join([cmd["name"], *cmd["aliases"]])
-        lines.append(f"  {style.literal}{label}{style.reset}{' ' * max(2, 22 - len(label))}{cmd['summary']}")
     return "\n".join(lines) + "\n"
 
 
@@ -122,15 +121,11 @@ def render_target_help(raw: str, style: Style) -> str | None:
     target = resolve_command(raw)
     if target == "help":
         return render_main_help(style)
-    if target in MODE_SHORTHANDS:
-        target = "mode"
-    elif target == "lock":
-        target = "power"
-    if target in COMMAND_BY_NAME:
-        cmd = COMMAND_BY_NAME[target]
-        lines = [cmd["summary"], "", f"{style.header}Usage:{style.reset} {cmd['usage']}"]
-        if cmd["aliases"]:
-            lines.append(f"{style.header}Aliases:{style.reset} {', '.join(cmd['aliases'])}")
+    target = "mode" if target in MODE_SHORTHANDS else ("power" if target == "lock" else target)
+    if cmd := COMMAND_BY_NAME.get(target):
+        lines = [cmd.summary, "", f"{style.header}Usage:{style.reset} {cmd.usage}"]
+        if cmd.aliases:
+            lines.append(f"{style.header}Aliases:{style.reset} {', '.join(cmd.aliases)}")
         return "\n".join(lines) + "\n"
     if target in LIBEXEC_PASSTHROUGH:
         script, desc, aliases = LIBEXEC_PASSTHROUGH[target]
@@ -140,12 +135,8 @@ def render_target_help(raw: str, style: Style) -> str | None:
 
 
 def render_list(style: Style) -> str:
-    lines = [f"{style.header}Commands:{style.reset}"]
-    for cmd in COMMANDS:
-        label = ", ".join([cmd["name"], *cmd["aliases"]])
-        lines.append(f"  {style.literal}{label}{style.reset}{' ' * max(2, 22 - len(label))}{cmd['summary']}")
-    direct = [key for key in LIBEXEC_PASSTHROUGH if key not in COMMAND_BY_NAME]
-    if direct:
+    lines = [f"{style.header}Commands:{style.reset}", *_format_command_rows(style)]
+    if direct := [key for key in LIBEXEC_PASSTHROUGH if key not in COMMAND_BY_NAME]:
         lines.append(f"\n{style.header}Direct Tools:{style.reset} {', '.join(direct)}")
     lines.append(f"{style.header}Shorthands:{style.reset} {', '.join(sorted(MODE_SHORTHANDS))}, lock")
     return "\n".join(lines) + "\n"
@@ -171,13 +162,15 @@ def _complete_audio(topic: str) -> list[str]:
 
 
 def _complete_apply_ui(kind: str) -> list[str]:
-    data = json.loads(ipc.run([ipc.libexec("apply-ui"), "--dump"], timeout=2.0).stdout.decode(errors="replace"))
+    choices = (ipc.run_json([ipc.libexec("apply-ui"), "--dump"], timeout=2.0) or {}).get("choices") or {}
     if kind == "themes":
-        raw = (data.get("choices") or {}).get("theme.name", [])
-        return [f"{_esc(str(t['value']))}:{_esc(str(t.get('label', '')))}" if isinstance(t, dict) else f"{_esc(str(t))}:theme" for t in raw]
-    raw = (data.get("choices") or {}).get("accents", [])
+        return [
+            f"{_esc(str(t['value']))}:{_esc(str(t.get('label', '')))}" if isinstance(t, dict) else f"{_esc(str(t))}:theme"
+            for t in choices.get("theme.name", [])
+        ]
     return ["reset:Reset accent to theme default"] + [
-        f"{_esc(str(a[0]))}:{_esc(str(a[1]))}" if isinstance(a, list) and len(a) >= 2 else f"{_esc(str(a))}:accent" for a in raw
+        f"{_esc(str(a[0]))}:{_esc(str(a[1]))}" if isinstance(a, list) and len(a) >= 2 else f"{_esc(str(a))}:accent"
+        for a in choices.get("accents", [])
     ]
 
 
@@ -197,7 +190,7 @@ _TOPIC_COMPLETERS: dict[str, Any] = {
     "sources": lambda: _complete_audio("sources"),
     "themes": lambda: _complete_apply_ui("themes"),
     "accents": lambda: _complete_apply_ui("accents"),
-    "wallpapers": lambda: [f"{_esc(Path(line.strip()).name)}:{_esc(line.strip())}" for line in ipc.run([ipc.libexec("wallpaper"), "list"], timeout=2.0).stdout.decode(errors="replace").splitlines() if line.strip()],
+    "wallpapers": lambda: [f"{_esc(Path(ln.strip()).name)}:{_esc(ln.strip())}" for ln in ipc.run([ipc.libexec("wallpaper"), "list"], timeout=2.0).stdout.decode(errors="replace").splitlines() if ln.strip()],
     "prefs": lambda: [f"{_esc(key)}:{_esc(str(val))}" for key, val in ipc.qs_hal("prefs", "list", "", "", timeout=1.5).items()],
     "notifs": lambda: [f"{n.get('id')}:{_esc(str(n.get('app')) + ' — ' + str(n.get('summary')))}" for n in (ipc.qs_hal("notifications", "list", "", "", timeout=1.5).get("items") or [])],
     "bt": lambda: [f"{_esc(str(d.get('name') or d.get('address')))}:{_esc(str(d.get('address')))}" for d in (ipc.qs_hal("net", "bt", "list", "", timeout=1.5).get("devices") or [])],

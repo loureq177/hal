@@ -13,9 +13,8 @@ from typing import Any
 from hal import DESTRUCTIVE_POWER, HalError, health, hypr, ipc
 
 
-def _network_status() -> Any:
-    proc = ipc.run([ipc.libexec("network"), "status"], check=True)
-    return json.loads(proc.stdout.decode(errors="replace"))
+def _stdout_lines(proc: Any) -> list[str]:
+    return [line.strip() for line in proc.stdout.decode(errors="replace").splitlines() if line.strip()]
 
 
 def op_net(domain: str = "status", action: str = "status", target: str = "") -> Any:
@@ -24,16 +23,11 @@ def op_net(domain: str = "status", action: str = "status", target: str = "") -> 
         return ipc.qs_hal("net", dom, action or "status", target)
     if dom in {"dns", "tailscale", "vpn"}:
         if dom in {"dns", "tailscale"} and (not action or action == "status"):
-            return _network_status()
-        argv = [ipc.libexec("network"), dom]
-        if dom == "vpn":
-            if not action:
-                raise HalError("vpn id required")
-            argv.extend(["toggle", action])
-        else:
-            argv.append(action)
-        proc = ipc.run(argv, check=True)
-        txt = proc.stdout.decode(errors="replace").strip()
+            return ipc.run_json([ipc.libexec("network"), "status"])
+        if dom == "vpn" and not action:
+            raise HalError("vpn id required")
+        argv = [ipc.libexec("network"), dom, *(["toggle", action] if dom == "vpn" else [action])]
+        txt = ipc.run(argv, check=True).stdout.decode(errors="replace").strip()
         try:
             return json.loads(txt)
         except json.JSONDecodeError:
@@ -42,13 +36,8 @@ def op_net(domain: str = "status", action: str = "status", target: str = "") -> 
 
 
 def _grim_args(base: list[str], geom: str | None, monitor: str | None, dest: str) -> list[str]:
-    cmd = list(base)
-    if geom:
-        cmd.extend(["-g", geom])
-    elif monitor:
-        cmd.extend(["-o", monitor])
-    cmd.append(dest)
-    return cmd
+    extra = ["-g", geom] if geom else (["-o", monitor] if monitor else [])
+    return [*base, *extra, dest]
 
 
 def _capture_ocr(
@@ -121,8 +110,7 @@ def op_capture(
         ipc.run([ipc.find_bin("wl-copy"), "--type", "image/png"], input_bytes=out_path.read_bytes())
     res: dict[str, Any] = {"path": str(out_path), "bytes": out_path.stat().st_size}
     if win_meta:
-        res["window"] = win_meta.get("class")
-        res["geom"] = geom
+        res.update(window=win_meta.get("class"), geom=geom)
     return res
 
 
@@ -131,18 +119,17 @@ def op_clipboard(action: str = "list", arg: str = "") -> Any:
     if act == "list":
         limit = int(arg) if arg.isdigit() else 20
         proc = ipc.run([ipc.find_bin("cliphist"), "-preview-width", "500", "list"], check=True)
-        items = []
-        for line in proc.stdout.decode(errors="replace").splitlines()[:limit]:
-            if "\t" in line:
-                cid, preview = line.split("\t", 1)
-                items.append({"id": cid, "preview": preview})
+        items = [
+            {"id": cid, "preview": preview}
+            for line in proc.stdout.decode(errors="replace").splitlines()[:limit]
+            if "\t" in line
+            for cid, preview in [line.split("\t", 1)]
+        ]
         return {"count": len(items), "items": items}
     if act == "get":
         if not arg:
-            proc = ipc.run([ipc.find_bin("wl-paste"), "--no-newline"])
-            return {"text": proc.stdout.decode(errors="replace")}
-        proc = ipc.run([ipc.find_bin("cliphist"), "decode", arg], check=True)
-        return {"id": arg, "text": proc.stdout.decode(errors="replace")}
+            return {"text": ipc.run([ipc.find_bin("wl-paste"), "--no-newline"]).stdout.decode(errors="replace")}
+        return {"id": arg, "text": ipc.run([ipc.find_bin("cliphist"), "decode", arg], check=True).stdout.decode(errors="replace")}
     if act == "copy":
         ipc.run([ipc.find_bin("wl-copy")], input_bytes=arg.encode(), check=True)
         return {"copied": len(arg)}
@@ -155,22 +142,15 @@ def op_clipboard(action: str = "list", arg: str = "") -> Any:
 def op_cloud(action: str = "list", name: str = "", extra: str = "") -> Any:
     act = action.lower()
     if act == "list":
-        proc = ipc.run([ipc.libexec("cloud-drive")], check=True)
-        lines = [line.strip() for line in proc.stdout.decode(errors="replace").splitlines() if line.strip()]
-        return {"output": lines}
+        return {"output": _stdout_lines(ipc.run([ipc.libexec("cloud-drive")], check=True))}
     if act == "add":
-        argv = [ipc.libexec("cloud-drive"), "add"]
-        if name:
-            argv.append(name)
-        if extra:
-            argv.append(extra)
-        proc = ipc.run(argv, timeout=30.0, check=True)
-        return {"action": "add", "output": proc.stdout.decode(errors="replace").strip()}
+        argv = [ipc.libexec("cloud-drive"), "add", *(a for a in (name, extra) if a)]
+        return {"action": "add", "output": ipc.run(argv, timeout=30.0, check=True).stdout.decode(errors="replace").strip()}
     if act == "remove":
         if not name:
             raise HalError("cloud remove requires mount name")
-        proc = ipc.run([ipc.libexec("cloud-drive"), "remove", name], check=True)
-        return {"action": "remove", "name": name, "output": proc.stdout.decode(errors="replace").strip()}
+        out = ipc.run([ipc.libexec("cloud-drive"), "remove", name], check=True).stdout.decode(errors="replace").strip()
+        return {"action": "remove", "name": name, "output": out}
     raise HalError(f"unknown cloud action: {action} (expected list|add|remove)")
 
 
@@ -178,27 +158,21 @@ def op_sys(action: str = "info", target: str = "") -> Any:
     act = action.lower()
     if act == "info":
         state = ipc.qs_hal("state")
-        return {
-            "battery": state.get("battery"),
-            "system": state.get("system"),
-            "brightness": state.get("brightness"),
-            "look": state.get("look"),
-        }
+        return {key: state.get(key) for key in ("battery", "system", "brightness", "look")}
     if act == "battery":
-        state = ipc.qs_hal("state")
-        return state.get("battery") or {}
+        return ipc.qs_hal("state").get("battery") or {}
     if act == "updates":
         if not shutil.which("checkupdates"):
             raise HalError("checkupdates not found (install pacman-contrib)")
         proc = ipc.run(["checkupdates"], timeout=25.0)
         if proc.returncode not in (0, 2):
             raise HalError(f"checkupdates failed (exit {proc.returncode})")
-        packages = [line.strip() for line in proc.stdout.decode(errors="replace").splitlines() if line.strip()]
-        pacnew: list[str] = []
-        if shutil.which("pacdiff"):
-            pd = ipc.run(["pacdiff", "-o"], timeout=10.0)
-            if pd.returncode == 0:
-                pacnew = [line.strip() for line in pd.stdout.decode(errors="replace").splitlines() if line.strip()]
+        packages = _stdout_lines(proc)
+        pacnew = (
+            _stdout_lines(pd)
+            if shutil.which("pacdiff") and (pd := ipc.run(["pacdiff", "-o"], timeout=10.0)).returncode == 0
+            else []
+        )
         return {"count": len(packages), "packages": packages, "pacnew": len(pacnew), "lines": packages}
     if act == "reload":
         return health.op_reload(target or "hyprland")
@@ -245,18 +219,15 @@ def sleep_blockers() -> list[dict[str, Any]]:
         ],
         timeout=3.0,
     )
-    if proc.returncode != 0:
-        return []
-    return parse_sleep_blockers(proc.stdout.decode(errors="replace"))
+    return parse_sleep_blockers(proc.stdout.decode(errors="replace")) if proc.returncode == 0 else []
 
 
 def build_inhibit_argv(cmd: list[str], *, who: str | None = None, why: str | None = None) -> list[str]:
     if not cmd:
         raise HalError("run requires a command (e.g. 'hal run --who Agent -- cmd ...')", code=2)
-    inhibit_bin = ipc.find_bin("systemd-inhibit")
     who_val = (who or "").strip() or Path(cmd[0]).name or cmd[0]
     why_val = (why or "").strip() or f"Running {who_val}"
-    return [inhibit_bin, "--what=sleep", "--mode=block", f"--who={who_val}", f"--why={why_val}", "--", *cmd]
+    return [ipc.find_bin("systemd-inhibit"), "--what=sleep", "--mode=block", f"--who={who_val}", f"--why={why_val}", "--", *cmd]
 
 
 def op_run(cmd: list[str], *, who: str | None = None, why: str | None = None) -> None:
@@ -275,13 +246,8 @@ def _exec_destructive_power(act: str, *, confirm: bool, when_done: bool, lock: b
         if act not in {"suspend", "reboot", "poweroff"}:
             raise HalError(f"--when-done is only supported for suspend, reboot, or poweroff (not {act})", code=2)
         return ipc.qs_hal("power", "queue", act, "" if lock else "no-lock")
-    commands = {
-        "suspend": ["systemctl", "suspend"],
-        "reboot": ["systemctl", "reboot"],
-        "poweroff": ["systemctl", "poweroff"],
-        "logout": [ipc.find_bin("hyprctl"), "dispatch", "hl.dsp.exit()"],
-    }
-    ipc.run(commands[act], check=True)
+    argv = [ipc.find_bin("hyprctl"), "dispatch", "hl.dsp.exit()"] if act == "logout" else ["systemctl", act]
+    ipc.run(argv, check=True)
     return {"power": act, "executed": True}
 
 
@@ -290,12 +256,7 @@ def op_power(action: str, *, confirm: bool = False, when_done: bool = False, loc
     if act == "status":
         status = ipc.qs_hal("power", "status", "", "")
         blockers = sleep_blockers()
-        return {
-            "pending": status.get("pending") or "",
-            "label": status.get("label") or "",
-            "blocked": bool(blockers),
-            "blockers": blockers,
-        }
+        return {"pending": status.get("pending") or "", "label": status.get("label") or "", "blocked": bool(blockers), "blockers": blockers}
     if act == "cancel":
         return ipc.qs_hal("power", "cancel", "", "")
     if act in {"lock", "screensaver"}:
