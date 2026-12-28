@@ -4,7 +4,6 @@ import "../../widgets/Input.js" as ListNav
 import "."
 import Quickshell.Widgets
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
 
@@ -16,7 +15,6 @@ SubViewPage {
 	showHeader: false
 	showToggle: false
 	spacing: 6
-	fillHeight: true
 
 	// Track selected player by D-Bus identity rather than list index so pausing does not snap
 	// back to an earlier paused player when the list re-sorts.
@@ -56,15 +54,6 @@ SubViewPage {
 	readonly property int outputsStart: outRow + 1
 	readonly property int micRow: outputsStart + outputs.length
 	readonly property int rowCount: micRow + 1 + inputs.length
-
-	function formatTime(secs: real): string {
-		if (!isFinite(secs) || secs < 0)
-			return "0:00";
-		var s = Math.floor(secs);
-		var m = Math.floor(s / 60);
-		var rem = s % 60;
-		return m + ":" + (rem < 10 ? "0" + rem : String(rem));
-	}
 
 	function syncPosition(): void {
 		var p = selectedPlayer;
@@ -134,18 +123,8 @@ SubViewPage {
 	}
 
 	function ensureRowVisible(): void {
-		if (!visible || soundFlick.contentHeight <= soundFlick.height)
-			return;
-		var it = itemForRow(navRow);
-		if (!it)
-			return;
-		var top = it.mapToItem(soundBody, 0, 0).y;
-		var bottom = top + it.height;
-		var cur = soundFlick.contentY;
-		if (top < cur)
-			soundScroll.glideTo(top, Theme.animFast, false);
-		else if (bottom > cur + soundFlick.height)
-			soundScroll.glideTo(bottom - soundFlick.height, Theme.animFast, false);
+		if (visible)
+			root.ensureVisible(itemForRow(navRow));
 	}
 
 	onNavRowChanged: ensureRowVisible()
@@ -203,7 +182,7 @@ SubViewPage {
 			selectedDbusName = players[0]?.dbusName ?? "";
 			lastSelectedPlaying = selectedPlayer?.isPlaying ?? false;
 			transportCol = 1;
-			soundFlick.contentY = 0;
+			root.scrollToTop();
 			syncPosition();
 			Qt.callLater(() => {
 				root.navRow = root.hasPlayers ? root.transportRow : root.outRow;
@@ -300,14 +279,6 @@ SubViewPage {
 			return;
 		}
 		event.accepted = true;
-	}
-
-	component Heading: StyledText {
-		Layout.topMargin: 4
-		font.pixelSize: Theme.fontSizeTiny
-		font.bold: true
-		font.letterSpacing: 0.8
-		color: Theme.textDim
 	}
 
 	component TransportBtn: Rectangle {
@@ -508,117 +479,31 @@ SubViewPage {
 					}
 				}
 
-				Item {
-					id: appSliderHit
+				ScrubSlider {
 					Layout.fillWidth: true
 					Layout.preferredHeight: 30
 					enabled: appRow.ready
-
-					readonly property real fraction: Math.max(0, Math.min(100, appRow.vol)) / 100
-
-					Rectangle {
-						id: appTrack
-						anchors.left: parent.left
-						anchors.right: parent.right
-						anchors.verticalCenter: parent.verticalCenter
-						height: appSlideArea.pressed ? 12 : 10
-						radius: height / 2
-						color: Theme.track
-						border.color: appSlideArea.containsMouse || appSlideArea.pressed ? Theme.tileBorderHover : Theme.tileBorder
-						border.width: Theme.hairline
-						clip: true
-
-						Behavior on height { NumberAnimation { duration: Theme.animFast } }
-						Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
-
-						Rectangle {
-							anchors.left: parent.left
-							anchors.top: parent.top
-							anchors.bottom: parent.bottom
-							width: parent.width * appSliderHit.fraction
-							radius: parent.radius
-							color: appRow.muted ? Theme.textDim : appRow.live ? Theme.accentGreen : Theme.accentBlue
-
-							Behavior on width {
-								enabled: !appSlideArea.pressed
-								NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
-							}
-							Behavior on color { ColorAnimation { duration: Theme.animFast } }
-						}
-					}
-
-					Rectangle {
-						anchors.verticalCenter: appTrack.verticalCenter
-						x: Math.max(0, Math.min(appSliderHit.width - width, appSliderHit.width * appSliderHit.fraction - width / 2))
-						width: 15
-						height: 15
-						radius: 7.5
-						scale: appSlideArea.pressed ? 1.18 : appSlideArea.containsMouse ? 1.08 : 1.0
-						color: Theme.textStrong
-						border.color: appRow.muted ? Theme.textDim : appRow.live ? Theme.accentGreen : Theme.accentBlue
-						border.width: 2
-
-						Behavior on x {
-							enabled: !appSlideArea.pressed
-							NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
-						}
-						Behavior on scale { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
-						Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
-					}
-
-					MouseArea {
-						id: appSlideArea
-						anchors.fill: parent
-						anchors.topMargin: -6
-						anchors.bottomMargin: -6
-						hoverEnabled: true
-						cursorShape: Qt.PointingHandCursor
-						preventStealing: true
-						onPressed: mouse => {
-							root.navRow = appRow.rowIdx;
-							Audio.setStreamVolume(appRow.modelData, Math.max(0, Math.min(100, mouse.x / appSliderHit.width * 100)));
-						}
-						onPositionChanged: mouse => {
-							if (pressed)
-								Audio.setStreamVolume(appRow.modelData, Math.max(0, Math.min(100, mouse.x / appSliderHit.width * 100)));
-						}
-					}
+					fraction: Math.max(0, Math.min(100, appRow.vol)) / 100
+					accentColor: appRow.muted ? Theme.textDim : appRow.live ? Theme.accentGreen : Theme.accentBlue
+					trackHeight: 10
+					thumbSize: 15
+					bordered: true
+					hitPaddingY: 6
+					onScrubStarted: root.navRow = appRow.rowIdx
+					onScrubbed: f => Audio.setStreamVolume(appRow.modelData, f * 100)
 				}
 			}
 
 			// Inline play/pause only when a single stream unambiguously maps to one MPRIS player.
-			Rectangle {
-				id: rowPlayBtn
+			IconButton {
 				visible: appRow.player !== null && (appRow.player?.canTogglePlaying ?? false)
 				Layout.preferredWidth: 40
 				Layout.preferredHeight: 40
 				radius: 20
-				color: rowPlayArea.containsMouse ? Theme.hoverBg : "transparent"
-				border.color: rowPlayArea.containsMouse ? Theme.tileBorderHover : Theme.tileBorder
-				border.width: Theme.hairline
-
-				Press {
-					id: rowPlayPress
-					target: rowPlayBtn
-					depth: 0.90
-				}
-
-				LineIcon {
-					anchors.centerIn: parent
-					anchors.horizontalCenterOffset: (appRow.player?.isPlaying ?? false) ? 0 : 1
-					name: (appRow.player?.isPlaying ?? false) ? "pause" : "play"
-					size: 15
-					color: (appRow.player?.isPlaying ?? false) ? Theme.accentGreen : Theme.textMain
-				}
-
-				MouseArea {
-					id: rowPlayArea
-					anchors.fill: parent
-					hoverEnabled: true
-					cursorShape: Qt.PointingHandCursor
-					onPressed: rowPlayPress.restart()
-					onClicked: appRow.player?.togglePlaying()
-				}
+				icon: (appRow.player?.isPlaying ?? false) ? "pause" : "play"
+				iconSize: 15
+				iconColor: (appRow.player?.isPlaying ?? false) ? Theme.accentGreen : Theme.textMain
+				onClicked: appRow.player?.togglePlaying()
 			}
 		}
 
@@ -633,7 +518,7 @@ SubViewPage {
 		}
 	}
 
-	component DeviceRow: Rectangle {
+	component DeviceRow: ActionRow {
 		id: dev
 
 		required property var modelData
@@ -642,77 +527,36 @@ SubViewPage {
 		property int row: 0
 		readonly property bool current: (modelData?.value ?? -1) === (sink ? Audio.sink?.id : Audio.source?.id)
 
-		Layout.fillWidth: true
-		Layout.preferredHeight: Theme.rowHeightDrawer
-		radius: Theme.roundingElement
-		color: current ? Theme.tint(Theme.accentBlue) : Theme.raised
-		border.color: current ? Theme.tintBorder(Theme.accentBlue) : Theme.tileBorder
-		border.width: Theme.hairline
+		filled: true
+		active: current
+		hoverHighlight: false
+		selected: root.navRow === dev.row
+		onSelectRequested: root.navRow = dev.row
+		onClicked: root.pick(dev.row, false)
 
-		Behavior on color { ColorAnimation { duration: Theme.animFast } }
-		Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
-
-		ListHighlight { selected: root.navRow === dev.row }
-		HoverSelect { onSelected: root.navRow = dev.row }
-
-		MouseArea {
-			anchors.fill: parent
-			cursorShape: Qt.PointingHandCursor
-			onClicked: root.pick(dev.row, false)
+		LineIcon {
+			name: dev.modelData?.icon || (dev.sink ? "speaker" : "mic")
+			size: 16
+			color: dev.current ? Theme.accentBlue : Theme.textDim
 		}
 
-		RowLayout {
-			anchors.fill: parent
-			anchors.leftMargin: 12
-			anchors.rightMargin: 12
-			spacing: 10
+		StyledText {
+			Layout.fillWidth: true
+			text: dev.modelData?.label ?? ""
+			font.bold: dev.current
+			elide: Text.ElideRight
+		}
 
-			LineIcon {
-				name: dev.modelData?.icon || (dev.sink ? "speaker" : "mic")
-				size: 16
-				color: dev.current ? Theme.accentBlue : Theme.textDim
-			}
-
-			StyledText {
-				Layout.fillWidth: true
-				text: dev.modelData?.label ?? ""
-				font.bold: dev.current
-				elide: Text.ElideRight
-			}
-
-			LineIcon {
-				visible: dev.current
-				name: "check"
-				color: Theme.accentBlue
-			}
+		LineIcon {
+			visible: dev.current
+			name: "check"
+			color: Theme.accentBlue
 		}
 	}
 
-	Flickable {
-		id: soundFlick
-		Layout.fillWidth: true
-		Layout.fillHeight: true
-		Layout.preferredHeight: soundBody.implicitHeight
-		contentWidth: width
-		contentHeight: soundBody.implicitHeight
-		clip: true
-		boundsBehavior: Flickable.StopAtBounds
-
-		WheelScroll {
-			id: soundScroll
-			flickable: soundFlick
-		}
-
-		ScrollBar.vertical: ThinScrollBar {}
-
-		ColumnLayout {
-			id: soundBody
-			width: soundFlick.width
-			spacing: 6
-
-			// --- Now Playing Hero Card (MPRIS) -----------------------------------
-			Rectangle {
-				id: heroCard
+	// --- Now Playing Hero Card (MPRIS) -----------------------------------
+	Rectangle {
+		id: heroCard
 				readonly property var p: root.selectedPlayer
 				readonly property bool hasArt: (p?.trackArtUrl ?? "") !== ""
 				readonly property real progressRatio: root.hasProgress && p && p.length > 0 ? Math.max(0, Math.min(1, root.livePosition / p.length)) : 0
@@ -990,81 +834,28 @@ SubViewPage {
 							}
 							spacing: 2
 
-							Item {
-								id: seekBox
+							ScrubSlider {
 								Layout.fillWidth: true
 								Layout.preferredHeight: 40
-
-								Rectangle {
-									id: seekTrack
-									anchors.left: parent.left
-									anchors.right: parent.right
-									anchors.verticalCenter: parent.verticalCenter
-									height: seekArea.pressed || root.navRow === root.seekRow ? 10 : 8
-									radius: height / 2
-									color: Theme.track
-									clip: true
-
-									Behavior on height { NumberAnimation { duration: Theme.animFast } }
-
-									Rectangle {
-										anchors.left: parent.left
-										anchors.top: parent.top
-										anchors.bottom: parent.bottom
-										width: parent.width * heroCard.progressRatio
-										radius: parent.radius
-										color: Theme.accentBlue
-
-										Behavior on width {
-											enabled: !seekArea.pressed
-											NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
-										}
-									}
-								}
-
-								Rectangle {
-									id: seekThumb
-									visible: heroCard.p?.canSeek ?? false
-									anchors.verticalCenter: seekTrack.verticalCenter
-									x: Math.max(0, Math.min(seekBox.width - width, seekBox.width * heroCard.progressRatio - width / 2))
-									width: 16
-									height: 16
-									radius: 8
-									scale: seekArea.pressed ? 1.22 : (seekArea.containsMouse || root.navRow === root.seekRow) ? 1.14 : 1.0
-									color: Theme.textStrong
-									border.color: Theme.accentBlue
-									border.width: 2
-
-									Behavior on x {
-										enabled: !seekArea.pressed
-										NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
-									}
-									Behavior on scale { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
-								}
-
-								MouseArea {
-									id: seekArea
-									anchors.fill: parent
-									enabled: heroCard.p?.canSeek ?? false
-									hoverEnabled: true
-									cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-									preventStealing: true
-									onPressed: mouse => {
-										root.navRow = root.seekRow;
-										root.seekTo(mouse.x / seekBox.width * (heroCard.p?.length ?? 0));
-									}
-									onPositionChanged: mouse => {
-										if (pressed)
-											root.seekTo(mouse.x / seekBox.width * (heroCard.p?.length ?? 0));
-									}
-								}
+								fraction: heroCard.progressRatio
+								trackHeight: 8
+								expandOnHighlight: true
+								thumbSize: 16
+								pressedThumbScale: 1.22
+								hoverThumbScale: 1.14
+								highlighted: root.navRow === root.seekRow
+								showThumb: heroCard.p?.canSeek ?? false
+								interactive: heroCard.p?.canSeek ?? false
+								animDuration: 150
+								onScrubStarted: root.navRow = root.seekRow
+								onScrubbed: f => root.seekTo(f * (heroCard.p?.length ?? 0))
 							}
 
 							RowLayout {
 								Layout.fillWidth: true
 
 								StyledText {
-									text: root.formatTime(root.livePosition)
+									text: Modes.timerText(Math.max(0, Math.floor(isFinite(root.livePosition) ? root.livePosition : 0)))
 									tabular: true
 									font.pixelSize: Theme.fontSizeTiny
 									color: Theme.textDim
@@ -1073,7 +864,7 @@ SubViewPage {
 								Item { Layout.fillWidth: true }
 
 								StyledText {
-									text: root.formatTime(heroCard.p?.length ?? 0)
+									text: Modes.timerText(Math.max(0, Math.floor(heroCard.p?.length ?? 0)))
 									tabular: true
 									font.pixelSize: Theme.fontSizeTiny
 									color: Theme.textDim
@@ -1096,41 +887,26 @@ SubViewPage {
 							anchors.centerIn: parent
 							spacing: 16
 
-							TransportBtn {
-								anchors.verticalCenter: parent.verticalCenter
-								icon: "skip-back"
-								focused: root.navRow === root.transportRow && root.transportCol === 0
-								interactive: heroCard.p?.canGoPrevious ?? false
-								onTriggered: {
-									root.navRow = root.transportRow;
-									root.transportCol = 0;
-									heroCard.p?.previous();
-								}
-							}
+							Repeater {
+								model: [
+									{ col: 0, icon: "skip-back", primary: false, active: false, interactive: heroCard.p?.canGoPrevious ?? false },
+									{ col: 1, icon: (heroCard.p?.isPlaying ?? false) ? "pause" : "play", primary: true, active: heroCard.p?.isPlaying ?? false, interactive: heroCard.p?.canTogglePlaying ?? false },
+									{ col: 2, icon: "skip-forward", primary: false, active: false, interactive: heroCard.p?.canGoNext ?? false }
+								]
 
-							TransportBtn {
-								anchors.verticalCenter: parent.verticalCenter
-								primary: true
-								active: heroCard.p?.isPlaying ?? false
-								focused: root.navRow === root.transportRow && root.transportCol === 1
-								icon: (heroCard.p?.isPlaying ?? false) ? "pause" : "play"
-								interactive: heroCard.p?.canTogglePlaying ?? false
-								onTriggered: {
-									root.navRow = root.transportRow;
-									root.transportCol = 1;
-									heroCard.p?.togglePlaying();
-								}
-							}
-
-							TransportBtn {
-								anchors.verticalCenter: parent.verticalCenter
-								icon: "skip-forward"
-								focused: root.navRow === root.transportRow && root.transportCol === 2
-								interactive: heroCard.p?.canGoNext ?? false
-								onTriggered: {
-									root.navRow = root.transportRow;
-									root.transportCol = 2;
-									heroCard.p?.next();
+								delegate: TransportBtn {
+									required property var modelData
+									anchors.verticalCenter: parent.verticalCenter
+									icon: modelData.icon
+									primary: modelData.primary
+									active: modelData.active
+									focused: root.navRow === root.transportRow && root.transportCol === modelData.col
+									interactive: modelData.interactive
+									onTriggered: {
+										root.navRow = root.transportRow;
+										root.transportCol = modelData.col;
+										root.triggerTransport(modelData.col);
+									}
 								}
 							}
 						}
@@ -1138,91 +914,82 @@ SubViewPage {
 				}
 			}
 
-			Heading {
-				visible: root.streams.length > 0
-				text: "APPS"
-			}
+	SectionDivider {
+		visible: root.streams.length > 0
+		Layout.fillWidth: true
+		Layout.topMargin: 4
+		title: "Apps"
+	}
 
-			Repeater {
-				id: appRepeater
-				model: root.streams
+	Repeater {
+		id: appRepeater
+		model: root.streams
 
-				AppRow {}
-			}
+		AppRow {}
+	}
 
-			Rectangle {
-				visible: root.streams.length > 0
-				Layout.fillWidth: true
-				Layout.topMargin: 4
-				Layout.bottomMargin: 2
-				Layout.preferredHeight: 1
-				color: Theme.border
-			}
+	SectionDivider {
+		Layout.fillWidth: true
+		Layout.topMargin: 4
+		title: "Output"
+	}
 
-			Heading { text: "OUTPUT" }
+	SliderRow {
+		id: outSlider
+		current: root.navRow === root.outRow
+		icon: Audio.icon
+		label: Audio.muted ? "Muted" : Audio.volume + "%"
+		ready: Audio.ready
+		muted: Audio.muted
+		value: Audio.volume
+		iconInteractive: true
+		wheelStep: 2
+		key: "S"
+		onSelectRequested: root.navRow = root.outRow
+		onIconClicked: Audio.toggleMute()
+		onScrubbed: v => Audio.setVolume(v)
+	}
 
-			SliderRow {
-				id: outSlider
-				current: root.navRow === root.outRow
-				icon: Audio.icon
-				label: Audio.muted ? "Muted" : Audio.volume + "%"
-				ready: Audio.ready
-				muted: Audio.muted
-				value: Audio.volume
-				iconInteractive: true
-				wheelStep: 2
-				key: "S"
-				onSelectRequested: root.navRow = root.outRow
-				onIconClicked: Audio.toggleMute()
-				onScrubbed: v => Audio.setVolume(v)
-			}
+	Repeater {
+		id: outRepeater
+		model: root.outputs
 
-			Repeater {
-				id: outRepeater
-				model: root.outputs
+		DeviceRow {
+			sink: true
+			row: root.outputsStart + index
+		}
+	}
 
-				DeviceRow {
-					sink: true
-					row: root.outputsStart + index
-				}
-			}
+	SectionDivider {
+		Layout.fillWidth: true
+		Layout.topMargin: 4
+		title: "Input"
+	}
 
-			Rectangle {
-				Layout.fillWidth: true
-				Layout.topMargin: 4
-				Layout.bottomMargin: 2
-				Layout.preferredHeight: 1
-				color: Theme.border
-			}
+	SliderRow {
+		id: micSlider
+		current: root.navRow === root.micRow
+		icon: Audio.inputMuted ? "mic-off" : "mic"
+		label: Audio.inputMuted ? "Muted" : Audio.inputVolume + "%"
+		ready: Audio.source?.ready ?? false
+		muted: Audio.inputMuted
+		value: Audio.inputVolume
+		showMeter: true
+		level: root.visible && !Audio.inputMuted ? Audio.micLevel : 0
+		iconInteractive: true
+		wheelStep: 2
+		key: "M"
+		onSelectRequested: root.navRow = root.micRow
+		onIconClicked: Audio.toggleInputMute()
+		onScrubbed: v => Audio.setInputVolume(v)
+	}
 
-			Heading { text: "INPUT" }
+	Repeater {
+		id: inRepeater
+		model: root.inputs
 
-			SliderRow {
-				id: micSlider
-				current: root.navRow === root.micRow
-				icon: Audio.inputMuted ? "mic-off" : "mic"
-				label: Audio.inputMuted ? "Muted" : Audio.inputVolume + "%"
-				ready: Audio.source?.ready ?? false
-				muted: Audio.inputMuted
-				value: Audio.inputVolume
-				showMeter: true
-				level: root.visible && !Audio.inputMuted ? Audio.micLevel : 0
-				iconInteractive: true
-				wheelStep: 2
-				key: "M"
-				onSelectRequested: root.navRow = root.micRow
-				onIconClicked: Audio.toggleInputMute()
-				onScrubbed: v => Audio.setInputVolume(v)
-			}
-
-			Repeater {
-				id: inRepeater
-				model: root.inputs
-
-				DeviceRow {
-					row: root.micRow + 1 + index
-				}
-			}
+		DeviceRow {
+			row: root.micRow + 1 + index
 		}
 	}
 }

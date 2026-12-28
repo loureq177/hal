@@ -1,14 +1,11 @@
 import "../.."
 import "../../widgets"
-import "../../widgets/Input.js" as Pointer
-import Quickshell.Wayland
 import QtQuick
-import QtQuick.Effects
 import QtQuick.Layouts
 
 // One search field over the lists (LauncherPane): apps (with settings and files),
 // clipboard, emoji, keys and settings; Backspace in the empty field goes back to the apps.
-StandbyWindow {
+OverlayPanel {
 	id: root
 
 	property string scope: "apps"
@@ -16,70 +13,57 @@ StandbyWindow {
 	readonly property var pane: panes[scope]
 	readonly property var lists: ["apps", "clipboard", "emoji", "keys", "settings"]
 
-	readonly property bool shown: Panels.active === "launcher"
-	property real progress: 0
-	readonly property bool animating: modalAnim.running
+	panelName: "launcher"
+	boostKey: "modal"
+	dimBackdrop: true
 
-	open: !Panels.locked && (shown || progress > 0)
-	backdropOpacity: progress
-	backdropEnabled: shown
-	onBackdropPressed: Panels.close("launcher")
-	WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-	WlrLayershell.namespace: "quickshell"
-
-	onAnimatingChanged: System.boostGpu("modal", animating)
-	Component.onDestruction: {
-		System.boostGpu("modal", false);
-		System.boostGpu("modal-h", false);
-	}
+	Component.onDestruction: System.boostGpu("modal-h", false)
 
 	onShownChanged: {
-		if (shown) {
-			screen = Panels.screen;
-			Pointer.hold(Theme.animNormal);
-		} else {
+		if (!shown)
 			root.pane.closed();
-		}
-		modalAnim.stop();
-		modalAnim.to = shown ? 1 : 0;
-		modalAnim.duration = shown ? Theme.animNormal : Theme.animFast;
-		modalAnim.easing.type = shown ? Easing.BezierSpline : Easing.InCubic;
-		modalAnim.start();
 	}
 	onProgressChanged: {
 		if (progress === 0)
 			// The empty list is made off screen: making it while opening dropped frames.
 			search.clear();
 	}
-
-	NumberAnimation {
-		id: modalAnim
-		target: root
-		property: "progress"
-		easing.bezierCurve: Theme.easeOutQuint
+	onOpened: (mode, params) => {
+		var next = root.panes[mode] ? mode : "apps";
+		if (next !== root.scope) {
+			root.pane.closed();
+			if (!root.animating)
+				contentFade.restart();
+		}
+		root.scope = next;
+		search.clear();
+		search.focusInput();
+		root.pane.opened(params);
+	}
+	onKeyPressed: event => {
+		if (event.key === Qt.Key_Escape) {
+			Panels.close("launcher");
+			event.accepted = true;
+		}
 	}
 
-	Connections {
-		target: Panels
-		function onLockedChanged() {
-			if (Panels.locked) {
-				modalAnim.stop();
-				root.progress = 0;
-			}
-		}
-		function onOpened(name, mode, params) {
-			if (name !== "launcher")
-				return;
-			var next = root.panes[mode] ? mode : "apps";
-			if (next !== root.scope) {
-				root.pane.closed();
-				if (!root.animating)
-					contentFade.restart();
-			}
-			root.scope = next;
-			search.clear();
-			search.focusInput();
-			root.pane.opened(params);
+	component ScopeButton: IconButton {
+		id: btn
+
+		property var command: null
+		readonly property string chord: command?.bind ? Keybinds.chordFor(command.bind) : ""
+
+		implicitWidth: Theme.controlHeight
+		implicitHeight: Theme.controlHeight
+		icon: command?.icon ?? ""
+		iconSize: 18
+		outlined: false
+
+		Tip {
+			text: (btn.command?.name ?? "") + (btn.chord !== "" ? " · " + Keybinds.prose(btn.chord) : "")
+			visible: btn.hovered && !btn.wasClicked
+			x: Math.round((btn.width - width) / 2)
+			y: btn.height + 6
 		}
 	}
 
@@ -105,71 +89,47 @@ StandbyWindow {
 		easing.type: Easing.OutCubic
 	}
 
-	FocusScope {
-		id: stage
-		width: root.fullWidth
-		height: root.fullHeight
-		visible: root.open
-		focus: true
-		opacity: root.progress
+	Item {
+		id: cardRect
+		readonly property int topMin: Prefs.values.barPosition === "bottom" ? Theme.panelMargin : Theme.panelTop
+		readonly property int bottomReserve: Prefs.values.barPosition === "bottom" ? Theme.panelTop : Theme.panelMargin
+		readonly property int chromeHeight: search.implicitHeight + column.spacing * 2 + Theme.paddingCard * 2 + 12
+			+ (errorBanner.visible ? errorBanner.implicitHeight + column.spacing : 0)
+		readonly property int maxListHeight: Math.min(Theme.listHeight, Math.max(Theme.rowHeight * 3, parent.height - topMin - bottomReserve - chromeHeight))
+		readonly property int idealY: Math.round((parent.height - maxListHeight - chromeHeight) / 2)
 
-		Keys.onEscapePressed: Panels.close("launcher")
+		anchors.horizontalCenter: parent.horizontalCenter
+		// The top stays put as the list grows, clamped clear of the bar and screen edges.
+		y: Math.max(topMin, Math.min(idealY, parent.height - bottomReserve - height))
+		transformOrigin: Item.Top
+		scale: 0.82 + 0.18 * root.progress
+		width: Math.min(Theme.windowWidth, parent.width - Theme.panelMargin * 2)
+		height: column.implicitHeight + Theme.paddingCard * 2
 
-		RectangularShadow {
-			x: cardRect.x
-			y: cardRect.y
-			width: cardRect.width
-			height: cardRect.height - Math.max(0, cardRect.y + cardRect.height + offset.y + blur - parent.height)
-			transformOrigin: cardRect.transformOrigin
-			scale: cardRect.scale
-			opacity: cardRect.opacity
-			visible: cardRect.visible
-			radius: Theme.roundingShown
-			offset.y: 8
-			blur: 32
-			color: Theme.alpha(Theme.shadow, 0.45)
+		Squircle {
+			anchors.fill: parent
+			z: -1
+			shadow: true
+			shadowClipBottom: true
 		}
 
-		Rectangle {
-			id: cardRect
-			readonly property int topMin: Prefs.values.barPosition === "bottom" ? Theme.panelMargin : Theme.panelTop
-			readonly property int bottomReserve: Prefs.values.barPosition === "bottom" ? Theme.panelTop : Theme.panelMargin
-			readonly property int chromeHeight: search.implicitHeight + column.spacing * 2 + Theme.paddingCard * 2 + 12
-				+ (errorBanner.visible ? errorBanner.implicitHeight + column.spacing : 0)
-			readonly property int maxListHeight: Math.min(Theme.listHeight, Math.max(Theme.rowHeight * 3, parent.height - topMin - bottomReserve - chromeHeight))
-			readonly property int idealY: Math.round((parent.height - maxListHeight - chromeHeight) / 2)
+		Behavior on height {
+			enabled: root.shown && !root.animating
+			NumberAnimation {
+				duration: Theme.animFast
+				easing.type: Easing.OutCubic
+				onRunningChanged: System.boostGpu("modal-h", running)
+			}
+		}
 
-			anchors.horizontalCenter: parent.horizontalCenter
-			// The top stays put as the list grows, clamped clear of the bar and screen edges.
-			y: Math.max(topMin, Math.min(idealY, parent.height - bottomReserve - height))
-			transformOrigin: Item.Top
-			scale: 0.82 + 0.18 * root.progress
-			width: Math.min(Theme.windowWidth, parent.width - Theme.panelMargin * 2)
-			height: column.implicitHeight + Theme.paddingCard * 2
-			color: "transparent"
+		// Clicks on the card stay on it, not on the dim behind.
+		MouseArea {
+			anchors.fill: parent
+		}
+
+		Item {
+			anchors.fill: parent
 			clip: true
-
-			Squircle {
-				anchors.fill: parent
-				z: -1
-				color: Theme.surface
-				borderColor: Theme.border
-				borderWidth: Theme.borderSize
-			}
-
-			Behavior on height {
-				enabled: root.shown && !root.animating
-				NumberAnimation {
-					duration: Theme.animFast
-					easing.type: Easing.OutCubic
-					onRunningChanged: System.boostGpu("modal-h", running)
-				}
-			}
-
-			// Clicks on the card stay on it, not on the dim behind.
-			MouseArea {
-				anchors.fill: parent
-			}
 
 			ColumnLayout {
 				id: column
@@ -318,18 +278,11 @@ StandbyWindow {
 							Repeater {
 								model: root.lists
 
-								delegate: IconButton {
-									id: listButton
+								delegate: ScopeButton {
 									required property string modelData
-									readonly property var command: modelData === "apps" ? ({ name: "Apps & search", icon: "search", bind: "Essential: Launcher" }) : Commands.get(modelData)
-									readonly property string chord: command?.bind ? Keybinds.chordFor(command.bind) : ""
 									readonly property bool open: root.scope === modelData
 
-									implicitWidth: Theme.controlHeight
-									implicitHeight: Theme.controlHeight
-									icon: command.icon
-									iconSize: 18
-									outlined: false
+									command: modelData === "apps" ? ({ name: "Apps & search", icon: "search", bind: "Essential: Launcher" }) : Commands.get(modelData)
 									iconColor: open ? Theme.accentBlue : Theme.textDim
 									onClicked: {
 										if (!open)
@@ -338,35 +291,13 @@ StandbyWindow {
 											Panels.open("launcher", "apps");
 										search.focusInput();
 									}
-
-									Tip {
-										text: listButton.command.name + (listButton.chord !== "" ? " · " + Keybinds.prose(listButton.chord) : "")
-										visible: listButton.hovered && !listButton.wasClicked
-										x: Math.round((listButton.width - width) / 2)
-										y: listButton.height + 6
-									}
 								}
 							}
 
-							IconButton {
-								id: powerButton
-								readonly property var command: Commands.get("power")
-								readonly property string chord: command?.bind ? Keybinds.chordFor(command.bind) : ""
-
-								implicitWidth: Theme.controlHeight
-								implicitHeight: Theme.controlHeight
-								icon: command.icon
-								iconSize: 18
-								outlined: false
+							ScopeButton {
+								command: Commands.get("power")
 								iconColor: Theme.textDim
 								onClicked: Panels.open("power")
-
-								Tip {
-									text: powerButton.command.name + (powerButton.chord !== "" ? " · " + Keybinds.prose(powerButton.chord) : "")
-									visible: powerButton.hovered && !powerButton.wasClicked
-									x: Math.round((powerButton.width - width) / 2)
-									y: powerButton.height + 6
-								}
 							}
 						}
 					}

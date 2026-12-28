@@ -157,6 +157,10 @@ Singleton {
 	readonly property int roundingWindow: ui?.rounding?.window ?? 12
 	// The corner a window shows: Hyprland grows the radius by power / 2, the border adds its own.
 	readonly property real roundingShown: roundingWindow > 0 ? roundingWindow * (ui?.rounding?.power ?? 2) / 2 + borderSize : 0
+	// Cubic handle placing the midpoint on |x|^p + |y|^p = 1 (2 = circular arc, higher = squarer).
+	function squircleHandle(r: real, power: real): real {
+		return r * (1 - (8 * Math.pow(2, -1 / Math.max(1, power)) - 4) / 3);
+	}
 	// Derived by apply-ui from rounding.window (two thirds, then 0.6 of that).
 	readonly property int roundingElement: ui?.derived?.rounding_element ?? Math.max(6, Math.round(roundingWindow * 2 / 3))
 	readonly property int roundingSubtle: ui?.derived?.rounding_subtle ?? Math.max(3, Math.round(roundingElement * 0.6))

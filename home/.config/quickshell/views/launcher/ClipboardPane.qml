@@ -2,7 +2,6 @@ import "../.."
 import "../../widgets"
 import Quickshell
 import QtQuick
-import QtQuick.Controls
 
 // Clipboard history (cliphist), newest first: multi-line text snippets or image
 // thumbnails. Tab opens the picked entry whole (image or text) in place of the list;
@@ -633,26 +632,18 @@ LauncherPane {
 			mipmap: true
 		}
 
-		Flickable {
+		Scrollable {
 			id: wholeFlick
 			anchors.fill: parent
 			anchors.margins: 16
 			anchors.topMargin: 48
 			visible: !whole.isImage
-			contentWidth: width
 			contentHeight: wholeText.implicitHeight
-			clip: true
 			flickableDirection: Flickable.VerticalFlick
-
-			ScrollBar.vertical: ThinScrollBar {}
-
-			WheelScroll {
-				flickable: wholeFlick
-			}
 
 			TextEdit {
 				id: wholeText
-				width: wholeFlick.width - (wholeFlick.ScrollBar.vertical.visible ? 10 : 0)
+				width: wholeFlick.width - (wholeFlick.scrollBarVisible ? 10 : 0)
 				readOnly: !whole.decoded || whole.isImage
 				selectByMouse: true
 				tabStopDistance: metrics.advanceWidth("    ")

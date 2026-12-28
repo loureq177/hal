@@ -6,7 +6,7 @@ import QtQuick
 
 // Pre-recording overlay: single draggable & resizable camera preview box (with magnetic edge/corner
 // snapping), followed by a 3-second countdown right before recording starts.
-StandbyWindow {
+OverlayPanel {
 	id: root
 
 	readonly property var parsed: {
@@ -48,7 +48,6 @@ StandbyWindow {
 	property bool interacting: false
 	property int secondsLeft: 3
 	property string pendingAnswer: ""
-	property real progress: 0
 
 	readonly property bool isPlace: req !== null && req.kind === "place"
 	readonly property bool isCountdown: req !== null && req.kind === "countdown"
@@ -185,14 +184,24 @@ StandbyWindow {
 		}
 	}
 
+	function resizeAxis(d: int, startPos: real, startSize: int, delta: real, lo: real, hi: real, minSize: int, maxSize: int): var {
+		var border2 = 2 * borderPx;
+		if (d > 0) {
+			var capPos = Math.min(maxSize, Math.floor(hi - startPos - border2));
+			return { pos: startPos, size: Math.max(minSize, Math.min(Math.max(minSize, capPos), Math.round(startSize + delta))) };
+		}
+		if (d < 0) {
+			var farEdge = startPos + startSize + border2;
+			var capNeg = Math.min(maxSize, Math.floor(farEdge - lo - border2));
+			var nextSize = Math.max(minSize, Math.min(Math.max(minSize, capNeg), Math.round(startSize - delta)));
+			return { pos: farEdge - (nextSize + border2), size: nextSize };
+		}
+		return { pos: startPos, size: startSize };
+	}
+
 	onActiveChanged: {
 		if (active)
-			stage.forceActiveFocus();
-		fadeAnim.stop();
-		fadeAnim.to = active ? 1 : 0;
-		fadeAnim.duration = Theme.animFast;
-		fadeAnim.easing.type = active ? Easing.BezierSpline : Easing.InCubic;
-		fadeAnim.start();
+			focusStage();
 	}
 
 	onProgressChanged: {
@@ -203,12 +212,12 @@ StandbyWindow {
 		}
 	}
 
-	open: active || progress > 0
-	backdropOpacity: 0
-	backdropEnabled: false
+	shown: active
+	closeOnLock: false
+	holdPointer: false
+	syncScreen: false
+	openDuration: Theme.animFast
 	WlrLayershell.layer: WlrLayer.Overlay
-	WlrLayershell.keyboardFocus: active ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-	WlrLayershell.namespace: "quickshell"
 
 	// Edge/corner resize grip anchored to the opposite side so resizing feels like a real window.
 	component ResizeGrip: MouseArea {
@@ -227,7 +236,7 @@ StandbyWindow {
 			: dx !== 0 ? Qt.SizeHorCursor : Qt.SizeVerCursor
 
 		onPressed: mouse => {
-			origin = mapToItem(stage, mouse.x, mouse.y);
+			origin = mapToItem(root.stage, mouse.x, mouse.y);
 			startX = root.boxX;
 			startY = root.boxY;
 			startW = root.camW;
@@ -238,56 +247,22 @@ StandbyWindow {
 		onPositionChanged: mouse => {
 			if (!pressed)
 				return;
-			var p = mapToItem(stage, mouse.x, mouse.y);
-			var mx = p.x - origin.x;
-			var my = p.y - origin.y;
+			var p = mapToItem(root.stage, mouse.x, mouse.y);
 			var loX = root.rx + root.margin;
-			var hiX = root.rx + root.rw - root.margin;
 			var loY = root.uy + root.margin;
-			var hiY = root.uy + root.uh - root.margin;
-
-			var nw = startW;
-			var nx = startX;
-			if (dx > 0) {
-				var capR = Math.min(root.maxW, Math.floor(hiX - startX - 2 * root.borderPx));
-				nw = Math.max(root.minW, Math.min(Math.max(root.minW, capR), Math.round(startW + mx)));
-			} else if (dx < 0) {
-				var rightEdge = startX + startW + 2 * root.borderPx;
-				var capL = Math.min(root.maxW, Math.floor(rightEdge - loX - 2 * root.borderPx));
-				nw = Math.max(root.minW, Math.min(Math.max(root.minW, capL), Math.round(startW - mx)));
-				nx = rightEdge - (nw + 2 * root.borderPx);
-			}
-
-			var nh = startH;
-			var ny = startY;
-			if (dy > 0) {
-				var capB = Math.min(root.maxH, Math.floor(hiY - startY - 2 * root.borderPx));
-				nh = Math.max(root.minH, Math.min(Math.max(root.minH, capB), Math.round(startH + my)));
-			} else if (dy < 0) {
-				var bottomEdge = startY + startH + 2 * root.borderPx;
-				var capT = Math.min(root.maxH, Math.floor(bottomEdge - loY - 2 * root.borderPx));
-				nh = Math.max(root.minH, Math.min(Math.max(root.minH, capT), Math.round(startH - my)));
-				ny = bottomEdge - (nh + 2 * root.borderPx);
-			}
-
-			var newSpanX = Math.max(0, root.rw - (nw + 2 * root.borderPx) - 2 * root.margin);
-			var newSpanY = Math.max(0, root.uh - (nh + 2 * root.borderPx) - 2 * root.margin);
-			root.camW = nw;
-			root.camH = nh;
-			root.posX = root.toFrac(nx, loX, newSpanX, root.posX);
-			root.posY = root.toFrac(ny, loY, newSpanY, root.posY);
+			var ax = root.resizeAxis(dx, startX, startW, p.x - origin.x, loX, root.rx + root.rw - root.margin, root.minW, root.maxW);
+			var ay = root.resizeAxis(dy, startY, startH, p.y - origin.y, loY, root.uy + root.uh - root.margin, root.minH, root.maxH);
+			var newSpanX = Math.max(0, root.rw - (ax.size + 2 * root.borderPx) - 2 * root.margin);
+			var newSpanY = Math.max(0, root.uh - (ay.size + 2 * root.borderPx) - 2 * root.margin);
+			root.camW = ax.size;
+			root.camH = ay.size;
+			root.posX = root.toFrac(ax.pos, loX, newSpanX, root.posX);
+			root.posY = root.toFrac(ay.pos, loY, newSpanY, root.posY);
 			root.resized = true;
 		}
 		onReleased: root.interacting = false
 		onCanceled: root.interacting = false
 		onDoubleClicked: root.resetShape()
-	}
-
-	NumberAnimation {
-		id: fadeAnim
-		target: root
-		property: "progress"
-		easing.bezierCurve: Theme.easeOutQuint
 	}
 
 	Timer {
@@ -304,99 +279,82 @@ StandbyWindow {
 		}
 	}
 
-	FocusScope {
-		id: stage
-		width: root.fullWidth
-		height: root.fullHeight
-		visible: root.open
-		focus: true
-		opacity: root.progress
-
-		Keys.onPressed: event => {
-			if (event.isAutoRepeat)
-				return;
-			if (event.key === Qt.Key_Escape || event.key === Qt.Key_Q) {
-				root.finish("cancel");
-				event.accepted = true;
-				return;
-			}
-			if (root.isCountdown) {
-				if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-					root.finish("go");
-					event.accepted = true;
-				}
-				return;
-			}
-			switch (event.key) {
-			case Qt.Key_Return:
-			case Qt.Key_Enter:
-			case Qt.Key_Space:
-				root.confirmPlacement();
-				break;
-			case Qt.Key_Left:
-			case Qt.Key_H:
-				root.posX = 0;
-				break;
-			case Qt.Key_Right:
-			case Qt.Key_L:
-				root.posX = 1000;
-				break;
-			case Qt.Key_Up:
-			case Qt.Key_K:
-				root.posY = 0;
-				break;
-			case Qt.Key_Down:
-			case Qt.Key_J:
-				root.posY = 1000;
-				break;
-			case Qt.Key_1:
-				root.setCorner(0, 0);
-				break;
-			case Qt.Key_2:
-				root.setCorner(1000, 0);
-				break;
-			case Qt.Key_3:
-				root.setCorner(0, 1000);
-				break;
-			case Qt.Key_4:
-				root.setCorner(1000, 1000);
-				break;
-			case Qt.Key_0:
-				root.resetShape();
-				break;
-			default:
-				return;
-			}
+	onKeyPressed: event => {
+		if (event.isAutoRepeat)
+			return;
+		if (event.key === Qt.Key_Escape || event.key === Qt.Key_Q) {
+			root.finish("cancel");
 			event.accepted = true;
+			return;
 		}
+		if (root.isCountdown) {
+			if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+				root.finish("go");
+				event.accepted = true;
+			}
+			return;
+		}
+		if (event.key >= Qt.Key_1 && event.key <= Qt.Key_4) {
+			var corner = root.cornerTargets[event.key - Qt.Key_1];
+			root.setCorner(corner.px, corner.py);
+			event.accepted = true;
+			return;
+		}
+		switch (event.key) {
+		case Qt.Key_Return:
+		case Qt.Key_Enter:
+		case Qt.Key_Space:
+			root.confirmPlacement();
+			break;
+		case Qt.Key_Left:
+		case Qt.Key_H:
+			root.posX = 0;
+			break;
+		case Qt.Key_Right:
+		case Qt.Key_L:
+			root.posX = 1000;
+			break;
+		case Qt.Key_Up:
+		case Qt.Key_K:
+			root.posY = 0;
+			break;
+		case Qt.Key_Down:
+		case Qt.Key_J:
+			root.posY = 1000;
+			break;
+		case Qt.Key_0:
+			root.resetShape();
+			break;
+		default:
+			return;
+		}
+		event.accepted = true;
+	}
 
-		// Background click: starts immediately in countdown; cancels in place mode.
-		MouseArea {
-			anchors.fill: parent
-			onClicked: root.isCountdown ? root.finish("go") : root.finish("cancel")
-		}
+	// Background click: starts immediately in countdown; cancels in place mode.
+	MouseArea {
+		anchors.fill: parent
+		onClicked: root.isCountdown ? root.finish("go") : root.finish("cancel")
+	}
 
-		// Translucent scrim outside sub-region recordings (place mode only).
-		Rectangle {
-			visible: root.isPlace && !root.fullMonitor
-			x: 0; y: 0; width: parent.width; height: Math.max(0, root.ry)
+	// Translucent scrim outside sub-region recordings (place mode only).
+	Repeater {
+		model: root.isPlace && !root.fullMonitor ? [
+			{ x: 0, y: 0, w: root.fullWidth, h: Math.max(0, root.ry) },
+			{ x: 0, y: root.ry + root.rh, w: root.fullWidth, h: Math.max(0, root.fullHeight - (root.ry + root.rh)) },
+			{ x: 0, y: root.ry, w: Math.max(0, root.rx), h: root.rh },
+			{ x: root.rx + root.rw, y: root.ry, w: Math.max(0, root.fullWidth - (root.rx + root.rw)), h: root.rh }
+		] : []
+
+		delegate: Rectangle {
+			required property var modelData
+			x: modelData.x
+			y: modelData.y
+			width: modelData.w
+			height: modelData.h
 			color: Theme.alpha(Theme.scrimColor, 0.45)
 		}
-		Rectangle {
-			visible: root.isPlace && !root.fullMonitor
-			x: 0; y: root.ry + root.rh; width: parent.width; height: Math.max(0, parent.height - (root.ry + root.rh))
-			color: Theme.alpha(Theme.scrimColor, 0.45)
-		}
-		Rectangle {
-			visible: root.isPlace && !root.fullMonitor
-			x: 0; y: root.ry; width: Math.max(0, root.rx); height: root.rh
-			color: Theme.alpha(Theme.scrimColor, 0.45)
-		}
-		Rectangle {
-			visible: root.isPlace && !root.fullMonitor
-			x: root.rx + root.rw; y: root.ry; width: Math.max(0, parent.width - (root.rx + root.rw)); height: root.rh
-			color: Theme.alpha(Theme.scrimColor, 0.45)
-		}
+	}
 
 		// Recording region outline (only for sub-region recordings, never over the top bar on full monitor).
 		Rectangle {
@@ -514,7 +472,7 @@ StandbyWindow {
 				cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
 
 				onPressed: mouse => {
-					origin = mapToItem(stage, mouse.x, mouse.y);
+					origin = mapToItem(root.stage, mouse.x, mouse.y);
 					startX = root.boxX;
 					startY = root.boxY;
 					root.interacting = true;
@@ -523,7 +481,7 @@ StandbyWindow {
 				onPositionChanged: mouse => {
 					if (!pressed)
 						return;
-					var p = mapToItem(stage, mouse.x, mouse.y);
+					var p = mapToItem(root.stage, mouse.x, mouse.y);
 					var loX = root.rx + root.margin;
 					var hiX = loX + root.spanX;
 					var loY = root.uy + root.margin;
@@ -538,17 +496,25 @@ StandbyWindow {
 				onDoubleClicked: root.confirmPlacement()
 			}
 
-			// All 4 edges draggable for width/height squeezing.
-			ResizeGrip { dx: -1; x: 0; y: 14; width: 14; height: Math.max(0, camBox.height - 28) }
-			ResizeGrip { dx: 1; x: camBox.width - 14; y: 14; width: 14; height: Math.max(0, camBox.height - 28) }
-			ResizeGrip { dy: -1; x: 14; y: 0; width: Math.max(0, camBox.width - 28); height: 14 }
-			ResizeGrip { dy: 1; x: 14; y: camBox.height - 14; width: Math.max(0, camBox.width - 28); height: 14 }
+			// All 4 edges and 4 corners draggable for width/height/diagonal resize.
+			Repeater {
+				model: [
+					{ dx: -1, dy: 0 }, { dx: 1, dy: 0 }, { dx: 0, dy: -1 }, { dx: 0, dy: 1 },
+					{ dx: -1, dy: -1 }, { dx: 1, dy: -1 }, { dx: -1, dy: 1 }, { dx: 1, dy: 1 }
+				]
 
-			// All 4 corners draggable for free diagonal resize.
-			ResizeGrip { dx: -1; dy: -1; x: 0; y: 0; width: 22; height: 22 }
-			ResizeGrip { dx: 1; dy: -1; x: camBox.width - 22; y: 0; width: 22; height: 22 }
-			ResizeGrip { dx: -1; dy: 1; x: 0; y: camBox.height - 22; width: 22; height: 22 }
-			ResizeGrip { dx: 1; dy: 1; x: camBox.width - 22; y: camBox.height - 22; width: 22; height: 22 }
+				delegate: ResizeGrip {
+					required property var modelData
+					readonly property int span: modelData.dx !== 0 && modelData.dy !== 0 ? 22 : 14
+
+					dx: modelData.dx
+					dy: modelData.dy
+					x: dx < 0 ? 0 : dx > 0 ? camBox.width - span : span
+					y: dy < 0 ? 0 : dy > 0 ? camBox.height - span : span
+					width: dx !== 0 ? span : Math.max(0, camBox.width - 2 * span)
+					height: dy !== 0 ? span : Math.max(0, camBox.height - 2 * span)
+				}
+			}
 
 			// Visual diagonal grip indicator on the corner facing the center of the screen.
 			Rectangle {
@@ -612,43 +578,14 @@ StandbyWindow {
 					color: Theme.textDim
 				}
 
-				Rectangle {
+				TextButton {
 					anchors.verticalCenter: parent.verticalCenter
-					width: startRow.implicitWidth + 22
-					height: Theme.controlHeight - 2
+					primary: true
+					implicitHeight: Theme.controlHeight - 2
 					radius: height / 2
-					color: startArea.containsMouse ? Theme.hoverOn(Theme.accentBlue) : Theme.accentBlue
-
-					Behavior on color { ColorAnimation { duration: Theme.animFast } }
-
-					Row {
-						id: startRow
-						anchors.centerIn: parent
-						spacing: 6
-
-						LineIcon {
-							anchors.verticalCenter: parent.verticalCenter
-							name: "video"
-							size: 14
-							color: Theme.bgMain
-						}
-
-						StyledText {
-							anchors.verticalCenter: parent.verticalCenter
-							text: "Start"
-							font.pixelSize: Theme.fontSizeSmall
-							font.bold: true
-							color: Theme.bgMain
-						}
-					}
-
-					MouseArea {
-						id: startArea
-						anchors.fill: parent
-						hoverEnabled: true
-						cursorShape: Qt.PointingHandCursor
-						onClicked: root.confirmPlacement()
-					}
+					icon: "video"
+					text: "Start"
+					onClicked: root.confirmPlacement()
 				}
 			}
 		}
@@ -701,5 +638,4 @@ StandbyWindow {
 				}
 			}
 		}
-	}
 }

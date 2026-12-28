@@ -348,15 +348,19 @@ LauncherPane {
 		Brightness.read();
 		if (params?.edit) {
 			edit(params.edit);
-		} else if (params?.section) {
-			if (params.back)
-				returnSection = String(params.section);
-			openSection(String(params.section));
 		} else {
-			section = firstSection;
-			focusPane = "rail";
-			layout.railView.rewind();
-			list.rewind();
+			if (params?.section) {
+				if (params.back)
+					returnSection = String(params.section);
+				openSection(String(params.section));
+			} else {
+				section = firstSection;
+				focusPane = "rail";
+				layout.railView.rewind();
+				list.rewind();
+			}
+			if (params?.query)
+				pane.queryRequested(String(params.query));
 		}
 	}
 
@@ -452,10 +456,8 @@ LauncherPane {
 			});
 			return;
 		}
-		if (e.name === "theme.name" || e.id === "wallpaper" || e.name === "colors.accent_blue" || e.name === "colors.accent_purple") {
-			var lookMode = e.id === "wallpaper" ? "wallpaper"
-				: e.name === "colors.accent_blue" ? "accent"
-				: e.name === "colors.accent_purple" ? "accent2" : "theme";
+		var lookMode = Settings.lookModeFor(e);
+		if (lookMode !== "") {
 			Panels.open("look", lookMode, {
 				back: { panel: "launcher", mode: "settings", params: { section: section || "appearance" } }
 			});

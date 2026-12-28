@@ -3,7 +3,6 @@ import "../widgets"
 import "../widgets/Input.js" as ListNav
 import Quickshell.Widgets
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
 // Notifications grouped by app (newest app first, newest card first in each):
@@ -32,8 +31,9 @@ Drawer {
 	property int selectedNid: 0
 	property string selectedApp: ""
 
-	// Latest grouped snapshots (appName -> array of row dicts) used to initialize new group delegates.
+	// Latest grouped nid snapshots (appName -> array of nids) and payload map (nid -> notification dict).
 	property var groupSnapshots: ({})
+	property var notifById: ({})
 
 	readonly property bool showing: groupsModel.count > 0
 	contentHeight: showing ? Math.max(1, targetContentHeight) : closeWhenCleared ? closingHeight : 140
@@ -54,16 +54,24 @@ Drawer {
 		return out;
 	}
 
-	function actionsEqual(existing: var, next: var): bool {
-		var len = existing?.count !== undefined ? existing.count : (existing?.length || 0);
-		if (len !== next.length)
-			return false;
-		for (var i = 0; i < len; i++) {
-			var a = existing.get ? existing.get(i) : existing[i];
-			if (a.identifier !== next[i].identifier || a.text !== next[i].text)
-				return false;
+	function pruneNotifCache(): void {
+		var live = {};
+		for (var g = 0; g < groupRepeater.count; g++) {
+			var gd = groupRepeater.itemAt(g);
+			if (!gd)
+				continue;
+			for (var i = 0; i < gd.itemsModel.count; i++)
+				live[gd.itemsModel.get(i).nid] = true;
 		}
-		return true;
+		var keys = Object.keys(notifById);
+		if (keys.every(k => live[k]))
+			return;
+		var next = {};
+		for (var k of keys) {
+			if (live[k])
+				next[k] = notifById[k];
+		}
+		notifById = next;
 	}
 
 	function findGroupIndex(appName: string): int {
@@ -94,20 +102,26 @@ Drawer {
 		return out;
 	}
 
-	function findSelectedSlot(): var {
+	function selectedEntry(): var {
 		if (selectedNid === 0)
 			return null;
-		for (var g = 0; g < groupRepeater.count; g++) {
-			var gd = groupRepeater.itemAt(g);
-			if (!gd || gd.leaving)
-				continue;
-			for (var i = 0; i < gd.itemsModel.count; i++) {
-				var it = gd.itemsModel.get(i);
-				if (!it.leaving && it.nid === selectedNid)
-					return { group: gd, slot: gd.slotAt(i) };
-			}
+		var e = visibleCards().find(x => x.nid === selectedNid);
+		return e ? { group: e.group, slot: e.group.slotAt(e.slotIndex) } : null;
+	}
+
+	function neighborNid(matchFn): int {
+		var vis = visibleCards();
+		var prev = 0;
+		var seen = false;
+		for (var i = 0; i < vis.length; i++) {
+			if (matchFn(vis[i]))
+				seen = true;
+			else if (seen)
+				return vis[i].nid;
+			else
+				prev = vis[i].nid;
 		}
-		return null;
+		return seen ? prev : selectedNid;
 	}
 
 	function syncSelection(preferredNid: int): void {
@@ -118,51 +132,15 @@ Drawer {
 			return;
 		}
 		var target = preferredNid !== 0 ? preferredNid : selectedNid;
-		for (var i = 0; i < vis.length; i++) {
-			if (vis[i].nid === target) {
-				selectedNid = vis[i].nid;
-				selectedApp = vis[i].appName;
-				return;
-			}
-		}
-		selectedNid = vis[0].nid;
-		selectedApp = vis[0].appName;
-	}
-
-	function pickNeighborBeforeDismiss(nid: int): int {
-		var vis = visibleCards();
-		for (var i = 0; i < vis.length; i++) {
-			if (vis[i].nid === nid) {
-				if (i + 1 < vis.length)
-					return vis[i + 1].nid;
-				if (i - 1 >= 0)
-					return vis[i - 1].nid;
-				return 0;
-			}
-		}
-		return selectedNid;
-	}
-
-	function pickNeighborBeforeDismissApp(appName: string): int {
-		var vis = visibleCards();
-		var firstOther = 0;
-		var passed = false;
-		for (var i = 0; i < vis.length; i++) {
-			if (vis[i].appName === appName) {
-				passed = true;
-			} else if (passed) {
-				return vis[i].nid;
-			} else {
-				firstOther = vis[i].nid;
-			}
-		}
-		return firstOther;
+		var chosen = vis.find(v => v.nid === target) ?? vis[0];
+		selectedNid = chosen.nid;
+		selectedApp = chosen.appName;
 	}
 
 	function revealSelected(): void {
 		if (ListNav.picking || !win.visible)
 			return;
-		var found = findSelectedSlot();
+		var found = selectedEntry();
 		if (!found || !found.slot)
 			return;
 		var gd = found.group;
@@ -170,18 +148,18 @@ Drawer {
 		var slotTop = slot.mapToItem(flick.contentItem, 0, 0).y;
 		var top = slot.liveIndex === 0 ? gd.y : slotTop;
 		var bottom = slotTop + slot.targetHeight;
-		var aim = scrolling.gliding ? scrolling.position() : flick.contentY;
+		var aim = flick.scroller.gliding ? flick.scroller.position() : flick.contentY;
 		var viewH = flick.height;
 		if (viewH <= 0)
 			return;
 		if (top < aim)
-			scrolling.glideTo(top, Theme.animFast, false);
+			flick.scroller.glideTo(top, Theme.animFast, false);
 		else if (bottom > aim + viewH)
-			scrolling.glideTo(bottom - viewH, Theme.animFast, false);
+			flick.scroller.glideTo(bottom - viewH, Theme.animFast, false);
 	}
 
 	onSelectedNidChanged: {
-		var found = findSelectedSlot();
+		var found = selectedEntry();
 		selectedApp = found ? found.group.appName : "";
 		revealSelected();
 	}
@@ -216,6 +194,7 @@ Drawer {
 		}
 		refreshGroupFlags();
 		recalcTargetHeight();
+		pruneNotifCache();
 	}
 
 	function refreshGroupFlags(): void {
@@ -239,6 +218,7 @@ Drawer {
 		syncQueued = false;
 		var order = [];
 		var byApp = {};
+		var nextById = Object.assign({}, notifById);
 		var n = Notifications.history.count;
 		for (var i = 0; i < n; i++) {
 			var r = Notifications.history.get(i);
@@ -247,7 +227,8 @@ Drawer {
 				byApp[app] = [];
 				order.push(app);
 			}
-			byApp[app].push({
+			byApp[app].push(r.nid);
+			nextById[r.nid] = {
 				nid: r.nid,
 				appName: app,
 				summary: r.summary,
@@ -258,8 +239,9 @@ Drawer {
 				desktopEntry: r.desktopEntry,
 				actions: copyActions(r.actions),
 				time: r.time
-			});
+			};
 		}
+		notifById = nextById;
 		groupSnapshots = byApp;
 
 		// Track global stagger order across all newly-leaving visible cards (for Clear all / Group X).
@@ -297,8 +279,8 @@ Drawer {
 		var targetPos = 0;
 		for (var k = 0; k < order.length; k++) {
 			var appName = order[k];
-			var rows = byApp[appName];
-			var head = rows[0];
+			var nids = byApp[appName];
+			var head = nextById[nids[0]];
 			// Keep already-leaving groups in place visually while live groups order cleanly.
 			while (targetPos < groupsModel.count && groupsModel.get(targetPos).leaving)
 				targetPos++;
@@ -309,7 +291,7 @@ Drawer {
 					appName: appName,
 					desktopEntry: head.desktopEntry,
 					appIcon: head.appIcon,
-					liveCount: rows.length,
+					liveCount: nids.length,
 					expanded: false,
 					leaving: false,
 					isFirstLive: false,
@@ -321,8 +303,8 @@ Drawer {
 				var existing = groupsModel.get(targetPos);
 				if (existing.leaving)
 					groupsModel.setProperty(targetPos, "leaving", false);
-				if (existing.liveCount !== rows.length)
-					groupsModel.setProperty(targetPos, "liveCount", rows.length);
+				if (existing.liveCount !== nids.length)
+					groupsModel.setProperty(targetPos, "liveCount", nids.length);
 				if (existing.desktopEntry !== head.desktopEntry)
 					groupsModel.setProperty(targetPos, "desktopEntry", head.desktopEntry);
 				if (existing.appIcon !== head.appIcon)
@@ -330,8 +312,8 @@ Drawer {
 				// Sync items before collapsing expanded so dismissed rows past maxPerApp still animate out.
 				var liveGd = groupRepeater.itemAt(targetPos);
 				if (liveGd)
-					liveGd.syncItems(rows, animate, leaveCursor);
-				if (rows.length <= win.maxPerApp && existing.expanded)
+					liveGd.syncItems(nids, animate, leaveCursor);
+				if (nids.length <= win.maxPerApp && existing.expanded)
 					groupsModel.setProperty(targetPos, "expanded", false);
 			}
 			targetPos++;
@@ -341,6 +323,8 @@ Drawer {
 		refreshGroupFlags();
 		recalcTargetHeight();
 		syncSelection(0);
+		if (!animate)
+			pruneNotifCache();
 
 		if (win.closeWhenCleared && Notifications.history.count === 0 && groupsModel.count === 0)
 			Panels.close("notifications");
@@ -364,6 +348,7 @@ Drawer {
 			groupsModel.remove(idx);
 		refreshGroupFlags();
 		recalcTargetHeight();
+		pruneNotifCache();
 		if (win.closeWhenCleared && Notifications.history.count === 0 && groupsModel.count === 0)
 			Panels.close("notifications");
 	}
@@ -425,7 +410,7 @@ Drawer {
 		for (var g = 0; g < groupsModel.count; g++)
 			groupsModel.setProperty(g, "expanded", false);
 		syncAll(false);
-		scrolling.stop();
+		flick.scroller.stop();
 		flick.contentY = 0;
 		var vis = visibleCards();
 		selectedNid = vis.length > 0 ? vis[0].nid : 0;
@@ -438,25 +423,22 @@ Drawer {
 		Notifications.activate(nid);
 	}
 
-	function dismissCard(nid: int): void {
-		var nextNid = nid === selectedNid ? pickNeighborBeforeDismiss(nid) : selectedNid;
-		if (Notifications.history.count <= 1) {
+	function _prepareDismiss(remaining: int, nextNid: int): void {
+		if (remaining <= 0) {
 			closingHeight = Math.max(140, flick.contentHeight);
 			closeWhenCleared = true;
 		}
 		if (nextNid !== selectedNid)
 			ListNav.pick(() => { selectedNid = nextNid; });
+	}
+
+	function dismissCard(nid: int): void {
+		_prepareDismiss(Notifications.history.count - 1, nid === selectedNid ? neighborNid(v => v.nid === nid) : selectedNid);
 		Notifications.dismiss(nid);
 	}
 
 	function dismissGroup(appName: string, groupCount: int): void {
-		var nextNid = appName === selectedApp ? pickNeighborBeforeDismissApp(appName) : selectedNid;
-		if (Notifications.history.count - groupCount <= 0) {
-			closingHeight = Math.max(140, flick.contentHeight);
-			closeWhenCleared = true;
-		}
-		if (nextNid !== selectedNid)
-			ListNav.pick(() => { selectedNid = nextNid; });
+		_prepareDismiss(Notifications.history.count - groupCount, appName === selectedApp ? neighborNid(v => v.appName === appName) : selectedNid);
 		Notifications.dismissApp(appName);
 	}
 
@@ -511,22 +493,21 @@ Drawer {
 				}
 				event.accepted = true;
 			} else if (event.key === Qt.Key_Space) {
-				var found = win.findSelectedSlot();
+				var found = win.selectedEntry();
 				if (found?.slot?.expandable)
 					found.slot.cardExpanded = !found.slot.cardExpanded;
 				event.accepted = true;
 			}
 		}
 
-		// Extend Flickable 10px into Drawer's right padding gutter so ThinScrollBar never steals width from cards.
-		Flickable {
+		// Extend Scrollable 10px into Drawer's right padding gutter so ThinScrollBar never steals width from cards.
+		Scrollable {
 			id: flick
 			visible: win.showing
 			x: 0
 			y: 0
 			width: parent.width + 10
 			height: parent.height
-			clip: true
 			contentWidth: parent.width
 			contentHeight: groupsCol.height
 
@@ -535,19 +516,12 @@ Drawer {
 					return;
 				var maxY = Math.max(0, contentHeight - height);
 				if (contentY > maxY) {
-					scrolling.stop();
+					scroller.stop();
 					contentY = maxY;
 				}
 			}
 			onContentHeightChanged: clampScroll()
 			onHeightChanged: clampScroll()
-
-			ScrollBar.vertical: ThinScrollBar {}
-
-			WheelScroll {
-				id: scrolling
-				flickable: flick
-			}
 
 			Column {
 				id: groupsCol
@@ -579,6 +553,7 @@ Drawer {
 
 						readonly property ListModel itemsModel: ListModel {}
 
+						readonly property bool animEnabled: ready && win.visible && !win.suppressAnim
 						readonly property bool moreShown: !leaving && liveCount > win.maxPerApp
 						readonly property int hiddenCount: Math.max(0, liveCount - win.maxPerApp)
 						readonly property real topGapHeight: hasTopGap ? win.groupSpacing : 0
@@ -591,11 +566,8 @@ Drawer {
 						clip: collapsing || height < groupContent.implicitHeight - 0.5
 
 						Behavior on height {
-							enabled: groupDelegate.ready && win.visible && !win.suppressAnim && groupDelegate.collapsing
-							NumberAnimation {
-								duration: Theme.animFast
-								easing.type: Easing.OutCubic
-							}
+							enabled: groupDelegate.animEnabled && groupDelegate.collapsing
+							NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
 						}
 
 						onTargetHeightChanged: win.recalcTargetHeight()
@@ -654,25 +626,22 @@ Drawer {
 							}
 						}
 
-						function syncItems(rows: var, animate: bool, leaveCursor: var): void {
+						function syncItems(nids: var, animate: bool, leaveCursor: var): void {
 							var wantIds = {};
-							for (var w = 0; w < rows.length; w++)
-								wantIds[rows[w].nid] = true;
+							for (var w = 0; w < nids.length; w++)
+								wantIds[nids[w]] = true;
 
 							// 1. Mark removed items as leaving (if visible) or drop them immediately (if hidden/off-screen).
 							var newlyLeaving = [];
 							for (var j = itemsModel.count - 1; j >= 0; j--) {
 								var cur = itemsModel.get(j);
-								if (wantIds[cur.nid])
-									continue;
-								if (cur.leaving)
+								if (wantIds[cur.nid] || cur.leaving)
 									continue;
 								var wasShown = cur.liveIndex >= 0 && (cur.liveIndex < win.maxPerApp || groupDelegate.expanded);
-								if (!animate || !wasShown) {
+								if (!animate || !wasShown)
 									itemsModel.remove(j);
-								} else {
+								else
 									newlyLeaving.unshift(j);
-								}
 							}
 							for (var l = 0; l < newlyLeaving.length; l++) {
 								var li = newlyLeaving[l];
@@ -684,31 +653,22 @@ Drawer {
 								itemsModel.setProperty(li, "leaving", true);
 							}
 
-							// 2. Insert, reorder, and minimally update live items in place.
+							// 2. Insert or reorder live lifecycle slots in place (payload lives in win.notifById).
 							var pos = 0;
-							for (var k = 0; k < rows.length; k++) {
-								var r = rows[k];
+							for (var k = 0; k < nids.length; k++) {
+								var nid = nids[k];
 								while (pos < itemsModel.count && itemsModel.get(pos).leaving)
 									pos++;
 								var found = -1;
 								for (var m = pos; m < itemsModel.count; m++) {
-									if (itemsModel.get(m).nid === r.nid) {
+									if (itemsModel.get(m).nid === nid) {
 										found = m;
 										break;
 									}
 								}
 								if (found < 0) {
 									itemsModel.insert(pos, {
-										nid: r.nid,
-										appName: r.appName,
-										summary: r.summary,
-										body: r.body,
-										urgency: r.urgency,
-										image: r.image,
-										appIcon: r.appIcon,
-										desktopEntry: r.desktopEntry,
-										actions: r.actions,
-										time: r.time,
+										nid: nid,
 										liveIndex: k,
 										leaving: false,
 										leaveDelay: 0,
@@ -718,24 +678,7 @@ Drawer {
 								} else {
 									if (found !== pos)
 										itemsModel.move(found, pos, 1);
-									var ex = itemsModel.get(pos);
-									if (ex.summary !== r.summary)
-										itemsModel.setProperty(pos, "summary", r.summary);
-									if (ex.body !== r.body)
-										itemsModel.setProperty(pos, "body", r.body);
-									if (ex.urgency !== r.urgency)
-										itemsModel.setProperty(pos, "urgency", r.urgency);
-									if (ex.image !== r.image)
-										itemsModel.setProperty(pos, "image", r.image);
-									if (ex.appIcon !== r.appIcon)
-										itemsModel.setProperty(pos, "appIcon", r.appIcon);
-									if (ex.desktopEntry !== r.desktopEntry)
-										itemsModel.setProperty(pos, "desktopEntry", r.desktopEntry);
-									if (ex.time !== r.time)
-										itemsModel.setProperty(pos, "time", r.time);
-									if (!win.actionsEqual(ex.actions, r.actions))
-										itemsModel.setProperty(pos, "actions", r.actions);
-									if (ex.leaving)
+									if (itemsModel.get(pos).leaving)
 										itemsModel.setProperty(pos, "leaving", false);
 								}
 								pos++;
@@ -786,6 +729,7 @@ Drawer {
 							}
 							recomputeLiveIndices();
 							recalcCardsTarget();
+							win.pruneNotifCache();
 						}
 
 						SequentialAnimation {
@@ -824,11 +768,8 @@ Drawer {
 								height: groupDelegate.topGapHeight
 
 								Behavior on height {
-									enabled: groupDelegate.ready && win.visible && !win.suppressAnim
-									NumberAnimation {
-										duration: Theme.animFast
-										easing.type: Easing.OutCubic
-									}
+									enabled: groupDelegate.animEnabled
+									NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
 								}
 							}
 
@@ -906,20 +847,12 @@ Drawer {
 										id: slot
 
 										required property int nid
-										required property string appName
-										required property string summary
-										required property string body
-										required property int urgency
-										required property string image
-										required property string appIcon
-										required property string desktopEntry
-										required property var actions
-										required property double time
 										required property int liveIndex
 										required property bool leaving
 										required property int leaveDelay
 										required property bool entering
 
+										readonly property var payload: win.notifById[nid] ?? null
 										readonly property bool expandable: card.expandable
 										property alias cardExpanded: card.expanded
 
@@ -1025,15 +958,15 @@ Drawer {
 											// Rides smoothly upward/downward inside the clipped slot during accordion collapse/expand.
 											y: slot.height - card.implicitHeight
 											nid: slot.nid
-											appName: slot.appName
-											summary: slot.summary
-											body: slot.body
-											urgency: slot.urgency
-											image: slot.image
-											appIcon: slot.appIcon
-											desktopEntry: slot.desktopEntry
-											actions: slot.actions
-											time: slot.time
+											appName: slot.payload?.appName ?? ""
+											summary: slot.payload?.summary ?? ""
+											body: slot.payload?.body ?? ""
+											urgency: slot.payload?.urgency ?? 1
+											image: slot.payload?.image ?? ""
+											appIcon: slot.payload?.appIcon ?? ""
+											desktopEntry: slot.payload?.desktopEntry ?? ""
+											actions: slot.payload?.actions ?? []
+											time: slot.payload?.time ?? 0
 											isSelected: win.selectedNid === slot.nid && !slot.leaving
 
 											HoverSelect {
@@ -1059,19 +992,12 @@ Drawer {
 								visible: height > 0.5 || opacity > 0.01
 
 								Behavior on height {
-									enabled: groupDelegate.ready && win.visible && !win.suppressAnim
-									NumberAnimation {
-										duration: Theme.animFast
-										easing.type: Easing.OutCubic
-									}
+									enabled: groupDelegate.animEnabled
+									NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
 								}
-
 								Behavior on opacity {
-									enabled: groupDelegate.ready && win.visible && !win.suppressAnim
-									NumberAnimation {
-										duration: Theme.animFast
-										easing.type: Easing.OutCubic
-									}
+									enabled: groupDelegate.animEnabled
+									NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
 								}
 
 								TextButton {

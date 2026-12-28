@@ -277,10 +277,7 @@ LauncherPane {
 	}
 
 	onRowsChanged: {
-		if (slots.count > rows.length)
-			slots.remove(rows.length, slots.count - rows.length);
-		else if (slots.count < rows.length)
-			slots.append(Array.from({ length: rows.length - slots.count }, () => ({})));
+		ListNav.syncSlots(slots, rows.length);
 		if (rows.length === 0) {
 			colIndex = 0;
 		} else if (list.currentIndex >= rows.length) {
@@ -326,56 +323,16 @@ LauncherPane {
 		Behavior on height { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
 		Behavior on opacity { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
 
-		RowLayout {
+		PillBar {
 			anchors {
 				left: parent.left
 				right: parent.right
 				verticalCenter: parent.verticalCenter
 			}
-			spacing: 4
-
-			Repeater {
-				model: pane.categories
-
-				delegate: Rectangle {
-					id: catTab
-					required property var modelData
-					readonly property bool active: pane.activeGroup === modelData.key
-
-					Layout.fillWidth: true
-					Layout.preferredHeight: pane.tabBarHeight - 2
-					radius: Theme.roundingSubtle
-					color: active ? Theme.tint(Theme.accentBlue) : catArea.containsMouse ? Theme.hoverBg : "transparent"
-					border.color: active ? Theme.tintBorder(Theme.accentBlue) : "transparent"
-					border.width: Theme.hairline
-
-					Behavior on color { ColorAnimation { duration: Theme.animFast } }
-					Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
-
-					StyledText {
-						anchors {
-							fill: parent
-							leftMargin: 6
-							rightMargin: 6
-						}
-						horizontalAlignment: Text.AlignHCenter
-						verticalAlignment: Text.AlignVCenter
-						text: catTab.modelData.label
-						font.pixelSize: Theme.fontSizeSmall
-						font.bold: catTab.active
-						color: catTab.active ? Theme.accentBlue : catArea.containsMouse ? Theme.textMain : Theme.textDim
-						elide: Text.ElideRight
-					}
-
-					MouseArea {
-						id: catArea
-						anchors.fill: parent
-						hoverEnabled: true
-						cursorShape: Qt.PointingHandCursor
-						onClicked: pane.jumpToCategory(catTab.modelData.key)
-					}
-				}
-			}
+			model: pane.categories
+			activeKey: pane.activeGroup
+			pillHeight: pane.tabBarHeight - 2
+			onPicked: (idx, item) => pane.jumpToCategory(item.key)
 		}
 	}
 

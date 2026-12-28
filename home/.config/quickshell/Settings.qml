@@ -803,6 +803,19 @@ Singleton {
 	function changed(e: var): bool { return e.isChanged ? e.isChanged() : false; }
 	function canStep(e: var): bool { return M.canStep(e); }
 	function hasSlider(e: var): bool { return M.hasSlider(e); }
+	function lookModeFor(e: var): string {
+		if (!e)
+			return "";
+		if (e.id === "wallpaper")
+			return "wallpaper";
+		if (e.name === "theme.name")
+			return "theme";
+		if (e.name === "colors.accent_blue")
+			return "accent";
+		if (e.name === "colors.accent_purple")
+			return "accent2";
+		return "";
+	}
 	function step(e: var, delta: int): bool {
 		if (!M.canStep(e))
 			return false;
