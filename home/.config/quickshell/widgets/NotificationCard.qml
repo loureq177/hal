@@ -3,7 +3,6 @@ import "."
 import Quickshell.Services.Notifications
 import Quickshell.Widgets
 import QtQuick
-import QtQuick.Effects
 import QtQuick.Layouts
 
 // A delegate for Notifications.history and .toasts: the properties are the
@@ -76,20 +75,13 @@ Rectangle {
 	Behavior on color { ColorAnimation { duration: Theme.animFast } }
 	Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
-	RectangularShadow {
-		visible: root.isToast
-		anchors.fill: parent
-		z: -2
-		radius: Theme.roundingShown
-		offset.y: 6
-		blur: 24
-		color: Theme.alpha(Theme.shadow, 0.45)
-	}
-
 	Squircle {
 		visible: root.isToast
 		anchors.fill: parent
 		z: -1
+		shadow: true
+		shadowOffsetY: 6
+		shadowBlur: 24
 		color: root.face
 		borderColor: root.edge
 		borderWidth: Theme.hairline

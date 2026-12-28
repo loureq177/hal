@@ -275,6 +275,12 @@ SubViewPage {
 		});
 	}
 
+	function clearFormError(clearPending: bool): void {
+		devices.errorMessage = "";
+		if (clearPending && devices.isPending(root.promptItem))
+			devices.clearPending();
+	}
+
 	function nextField(back: bool): void {
 		var fields = enterprise ? [userField, passField, certField] : [passField];
 		var at = fields.findIndex(f => f.focused);
@@ -513,58 +519,23 @@ SubViewPage {
 					}
 				}
 
-				RowLayout {
+				PillBar {
 					Layout.fillWidth: true
-					spacing: 4
-
-					Repeater {
-						model: root.dnsPresets
-
-						delegate: Rectangle {
-							id: dnsBtn
-							required property var modelData
-							required property int index
-							readonly property bool active: (root.netStatus?.dns?.preset ?? "auto") === modelData.key
-							readonly property bool focused: root.extraRow === 0 && root.dnsIndex === index
-							readonly property bool canUse: System.online && !netActionRun.busy
-
-							Layout.fillWidth: true
-							Layout.preferredHeight: Theme.controlHeightSmall + 4
-							radius: Theme.roundingSubtle
-							color: dnsBtn.active ? Theme.tint(Theme.accentBlue) : (dnsArea.containsMouse && dnsBtn.canUse) || dnsBtn.focused ? Theme.hoverBg : "transparent"
-							border.color: dnsBtn.focused ? Theme.accentBlue : dnsBtn.active ? Theme.tintBorder(Theme.accentBlue) : Theme.tileBorder
-							border.width: dnsBtn.focused ? Theme.borderSize : Theme.hairline
-							opacity: System.online ? 1 : 0.45
-
-							Behavior on color { ColorAnimation { duration: Theme.animFast } }
-
-							StyledText {
-								anchors.centerIn: parent
-								width: parent.width - 8
-								horizontalAlignment: Text.AlignHCenter
-								text: dnsBtn.modelData.label
-								font.pixelSize: Theme.fontSizeTiny
-								font.bold: dnsBtn.active || dnsBtn.focused
-								color: dnsBtn.active ? Theme.accentBlue : (dnsArea.containsMouse && dnsBtn.canUse) || dnsBtn.focused ? Theme.textMain : Theme.textDim
-								elide: Text.ElideRight
-							}
-
-							MouseArea {
-								id: dnsArea
-								anchors.fill: parent
-								enabled: dnsBtn.canUse
-								hoverEnabled: true
-								cursorShape: Qt.PointingHandCursor
-								onEntered: {
-									root.dnsIndex = dnsBtn.index;
-									root.extraRow = 0;
-								}
-								onClicked: {
-									root.dnsIndex = dnsBtn.index;
-									root.runNetAction(["dns", dnsBtn.modelData.key]);
-								}
-							}
-						}
+					model: root.dnsPresets
+					activeKey: root.netStatus?.dns?.preset ?? "auto"
+					focusedIndex: root.extraRow === 0 ? root.dnsIndex : -1
+					interactive: System.online && !netActionRun.busy
+					opacity: System.online ? 1 : 0.45
+					outlined: true
+					pillHeight: Theme.controlHeightSmall + 4
+					fontSize: Theme.fontSizeTiny
+					onHovered: idx => {
+						root.dnsIndex = idx;
+						root.extraRow = 0;
+					}
+					onPicked: (idx, item) => {
+						root.dnsIndex = idx;
+						root.runNetAction(["dns", item.key]);
 					}
 				}
 			}
@@ -577,75 +548,66 @@ SubViewPage {
 				color: Theme.tileBorder
 			}
 
-			Rectangle {
+			ActionRow {
 				id: tsRow
 				visible: !!root.netStatus?.tailscale?.installed
-				Layout.fillWidth: true
-				implicitHeight: tsLayout.implicitHeight + 8
-				radius: Theme.roundingSubtle
-				color: "transparent"
 				readonly property bool tsOn: !!root.netStatus?.tailscale?.connected
 				readonly property int myRow: root.extraRows.findIndex(r => r.kind === "tailscale")
-				readonly property bool selected: root.extraRow >= 0 && root.extraRow === myRow
+				rowHeight: 0
+				radius: Theme.roundingSubtle
+				leftMargin: 6
+				rightMargin: 6
+				spacing: 8
+				interactive: false
+				selectable: false
+				selected: root.extraRow >= 0 && root.extraRow === myRow
 
-				ListHighlight {
-					selected: tsRow.selected
+				LineIcon {
+					name: "shield"
+					size: 16
+					color: tsRow.tsOn ? Theme.accentBlue : Theme.textDim
 				}
 
-				RowLayout {
-					id: tsLayout
-					anchors.fill: parent
-					anchors.leftMargin: 6
-					anchors.rightMargin: 6
-					spacing: 8
+				ColumnLayout {
+					Layout.fillWidth: true
+					spacing: 0
 
-					LineIcon {
-						name: "shield"
-						size: 16
-						color: tsRow.tsOn ? Theme.accentBlue : Theme.textDim
-					}
-
-					ColumnLayout {
+					StyledText {
 						Layout.fillWidth: true
-						spacing: 0
-
-						StyledText {
-							Layout.fillWidth: true
-							text: "Tailscale"
-							font.pixelSize: Theme.fontSizeSmall
-							font.bold: true
-							elide: Text.ElideRight
-						}
-
-						StyledText {
-							Layout.fillWidth: true
-							readonly property string ip: root.netStatus?.tailscale?.ip ?? ""
-							text: tsRow.tsOn ? (ip !== "" ? ip : "Connected") : "Disconnected"
-							tabular: true
-							font.pixelSize: Theme.fontSizeTiny
-							color: tsRow.tsOn ? Theme.accentBlue : Theme.textDim
-							elide: Text.ElideRight
-						}
+						text: "Tailscale"
+						font.pixelSize: Theme.fontSizeSmall
+						font.bold: true
+						elide: Text.ElideRight
 					}
 
-					HotkeyHint {
-						visible: tsRow.selected
-						key: "O"
-						lit: true
+					StyledText {
+						Layout.fillWidth: true
+						readonly property string ip: root.netStatus?.tailscale?.ip ?? ""
+						text: tsRow.tsOn ? (ip !== "" ? ip : "Connected") : "Disconnected"
+						tabular: true
+						font.pixelSize: Theme.fontSizeTiny
+						color: tsRow.tsOn ? Theme.accentBlue : Theme.textDim
+						elide: Text.ElideRight
 					}
+				}
 
-					TextButton {
-						text: "Admin"
-						subtle: true
-						implicitHeight: Theme.controlHeightSmall + 2
-						onClicked: Quickshell.execDetached([Commands.libexec + "network", "tailscale", "admin"])
-					}
+				HotkeyHint {
+					visible: tsRow.selected
+					key: "O"
+					lit: true
+				}
 
-					Toggle {
-						on: tsRow.tsOn
-						interactive: !netActionRun.busy
-						onToggled: root.runNetAction(["tailscale", "toggle"])
-					}
+				TextButton {
+					text: "Admin"
+					subtle: true
+					implicitHeight: Theme.controlHeightSmall + 2
+					onClicked: Quickshell.execDetached([Commands.libexec + "network", "tailscale", "admin"])
+				}
+
+				Toggle {
+					on: tsRow.tsOn
+					interactive: !netActionRun.busy
+					onToggled: root.runNetAction(["tailscale", "toggle"])
 				}
 			}
 
@@ -660,67 +622,58 @@ SubViewPage {
 			Repeater {
 				model: root.netStatus?.vpns ?? []
 
-				delegate: Rectangle {
+				delegate: ActionRow {
 					id: vpnRow
 					required property var modelData
-					Layout.fillWidth: true
-					implicitHeight: vpnLayout.implicitHeight + 8
-					radius: Theme.roundingSubtle
-					color: "transparent"
 					readonly property int myRow: modelData.source === "nm" ? root.extraRows.findIndex(r => r.kind === "vpn" && r.vpn.id === modelData.id) : -1
-					readonly property bool selected: root.extraRow >= 0 && root.extraRow === myRow
+					rowHeight: 0
+					radius: Theme.roundingSubtle
+					leftMargin: 6
+					rightMargin: 6
+					spacing: 8
+					interactive: false
+					selectable: false
+					selected: root.extraRow >= 0 && root.extraRow === myRow
 
-					ListHighlight {
-						selected: vpnRow.selected
+					LineIcon {
+						name: "lock"
+						size: 15
+						color: vpnRow.modelData.active ? Theme.accentGreen : Theme.textDim
 					}
 
-					RowLayout {
-						id: vpnLayout
-						anchors.fill: parent
-						anchors.leftMargin: 6
-						anchors.rightMargin: 6
-						spacing: 8
+					ColumnLayout {
+						Layout.fillWidth: true
+						spacing: 0
 
-						LineIcon {
-							name: "lock"
-							size: 15
-							color: vpnRow.modelData.active ? Theme.accentGreen : Theme.textDim
-						}
-
-						ColumnLayout {
+						StyledText {
 							Layout.fillWidth: true
-							spacing: 0
-
-							StyledText {
-								Layout.fillWidth: true
-								text: vpnRow.modelData.name
-								font.pixelSize: Theme.fontSizeSmall
-								font.bold: true
-								elide: Text.ElideRight
-							}
-
-							StyledText {
-								text: vpnRow.modelData.type + (vpnRow.modelData.source === "external" ? " · active" : vpnRow.modelData.active ? " · connected" : "")
-								font.pixelSize: Theme.fontSizeTiny
-								color: vpnRow.modelData.active ? Theme.accentGreen : Theme.textDim
-							}
-						}
-
-						Toggle {
-							visible: vpnRow.modelData.source === "nm"
-							on: !!vpnRow.modelData.active
-							tone: Theme.accentGreen
-							interactive: !netActionRun.busy
-							onToggled: root.runNetAction(["vpn", "toggle", vpnRow.modelData.id])
+							text: vpnRow.modelData.name
+							font.pixelSize: Theme.fontSizeSmall
+							font.bold: true
+							elide: Text.ElideRight
 						}
 
 						StyledText {
-							visible: vpnRow.modelData.source !== "nm"
-							text: "On"
+							text: vpnRow.modelData.type + (vpnRow.modelData.source === "external" ? " · active" : vpnRow.modelData.active ? " · connected" : "")
 							font.pixelSize: Theme.fontSizeTiny
-							font.bold: true
-							color: Theme.accentGreen
+							color: vpnRow.modelData.active ? Theme.accentGreen : Theme.textDim
 						}
+					}
+
+					Toggle {
+						visible: vpnRow.modelData.source === "nm"
+						on: !!vpnRow.modelData.active
+						tone: Theme.accentGreen
+						interactive: !netActionRun.busy
+						onToggled: root.runNetAction(["vpn", "toggle", vpnRow.modelData.id])
+					}
+
+					StyledText {
+						visible: vpnRow.modelData.source !== "nm"
+						text: "On"
+						font.pixelSize: Theme.fontSizeTiny
+						font.bold: true
+						color: Theme.accentGreen
 					}
 				}
 			}
@@ -858,11 +811,7 @@ SubViewPage {
 			visible: root.enterprise
 			placeholder: "Username…"
 			onAccepted: root.submitPassword()
-			onTextChanged: {
-				devices.errorMessage = "";
-				if (devices.isPending(root.promptItem))
-					devices.clearPending();
-			}
+			onTextChanged: root.clearFormError(true)
 		}
 
 		FormField {
@@ -870,11 +819,7 @@ SubViewPage {
 			secret: true
 			placeholder: root.enterprise ? "Password…" : "Wi-Fi password…"
 			onAccepted: root.submitPassword()
-			onTextChanged: {
-				devices.errorMessage = "";
-				if (devices.isPending(root.promptItem))
-					devices.clearPending();
-			}
+			onTextChanged: root.clearFormError(true)
 		}
 
 		FormField {
@@ -884,7 +829,7 @@ SubViewPage {
 			onAccepted: root.submitPassword()
 			onTextChanged: {
 				root.certPick = 0;
-				devices.errorMessage = "";
+				root.clearFormError(false);
 			}
 		}
 

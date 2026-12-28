@@ -47,7 +47,7 @@ Scope {
 	readonly property int dpmsDelayMs: (Battery.present && Battery.onBattery) ? batteryDpmsDelayMs : acDpmsDelayMs
 	readonly property var resumeRefocusDelays: [150, 450, 1200]
 	readonly property bool inputOpen: inputRevealed || activeDots > 0 || checking || unlocking || errorText !== ""
-	readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ("/run/user/" + Quickshell.env("UID"))
+	readonly property string runtimeDir: Prefs.runDir || ("/run/user/" + Quickshell.env("UID"))
 
 	signal refocusRequested()
 
@@ -231,15 +231,40 @@ Scope {
 			inputIdleTimer.restart();
 	}
 
+	function stopAuthTimers(): void {
+		lockDpmsTimer.stop();
+		pamTimeout.stop();
+		inputIdleTimer.stop();
+		errorClearTimer.stop();
+		resumeRefocusTimer.stop();
+	}
+
+	function resetAuthState(): void {
+		inputRevealed = false;
+		password = "";
+		pendingSecret = "";
+		checking = false;
+		errorText = "";
+		errorPulse = false;
+	}
+
+	// Returns false if this attempt already timed out (ignore late PAM abort callback).
+	function finishPamAttempt(): bool {
+		pamTimeout.stop();
+		checking = false;
+		pendingSecret = "";
+		if (!timedOut)
+			return true;
+		timedOut = false;
+		return false;
+	}
+
 	function clearInput(): void {
 		if (checking || unlocking || !lockActive)
 			return;
 		inputIdleTimer.stop();
 		errorClearTimer.stop();
-		inputRevealed = false;
-		password = "";
-		errorText = "";
-		errorPulse = false;
+		resetAuthState();
 		clearDots();
 	}
 
@@ -257,9 +282,7 @@ Scope {
 	function submit(): void {
 		if (checking || unlocking || !lockActive || password === "")
 			return;
-		lockDpmsTimer.stop();
-		inputIdleTimer.stop();
-		errorClearTimer.stop();
+		stopAuthTimers();
 		inputRevealed = false;
 		checking = true;
 		errorText = "";
@@ -268,51 +291,31 @@ Scope {
 		password = "";
 		pamTimeout.restart();
 		if (!pam.start()) {
-			pamTimeout.stop();
-			checking = false;
-			pendingSecret = "";
+			finishPamAttempt();
 			showError("Authentication unavailable");
 		}
 	}
 
 	function unlockSuccess(): void {
-		lockDpmsTimer.stop();
+		stopAuthTimers();
 		root.stopHudProbes(false);
 		root.wakeLockDisplay(true);
 		if (Commands.pendingPowerAction !== "")
 			Commands.cancelPendingPower(true);
-		pamTimeout.stop();
-		inputIdleTimer.stop();
-		errorClearTimer.stop();
-		resumeRefocusTimer.stop();
-		inputRevealed = false;
-		checking = false;
+		resetAuthState();
 		unlocking = true;
-		pendingSecret = "";
-		password = "";
-		errorText = "";
-		errorPulse = false;
 		Quickshell.execDetached(["rm", "-f", root.runtimeDir + "/quickshell-locked"]);
 		lockInAnim.stop();
 		unlockOutAnim.restart();
 	}
 
 	function engageLock(instant: bool): void {
-		lockDpmsTimer.stop();
+		stopAuthTimers();
 		Panels.lockDisplayOff = false;
 		unlockOutAnim.stop();
 		lockInAnim.stop();
-		pamTimeout.stop();
-		inputIdleTimer.stop();
-		errorClearTimer.stop();
-		resumeRefocusTimer.stop();
-		root.inputRevealed = false;
-		root.password = "";
-		root.pendingSecret = "";
-		root.checking = false;
+		resetAuthState();
 		root.unlocking = false;
-		root.errorText = "";
-		root.errorPulse = false;
 		root.shakeX = 0;
 		root.bgFade = instant ? 1 : 0;
 		root.uiFade = instant ? 1 : 0;
@@ -596,29 +599,17 @@ Scope {
 		}
 
 		onCompleted: result => {
-			pamTimeout.stop();
-			root.checking = false;
-			root.pendingSecret = "";
-			if (root.timedOut) {
-				root.timedOut = false;
+			if (!root.finishPamAttempt())
 				return;
-			}
-			if (result === PamResult.Success) {
+			if (result === PamResult.Success)
 				root.unlockSuccess();
-			} else {
+			else
 				root.showError(result === PamResult.MaxTries ? "Too many attempts" : (root.errorText || "Wrong password"));
-			}
 		}
 
 		onError: {
-			pamTimeout.stop();
-			root.checking = false;
-			root.pendingSecret = "";
-			if (root.timedOut) {
-				root.timedOut = false;
-				return;
-			}
-			root.showError("Authentication error");
+			if (root.finishPamAttempt())
+				root.showError("Authentication error");
 		}
 	}
 
@@ -633,10 +624,10 @@ Scope {
 		property color endColor: Theme.border
 
 		readonly property real rOuter: Math.max(0, Math.min(radius, width / 2, height / 2))
-		readonly property real kOuter: rOuter * (1 - (8 * Math.pow(2, -1 / Math.max(1, power)) - 4) / 3)
+		readonly property real kOuter: Theme.squircleHandle(rOuter, power)
 		readonly property real bw: Math.max(0, Math.min(borderWidth, width / 2, height / 2))
 		readonly property real rInner: Math.max(0, Math.min(radius - bw, (width - 2 * bw) / 2, (height - 2 * bw) / 2))
-		readonly property real kInner: rInner * (1 - (8 * Math.pow(2, -1 / Math.max(1, power)) - 4) / 3)
+		readonly property real kInner: Theme.squircleHandle(rInner, power)
 
 		Behavior on startColor { ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
 		Behavior on endColor { ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
@@ -755,11 +746,7 @@ Scope {
 					: root.checking ? Theme.accentBlue
 					: root.capsLock ? Theme.warning
 					: Theme.accentPurple
-				readonly property color glowColor: root.unlocking ? Theme.accentGreen
-					: root.errorText !== "" ? Theme.critical
-					: root.checking ? Theme.accentGreen
-					: root.capsLock ? Theme.warning
-					: Theme.accentBlue
+				readonly property color glowColor: ringStart
 
 				Component.onCompleted: {
 					surface.ensureFocus();
@@ -987,30 +974,25 @@ Scope {
 						}
 					}
 
-					RectangularShadow {
-						anchors.fill: parent
-						radius: Theme.roundingShown
-						offset.y: 12
-						blur: 32
-						color: Theme.alpha(Theme.shadow, 0.54)
-					}
-
-					RectangularShadow {
-						anchors.fill: parent
-						radius: Theme.roundingShown
-						offset.y: 2
-						blur: 24
-						opacity: 0.34
-						color: stage.glowColor
-
-						Behavior on color { ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
-					}
-
 					Squircle {
 						anchors.fill: parent
+						shadow: true
+						shadowOffsetY: 12
+						shadowOpacity: 0.54
 						color: Theme.alpha(Theme.bgMain, 0.76)
 						borderColor: Theme.alpha(Theme.textMain, 0.06)
 						borderWidth: 1
+
+						RectangularShadow {
+							anchors.fill: parent
+							radius: Theme.roundingShown
+							offset.y: 2
+							blur: 24
+							opacity: 0.34
+							color: stage.glowColor
+
+							Behavior on color { ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+						}
 					}
 
 					GradientRing {

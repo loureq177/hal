@@ -1,7 +1,5 @@
 import ".."
 import "../widgets"
-import "../widgets/Input.js" as Pointer
-import Quickshell.Wayland
 import Quickshell.Widgets
 import QtQuick
 import QtQuick.Effects
@@ -10,7 +8,7 @@ import QtQuick.Layouts
 // Frameless floating card ribbon at the bottom edge for live Theme and Wallpaper switching:
 // cards float directly over the live wallpaper (no outer dock box), the picked card lifts out
 // of the row, and the radial GLSL bloom erupts directly from that card across the full desktop.
-StandbyWindow {
+OverlayPanel {
 	id: root
 
 	// "theme", "wallpaper", "accent" (accent_blue), or "accent2" (accent_purple)
@@ -20,9 +18,6 @@ StandbyWindow {
 
 	readonly property bool isAccent: mode === "accent" || mode === "accent2"
 	readonly property string accentKey: mode === "accent2" ? "accent_purple" : "accent_blue"
-	readonly property bool shown: Panels.active === "look"
-	property real progress: 0
-	readonly property bool animating: openAnim.running
 
 	readonly property var themeEntry: Settings.entries.find(e => e.name === "theme.name") ?? null
 	readonly property var wallpaperEntry: Settings.entries.find(e => e.id === "wallpaper") ?? null
@@ -30,35 +25,14 @@ StandbyWindow {
 	readonly property var activeEntry: isAccent ? accentEntry : mode === "theme" ? themeEntry : wallpaperEntry
 
 	readonly property var items: {
-		if (!root.open)
+		if (!root.open || !Array.isArray(root.activeEntry?.choices))
 			return [];
-		var entry = root.activeEntry;
-		if (!entry || !Array.isArray(entry.choices))
-			return [];
-		if (root.isAccent) {
-			return entry.choices.map(c => ({
-				label: String(c.label),
-				value: String(c.value).toLowerCase(),
-				thumb: "",
-				wallpaperPath: "",
-				colors: null
-			}));
-		}
-		if (root.mode === "theme") {
-			return entry.choices.map(c => ({
-				label: String(c.label),
-				value: String(c.value),
-				thumb: c.thumb ?? "",
-				wallpaperPath: c.wallpaperPath ?? "",
-				colors: c.colors ?? null
-			}));
-		}
-		return entry.choices.map(c => ({
+		return root.activeEntry.choices.map(c => ({
 			label: String(c.label),
-			value: String(c.value),
-			thumb: c.thumb ?? "",
-			wallpaperPath: String(c.value),
-			colors: null
+			value: root.isAccent ? String(c.value).toLowerCase() : String(c.value),
+			thumb: root.isAccent ? "" : (c.thumb ?? ""),
+			wallpaperPath: root.isAccent ? "" : root.mode === "theme" ? (c.wallpaperPath ?? "") : String(c.value),
+			colors: root.mode === "theme" ? (c.colors ?? null) : null
 		}));
 	}
 
@@ -81,33 +55,62 @@ StandbyWindow {
 	readonly property int pillH: Theme.barHeight
 	readonly property int pillBottomMargin: Theme.panelMargin + 6
 
-	open: !Panels.locked && (shown || progress > 0)
-	backdropOpacity: 0
-	backdropEnabled: shown
+	panelName: "look"
+	autoDismiss: false
 	onBackdropPressed: closeOrBack()
-	WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-	WlrLayershell.namespace: "quickshell"
 
-	onAnimatingChanged: System.boostGpu("look", animating)
-	Component.onDestruction: {
-		System.boostGpu("look", false);
-		Theme.clearPreview();
-	}
+	Component.onDestruction: Theme.clearPreview()
 
 	onShownChanged: {
-		if (shown) {
-			screen = Panels.screen;
-			Pointer.hold(Theme.animNormal);
-		} else {
+		if (!shown) {
 			commitPending();
 			Theme.clearPreview();
 			editingHex = false;
 		}
-		openAnim.stop();
-		openAnim.to = shown ? 1 : 0;
-		openAnim.duration = shown ? Theme.animNormal : Theme.animFast;
-		openAnim.easing.type = shown ? Easing.BezierSpline : Easing.InCubic;
-		openAnim.start();
+	}
+
+	onOpened: newMode => {
+		var next = newMode === "wallpaper" || newMode === "accent" || newMode === "accent2" ? newMode : "theme";
+		Settings.refreshUi(Object.keys(Settings.uiChoices).length === 0);
+		if (next === "wallpaper" || Theme.wallpapers.length === 0)
+			Theme.refreshWallpapers();
+		root.editingHex = false;
+		root.mode = next;
+		Qt.callLater(() => {
+			root.jumpToCommitted();
+			if (!root.isAccent)
+				root.originForIndex(root.currentIndex);
+			root.focusStage();
+		});
+	}
+
+	onKeyPressed: event => {
+		if (root.editingHex)
+			return;
+		var key = event.key;
+		if (key === Qt.Key_Escape || key === Qt.Key_Q || key === Qt.Key_Return || key === Qt.Key_Enter) {
+			if (!event.isAutoRepeat)
+				root.closeOrBack();
+		} else if (root.isAccent && key === Qt.Key_NumberSign) {
+			if (!event.isAutoRepeat)
+				root.openHexInput();
+		} else if (key === Qt.Key_Right || key === Qt.Key_L || key === Qt.Key_Down || key === Qt.Key_J) {
+			root.step(1);
+		} else if (key === Qt.Key_Left || key === Qt.Key_H || key === Qt.Key_Up || key === Qt.Key_K) {
+			root.step(-1);
+		} else {
+			return;
+		}
+		event.accepted = true;
+	}
+
+	component NavButton: IconButton {
+		property int buttonSize: 24
+		implicitWidth: buttonSize
+		implicitHeight: buttonSize
+		hitPadding: buttonSize > 24 ? 4 : 6
+		iconSize: buttonSize > 24 ? 16 : 14
+		outlined: false
 	}
 
 	onItemsChanged: {
@@ -131,7 +134,7 @@ StandbyWindow {
 			return;
 		var del = strip.itemAtIndex(idx);
 		if (del) {
-			var pt = del.mapToItem(stage, del.width * 0.5, root.cardTopPad + root.cardH * 0.5);
+			var pt = del.mapToItem(root.stage, del.width * 0.5, root.cardTopPad + root.cardH * 0.5);
 			setRevealOrigin(pt.x / root.fullWidth, pt.y / root.fullHeight);
 		} else {
 			setRevealOrigin(0.5, (strip.y + root.cardTopPad + root.cardH * 0.5) / root.fullHeight);
@@ -186,7 +189,7 @@ StandbyWindow {
 
 	function closeHexInput(): void {
 		editingHex = false;
-		stage.forceActiveFocus();
+		focusStage();
 		applyLivePreview();
 	}
 
@@ -198,7 +201,7 @@ StandbyWindow {
 		Theme.commitAccentPreview(root.accentKey, hex);
 		Settings.set(entry, hex);
 		editingHex = false;
-		stage.forceActiveFocus();
+		focusStage();
 	}
 
 	function applyLivePreview(): void {
@@ -273,75 +276,11 @@ StandbyWindow {
 		onTriggered: root.commitCurrent(false)
 	}
 
-	NumberAnimation {
-		id: openAnim
-		target: root
-		property: "progress"
-		easing.bezierCurve: Theme.easeOutQuint
+	// Wheel anywhere on the open desktop flips cleanly through the ribbon or jewels.
+	WheelSteps {
+		enabled: root.isAccent || strip.contentWidth <= strip.width
+		onStepped: delta => root.step(-delta)
 	}
-
-	Connections {
-		target: Panels
-		function onLockedChanged() {
-			if (Panels.locked && root.progress > 0) {
-				openAnim.stop();
-				root.progress = 0;
-			}
-		}
-		function onOpened(name, newMode) {
-			if (name !== "look")
-				return;
-			var mode = newMode === "wallpaper" || newMode === "accent" || newMode === "accent2" ? newMode : "theme";
-			Settings.refreshUi(Object.keys(Settings.uiChoices).length === 0);
-			if (mode === "wallpaper" || Theme.wallpapers.length === 0)
-				Theme.refreshWallpapers();
-			root.editingHex = false;
-			root.mode = mode;
-			Qt.callLater(() => {
-				root.jumpToCommitted();
-				if (!root.isAccent)
-					root.originForIndex(root.currentIndex);
-				stage.forceActiveFocus();
-			});
-		}
-	}
-
-	FocusScope {
-		id: stage
-		width: root.fullWidth
-		height: root.fullHeight
-		visible: root.open
-		focus: true
-		opacity: root.progress
-
-		Keys.onPressed: event => {
-			if (root.editingHex)
-				return;
-			var key = event.key;
-			if (key === Qt.Key_Escape || key === Qt.Key_Q) {
-				if (!event.isAutoRepeat)
-					root.closeOrBack();
-			} else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
-				if (!event.isAutoRepeat)
-					root.closeOrBack();
-			} else if (root.isAccent && key === Qt.Key_NumberSign) {
-				if (!event.isAutoRepeat)
-					root.openHexInput();
-			} else if (key === Qt.Key_Right || key === Qt.Key_L || key === Qt.Key_Down || key === Qt.Key_J) {
-				root.step(1);
-			} else if (key === Qt.Key_Left || key === Qt.Key_H || key === Qt.Key_Up || key === Qt.Key_K) {
-				root.step(-1);
-			} else {
-				return;
-			}
-			event.accepted = true;
-		}
-
-		// Wheel anywhere on the open desktop flips cleanly through the ribbon or jewels.
-		WheelSteps {
-			enabled: root.isAccent || strip.contentWidth <= strip.width
-			onStepped: delta => root.step(-delta)
-		}
 
 		// Frameless floating card ribbon: no enclosing dock box — the wallpaper breathes between cards.
 		ListView {
@@ -511,11 +450,16 @@ StandbyWindow {
 								height: 7
 								spacing: 3
 
-								Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 3.5; color: slot.cBlue }
-								Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 3.5; color: slot.cPurple }
-								Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 3.5; color: slot.cGreen }
-								Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 3.5; color: slot.cWarn }
-								Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 3.5; color: slot.cCrit }
+								Repeater {
+									model: [slot.cBlue, slot.cPurple, slot.cGreen, slot.cWarn, slot.cCrit]
+									delegate: Rectangle {
+										required property color modelData
+										Layout.fillWidth: true
+										Layout.fillHeight: true
+										radius: 3.5
+										color: modelData
+									}
+								}
 							}
 						}
 
@@ -612,20 +556,13 @@ StandbyWindow {
 			width: pillRow.implicitWidth + 12
 			height: root.pillH
 
-			RectangularShadow {
-				anchors.fill: parent
-				radius: Theme.roundingElement
-				offset.y: 6
-				blur: 20
-				color: Theme.alpha(Theme.shadow, 0.38)
-			}
-
 			Squircle {
 				anchors.fill: parent
 				radius: Theme.roundingElement
-				color: Theme.surface
-				borderColor: Theme.border
-				borderWidth: Theme.borderSize
+				shadow: true
+				shadowOffsetY: 6
+				shadowBlur: 20
+				shadowOpacity: 0.38
 			}
 
 			MouseArea {
@@ -637,13 +574,8 @@ StandbyWindow {
 				anchors.centerIn: parent
 				spacing: 4
 
-				IconButton {
-					implicitWidth: 24
-					implicitHeight: 24
-					hitPadding: 6
+				NavButton {
 					icon: "chevron-left"
-					iconSize: 14
-					outlined: false
 					enabled: root.items.length > 1
 					onClicked: root.step(-1)
 				}
@@ -691,24 +623,15 @@ StandbyWindow {
 					}
 				}
 
-				IconButton {
-					implicitWidth: 24
-					implicitHeight: 24
-					hitPadding: 6
+				NavButton {
 					icon: "chevron-right"
-					iconSize: 14
-					outlined: false
 					enabled: root.items.length > 1
 					onClicked: root.step(1)
 				}
 
-				IconButton {
-					implicitWidth: 24
-					implicitHeight: 24
-					hitPadding: 6
+				NavButton {
 					icon: Panels.returnTo ? "arrow-left" : "x"
 					iconSize: 13
-					outlined: false
 					onClicked: root.closeOrBack()
 				}
 			}
@@ -725,19 +648,11 @@ StandbyWindow {
 			scale: 0.94 + 0.06 * root.progress
 			transformOrigin: Item.Bottom
 
-			RectangularShadow {
-				anchors.fill: parent
-				radius: Theme.roundingShown
-				offset.y: 10
-				blur: 28
-				color: Theme.alpha(Theme.shadow, 0.45)
-			}
-
 			Squircle {
 				anchors.fill: parent
-				color: Theme.surface
-				borderColor: Theme.border
-				borderWidth: Theme.borderSize
+				shadow: true
+				shadowOffsetY: 10
+				shadowBlur: 28
 			}
 
 			MouseArea {
@@ -749,13 +664,9 @@ StandbyWindow {
 				anchors.centerIn: parent
 				spacing: 10
 
-				IconButton {
-					implicitWidth: 32
-					implicitHeight: 32
-					hitPadding: 4
+				NavButton {
+					buttonSize: 32
 					icon: "chevron-left"
-					iconSize: 16
-					outlined: false
 					enabled: !root.editingHex && root.items.length > 1
 					onClicked: root.step(-1)
 				}
@@ -929,24 +840,17 @@ StandbyWindow {
 					}
 				}
 
-				IconButton {
-					implicitWidth: 32
-					implicitHeight: 32
-					hitPadding: 4
+				NavButton {
+					buttonSize: 32
 					icon: "chevron-right"
-					iconSize: 16
-					outlined: false
 					enabled: !root.editingHex && root.items.length > 1
 					onClicked: root.step(1)
 				}
 
-				IconButton {
-					implicitWidth: 32
-					implicitHeight: 32
-					hitPadding: 4
+				NavButton {
+					buttonSize: 32
 					icon: root.editingHex ? "check" : "pencil"
 					iconSize: 14
-					outlined: false
 					iconColor: root.editingHex ? Theme.accentBlue : Theme.textDim
 					onClicked: root.editingHex ? root.commitHex() : root.openHexInput()
 
@@ -958,16 +862,12 @@ StandbyWindow {
 					}
 				}
 
-				IconButton {
-					implicitWidth: 32
-					implicitHeight: 32
-					hitPadding: 4
+				NavButton {
+					buttonSize: 32
 					icon: Panels.returnTo ? "arrow-left" : "x"
 					iconSize: 15
-					outlined: false
 					onClicked: root.closeOrBack()
 				}
 			}
 		}
-	}
 }

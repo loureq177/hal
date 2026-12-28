@@ -57,3 +57,10 @@ function pick(select) {
 		picking = false;
 	}
 }
+
+function syncSlots(slots, targetCount) {
+	if (slots.count > targetCount)
+		slots.remove(targetCount, slots.count - targetCount);
+	else if (slots.count < targetCount)
+		slots.append(Array.from({ length: targetCount - slots.count }, function() { return {}; }));
+}

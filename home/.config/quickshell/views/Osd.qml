@@ -3,7 +3,6 @@ import "../widgets"
 import Quickshell
 import Quickshell.Wayland
 import QtQuick
-import QtQuick.Effects
 
 // What just changed, a line in the middle of the bar. It opens from there and takes the
 // timer's place for the moment. Over a fullscreen window there is no bar: it comes on glass.
@@ -150,20 +149,6 @@ PanelWindow {
 		NumberAnimation { target: shift; property: "x"; to: 0; duration: 320; easing.type: Easing.OutBack; easing.overshoot: 3 }
 	}
 
-	RectangularShadow {
-		visible: win.overFullscreen
-		x: face.x
-		y: face.y
-		width: face.width
-		height: face.height
-		scale: face.scale
-		opacity: face.opacity
-		radius: Theme.roundingElement
-		offset.y: 6
-		blur: 20
-		color: Theme.alpha(Theme.shadow, 0.42)
-	}
-
 	Item {
 		id: face
 		anchors.horizontalCenter: parent.horizontalCenter
@@ -173,55 +158,60 @@ PanelWindow {
 		height: Theme.barHeight
 		scale: win.overFullscreen ? 0.94 + 0.06 * win.revealed : 1
 		opacity: win.revealed
-		clip: win.revealed < 1
 
 		Squircle {
 			visible: win.overFullscreen
 			anchors.fill: parent
 			radius: Theme.roundingElement
-			color: Theme.surface
-			borderColor: Theme.border
-			borderWidth: Theme.borderSize
+			shadow: true
+			shadowOffsetY: 6
+			shadowBlur: 20
+			shadowOpacity: 0.42
 		}
 
-		Halo {
-			anchors.fill: line
-			source: line
-		}
+		Item {
+			anchors.fill: parent
+			clip: win.revealed < 1
 
-		Row {
-			id: line
-			anchors.centerIn: parent
-			height: parent.height
-			spacing: 10
-
-			LineIcon {
-				anchors.verticalCenter: parent.verticalCenter
-				name: win.icon
-				color: win.tone
+			Halo {
+				anchors.fill: line
+				source: line
 			}
 
-			Level {
-				anchors.verticalCenter: parent.verticalCenter
-				visible: win.hasLevel
-				height: win.kind === "timer" ? 6 : 4
-				radius: height / 2
-				value: win.kind === "timer" ? Modes.timerFraction : win.value / 100
-				fill: win.tone
-			}
+			Row {
+				id: line
+				anchors.centerIn: parent
+				height: parent.height
+				spacing: 10
 
-			// Fixed width for numeric levels so 9% -> 10% -> "Muted" never shifts the bar.
-			StyledText {
-				anchors.verticalCenter: parent.verticalCenter
-				readonly property int cap: win.kind === "kill" ? 640 : win.kind === "media" ? 320 : win.kind === "wallpaper" ? 300 : 0
-				width: win.fixedNumeric ? Math.round(50 * Theme.fontSizeBar / 15) : cap > 0 ? Math.min(implicitWidth, cap) : implicitWidth
-				horizontalAlignment: win.fixedNumeric ? Text.AlignRight : Text.AlignLeft
-				elide: win.kind === "media" ? Text.ElideRight : cap > 0 ? Text.ElideMiddle : Text.ElideNone
-				textFormat: Text.PlainText
-				text: win.labelText
-				tabular: win.hasLevel
-				font.bold: true
-				font.pixelSize: Theme.fontSizeBar
+				LineIcon {
+					anchors.verticalCenter: parent.verticalCenter
+					name: win.icon
+					color: win.tone
+				}
+
+				Level {
+					anchors.verticalCenter: parent.verticalCenter
+					visible: win.hasLevel
+					height: win.kind === "timer" ? 6 : 4
+					radius: height / 2
+					value: win.kind === "timer" ? Modes.timerFraction : win.value / 100
+					fill: win.tone
+				}
+
+				// Fixed width for numeric levels so 9% -> 10% -> "Muted" never shifts the bar.
+				StyledText {
+					anchors.verticalCenter: parent.verticalCenter
+					readonly property int cap: win.kind === "kill" ? 640 : win.kind === "media" ? 320 : win.kind === "wallpaper" ? 300 : 0
+					width: win.fixedNumeric ? Math.round(50 * Theme.fontSizeBar / 15) : cap > 0 ? Math.min(implicitWidth, cap) : implicitWidth
+					horizontalAlignment: win.fixedNumeric ? Text.AlignRight : Text.AlignLeft
+					elide: win.kind === "media" ? Text.ElideRight : cap > 0 ? Text.ElideMiddle : Text.ElideNone
+					textFormat: Text.PlainText
+					text: win.labelText
+					tabular: win.hasLevel
+					font.bold: true
+					font.pixelSize: Theme.fontSizeBar
+				}
 			}
 		}
 	}

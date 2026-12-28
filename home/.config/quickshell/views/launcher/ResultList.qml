@@ -1,5 +1,6 @@
 import "../.."
 import "../../widgets"
+import "../../widgets/Input.js" as ListNav
 import Quickshell.Widgets
 import QtQuick
 import QtQuick.Layouts
@@ -97,12 +98,7 @@ SelectList {
 	model: ListModel {
 		id: slots
 	}
-	onItemsChanged: {
-		if (slots.count > items.length)
-			slots.remove(items.length, slots.count - items.length);
-		else if (slots.count < items.length)
-			slots.append(Array.from({ length: items.length - slots.count }, () => ({})));
-	}
+	onItemsChanged: ListNav.syncSlots(slots, items.length)
 	Component.onCompleted: itemsChanged()
 	onActivated: index => {
 		var item = items[index]?.tiles ? picked() : items[index];
@@ -222,10 +218,9 @@ SelectList {
 			return Math.max(0, Math.min(1, (Number(setting.value) - setting.min) / (setting.max - setting.min)));
 		}
 
-		function scrub(x: real, w: real): void {
-			if (!setting || w <= 0)
+		function scrub(t: real): void {
+			if (!setting)
 				return;
-			var t = Math.max(0, Math.min(1, x / w));
 			if (choiceSlider) {
 				var i = Math.round(t * (setting.choices.length - 1));
 				svRoot.valueSet(setting.choices[i].value);
@@ -279,30 +274,19 @@ SelectList {
 		}
 		StepArrow { id: nextWrap; glyph: "›"; show: svRoot.kind === "enum"; active: svRoot.selected && svRoot.steppable; onClicked: svRoot.stepRequested(1) }
 
-		Item {
+		ScrubSlider {
 			visible: svRoot.fraction >= 0
 			anchors.verticalCenter: parent.verticalCenter
 			width: 96
 			height: 24
-			Level {
-				anchors.verticalCenter: parent.verticalCenter
-				width: parent.width
-				height: levelArea.containsMouse || levelArea.pressed ? 6 : 4
-				radius: height / 2
-				value: svRoot.fraction
-				fill: svRoot.changed || levelArea.containsMouse || levelArea.pressed ? Theme.accentBlue : Theme.textDim
-			}
-			MouseArea {
-				id: levelArea
-				anchors.fill: parent
-				anchors.topMargin: -8
-				anchors.bottomMargin: -8
-				hoverEnabled: true
-				preventStealing: true
-				cursorShape: Qt.PointingHandCursor
-				onPressed: mouse => svRoot.scrub(mouse.x, width)
-				onPositionChanged: mouse => { if (pressed) svRoot.scrub(mouse.x, width); }
-			}
+			fraction: svRoot.fraction
+			trackHeight: 4
+			hoverExpands: true
+			showThumb: false
+			hitPaddingY: 8
+			accentColor: svRoot.changed || pressed || hovered ? Theme.accentBlue : Theme.textDim
+			onScrubbed: f => svRoot.scrub(f)
+
 			WheelSteps {
 				onStepped: delta => svRoot.stepRequested(-delta)
 			}
