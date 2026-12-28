@@ -23,8 +23,14 @@ ListView {
 
 	signal activated(int index)
 	signal boundaryTop()
+	signal pointerPicked(int index)
 	// The last activation was a click (ListRow), not Enter.
 	property bool byPointer: false
+
+	function pickByPointer(index: int): void {
+		currentIndex = index;
+		pointerPicked(index);
+	}
 
 	function step(delta: int, repeat: bool): void {
 		if (count === 0)

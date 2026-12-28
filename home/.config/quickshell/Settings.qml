@@ -881,6 +881,7 @@ Singleton {
 	function describe(e: var): string { return M.describe(e); }
 	function changed(e: var): bool { return e.isChanged ? e.isChanged() : false; }
 	function canStep(e: var): bool { return M.canStep(e); }
+	function hasSlider(e: var): bool { return M.hasSlider(e); }
 	function step(e: var, delta: int): bool {
 		if (!M.canStep(e))
 			return false;
@@ -893,7 +894,7 @@ Singleton {
 	function rowValue(e: var): var {
 		return {
 			kind: e.kind, value: e.value, min: e.min, max: e.max, step: e.step, stepless: !!e.stepless,
-			slider: !!e.slider, choices: e.slider ? e.choices : null,
+			hasSlider: hasSlider(e), choices: e.slider ? e.choices : null,
 			changed: changed(e), swatch: M.swatch(e), display: M.display(e),
 			stepBy: delta => step(entries.find(x => x.id === e.id) ?? e, delta),
 			setValue: val => set(entries.find(x => x.id === e.id) ?? e, val),
