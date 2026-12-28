@@ -66,7 +66,7 @@ Singleton {
 			},
 			onErr: () => {
 				if (!root._consumePendingRefresh() && onErr)
-					onErr();
+					Qt.callLater(() => onErr());
 			}
 		});
 	}

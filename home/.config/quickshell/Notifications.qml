@@ -562,6 +562,16 @@ Singleton {
 			n.closed.connect(() => {
 				root.unhold(id);
 				root.removeFrom(root.toasts, id);
+				var idx = root.indexIn(root.history, id);
+				if (idx >= 0) {
+					var row = root.history.get(idx);
+					var img = root.persistableImage(row.image);
+					var icon = root.persistableImage(row.appIcon);
+					if (img !== row.image)
+						root.history.setProperty(idx, "image", img);
+					if (icon !== row.appIcon)
+						root.history.setProperty(idx, "appIcon", icon);
+				}
 			});
 		}
 	}

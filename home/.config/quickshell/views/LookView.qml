@@ -198,9 +198,14 @@ OverlayPanel {
 		var entry = root.activeEntry;
 		if (hex === "" || !entry)
 			return;
+		previewTimer.stop();
+		commitTimer.stop();
 		Theme.commitAccentPreview(root.accentKey, hex);
 		Settings.set(entry, hex);
 		editingHex = false;
+		var match = root.items.findIndex(i => i.value === hex);
+		if (match >= 0)
+			root.currentIndex = match;
 		focusStage();
 	}
 
@@ -253,7 +258,7 @@ OverlayPanel {
 		var pending = commitTimer.running || previewTimer.running;
 		previewTimer.stop();
 		commitTimer.stop();
-		if (pending || !root.isCurrentCommitted)
+		if (pending)
 			commitCurrent(false);
 	}
 

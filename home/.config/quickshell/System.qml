@@ -161,8 +161,10 @@ Singleton {
 		}
 	}
 
+	property bool gpuLevelReady: false
+
 	onGpuBoostActiveChanged: {
-		if (gpuLevelPath !== "")
+		if (gpuLevelReady && gpuLevelPath !== "")
 			gpuLevel.setText(gpuBoostActive ? "high" : "auto");
 	}
 
@@ -209,10 +211,12 @@ Singleton {
 		atomicWrites: false
 		printErrors: false
 		onLoaded: {
+			root.gpuLevelReady = true;
 			if (root.gpuBoostActive)
 				setText("high");
 			else if (this.text().trim() === "high")
 				setText("auto");
 		}
+		onLoadFailed: root.gpuLevelReady = true
 	}
 }
