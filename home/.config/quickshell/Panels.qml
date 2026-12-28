@@ -10,6 +10,7 @@ Singleton {
 	id: root
 
 	// "launcher", "look", "power", "actions", "notifications", "weather", or "" with nothing open.
+	readonly property var validPanels: ["launcher", "look", "power", "actions", "notifications", "weather"]
 	readonly property var drawers: ["actions", "notifications", "weather"]
 	property string active: ""
 	// What it was opened on: the launcher's list, the page of Actions.
@@ -127,6 +128,8 @@ Singleton {
 	signal opened(string name, string mode, var params)
 
 	function open(name: string, newMode, opts): void {
+		if (!root.validPanels.includes(name))
+			return;
 		root.screensaver = false;
 		var p = opts ?? ({});
 		root.mode = newMode || "";
