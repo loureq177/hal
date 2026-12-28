@@ -3,30 +3,17 @@
 
 local ui = require("ui")
 local util = require("hyprland.util")
-local bar_bottom = util.bar_bottom()
 
 hl.config({
 	general = {
 		gaps_in = ui.spacing.gaps_in,
-		-- Bar edge: the bar's margin + gap trim on its side, as much inside as outside.
-		gaps_out = {
-			top = ui.spacing.gaps_out + (bar_bottom and 0 or ui.bar.top_gap),
-			right = ui.spacing.gaps_out,
-			bottom = ui.spacing.gaps_out + (bar_bottom and ui.bar.top_gap or 0),
-			left = ui.spacing.gaps_out,
-		},
 		border_size = ui.border.size,
 		col = {
-			active_border = {
-				colors = { ui.colors.accent_blue, ui.colors.accent_purple },
-				angle = 45,
-			},
+			active_border = { colors = { ui.colors.accent_blue, ui.colors.accent_purple }, angle = 45 },
 			inactive_border = ui.colors.border,
 		},
 		resize_on_border = true,
-		snap = {
-			enabled = true,
-		},
+		snap = { enabled = true },
 	},
 	decoration = {
 		rounding = ui.rounding.window,
@@ -37,11 +24,7 @@ hl.config({
 		dim_inactive = false,
 		dim_strength = 0.15,
 		dim_special = ui.opacity.dim_special,
-		shadow = {
-			range = 16,
-			render_power = 4,
-			color = ui.colors.shadow,
-		},
+		shadow = { range = 16, render_power = 4, color = ui.colors.shadow },
 		blur = {
 			passes = 3,
 			-- live (non-xray) blur halves the frame rate on outputs driven through the multi-GPU blit
@@ -50,12 +33,8 @@ hl.config({
 			noise = 0,
 		},
 	},
-	dwindle = {
-		preserve_split = true,
-	},
-	xwayland = {
-		enabled = false,
-	},
+	dwindle = { preserve_split = true },
+	xwayland = { enabled = false },
 	misc = {
 		force_default_wallpaper = 0,
 		disable_hyprland_logo = true,
@@ -68,21 +47,8 @@ hl.config({
 	},
 })
 
--- One tiled window alone fills the screen below the bar; in Focus the bar draws a band joined
--- to it (Bar.qml). Top gap as general's at gaps_out 0.
-if ui.spacing.fill_single then
-	hl.workspace_rule({
-		workspace = "w[tv1]s[false]",
-		gaps_out = {
-			top = bar_bottom and 0 or ui.bar.top_gap,
-			right = 0,
-			bottom = bar_bottom and ui.bar.top_gap or 0,
-			left = 0,
-		},
-		gaps_in = 0,
-		no_shadow = true,
-	})
-end
+-- Outer gaps along the bar edge and single-window fill rule (shared with util.set_bar_position).
+util.apply_bar_gaps(ui)
 
 -- The shell drawers' curve and time, no overshoot (a resizing client would draw
 -- twice). Scaled from ui.animation.duration (300 ms baseline = Hyprland speed 3).
@@ -121,116 +87,73 @@ for _, animation in ipairs({
 	hl.animation(animation)
 end
 
-hl.layer_rule({
-	name = "no-anim-capture",
-	match = { namespace = "^(hyprpicker|selection)$" },
-	no_anim = true,
-})
-hl.layer_rule({
-	name = "no-anim-wallpaper",
-	match = { namespace = "^wallpaper$" },
-	no_anim = true,
-})
-hl.layer_rule({
-	name = "blur-shell-panels",
-	match = { namespace = "^quickshell$" },
-	blur = true,
-	-- the tray's menus, which open from the bar
-	blur_popups = true,
-	-- the shell animates its own panels; Hyprland's fade on top shows the
-	-- card unblurred for a moment and freezes its last frame on the way out
-	no_anim = true,
-	-- above the backdrop dim (max 0.70), below frosted glass (0.78), so only panels get blurred
-	ignore_alpha = 0.72,
-})
+for _, rule in ipairs({
+	{ name = "no-anim-capture", match = { namespace = "^(hyprpicker|selection)$" }, no_anim = true },
+	{ name = "no-anim-wallpaper", match = { namespace = "^wallpaper$" }, no_anim = true },
+	-- Shell animates its own panels; ignore_alpha (0.72) sits above backdrop dim (<=0.70) and below frosted glass (0.78).
+	{
+		name = "blur-shell-panels",
+		match = { namespace = "^quickshell$" },
+		blur = true,
+		blur_popups = true,
+		no_anim = true,
+		ignore_alpha = 0.72,
+	},
+}) do
+	hl.layer_rule(rule)
+end
 
--- Window rules. The special workspaces' own are in specials.lua.
--- Catch-all rules first so specific rules below override them cleanly.
-
-hl.window_rule({
-	name = "suppress-maximize-events",
-	match = { class = ".*" },
-	suppress_event = "maximize",
-})
-
-hl.window_rule({
-	name = "idle-inhibit-fullscreen",
-	match = { class = ".*" },
-	idle_inhibit = "fullscreen",
-})
-
--- Floating windows stay within the usable space below the bar (apply-ui bar.offset,
--- plus outer gaps and borders on both sides).
-hl.window_rule({
-	name = "max-floating-size",
-	match = { float = true, fullscreen = false },
-	max_size = string.format(
-		"monitor_w-%d monitor_h-%d",
-		2 * ui.spacing.gaps_out + 2 * ui.border.size,
-		ui.bar.offset + 2 * ui.spacing.gaps_out + 2 * ui.border.size
-	),
-})
-
-hl.window_rule({
-	name = "picture-in-picture",
-	match = { title = "^(Picture-in-Picture)$" },
-	float = true,
-	pin = true,
-	idle_inhibit = "always",
-})
-
-hl.window_rule({
-	name = "webcam-overlay",
-	match = { title = "^(WebcamOverlay)$" },
-	float = true,
-	pin = true,
-	no_initial_focus = true,
-	no_dim = true,
-	no_anim = true,
-})
-
-hl.window_rule({
-	-- Steam places its toasts by X11 coordinates, which xwayland-satellite
-	-- drops, so without this they float in the middle of the screen.
-	name = "steam-toasts",
-	match = { class = "^(steam)$", title = "^(notificationtoasts_.*)$" },
-	float = true,
-	pin = true,
-	move = string.format(
-		"monitor_w-window_w-%d monitor_h-window_h-%d",
-		ui.spacing.gaps_out,
-		ui.spacing.gaps_out
-	),
-	no_initial_focus = true,
-	no_dim = true,
-})
-
-hl.window_rule({
-	-- The screenshot editor: over the desktop, big enough to see the detail being drawn on.
-	name = "screenshot-editor",
-	match = { class = "^(com.gabm.satty)$" },
-	float = true,
-	size = "monitor_w*0.8 monitor_h*0.8",
-	center = true,
-})
-
-hl.window_rule({
-	-- Small tools and the file picker; GNOME's apps tile like the rest.
-	name = "small-tools",
-	match = { class = "^(org.gnome.Calculator|xdg-desktop-portal-gtk)$" },
-	float = true,
-	center = true,
-})
-
-hl.window_rule({
-	-- Hyprland's screen-share picker floats pinned above special workspaces so
-	-- opening it over Teams or another special app doesn't dismiss the special.
-	name = "share-picker",
-	match = { class = "^(hyprland-share-picker)$" },
-	float = true,
-	center = true,
-	pin = true,
-})
+-- Window rules (specials live in specials.lua). Catch-all rules MUST come first so specific rules override cleanly.
+local gap = ui.spacing.gaps_out
+local pad = 2 * (gap + ui.border.size)
+for _, rule in ipairs({
+	{ name = "suppress-maximize-events", match = { class = ".*" }, suppress_event = "maximize" },
+	{ name = "idle-inhibit-fullscreen", match = { class = ".*" }, idle_inhibit = "fullscreen" },
+	-- Floating windows stay within usable space below the bar (bar.offset + outer gaps + borders).
+	{
+		name = "max-floating-size",
+		match = { float = true, fullscreen = false },
+		max_size = string.format("monitor_w-%d monitor_h-%d", pad, ui.bar.offset + pad),
+	},
+	{
+		name = "picture-in-picture",
+		match = { title = "^(Picture-in-Picture)$" },
+		float = true,
+		pin = true,
+		idle_inhibit = "always",
+	},
+	{
+		name = "webcam-overlay",
+		match = { title = "^(WebcamOverlay)$" },
+		float = true,
+		pin = true,
+		no_initial_focus = true,
+		no_dim = true,
+		no_anim = true,
+	},
+	-- Steam places toasts by X11 coordinates, which xwayland-satellite drops.
+	{
+		name = "steam-toasts",
+		match = { class = "^(steam)$", title = "^(notificationtoasts_.*)$" },
+		float = true,
+		pin = true,
+		move = string.format("monitor_w-window_w-%d monitor_h-window_h-%d", gap, gap),
+		no_initial_focus = true,
+		no_dim = true,
+	},
+	{
+		name = "screenshot-editor",
+		match = { class = "^(com.gabm.satty)$" },
+		float = true,
+		size = "monitor_w*0.8 monitor_h*0.8",
+		center = true,
+	},
+	{ name = "small-tools", match = { class = "^(org.gnome.Calculator|xdg-desktop-portal-gtk)$" }, float = true, center = true },
+	-- Pinned above special workspaces so opening it over a special app doesn't dismiss the special.
+	{ name = "share-picker", match = { class = "^(hyprland-share-picker)$" }, float = true, center = true, pin = true },
+}) do
+	hl.window_rule(rule)
+end
 
 -- Keep focus on floating Bitwarden popouts (unlock/passkeys) under follow_mouse.
 hl.on("window.open", function(w)

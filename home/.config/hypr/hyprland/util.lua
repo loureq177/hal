@@ -66,33 +66,41 @@ function M.bar_bottom()
 	return bar_is_bottom
 end
 
--- Live-updates bar edge cache and outer gaps when Settings flips top/bottom bar position.
-function M.set_bar_position(pos)
-	bar_is_bottom = pos == "bottom"
-	local ok, ui = pcall(require, "ui")
-	if not ok or type(ui) ~= "table" then
-		return
+function M.file_exists(path)
+	local f = io.open(path)
+	if f == nil then
+		return false
 	end
-	local g = ui.spacing.gaps_out
-	local edge = g + ui.bar.top_gap
+	f:close()
+	return true
+end
+
+-- Applies bar-edge outer gaps and single-window fill rule for the current bar position.
+function M.apply_bar_gaps(ui)
+	local bottom = M.bar_bottom()
+	local g, top_gap = ui.spacing.gaps_out, ui.bar.top_gap
+	local edge = g + top_gap
 	hl.config({
 		general = {
-			gaps_out = bar_is_bottom and { top = g, right = g, bottom = edge, left = g }
-				or { top = edge, right = g, bottom = g, left = g },
+			gaps_out = { top = bottom and g or edge, right = g, bottom = bottom and edge or g, left = g },
 		},
 	})
 	if ui.spacing.fill_single then
 		hl.workspace_rule({
 			workspace = "w[tv1]s[false]",
-			gaps_out = {
-				top = bar_is_bottom and 0 or ui.bar.top_gap,
-				right = 0,
-				bottom = bar_is_bottom and ui.bar.top_gap or 0,
-				left = 0,
-			},
+			gaps_out = { top = bottom and 0 or top_gap, right = 0, bottom = bottom and top_gap or 0, left = 0 },
 			gaps_in = 0,
 			no_shadow = true,
 		})
+	end
+end
+
+-- Live-updates bar edge cache and outer gaps when Settings flips top/bottom bar position.
+function M.set_bar_position(pos)
+	bar_is_bottom = pos == "bottom"
+	local ok, ui = pcall(require, "ui")
+	if ok and type(ui) == "table" then
+		M.apply_bar_gaps(ui)
 	end
 end
 
@@ -109,35 +117,42 @@ function M.refresh_pointer()
 	hl.config({ input = { follow_mouse = was } })
 end
 
+function M.has_exclusive_layer()
+	for _, l in ipairs(hl.get_layers() or {}) do
+		if l.keyboard_interactivity == 1 then
+			return true
+		end
+	end
+	return false
+end
+
+-- Runs `fn` once no layer holds exclusive keyboard focus (a closing panel releases it a frame later).
+function M.when_keyboard_free(fn, tries)
+	tries = tries or 30
+	if M.has_exclusive_layer() then
+		if tries > 0 then
+			hl.timer(function()
+				M.when_keyboard_free(fn, tries - 1)
+			end, { timeout = 10, type = "oneshot" })
+		end
+		return
+	end
+	fn()
+end
+
 -- Focuses window `address` once no layer holds the keyboard: Hyprland refuses it the focus till
 -- then, and a closing panel lets go a frame or two after it was told.
 function M.focus_when_free(address, tries)
-	tries = tries or 30
-	for _, l in ipairs(hl.get_layers() or {}) do
-		if l.keyboard_interactivity == 1 then
-			if tries > 0 then
-				hl.timer(function()
-					M.focus_when_free(address, tries - 1)
-				end, { timeout = 10, type = "oneshot" })
-			end
-			return
-		end
-	end
-	hl.dispatch(hl.dsp.focus({ window = "address:" .. address }))
+	M.when_keyboard_free(function()
+		hl.dispatch(hl.dsp.focus({ window = "address:" .. address }))
+	end, tries)
 end
 
--- Focuses a mapped window matching `app_class`, preferring one whose title contains `title_hint`
--- (and non-special workspaces over special ones) when multiple windows share the class.
-function M.focus_app(app_class, title_hint)
-	local cls = type(app_class) == "string" and app_class:lower() or ""
-	if cls == "" then
-		return
-	end
+local function best_window(match_fn, title_hint)
 	local hint = type(title_hint) == "string" and title_hint:lower() or ""
 	local best, best_rank, best_age = nil, -1, math.huge
 	for _, w in ipairs(hl.get_windows({ mapped = true }) or {}) do
-		local wcls = type(w.class) == "string" and w.class:lower() or ""
-		if wcls == cls then
+		if match_fn(w) then
 			local special = w.workspace ~= nil and w.workspace.special
 			local title_hit = hint ~= "" and type(w.title) == "string" and w.title:lower():find(hint, 1, true) ~= nil
 			local rank = (special and 0 or 2) + (title_hit and 1 or 0)
@@ -147,6 +162,19 @@ function M.focus_app(app_class, title_hint)
 			end
 		end
 	end
+	return best
+end
+
+-- Focuses a mapped window matching `app_class`, preferring one whose title contains `title_hint`
+-- (and non-special workspaces over special ones) when multiple windows share the class.
+function M.focus_app(app_class, title_hint)
+	local cls = type(app_class) == "string" and app_class:lower() or ""
+	if cls == "" then
+		return
+	end
+	local best = best_window(function(w)
+		return type(w.class) == "string" and w.class:lower() == cls
+	end, title_hint)
 	if best ~= nil then
 		hl.dispatch(hl.dsp.focus({ window = best }))
 		return
@@ -161,19 +189,9 @@ function M.focus_pid(pid, title_hint)
 	if target == nil then
 		return
 	end
-	local hint = type(title_hint) == "string" and title_hint:lower() or ""
-	local best, best_rank, best_age = nil, -1, math.huge
-	for _, w in ipairs(hl.get_windows({ mapped = true }) or {}) do
-		if tostring(w.pid or "") == target then
-			local special = w.workspace ~= nil and w.workspace.special
-			local title_hit = hint ~= "" and type(w.title) == "string" and w.title:lower():find(hint, 1, true) ~= nil
-			local rank = (special and 0 or 2) + (title_hit and 1 or 0)
-			local age = type(w.focus_history_id) == "number" and w.focus_history_id or math.huge
-			if rank > best_rank or (rank == best_rank and age < best_age) then
-				best, best_rank, best_age = w, rank, age
-			end
-		end
-	end
+	local best = best_window(function(w)
+		return tostring(w.pid or "") == target
+	end, title_hint)
 	if best ~= nil and type(best.address) == "string" and best.address ~= "" then
 		M.focus_when_free(best.address)
 	end

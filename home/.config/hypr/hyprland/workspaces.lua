@@ -62,11 +62,25 @@ function M.create(env)
 		return parked
 	end
 
+	local function is_live_monitor(m, include_parked)
+		return m.name ~= "FALLBACK" and m.enabled ~= false and (include_parked or m.name ~= parked)
+	end
+
 	local function monitor_output(m)
 		if m.description ~= nil and m.description ~= "" then
 			return "desc:" .. m.description
 		end
 		return m.name
+	end
+
+	local function active_outputs_of(monitors, include_parked)
+		local out = {}
+		for _, m in ipairs(monitors) do
+			if is_live_monitor(m, include_parked) then
+				table.insert(out, monitor_output(m))
+			end
+		end
+		return out
 	end
 
 	local function layout_key(outputs)
@@ -89,14 +103,13 @@ function M.create(env)
 		return tonumber(x), tonumber(y)
 	end
 
-	local function rects_overlap(ax, ay, aw, ah, bx, by, bw, bh)
-		return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+	local function rects_overlap(a, b)
+		return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
 	end
 
-	local function rects_touch(ax, ay, aw, ah, bx, by, bw, bh)
-		local side = (ax + aw == bx or bx + bw == ax) and ay < by + bh and by < ay + ah
-		local stacked = (ay + ah == by or by + bh == ay) and ax < bx + bw and bx < ax + aw
-		return side or stacked
+	local function rects_touch(a, b)
+		return ((a.x + a.w == b.x or b.x + b.w == a.x) and a.y < b.y + b.h and b.y < a.y + a.h)
+			or ((a.y + a.h == b.y or b.y + b.h == a.y) and a.x < b.x + b.w and b.x < a.x + a.w)
 	end
 
 	-- A layout is valid iff no two monitors overlap and every monitor is reachable from every
@@ -107,27 +120,21 @@ function M.create(env)
 			return true
 		end
 		for i = 1, n - 1 do
-			local a = rects[i]
 			for j = i + 1, n do
-				local b = rects[j]
-				if rects_overlap(a.x, a.y, a.w, a.h, b.x, b.y, b.w, b.h) then
+				if rects_overlap(rects[i], rects[j]) then
 					return false
 				end
 			end
 		end
-		local seen, queue, count = { [1] = true }, { 1 }, 1
-		local head = 1
+		local seen, queue, count, head = { [1] = true }, { 1 }, 1, 1
 		while head <= #queue do
 			local cur = rects[queue[head]]
 			head = head + 1
 			for j = 1, n do
-				if not seen[j] then
-					local b = rects[j]
-					if rects_touch(cur.x, cur.y, cur.w, cur.h, b.x, b.y, b.w, b.h) then
-						seen[j] = true
-						count = count + 1
-						table.insert(queue, j)
-					end
+				if not seen[j] and rects_touch(cur, rects[j]) then
+					seen[j] = true
+					count = count + 1
+					table.insert(queue, j)
 				end
 			end
 		end
@@ -209,30 +216,65 @@ function M.create(env)
 		})
 	end
 
+	-- Validates that `monitors` (plus optional `opts.anchor = { mon, pos }`) form a gap-free,
+	-- overlap-free layout under `planned` positions (falling back to live x/y unless `opts.planned_only`).
+	local function validate_layout_rects(monitors, planned, saved, opts)
+		opts = opts or {}
+		local rects, matched, skip_name = {}, 0, nil
+		if opts.anchor ~= nil then
+			local mon, pos = opts.anchor.mon, opts.anchor.pos
+			if mon == nil then
+				return true
+			end
+			local tx, ty = parse_pos(pos)
+			if tx == nil then
+				return true
+			end
+			local tw, th = planned_size(mon, saved)
+			table.insert(rects, { x = tx, y = ty, w = tw, h = th })
+			skip_name = mon.name
+		elseif opts.strict and (planned == nil or next(planned) == nil) then
+			return false
+		end
+		for _, m in ipairs(monitors) do
+			if m.name ~= skip_name and is_live_monitor(m, true) then
+				local px, py = parse_pos(planned and planned[monitor_output(m)])
+				if px ~= nil and py ~= nil then
+					matched = matched + 1
+				end
+				local mx = px ~= nil and px or (not opts.planned_only and m.x or nil)
+				local my = py ~= nil and py or (not opts.planned_only and m.y or nil)
+				if mx ~= nil and my ~= nil and mx > -10000 then
+					local mw, mh = planned_size(m, saved)
+					table.insert(rects, { x = mx, y = my, w = mw, h = mh })
+				elseif opts.strict then
+					return false
+				end
+			end
+		end
+		if opts.strict then
+			return matched > 0 and #rects >= 2 and rects_valid(rects)
+		end
+		if opts.planned_only and #rects ~= #monitors then
+			return true
+		end
+		return rects_valid(rects)
+	end
+
 	function S.init_rules()
 		local saved_at_start = load_displays()
 		local active_monitors, active_outputs = {}, {}
 		for _, m in ipairs(api.get_monitors()) do
 			local out = monitor_output(m)
 			local disabled = saved_at_start[out] and saved_at_start[out].disabled == true
-			if m.name ~= "FALLBACK" and m.enabled ~= false and not disabled and (m.x == nil or m.x > -10000) then
+			if is_live_monitor(m, true) and not disabled and (m.x == nil or m.x > -10000) then
 				table.insert(active_monitors, m)
 				table.insert(active_outputs, out)
 			end
 		end
 		local layout = saved_positions_for(saved_at_start, active_outputs)
-		if next(layout) ~= nil then
-			local rects = {}
-			for _, m in ipairs(active_monitors) do
-				local x, y = parse_pos(layout[monitor_output(m)])
-				if x ~= nil and y ~= nil then
-					local w, h = planned_size(m, saved_at_start)
-					table.insert(rects, { x = x, y = y, w = w, h = h })
-				end
-			end
-			if #rects == #active_monitors and not rects_valid(rects) then
-				layout = {}
-			end
+		if next(layout) ~= nil and not validate_layout_rects(active_monitors, layout, saved_at_start, { planned_only = true }) then
+			layout = {}
 		end
 		local listed = {}
 		if laptop then
@@ -283,7 +325,7 @@ function M.create(env)
 	local function externals()
 		local p, out = panel(), {}
 		for _, m in ipairs(api.get_monitors()) do
-			if m.name ~= "FALLBACK" and m.enabled ~= false and (p == nil or m.name ~= p.name) then
+			if is_live_monitor(m, true) and (p == nil or m.name ~= p.name) then
 				table.insert(out, m)
 			end
 		end
@@ -402,41 +444,27 @@ function M.create(env)
 	-- Nearest active monitor in 2D direction `dir` from `from`, matching the display arrangement.
 	-- `rx, ry` (window center or cursor) picks between side-by-side monitors above/below.
 	local function neighbor_monitor(from, dir, rx, ry)
-		if from == nil then
+		if from == nil or entry_side[dir] == nil then
 			return nil
 		end
 		local fw, fh = util.logical_size(from)
-		local fx, fy = from.x, from.y
-		local cx = rx or (fx + fw / 2)
-		local cy = ry or (fy + fh / 2)
+		local horiz = dir == "left" or dir == "right"
+		local neg = dir == "left" or dir == "up"
+		local fp, fs = horiz and from.x or from.y, horiz and fw or fh
+		local fo, fos = horiz and from.y or from.x, horiz and fh or fw
+		local co = horiz and (ry or (from.y + fh / 2)) or (rx or (from.x + fw / 2))
 		local best, best_gap, best_dist, best_center
 		for _, m in ipairs(api.get_monitors()) do
-			if m.name ~= from.name and m.name ~= "FALLBACK" and m.name ~= parked and m.enabled ~= false then
+			if m.name ~= from.name and is_live_monitor(m) then
 				local mw, mh = util.logical_size(m)
-				local mx, my = m.x, m.y
-				local gap, overlap, dist, cdist
-				if dir == "left" and mx + mw <= fx + 4 then
-					overlap = math.min(my + mh, fy + fh) - math.max(my, fy)
-					gap = math.max(0, fx - (mx + mw))
-					dist = cy < my and (my - cy) or cy > my + mh and (cy - (my + mh)) or 0
-					cdist = math.abs((my + mh / 2) - cy)
-				elseif dir == "right" and mx >= fx + fw - 4 then
-					overlap = math.min(my + mh, fy + fh) - math.max(my, fy)
-					gap = math.max(0, mx - (fx + fw))
-					dist = cy < my and (my - cy) or cy > my + mh and (cy - (my + mh)) or 0
-					cdist = math.abs((my + mh / 2) - cy)
-				elseif dir == "up" and my + mh <= fy + 4 then
-					overlap = math.min(mx + mw, fx + fw) - math.max(mx, fx)
-					gap = math.max(0, fy - (my + mh))
-					dist = cx < mx and (mx - cx) or cx > mx + mw and (cx - (mx + mw)) or 0
-					cdist = math.abs((mx + mw / 2) - cx)
-				elseif dir == "down" and my >= fy + fh - 4 then
-					overlap = math.min(mx + mw, fx + fw) - math.max(mx, fx)
-					gap = math.max(0, my - (fy + fh))
-					dist = cx < mx and (mx - cx) or cx > mx + mw and (cx - (mx + mw)) or 0
-					cdist = math.abs((mx + mw / 2) - cx)
-				end
-				if overlap ~= nil and overlap > 0 then
+				local mp, ms = horiz and m.x or m.y, horiz and mw or mh
+				local mo, mos = horiz and m.y or m.x, horiz and mh or mw
+				local sep = neg and (fp - (mp + ms)) or (mp - (fp + fs))
+				local overlap = math.min(mo + mos, fo + fos) - math.max(mo, fo)
+				if sep >= -4 and overlap > 0 then
+					local gap = math.max(0, sep)
+					local dist = co < mo and (mo - co) or co > mo + mos and (co - (mo + mos)) or 0
+					local cdist = math.abs((mo + mos / 2) - co)
 					local better = best == nil
 						or gap < best_gap
 						or (gap == best_gap and dist < best_dist)
@@ -512,17 +540,8 @@ function M.create(env)
 		depth = type(depth) == "number" and depth or 0
 		syncing = true
 		local current = api.get_active_workspace()
-		local workspaces, own, taken = row(), {}, taken_ids()
-		for _, ws in ipairs(workspaces) do
-			if
-				current ~= nil
-				and current.monitor ~= nil
-				and ws.monitor ~= nil
-				and ws.monitor.name == current.monitor.name
-			then
-				table.insert(own, ws)
-			end
-		end
+		local workspaces, taken = row(), taken_ids()
+		local own = (current ~= nil and current.monitor ~= nil) and own_workspaces(workspaces, current.monitor.name) or {}
 		local first, second = own[1], own[2]
 		local by_id = current ~= nil and first ~= nil and first.id == current.id and (first.windows or 0) > 0
 		if by_id then
@@ -561,15 +580,9 @@ function M.create(env)
 		end
 		syncing = true
 		local current = api.get_active_workspace()
-		local own_first = nil
-		if current ~= nil and current.monitor ~= nil then
-			for _, ws in ipairs(workspaces) do
-				if ws.monitor ~= nil and ws.monitor.name == current.monitor.name then
-					own_first = ws
-					break
-				end
-			end
-		end
+		local own_first = (current ~= nil and current.monitor ~= nil)
+				and own_workspaces(workspaces, current.monitor.name)[1]
+			or nil
 		local reserve_before = current ~= nil
 			and own_first ~= nil
 			and own_first.id == current.id
@@ -586,13 +599,15 @@ function M.create(env)
 			end
 			next_id = next_id + 1
 		end
+		local function move_id(from, to)
+			used[from], used[to] = nil, true
+			api.dispatch(api.dsp.workspace.change_id({ workspace = from, id = to }))
+		end
 		-- Direct moves first when the target is free (no temp ids in normal downward compaction).
 		local remaining = {}
 		for _, m in ipairs(moves) do
 			if not used[m.want] then
-				used[m.from] = nil
-				used[m.want] = true
-				api.dispatch(api.dsp.workspace.change_id({ workspace = m.from, id = m.want }))
+				move_id(m.from, m.want)
 			else
 				table.insert(remaining, m)
 			end
@@ -608,17 +623,13 @@ function M.create(env)
 					while used[tmp] do
 						tmp = tmp + 1
 					end
-					used[m.from] = nil
-					used[tmp] = true
-					api.dispatch(api.dsp.workspace.change_id({ workspace = m.from, id = tmp }))
+					move_id(m.from, tmp)
 					m.from = tmp
 				end
 			end
 			for _, m in ipairs(remaining) do
 				if not used[m.want] then
-					used[m.from] = nil
-					used[m.want] = true
-					api.dispatch(api.dsp.workspace.change_id({ workspace = m.from, id = m.want }))
+					move_id(m.from, m.want)
 				end
 			end
 		end
@@ -630,7 +641,7 @@ function M.create(env)
 	local function live_monitors()
 		local by_name, target = {}, nil
 		for _, m in ipairs(api.get_monitors()) do
-			if m.name ~= "FALLBACK" and m.name ~= parked and m.enabled ~= false then
+			if is_live_monitor(m) then
 				by_name[m.name] = m
 				if target == nil or m.focused then
 					target = m
@@ -690,58 +701,6 @@ function M.create(env)
 		lid_watch:set_enabled(false)
 	end
 
-	-- Checks whether placing `target_mon` at `pos` alongside `peers` (using each peer's planned
-	-- `planned[output]` position when moving together, else live x/y) has zero overlaps and zero gaps.
-	local function layout_valid(target_mon, pos, peers, planned, saved)
-		if target_mon == nil then
-			return true
-		end
-		local tx, ty = parse_pos(pos)
-		if tx == nil then
-			return true
-		end
-		local tw, th = planned_size(target_mon, saved)
-		local rects = { { x = tx, y = ty, w = tw, h = th } }
-		for _, m in ipairs(peers) do
-			if m.name ~= target_mon.name and m.name ~= "FALLBACK" and m.enabled ~= false then
-				local out = monitor_output(m)
-				local px, py = parse_pos(planned and planned[out])
-				local mx = px ~= nil and px or m.x
-				local my = py ~= nil and py or m.y
-				if mx ~= nil and my ~= nil and mx > -10000 then
-					local mw, mh = planned_size(m, saved)
-					table.insert(rects, { x = mx, y = my, w = mw, h = mh })
-				end
-			end
-		end
-		return rects_valid(rects)
-	end
-
-	-- Validates a saved multi-monitor layout over `peers` (desktops or clamshell with >=2 externals).
-	local function peers_layout_valid(peers, planned, saved)
-		if planned == nil or next(planned) == nil then
-			return false
-		end
-		local rects, matched = {}, 0
-		for _, m in ipairs(peers) do
-			if m.name ~= "FALLBACK" and m.enabled ~= false then
-				local out = monitor_output(m)
-				local px, py = parse_pos(planned[out])
-				if px ~= nil and py ~= nil then
-					matched = matched + 1
-				end
-				local mx = px ~= nil and px or m.x
-				local my = py ~= nil and py or m.y
-				if mx == nil or my == nil or mx <= -10000 then
-					return false
-				end
-				local mw, mh = planned_size(m, saved)
-				table.insert(rects, { x = mx, y = my, w = mw, h = mh })
-			end
-		end
-		return matched > 0 and #rects >= 2 and rects_valid(rects)
-	end
-
 	local function apply_peers_layout(peers, layout, lkey, saved)
 		if lkey ~= applied_layout then
 			for _, m in ipairs(peers) do
@@ -755,6 +714,19 @@ function M.create(env)
 		applied_layout = lkey
 	end
 
+	-- Applies a saved multi-monitor layout over `peers` (desktops or clamshell with >=2 externals).
+	local function sync_peers_layout(peers, saved)
+		local active_outputs = active_outputs_of(peers, true)
+		if #active_outputs >= 2 then
+			local layout = saved_positions_for(saved, active_outputs)
+			if validate_layout_rects(peers, layout, saved, { strict = true }) then
+				apply_peers_layout(peers, layout, layout_key(active_outputs), saved)
+				return
+			end
+		end
+		applied_layout = nil
+	end
+
 	-- Never strand the session with zero visible screens when the last active monitor is unplugged.
 	local function ensure_visible_monitor(saved, closed)
 		local b = built_in()
@@ -763,7 +735,7 @@ function M.create(env)
 		end
 		local visible = {}
 		for _, m in ipairs(api.get_monitors()) do
-			if m.name ~= "FALLBACK" and m.enabled ~= false and not (is_panel_mon(m) and closed) then
+			if is_live_monitor(m, true) and not (is_panel_mon(m) and closed) then
 				table.insert(visible, m)
 			end
 		end
@@ -783,16 +755,9 @@ function M.create(env)
 				end
 			end
 		end
-		local to_wake = {}
-		if closed and disabled_ext[1] ~= nil then
-			to_wake = disabled_ext
-		else
-			for _, m in ipairs(disabled_ext) do
-				table.insert(to_wake, m)
-			end
-			if disabled_panel ~= nil then
-				table.insert(to_wake, disabled_panel)
-			end
+		local to_wake = disabled_ext
+		if not (closed and disabled_ext[1] ~= nil) and disabled_panel ~= nil then
+			table.insert(to_wake, disabled_panel)
 		end
 		if to_wake[1] == nil then
 			return false
@@ -824,24 +789,7 @@ function M.create(env)
 		end
 		local b = built_in()
 		if b == nil then
-			local others = externals()
-			local active_outputs = {}
-			for _, m in ipairs(others) do
-				if m.enabled ~= false then
-					table.insert(active_outputs, monitor_output(m))
-				end
-			end
-			if #active_outputs >= 2 then
-				local layout = saved_positions_for(saved, active_outputs)
-				local lkey = layout_key(active_outputs)
-				if peers_layout_valid(others, layout, saved) then
-					apply_peers_layout(others, layout, lkey, saved)
-				else
-					applied_layout = nil
-				end
-			else
-				applied_layout = nil
-			end
+			sync_peers_layout(externals(), saved)
 			if adopted then
 				S.compact()
 			end
@@ -849,41 +797,26 @@ function M.create(env)
 		end
 		local p, others = panel(), externals()
 		local is_parked = closed and others[1] ~= nil
-		local b_out = p ~= nil and monitor_output(p) or b.output
-		local active_outputs = {}
-		for _, m in ipairs(others) do
-			if m.enabled ~= false then
-				table.insert(active_outputs, monitor_output(m))
-			end
-		end
-		if not is_parked then
-			table.insert(active_outputs, b_out)
-		end
-		local layout = saved_positions_for(saved, active_outputs)
-		local lkey = #active_outputs >= 2 and layout_key(active_outputs) or nil
 		local position
-		local apply_layout_peers = false
 		if is_parked then
 			position = PARKED
-			if #active_outputs >= 2 and peers_layout_valid(others, layout, saved) then
-				apply_layout_peers = true
-			end
+			sync_peers_layout(others, saved)
 		else
+			local b_out = p ~= nil and monitor_output(p) or b.output
+			local active_outputs = active_outputs_of(others, true)
+			table.insert(active_outputs, b_out)
+			local layout = saved_positions_for(saved, active_outputs)
 			local saved_pos = layout[b_out] or layout[b.output]
 			local default_pos = panel_position()
-			if saved_pos ~= nil and layout_valid(p, saved_pos, others, layout, saved) then
+			if saved_pos ~= nil and validate_layout_rects(others, layout, saved, { anchor = { mon = p, pos = saved_pos } }) then
 				position = saved_pos
-				apply_layout_peers = true
-			elseif layout_valid(p, default_pos, others, nil, saved) then
-				position = default_pos
+				apply_peers_layout(others, layout, layout_key(active_outputs), saved)
 			else
-				position = "auto"
+				applied_layout = nil
+				position = validate_layout_rects(others, nil, saved, { anchor = { mon = p, pos = default_pos } })
+						and default_pos
+					or "auto"
 			end
-		end
-		if apply_layout_peers then
-			apply_peers_layout(others, layout, lkey, saved)
-		else
-			applied_layout = nil
 		end
 		if position ~= applied then
 			applied = position
@@ -1006,20 +939,18 @@ function M.create(env)
 	function S.wake(cycle, closed_override)
 		S.place(closed_override)
 		nudge_focus()
-		if cycle then
-			one_by_one(external_names(), function(name)
-				dpms("off", name)
-				api.timer(function()
-					dpms("on", name)
-					nudge_focus()
-				end, { timeout = 800, type = "oneshot" })
-			end)
-		else
-			one_by_one(external_names(), function(name)
+		one_by_one(external_names(), function(name)
+			local function on()
 				dpms("on", name)
 				nudge_focus()
-			end)
-		end
+			end
+			if cycle then
+				dpms("off", name)
+				api.timer(on, { timeout = 800, type = "oneshot" })
+			else
+				on()
+			end
+		end)
 	end
 
 	-- Taken out of displays.lua: a reload leaves a screen under the catch-all rule as it was.
@@ -1028,13 +959,7 @@ function M.create(env)
 			return
 		end
 		local saved = load_displays()
-		local active_outputs = {}
-		for _, m in ipairs(api.get_monitors()) do
-			if m.name ~= "FALLBACK" and m.enabled ~= false and m.name ~= parked then
-				table.insert(active_outputs, monitor_output(m))
-			end
-		end
-		local layout = saved_positions_for(saved, active_outputs)
+		local layout = saved_positions_for(saved, active_outputs_of(api.get_monitors()))
 		applied_layout = nil
 		if laptop and output == laptop.output then
 			local pos = parked ~= nil and PARKED or (layout[output] or panel_position())
@@ -1050,7 +975,7 @@ function M.create(env)
 	function S.spread()
 		local screens, held = {}, {}
 		for _, m in ipairs(api.get_monitors()) do
-			if m.name ~= "FALLBACK" and m.name ~= parked then
+			if is_live_monitor(m) then
 				table.insert(screens, m)
 				held[m.name] = {}
 			end
@@ -1221,6 +1146,40 @@ function M.create(env)
 		api.dispatch(api.dsp.focus({ workspace = id }))
 	end
 
+	-- Resolves the next workspace (or neighbor monitor when it has none) in 2D direction `dir`,
+	-- plus context for allocating a new workspace on an outer horizontal edge.
+	local function resolve_target(win, dir)
+		local workspaces, i = here()
+		if i == nil then
+			return nil
+		end
+		local current = workspaces[i]
+		local mon = current.monitor
+		local horiz = dir == "left" or dir == "right"
+		local own, own_i = {}, nil
+		if mon ~= nil then
+			own, own_i = own_workspaces(workspaces, mon.name, current.id)
+		end
+		local target = (horiz and own_i ~= nil) and own[own_i + (dir == "left" and -1 or 1)] or nil
+		local neighbor = nil
+		if target == nil then
+			local rx, ry = reference_point(win)
+			neighbor = neighbor_monitor(mon, dir, rx, ry)
+			if neighbor ~= nil then
+				target = visible_workspace_of(neighbor, workspaces)
+			end
+		end
+		return {
+			target = target,
+			neighbor = neighbor,
+			horiz = horiz,
+			workspaces = workspaces,
+			current = current,
+			own = own,
+			mon = mon,
+		}
+	end
+
 	-- Focus in 2D: within workspace first; horizontally walks the monitor's own workspaces before
 	-- crossing to the adjacent monitor in `dir`; vertically crosses directly to the monitor above/below;
 	-- on an outer left/right edge creates a new workspace on the same monitor if non-empty.
@@ -1235,37 +1194,16 @@ function M.create(env)
 			api.dispatch(api.dsp.focus({ window = beside }))
 			return
 		end
-		local workspaces, i = here()
-		if i == nil then
+		local r = resolve_target(win, dir)
+		if r == nil then
 			return
 		end
-		local current = workspaces[i]
-		local mon = current.monitor
-		local horiz = dir == "left" or dir == "right"
-		local own, own_i = {}, nil
-		if mon ~= nil then
-			own, own_i = own_workspaces(workspaces, mon.name, current.id)
-		end
-		if horiz and own_i ~= nil then
-			local target = own[own_i + (dir == "left" and -1 or 1)]
-			if target ~= nil then
-				focus_workspace(target.id)
-				return
-			end
-		end
-		local rx, ry = reference_point(win)
-		local neighbor = neighbor_monitor(mon, dir, rx, ry)
-		if neighbor ~= nil then
-			local target = visible_workspace_of(neighbor, workspaces)
-			if target ~= nil then
-				focus_workspace(target.id)
-			else
-				api.dispatch(api.dsp.focus({ monitor = neighbor.name }))
-			end
-			return
-		end
-		if horiz and (current.windows or 0) > 0 then
-			focus_workspace(new_on_monitor(workspaces, own, mon, dir))
+		if r.target ~= nil then
+			focus_workspace(r.target.id)
+		elseif r.neighbor ~= nil then
+			api.dispatch(api.dsp.focus({ monitor = r.neighbor.name }))
+		elseif r.horiz and (r.current.windows or 0) > 0 then
+			focus_workspace(new_on_monitor(r.workspaces, r.own, r.mon, dir))
 		end
 	end
 
@@ -1298,36 +1236,18 @@ function M.create(env)
 			api.dispatch(api.dsp.window.swap({ direction = dir }))
 			return
 		end
-		local workspaces, i = here()
-		if win == nil or i == nil then
+		if win == nil then
 			return
 		end
-		local current = workspaces[i]
-		local mon = current.monitor
-		local horiz = dir == "left" or dir == "right"
-		local own, own_i = {}, nil
-		if mon ~= nil then
-			own, own_i = own_workspaces(workspaces, mon.name, current.id)
-		end
-		local target
-		if horiz and own_i ~= nil then
-			target = own[own_i + (dir == "left" and -1 or 1)]
-		end
-		if target == nil then
-			local rx, ry = reference_point(win)
-			local neighbor = neighbor_monitor(mon, dir, rx, ry)
-			if neighbor ~= nil then
-				target = visible_workspace_of(neighbor, workspaces)
-			end
-		end
-		if target ~= nil then
-			aim_cursor_at_entry(target, dir)
-			move(win, target.id)
+		local r = resolve_target(win, dir)
+		if r == nil then
 			return
 		end
-		if horiz and (current.windows or 0) > 1 then
-			local id = new_on_monitor(workspaces, own, mon, dir)
-			move(win, id)
+		if r.target ~= nil then
+			aim_cursor_at_entry(r.target, dir)
+			move(win, r.target.id)
+		elseif r.horiz and (r.current.windows or 0) > 1 then
+			move(win, new_on_monitor(r.workspaces, r.own, r.mon, dir))
 		end
 	end
 
@@ -1383,16 +1303,16 @@ function M.create(env)
 		local mw, mh = util.logical_size(m)
 		local r = type(m.reserved) == "table" and m.reserved or {}
 		local g = api.get_config("general.gaps_out")
+		local gn = tonumber(g) or 0
+		local function gap(side)
+			return type(g) == "table" and (g[side] or 0) or gn
+		end
 		local b = tonumber(api.get_config("general.border_size")) or 0
-		local gt = type(g) == "table" and (g.top or 0) or (tonumber(g) or 0)
-		local gr = type(g) == "table" and (g.right or 0) or (tonumber(g) or 0)
-		local gb = type(g) == "table" and (g.bottom or 0) or (tonumber(g) or 0)
-		local gl = type(g) == "table" and (g.left or 0) or (tonumber(g) or 0)
-		local min_x = math.floor(m.x + (r.left or 0) + gl + b)
-		local min_y = math.floor(m.y + (r.top or 0) + gt + b)
-		local max_w = math.max(100, math.floor(mw - (r.left or 0) - (r.right or 0) - gl - gr - 2 * b))
-		local max_h = math.max(100, math.floor(mh - (r.top or 0) - (r.bottom or 0) - gt - gb - 2 * b))
-		return min_x, min_y, max_w, max_h
+		local gl, gt = gap("left"), gap("top")
+		return math.floor(m.x + (r.left or 0) + gl + b),
+			math.floor(m.y + (r.top or 0) + gt + b),
+			math.max(100, math.floor(mw - (r.left or 0) - (r.right or 0) - gl - gap("right") - 2 * b)),
+			math.max(100, math.floor(mh - (r.top or 0) - (r.bottom or 0) - gt - gap("bottom") - 2 * b))
 	end
 
 	-- Keeps a floating window within its monitor's usable window space (screen minus bar,
@@ -1450,30 +1370,15 @@ function M.create(env)
 		if current == nil or current.special or current.monitor == nil then
 			return
 		end
-		local workspaces, own, i = row(), {}, nil
-		for _, ws in ipairs(workspaces) do
-			if ws.monitor ~= nil and ws.monitor.name == current.monitor.name then
-				table.insert(own, ws)
-				if ws.id == current.id then
-					i = #own
-				end
-			end
-		end
+		local workspaces = row()
+		local own, i = own_workspaces(workspaces, current.monitor.name, current.id)
 		if i == nil then
 			return
 		end
 		local beside = own[i + (dir == "left" and -1 or 1)]
 		local id = beside and beside.id
 		if id == nil and (current.windows or 0) > 1 then
-			if dir == "left" then
-				id = new_first(workspaces, own[1].id)
-			else
-				local used = taken_ids()
-				id = max_id(workspaces) + 1
-				while used[id] do
-					id = id + 1
-				end
-			end
+			id = dir == "left" and new_first(workspaces, own[1].id) or next_free_id(workspaces)
 		end
 		if id ~= nil then
 			api.dispatch(api.dsp.focus({ workspace = id }))
