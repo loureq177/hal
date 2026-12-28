@@ -36,6 +36,13 @@ mcp)
     echo "error: HAL MCP runtime not installed (run install/user.sh or install uv)" >&2
     exit 1
     ;;
+hook)
+    if [[ "${2:-}" != -* ]]; then
+        shift
+        export PYTHONPATH="$HAL_LIB${PYTHONPATH:+:$PYTHONPATH}"
+        exec python3 -m hal.hooks "$@"
+    fi
+    ;;
 esac
 
 export PYTHONPATH="$HAL_LIB${PYTHONPATH:+:$PYTHONPATH}"

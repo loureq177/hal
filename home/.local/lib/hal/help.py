@@ -62,6 +62,7 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("eval", (), "hal eval <LUA>", "Evaluate Lua inside running Hyprland"),
     CmdSpec("sandbox", ("sb",), "hal sandbox <start|stop|status|exec|capture|peek> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
     CmdSpec("completions", (), "hal completions [zsh]", "Print zsh completion script"),
+    CmdSpec("hook", (), "hal hook [pre-invocation|stop|install]", "Agent lifecycle desktop-health hook (Antigravity hooks.json)"),
     CmdSpec("mcp", (), "hal mcp", "Run self-steering FastMCP stdio server"),
 )
 COMMAND_BY_NAME: dict[str, CmdSpec] = {cmd.name: cmd for cmd in COMMANDS}

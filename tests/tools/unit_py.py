@@ -2483,6 +2483,103 @@ asyncio.run(run())
                         stream.close()
                 proc.wait(timeout=5)
 
+    def test_agent_hooks_zero_spam_baseline_delta_stop_and_install(self):
+        from hal import hooks
+
+        with tempfile.TemporaryDirectory(prefix="test-hal-hooks-") as td:
+            root = Path(td)
+            state_dir = root / "state"
+            sd_dir = state_dir / "shell-debug"
+            sd_dir.mkdir(parents=True)
+            log_path = sd_dir / "errors.jsonl"
+            art_dir = root / "artifacts"
+
+            # Seed pre-existing error + warning before the turn starts.
+            old_ev = {"fingerprint": "old", "source": "quickshell", "severity": "error", "location": "Old.qml:1", "message": "old"}
+            log_path.write_text(json.dumps(old_ev) + "\n", encoding="utf-8")
+
+            hypr_cfg = "pre-existing config error\n"
+            monitors_payload = json.dumps([{"name": "eDP-1", "solitaryBlockedBy": []}])
+
+            def fake_sock(cmd: str, **_kw):
+                if cmd == "/configerrors":
+                    return hypr_cfg
+                if cmd == "j/monitors":
+                    return monitors_payload
+                return ""
+
+            base_payload = {"conversationId": "conv-1", "artifactDirectoryPath": str(art_dir)}
+            with mock.patch.object(self.ipc, "state_dir", return_value=state_dir), mock.patch.object(
+                self.ipc, "hypr_socket_query", side_effect=fake_sock
+            ):
+                # 1. invocationNum=0 sets baseline and stays silent on pre-existing errors.
+                res0 = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "PreInvocation", "invocationNum": 0}))
+                self.assertEqual(res0, {})
+
+                # 2. Warnings are ignored (zero spam); errors trigger one-shot systemMessage injection.
+                warn_ev = {"fingerprint": "w1", "source": "quickshell", "severity": "warn", "location": "Bar.qml:2", "message": "minor"}
+                with log_path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(warn_ev) + "\n")
+                self.assertEqual(
+                    hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "PreInvocation", "invocationNum": 1})),
+                    {},
+                )
+
+                err_ev = {"fingerprint": "e1", "source": "quickshell", "severity": "error", "location": "Bar.qml:99", "message": "ReferenceError: boom"}
+                with log_path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(err_ev) + "\n")
+                hypr_cfg = "pre-existing config error\nnew hyprctl dispatch error\n"
+                res2 = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "PreInvocation", "invocationNum": 2}))
+                msg2 = res2["injectSteps"][0]["systemMessage"]["systemMessage"]
+                self.assertIn("Bar.qml:99", msg2)
+                self.assertIn("new hyprctl dispatch error", msg2)
+                self.assertNotIn("pre-existing config error", msg2)
+
+                # 3. Same errors are never re-injected on the next invocation (zero duplicate spam).
+                self.assertEqual(
+                    hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "PreInvocation", "invocationNum": 3})),
+                    {},
+                )
+
+                # 4. Stop catches late-arriving error once, and never loops when continuationActive=true or canceled.
+                late_ev = {"fingerprint": "e2", "source": "hyprland", "severity": "error", "location": "hyprctl:configerrors", "message": "late error"}
+                with log_path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(late_ev) + "\n")
+                stop_cancel = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "Stop", "terminationReason": "USER_CANCELED"}))
+                self.assertEqual(stop_cancel, {})
+                stop_cont = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "Stop", "continuationActive": True}))
+                self.assertEqual(stop_cont, {})
+                stop_hit = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL"}))
+                self.assertEqual(stop_hit["decision"], "continue")
+                self.assertIn("late error", stop_hit["reason"])
+                self.assertEqual(
+                    hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL"})),
+                    {},
+                )
+
+                # 5. Active Hyprland CONFIGERROR emergency banner surfaces even at invocationNum=0.
+                monitors_payload = json.dumps([{"name": "eDP-1", "solitaryBlockedBy": ["CONFIGERROR"]}])
+                res_emerg = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "PreInvocation", "invocationNum": 0}))
+                self.assertIn("CONFIGERROR", res_emerg["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+            # 6. install_hooks preserves existing hooks and symlinks T3 provider dirs idempotently.
+            fake_home = root / "home"
+            gemini_cfg = fake_home / ".gemini/config"
+            gemini_cfg.mkdir(parents=True)
+            (gemini_cfg / "hooks.json").write_text(json.dumps({"user-hook": {"enabled": False}}), encoding="utf-8")
+            t3_cfg = fake_home / ".t3/userdata/providers/antigravity/abc123/config"
+            t3_cfg.mkdir(parents=True)
+
+            installed = hooks.install_hooks(home=fake_home)
+            self.assertTrue(installed["ok"])
+            merged = json.loads((gemini_cfg / "hooks.json").read_text(encoding="utf-8"))
+            self.assertIn("user-hook", merged)
+            self.assertEqual(merged["hal-health"]["PreInvocation"][0]["command"], "hal hook")
+            self.assertTrue((t3_cfg / "hooks.json").is_symlink())
+            self.assertEqual((t3_cfg / "hooks.json").resolve(), (gemini_cfg / "hooks.json").resolve())
+            # Idempotent second install.
+            self.assertTrue(hooks.install_hooks(home=fake_home)["ok"])
+
 
 class TestAgentSandbox(unittest.TestCase):
     @classmethod
