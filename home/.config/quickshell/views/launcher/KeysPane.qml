@@ -2,20 +2,39 @@ import "../.."
 import "../../Search.js" as Search
 import QtQuick
 
-// Searchable cheatsheet of Hyprland binds and shell keys (SUPER + /).
+// Fixed 2-column cheatsheet of Hyprland binds and shell keys (SUPER + /):
+// left category rail previews each group's chords live on the right; typing searches all.
 LauncherPane {
 	id: pane
 
-	readonly property string q: query.trim()
+	property string section: ""
+	property string focusPane: "rail"
 
-	view: list
+	readonly property string q: query.trim()
+	readonly property bool showRail: q === "" && railItems.length > 0
+	readonly property bool railFocused: showRail && focusPane === "rail"
+
 	icon: "keyboard"
 	placeholder: "Search shortcuts…"
-	canGoBack: Panels.returnTo !== null
+	grid: showRail
+	canGoBack: q !== "" || focusPane === "list" || Panels.returnTo !== null
+	preferredHeight: showRail ? Theme.listHeight : Math.min(Theme.listHeight, list.preferredHeight + layout.footerHeight)
 
-	function back(): bool {
-		return Panels.goBack();
-	}
+	readonly property var categoryIcons: ({
+		"Essential": "zap",
+		"Launcher": "search",
+		"Windows": "app-window",
+		"Special workspaces": "sparkles",
+		"System & Tools": "sliders-horizontal",
+		"Terminal": "terminal",
+		"Session": "lock",
+		"Capture": "camera",
+		"Notifications": "bell",
+		"Media": "volume-2",
+		"In the launcher": "keyboard",
+		"Mouse": "mouse",
+		"Gestures": "hand"
+	})
 
 	readonly property var actionIcons: ({
 		"Essential: Browser": "globe", "Essential: Terminal": "terminal", "Essential: Launcher": "search",
@@ -33,6 +52,25 @@ LauncherPane {
 		"Media: Next track": "skip-forward", "Media: Pause track": "play", "Media: Previous track": "skip-back"
 	})
 
+	readonly property var railItems: {
+		var counts = {};
+		var order = [];
+		for (const e of Keybinds.entries) {
+			if (!counts[e.category]) {
+				counts[e.category] = 0;
+				order.push(e.category);
+			}
+			counts[e.category]++;
+		}
+		return order.map(cat => ({
+			key: cat,
+			label: cat,
+			icon: categoryIcons[cat] ?? "keyboard",
+			badge: String(counts[cat])
+		}));
+	}
+	readonly property string activeCategory: railItems.some(it => it.key === section) ? section : (railItems[0]?.key ?? "")
+
 	function keyIcon(e: var): string {
 		if (e.icon)
 			return e.icon;
@@ -47,20 +85,108 @@ LauncherPane {
 		return actionIcons[e.id] ?? Commands.all.find(c => c.bind === e.id)?.icon ?? "keyboard";
 	}
 
+	function step(delta: int, repeat: bool): void {
+		if (railFocused)
+			layout.railView.step(delta, repeat);
+		else
+			list.step(delta, repeat);
+	}
+
+	function stepColumn(delta: int, repeat: bool): void {
+		if (repeat || !showRail)
+			return;
+		if (delta > 0 && railFocused && list.count > 0)
+			focusPane = "list";
+		else if (delta < 0 && !railFocused)
+			focusPane = "rail";
+	}
+
+	function tab(delta: int, repeat: bool): void {
+		if (showRail) {
+			if (!repeat)
+				focusPane = focusPane === "rail" ? (list.count > 0 ? "list" : "rail") : "rail";
+		} else {
+			list.step(delta, repeat);
+		}
+	}
+
+	function activate(): void {
+		if (railFocused && list.count > 0)
+			focusPane = "list";
+	}
+
+	function back(): bool {
+		if (q !== "") {
+			pane.queryRequested("");
+			return true;
+		}
+		if (focusPane === "list" && showRail) {
+			focusPane = "rail";
+			return true;
+		}
+		return Panels.goBack();
+	}
+
+	function home(): bool {
+		if (q === "" && focusPane === "rail")
+			return false;
+		focusPane = "rail";
+		if (query !== "")
+			pane.queryRequested("");
+		return true;
+	}
+
+	function opened(params): void {
+		section = railItems[0]?.key ?? "";
+		focusPane = "rail";
+		layout.railView.rewind();
+		list.rewind();
+	}
+
+	onActiveCategoryChanged: list.rewind()
 	onQueryChanged: list.reset()
 
-	ResultList {
-		id: list
+	RailLayout {
+		id: layout
 		anchors.fill: parent
-		items: Search.rank(Keybinds.entries, e => Search.matchScore([[e.action, 0], [e.chord, 4], [e.category, 7]], pane.q)).map(e => ({
-			label: e.action,
-			subtitle: pane.q === "" ? "" : e.category,
-			heading: pane.q === "" ? e.category : "",
-			lineIcon: pane.keyIcon(e),
-			chord: e.chord,
-			run: () => false
-		}))
-		emptyText: Keybinds.loaded ? "Nothing matches" : "Loading shortcuts…"
-		emptyIcon: Keybinds.loaded ? "search" : ""
+		railVisible: pane.showRail
+		items: pane.railItems
+		activeKey: pane.activeCategory
+		railFocused: pane.railFocused
+		footerDetail: pane.showRail
+			? pane.activeCategory + " · " + list.count + (list.count === 1 ? " shortcut" : " shortcuts")
+			: list.count + (list.count === 1 ? " match" : " matches")
+		footerHint: pane.railFocused ? "→ / Enter list · ↑↓ categories"
+			: pane.showRail ? "← / Esc categories · ↑↓ scroll"
+			: "Esc clear search"
+		onPicked: key => {
+			pane.section = key;
+			pane.focusPane = "rail";
+		}
+
+		ResultList {
+			id: list
+			anchors.fill: parent
+			focused: !pane.railFocused
+			onPointerPicked: {
+				if (pane.railFocused)
+					pane.focusPane = "list";
+			}
+			items: {
+				var source = pane.showRail
+					? Keybinds.entries.filter(e => e.category === pane.activeCategory)
+					: Search.rank(Keybinds.entries, e => Search.matchScore([[e.action, 0], [e.chord, 4], [e.category, 7]], pane.q));
+				return source.map(e => ({
+					label: e.action,
+					subtitle: pane.showRail ? "" : e.category,
+					heading: "",
+					lineIcon: pane.keyIcon(e),
+					chord: e.chord,
+					run: () => false
+				}));
+			}
+			emptyText: Keybinds.loaded ? "Nothing matches" : "Loading shortcuts…"
+			emptyIcon: Keybinds.loaded ? "search" : ""
+		}
 	}
 }
