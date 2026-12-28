@@ -5,11 +5,13 @@ Covers apply-ui, apply-apps, clipboard, and dictation-model.py in isolated
 temporary directories without touching the live session.
 """
 
+import array
 import contextlib
 import importlib.machinery
 import importlib.util
 import io
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -17,6 +19,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import wave
 from pathlib import Path
 from unittest import mock
 
@@ -28,10 +31,12 @@ HAL_LIB_DIR = REPO / "home/.local/lib"
 BIN_DIR = REPO / "home/.local/bin"
 LIBEXEC_DIR = REPO / "home/.local/libexec/hal"
 
+for _p in (str(LIB_DIR), str(HAL_LIB_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
 
 def load_module(name: str, path: Path):
-    if str(LIB_DIR) not in sys.path:
-        sys.path.insert(0, str(LIB_DIR))
     loader = importlib.machinery.SourceFileLoader(name, str(path))
     spec = importlib.util.spec_from_loader(name, loader)
     assert spec is not None
@@ -40,36 +45,45 @@ def load_module(name: str, path: Path):
     return mod
 
 
+def _read_toml(path: Path) -> dict:
+    with path.open("rb") as f:
+        return tomllib.load(f)
+
+
+def _read_json(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 class TestDictationModel(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.dm = load_module("dictation_model", LIB_DIR / "dictation-model.py")
 
-    def test_wav_data_offset_handles_standard_and_extra_chunks(self):
-        # Standard 44-byte PCM WAV header
-        fmt = b"fmt " + (16).to_bytes(4, "little") + b"\x00" * 16
-        std = b"RIFF" + (36).to_bytes(4, "little") + b"WAVE" + fmt + b"data" + (0).to_bytes(4, "little")
-        self.assertEqual(self.dm.wav_data_offset(std), 44)
-        # WAV with an odd-sized LIST metadata chunk before data (1-byte RIFF pad)
-        extra = b"LIST" + (5).to_bytes(4, "little") + b"12345\x00"
-        with_list = b"RIFF" + (50).to_bytes(4, "little") + b"WAVE" + fmt + extra + b"data" + (0).to_bytes(4, "little")
-        self.assertEqual(self.dm.wav_data_offset(with_list), 12 + len(fmt) + len(extra) + 8)
-        self.assertIsNone(self.dm.wav_data_offset(b"NOT_A_WAV"))
+    @staticmethod
+    def _sine_wave(n: int, freq_hz: float, amp: float, rate: int = 16000) -> list[int]:
+        return [int(amp * math.sin(2.0 * math.pi * freq_hz * i / rate)) for i in range(n)]
 
-    def _run_watch_on_samples(self, samples, quiet: float = 4.0) -> list[str]:
-        import array
-        import wave
-
+    def _run_watch(
+        self,
+        samples: list[int] | None = None,
+        *,
+        quiet: float = 4.0,
+        kill_side_effect=None,
+        pre_bands: str | None = None,
+    ) -> tuple[list[str], bool]:
         with tempfile.TemporaryDirectory(prefix="test-dict-watch-") as td:
             wav_path = Path(td) / "rec.wav"
             pid_path = Path(td) / "pid"
             bands_path = Path(td) / "bands"
             pid_path.write_text("99999", encoding="utf-8")
-            with wave.open(str(wav_path), "wb") as w:
-                w.setnchannels(1)
-                w.setsampwidth(2)
-                w.setframerate(16000)
-                w.writeframes(array.array("h", samples).tobytes())
+            if pre_bands is not None:
+                bands_path.write_text(pre_bands, encoding="utf-8")
+            if samples is not None:
+                with wave.open(str(wav_path), "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(16000)
+                    w.writeframes(array.array("h", samples).tobytes())
 
             triggered: list[str] = []
 
@@ -87,93 +101,75 @@ class TestDictationModel(unittest.TestCase):
                 if sleeps[0] > 2:
                     pid_path.unlink(missing_ok=True)
 
+            kill_kw = {"side_effect": kill_side_effect} if kill_side_effect is not None else {"return_value": None}
             with mock.patch.object(self.dm, "BANDS_FILE", str(bands_path)), \
-                 mock.patch.object(self.dm.os, "kill", return_value=None), \
+                 mock.patch.object(self.dm.os, "kill", **kill_kw), \
                  mock.patch.object(self.dm.os, "execv", side_effect=fake_execv), \
                  mock.patch.object(self.dm.time, "sleep", side_effect=fast_sleep), \
                  contextlib.suppress(ExecStop):
                 self.dm.watch(str(wav_path), str(pid_path), "99999", quiet, "/fake/dictation")
-            return triggered
+            return triggered, bands_path.exists()
+
+    def test_wav_data_offset_handles_standard_and_extra_chunks(self):
+        # Standard 44-byte PCM WAV header
+        fmt = b"fmt " + (16).to_bytes(4, "little") + b"\x00" * 16
+        std = b"RIFF" + (36).to_bytes(4, "little") + b"WAVE" + fmt + b"data" + (0).to_bytes(4, "little")
+        self.assertEqual(self.dm.wav_data_offset(std), 44)
+        # WAV with an odd-sized LIST metadata chunk before data (1-byte RIFF pad)
+        extra = b"LIST" + (5).to_bytes(4, "little") + b"12345\x00"
+        with_list = b"RIFF" + (50).to_bytes(4, "little") + b"WAVE" + fmt + extra + b"data" + (0).to_bytes(4, "little")
+        self.assertEqual(self.dm.wav_data_offset(with_list), 12 + len(fmt) + len(extra) + 8)
+        self.assertIsNone(self.dm.wav_data_offset(b"NOT_A_WAV"))
 
     def test_watch_cancels_when_recorder_pid_dies(self):
-        with tempfile.TemporaryDirectory(prefix="test-dict-dead-") as td:
-            wav_path = Path(td) / "rec.wav"
-            pid_path = Path(td) / "pid"
-            bands_path = Path(td) / "bands"
-            pid_path.write_text("99999", encoding="utf-8")
-            bands_path.write_text("1 0.1\n", encoding="utf-8")
-            triggered: list[str] = []
-
-            class ExecStop(BaseException):
-                pass
-
-            def fake_execv(_me, argv):
-                triggered.extend(argv)
-                raise ExecStop()
-
-            with mock.patch.object(self.dm, "BANDS_FILE", str(bands_path)), \
-                 mock.patch.object(self.dm.os, "kill", side_effect=ProcessLookupError), \
-                 mock.patch.object(self.dm.os, "execv", side_effect=fake_execv), \
-                 contextlib.suppress(ExecStop):
-                self.dm.watch(str(wav_path), str(pid_path), "99999", 4.0, "/fake/dictation")
-
-            self.assertEqual(triggered, ["/fake/dictation", "cancel", "--pid", "99999"])
-            self.assertFalse(bands_path.exists())
+        triggered, bands_exists = self._run_watch(kill_side_effect=ProcessLookupError, pre_bands="1 0.1\n")
+        self.assertEqual(triggered, ["/fake/dictation", "cancel", "--pid", "99999"])
+        self.assertFalse(bands_exists)
 
     def test_watch_does_not_stop_during_continuous_speech_without_silent_prelude(self):
-        import math
-
         sr = 16000
         # 8 s of continuous soft/normal syllable-modulated voice (~750 RMS, formants 270 + 740 Hz)
         # starting immediately at t=0 (no silent prelude to seed a noise floor).
-        samples = []
-        for i in range(sr * 8):
-            t = i / sr
-            env = 0.25 + 0.75 * (0.5 + 0.5 * math.sin(2.0 * math.pi * 3.5 * t))
-            sig = 0.65 * math.sin(2.0 * math.pi * 270.0 * t) + 0.35 * math.sin(2.0 * math.pi * 740.0 * t)
-            samples.append(int(1200 * env * sig))
-        self.assertEqual(self._run_watch_on_samples(samples, quiet=4.0), [])
+        samples = [
+            int(
+                1200
+                * (0.25 + 0.75 * (0.5 + 0.5 * math.sin(2.0 * math.pi * 3.5 * i / sr)))
+                * (0.65 * math.sin(2.0 * math.pi * 270.0 * i / sr) + 0.35 * math.sin(2.0 * math.pi * 740.0 * i / sr))
+            )
+            for i in range(sr * 8)
+        ]
+        self.assertEqual(self._run_watch(samples, quiet=4.0)[0], [])
 
     def test_watch_stops_after_speech_then_silence_and_cancels_on_subsonic_rumble(self):
-        import math
-
         sr = 16000
         # 2 s of voice followed by 5 s of low-frequency (25 Hz) laptop rumble -> must stop (not cancel).
-        samples = []
-        for i in range(sr * 2):
-            t = i / sr
-            env = 0.3 + 0.7 * (0.5 + 0.5 * math.sin(2.0 * math.pi * 4.0 * t))
-            sig = 0.65 * math.sin(2.0 * math.pi * 270.0 * t) + 0.35 * math.sin(2.0 * math.pi * 740.0 * t)
-            samples.append(int(2000 * env * sig))
-        for i in range(sr * 5):
-            t = i / sr
-            samples.append(int(900 * math.sin(2.0 * math.pi * 25.0 * t)))
-        self.assertEqual(self._run_watch_on_samples(samples, quiet=4.0), ["/fake/dictation", "stop", "--pid", "99999"])
+        speech = [
+            int(
+                2000
+                * (0.3 + 0.7 * (0.5 + 0.5 * math.sin(2.0 * math.pi * 4.0 * i / sr)))
+                * (0.65 * math.sin(2.0 * math.pi * 270.0 * i / sr) + 0.35 * math.sin(2.0 * math.pi * 740.0 * i / sr))
+            )
+            for i in range(sr * 2)
+        ]
+        samples = speech + self._sine_wave(sr * 5, 25.0, 900, sr)
+        self.assertEqual(self._run_watch(samples, quiet=4.0)[0], ["/fake/dictation", "stop", "--pid", "99999"])
 
         # Pure 6 s of 25 Hz rumble + initial DC offset pop -> must cancel (no speech).
-        rumble = []
-        for i in range(sr * 6):
-            t = i / sr
-            dc_pop = 8000 * math.exp(-t / 0.3)
-            rumble.append(int(max(-32000, min(32000, dc_pop + 900 * math.sin(2.0 * math.pi * 25.0 * t)))))
-        self.assertEqual(self._run_watch_on_samples(rumble, quiet=4.0), ["/fake/dictation", "cancel", "--pid", "99999"])
+        rumble = [
+            int(max(-32000, min(32000, 8000 * math.exp(-(i / sr) / 0.3) + 900 * math.sin(2.0 * math.pi * 25.0 * i / sr))))
+            for i in range(sr * 6)
+        ]
+        self.assertEqual(self._run_watch(rumble, quiet=4.0)[0], ["/fake/dictation", "cancel", "--pid", "99999"])
 
     def test_voice_level_scales_monotonically_from_silence_to_speech(self):
-        import math
-
-        rate = self.dm.SAMPLE_RATE
-        n = 800
+        rate, n = self.dm.SAMPLE_RATE, 800
         self.assertEqual(self.dm.voice_level([0] * n), 0.0)
         # Sub-noise-floor hum stays gated at zero.
-        hum = [int(40 * math.sin(2 * math.pi * 120 * i / rate)) for i in range(n)]
-        self.assertEqual(self.dm.voice_level(hum), 0.0)
+        self.assertEqual(self.dm.voice_level(self._sine_wave(n, 120, 40, rate)), 0.0)
         # Soft speech < normal speech < loud peak, all clamped in [0, 1].
-        soft = [int(900 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
-        normal = [int(3500 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
-        loud = [int(14000 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
-        s_lvl = self.dm.voice_level(soft)
-        n_lvl = self.dm.voice_level(normal)
-        l_lvl = self.dm.voice_level(loud)
+        s_lvl = self.dm.voice_level(self._sine_wave(n, 270, 900, rate))
+        n_lvl = self.dm.voice_level(self._sine_wave(n, 270, 3500, rate))
+        l_lvl = self.dm.voice_level(self._sine_wave(n, 270, 14000, rate))
         self.assertGreater(s_lvl, 0.1)
         self.assertGreater(n_lvl, s_lvl)
         self.assertGreater(l_lvl, n_lvl)
@@ -186,8 +182,9 @@ class TestClipboard(unittest.TestCase):
         cls.ch = load_module("clipboard_tool", LIBEXEC_DIR / "clipboard")
 
     def test_snippets_handles_text_and_images(self):
-        tmp = Path(tempfile.mkdtemp(prefix="test-clip-"))
-        try:
+        with tempfile.TemporaryDirectory(prefix="test-clip-") as td:
+            tmp = Path(td)
+
             def fake_run(cmd, **_kwargs):
                 entry = cmd[2]
                 if entry == "1":
@@ -202,8 +199,6 @@ class TestClipboard(unittest.TestCase):
             self.assertEqual(out["2"], {"image": True})
             self.assertEqual((tmp / "2").read_bytes(), b"\x89PNGdata")
             self.assertEqual(out["3"], {"text": "", "lines": 0, "chars": 0})
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
 
     def test_decode_to_and_replace_id_and_stdin_insert(self):
         with tempfile.TemporaryDirectory() as td:
@@ -263,8 +258,7 @@ class TestClipboard(unittest.TestCase):
             self.assertFalse(any(cmd[0] == "wtype" for cmd, _ in calls))
 
     def test_prune_stamps_new_preserves_recent_deletes_old_and_drops_stale(self):
-        day = 86400
-        t0 = 1_700_000_000
+        day, t0 = 86400, 1_700_000_000
         with tempfile.TemporaryDirectory(prefix="test-clip-prune-") as td:
             state = Path(td) / "cliphist/seen.json"
             deleted: list[str] = []
@@ -282,21 +276,18 @@ class TestClipboard(unittest.TestCase):
                 # First run: stamps unseen IDs without deleting anything.
                 self.assertEqual(self.ch.prune(days=7, state_path=state, now=t0), 0)
                 self.assertEqual(deleted, [])
-                self.assertEqual(json.loads(state.read_text(encoding="utf-8")), {"10": t0, "11": t0})
+                self.assertEqual(_read_json(state), {"10": t0, "11": t0})
 
                 # 6 days later: preserves entries under 7 days, stamps new ID 12, drops stale ID 11.
                 listed = ["12\tnewest item", "10\tfirst item"]
                 self.assertEqual(self.ch.prune(days=7, state_path=state, now=t0 + 6 * day), 0)
                 self.assertEqual(deleted, [])
-                self.assertEqual(
-                    json.loads(state.read_text(encoding="utf-8")),
-                    {"10": t0, "12": t0 + 6 * day},
-                )
+                self.assertEqual(_read_json(state), {"10": t0, "12": t0 + 6 * day})
 
                 # 8 days after t0: ID 10 (> 7 days) is deleted; ID 12 (2 days old) is kept.
                 self.assertEqual(self.ch.prune(days=7, state_path=state, now=t0 + 8 * day), 1)
                 self.assertEqual(deleted, ["10\tfirst item\n"])
-                self.assertEqual(json.loads(state.read_text(encoding="utf-8")), {"12": t0 + 6 * day})
+                self.assertEqual(_read_json(state), {"12": t0 + 6 * day})
 
     def test_prune_handles_empty_cliphist_db_and_cli_args(self):
         with tempfile.TemporaryDirectory(prefix="test-clip-empty-") as td:
@@ -334,10 +325,68 @@ class TestClipboard(unittest.TestCase):
         with mock.patch.object(self.ch.subprocess, "run", return_value=subprocess.CompletedProcess([], 3, stdout=b"")):
             self.assertEqual(self.ch.insert("42"), 3)
 
+    def test_copy_path_decodes_to_retained_dir_and_copies_without_newline(self):
+        with tempfile.TemporaryDirectory(prefix="test-clip-path-") as td:
+            calls: list[tuple[list[str], object]] = []
+            payloads = {
+                "42": b"\x89PNG\r\n\x1a\npng-bytes",
+                "43": b"RIFF\x00\x00\x00\x00WEBPwebp-bytes",
+                "44": b"\xff\xd8\xff\xe0jpeg-bytes",
+            }
+
+            def fake_run(cmd, **kwargs):
+                calls.append((cmd, kwargs.get("input")))
+                if cmd[:2] == ["cliphist", "decode"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=payloads[cmd[2]], stderr=b"")
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": td}), mock.patch.object(
+                self.ch.subprocess, "run", side_effect=fake_run
+            ):
+                self.assertEqual(self.ch.copy_path("42", "PNG"), 0)
+                self.assertEqual(self.ch.copy_path("43"), 0)
+                self.assertEqual(self.ch.copy_path("44"), 0)
+
+            out_dir = Path(td) / "hal-clipboard"
+            for entry_id, ext in (("42", "png"), ("43", "webp"), ("44", "jpg")):
+                expected = out_dir / f"{entry_id}.{ext}"
+                self.assertEqual(expected.read_bytes(), payloads[entry_id])
+                self.assertIn((["wl-copy"], str(expected).encode()), calls)
+
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": ""}, clear=False):
+            self.assertEqual(self.ch._retained_dir(), Path("/tmp/hal-clipboard"))
+
+    def test_copy_path_rejects_bad_inputs_and_propagates_failures(self):
+        with mock.patch.object(self.ch.subprocess, "run") as run_mock:
+            self.assertNotEqual(self.ch.copy_path("../bad", "png"), 0)
+            self.assertNotEqual(self.ch.copy_path("42", "../png"), 0)
+            run_mock.assert_not_called()
+
+        with tempfile.TemporaryDirectory(prefix="test-clip-path-fail-") as td:
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": td}), mock.patch.object(
+                self.ch.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(["cliphist", "decode", "42"], 3, stdout=b""),
+            ):
+                self.assertEqual(self.ch.copy_path("42", "png"), 3)
+                self.assertFalse((Path(td) / "hal-clipboard" / "42.png").exists())
+
+            def fail_copy(cmd, **_kwargs):
+                if cmd[:2] == ["cliphist", "decode"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=b"\x89PNG\r\n\x1a\n", stderr=b"")
+                return subprocess.CompletedProcess(cmd, 5, stdout=b"", stderr=b"")
+
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": td}), mock.patch.object(
+                self.ch.subprocess, "run", side_effect=fail_copy
+            ):
+                self.assertEqual(self.ch.copy_path("42", "png"), 5)
+
 
 class TestApplyUi(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="test-apply-ui-"))
+        td = tempfile.TemporaryDirectory(prefix="test-apply-ui-")
+        self.addCleanup(td.cleanup)
+        self.tmp = Path(td.name)
         self.cfg = self.tmp / "config"
         self.state = self.tmp / "state"
         shutil.copytree(REPO / "home/.config/ui", self.cfg / "ui")
@@ -348,9 +397,6 @@ class TestApplyUi(unittest.TestCase):
         }
         self.env.pop("ARDIA_CONFIG_HOME", None)
 
-    def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
     def run_apply_ui(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(LIBEXEC_DIR / "apply-ui"), *args],
@@ -358,6 +404,17 @@ class TestApplyUi(unittest.TestCase):
             capture_output=True,
             text=True,
         )
+
+    def _apply_ok(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        r = self.run_apply_ui(*args, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r
+
+    def _read_toml(self, rel: str = "ui/ui.toml") -> dict:
+        return _read_toml(self.cfg / rel)
+
+    def _read_json(self, path: Path):
+        return _read_json(path)
 
     def _make_stub_bin(self, *, with_ardia: bool = False) -> tuple[Path, Path]:
         fakebin = self.tmp / f"bin-{'ardia' if with_ardia else 'no-ardia'}"
@@ -385,9 +442,7 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         return fakebin, log
 
     def test_dump_returns_valid_json_with_expected_sections(self):
-        r = self.run_apply_ui("--dump")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        data = json.loads(r.stdout)
+        data = json.loads(self._apply_ok("--dump").stdout)
         self.assertIn("values", data)
         sections = {entry["section"] for entry in data["values"]}
         for section in ("colors", "spacing", "rounding", "border", "opacity", "animation", "font", "theme"):
@@ -398,9 +453,7 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
             self.assertEqual(len(theme["palette"]), 7)
             self.assertTrue(theme["wallpaper"])
 
-        r_fast = self.run_apply_ui("--dump-values")
-        self.assertEqual(r_fast.returncode, 0, r_fast.stderr)
-        fast = json.loads(r_fast.stdout)
+        fast = json.loads(self._apply_ok("--dump-values").stdout)
         self.assertEqual(fast["values"], data["values"])
         self.assertEqual(fast["accents"], data["choices"]["accents"])
         self.assertNotIn("choices", fast)
@@ -408,11 +461,9 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
     def test_all_themes_define_full_color_palette(self):
         valid_accents = {"blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "slate"}
         wall_stems = {p.stem for p in (REPO / "home/.config/hypr/wallpapers").iterdir() if p.is_file()}
-        with (self.cfg / "ui/ui.toml").open("rb") as f:
-            required = set(tomllib.load(f)["colors"])
+        required = set(self._read_toml()["colors"])
         for path in sorted((self.cfg / "ui/themes").glob("*.toml")):
-            with path.open("rb") as f:
-                parsed = tomllib.load(f)
+            parsed = _read_toml(path)
             self.assertTrue(parsed.get("name"), f"{path.name} missing name")
             self.assertIn(parsed.get("wallpaper"), wall_stems, f"{path.name} wallpaper missing from repo")
             self.assertIn(parsed.get("accent"), valid_accents, f"{path.name} invalid GTK accent")
@@ -420,65 +471,43 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
             self.assertFalse(missing, f"{path.name} missing colors: {sorted(missing)}")
 
     def test_set_and_reset_roundtrip_updates_toml_and_before_json(self):
-        r1 = self.run_apply_ui("--no-reload", "--set=spacing.gaps_in=12")
-        self.assertEqual(r1.returncode, 0, r1.stderr)
-        with (self.cfg / "ui/ui.toml").open("rb") as f:
-            parsed = tomllib.load(f)
-        self.assertEqual(parsed["spacing"]["gaps_in"], 12)
+        self._apply_ok("--no-reload", "--set=spacing.gaps_in=12")
+        self.assertEqual(self._read_toml()["spacing"]["gaps_in"], 12)
 
-        before = json.loads((self.state / "ui/before.json").read_text(encoding="utf-8"))
+        before = self._read_json(self.state / "ui/before.json")
         self.assertIn("spacing.gaps_in", before)
 
-        r2 = self.run_apply_ui("--no-reload", "--reset=spacing.gaps_in")
-        self.assertEqual(r2.returncode, 0, r2.stderr)
-        with (self.cfg / "ui/ui.toml").open("rb") as f:
-            restored = tomllib.load(f)
-        self.assertEqual(restored["spacing"]["gaps_in"], before["spacing.gaps_in"])
+        self._apply_ok("--no-reload", "--reset=spacing.gaps_in")
+        self.assertEqual(self._read_toml()["spacing"]["gaps_in"], before["spacing.gaps_in"])
 
     def test_theme_switch_and_reset_all(self):
-        r1 = self.run_apply_ui("--no-reload", "--set=theme.name=gruvbox")
-        self.assertEqual(r1.returncode, 0, r1.stderr)
-        with (self.cfg / "ui/ui.toml").open("rb") as f:
-            switched = tomllib.load(f)
-        self.assertEqual(switched["theme"]["name"], "gruvbox")
-        ui_json = json.loads((self.cfg / "quickshell/ui.json").read_text(encoding="utf-8"))
-        self.assertEqual(ui_json["theme"]["name"], "gruvbox")
-        nvim_lua = (self.cfg / "nvim/after/plugin/ui.lua").read_text(encoding="utf-8")
-        self.assertIn('local theme = "gruvbox"', nvim_lua)
+        self._apply_ok("--no-reload", "--set=theme.name=gruvbox")
+        self.assertEqual(self._read_toml()["theme"]["name"], "gruvbox")
+        self.assertEqual(self._read_json(self.cfg / "quickshell/ui.json")["theme"]["name"], "gruvbox")
+        self.assertIn('local theme = "gruvbox"', (self.cfg / "nvim/after/plugin/ui.lua").read_text(encoding="utf-8"))
 
-        r2 = self.run_apply_ui("--no-reload", "--reset-all")
-        self.assertEqual(r2.returncode, 0, r2.stderr)
-        with (self.cfg / "ui/ui.toml").open("rb") as f:
-            restored = tomllib.load(f)
-        self.assertEqual(restored["theme"]["name"], "github")
-        nvim_lua = (self.cfg / "nvim/after/plugin/ui.lua").read_text(encoding="utf-8")
-        self.assertIn('local theme = "github"', nvim_lua)
+        self._apply_ok("--no-reload", "--reset-all")
+        self.assertEqual(self._read_toml()["theme"]["name"], "github")
+        self.assertIn('local theme = "github"', (self.cfg / "nvim/after/plugin/ui.lua").read_text(encoding="utf-8"))
         before_path = self.state / "ui/before.json"
         if before_path.exists():
-            self.assertEqual(json.loads(before_path.read_text(encoding="utf-8")), {})
+            self.assertEqual(self._read_json(before_path), {})
 
     def test_reset_all_prunes_stale_keys_missing_from_ui_toml(self):
-        r1 = self.run_apply_ui("--no-reload", "--set=spacing.gaps_in=14")
-        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self._apply_ok("--no-reload", "--set=spacing.gaps_in=14")
         before_path = self.state / "ui/before.json"
-        before = json.loads(before_path.read_text(encoding="utf-8"))
+        before = self._read_json(before_path)
         orig_gaps = before["spacing.gaps_in"]
         before_path.write_text(json.dumps({"theme.mode": "dark", **before}), encoding="utf-8")
 
-        r2 = self.run_apply_ui("--no-reload", "--reset-all")
-        self.assertEqual(r2.returncode, 0, r2.stderr)
-        with (self.cfg / "ui/ui.toml").open("rb") as f:
-            restored = tomllib.load(f)
-        self.assertEqual(restored["spacing"]["gaps_in"], orig_gaps)
-        self.assertEqual(json.loads(before_path.read_text(encoding="utf-8")), {})
+        self._apply_ok("--no-reload", "--reset-all")
+        self.assertEqual(self._read_toml()["spacing"]["gaps_in"], orig_gaps)
+        self.assertEqual(self._read_json(before_path), {})
 
     def test_rejects_unknown_flags_and_invalid_numbers(self):
-        r_bad_flag = self.run_apply_ui("--no-such-flag")
-        self.assertNotEqual(r_bad_flag.returncode, 0)
-        r_nan = self.run_apply_ui("--no-reload", "--set=opacity.active=nan")
-        self.assertNotEqual(r_nan.returncode, 0)
-        r_abc = self.run_apply_ui("--no-reload", "--set=spacing.gaps_in=abc")
-        self.assertNotEqual(r_abc.returncode, 0)
+        self.assertNotEqual(self.run_apply_ui("--no-such-flag").returncode, 0)
+        self.assertNotEqual(self.run_apply_ui("--no-reload", "--set=opacity.active=nan").returncode, 0)
+        self.assertNotEqual(self.run_apply_ui("--no-reload", "--set=spacing.gaps_in=abc").returncode, 0)
 
     def test_rejects_invalid_hex_color_without_corrupting_toml(self):
         orig = (self.cfg / "ui/ui.toml").read_text(encoding="utf-8")
@@ -488,17 +517,12 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
             self.assertIn("invalid hex color", r.stderr)
         self.assertEqual((self.cfg / "ui/ui.toml").read_text(encoding="utf-8"), orig)
 
-        r_ok = self.run_apply_ui("--no-reload", "--set=colors.accent_blue= #112233 ")
-        self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
-        with (self.cfg / "ui/ui.toml").open("rb") as f:
-            self.assertEqual(tomllib.load(f)["colors"]["accent_blue"], "#112233")
+        self._apply_ok("--no-reload", "--set=colors.accent_blue= #112233 ")
+        self.assertEqual(self._read_toml()["colors"]["accent_blue"], "#112233")
 
     def test_set_value_handles_backslashes(self):
-        r = self.run_apply_ui("--no-reload", r"--set=font.family=Foo\1Bar")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        with (self.cfg / "ui/ui.toml").open("rb") as f:
-            parsed = tomllib.load(f)
-        self.assertEqual(parsed["font"]["family"], r"Foo\1Bar")
+        self._apply_ok("--no-reload", r"--set=font.family=Foo\1Bar")
+        self.assertEqual(self._read_toml()["font"]["family"], r"Foo\1Bar")
 
     def test_theme_switch_replaces_symlinks_without_dirtying_target(self):
         repo_target = self.tmp / "repo_ui.toml"
@@ -507,43 +531,34 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         (self.cfg / "ui/ui.toml").unlink()
         (self.cfg / "ui/ui.toml").symlink_to(repo_target)
 
-        r = self.run_apply_ui("--no-reload", "--set=theme.name=nord")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self._apply_ok("--no-reload", "--set=theme.name=nord")
         self.assertFalse((self.cfg / "ui/ui.toml").is_symlink())
         self.assertEqual(repo_target.read_text(encoding="utf-8"), orig)
-        with (self.cfg / "ui/ui.toml").open("rb") as f:
-            self.assertEqual(tomllib.load(f)["theme"]["name"], "nord")
+        self.assertEqual(self._read_toml()["theme"]["name"], "nord")
 
     def test_preview_and_restore_leave_ui_toml_untouched(self):
         orig_toml = (self.cfg / "ui/ui.toml").read_text(encoding="utf-8")
-        r1 = self.run_apply_ui("--no-reload", "--preview=kanagawa")
-        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self._apply_ok("--no-reload", "--preview=kanagawa")
         self.assertEqual((self.cfg / "ui/ui.toml").read_text(encoding="utf-8"), orig_toml)
         self.assertIn('local theme = "kanagawa"', (self.cfg / "nvim/after/plugin/ui.lua").read_text(encoding="utf-8"))
         self.assertIn("background = #1f1f28", (self.cfg / "ghostty/ui.conf").read_text(encoding="utf-8"))
 
-        r2 = self.run_apply_ui("--no-reload", "--preview-restore")
-        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self._apply_ok("--no-reload", "--preview-restore")
         self.assertIn('local theme = "github"', (self.cfg / "nvim/after/plugin/ui.lua").read_text(encoding="utf-8"))
         self.assertIn("background = #0d1117", (self.cfg / "ghostty/ui.conf").read_text(encoding="utf-8"))
 
     def test_edge_gaps_toggle_controls_effective_gaps_out(self):
-        r1 = self.run_apply_ui("--no-reload", "--set=spacing.edge_gaps=false", "--set=spacing.gaps_out=20")
-        self.assertEqual(r1.returncode, 0, r1.stderr)
-        ui_json = json.loads((self.cfg / "quickshell/ui.json").read_text(encoding="utf-8"))
-        self.assertEqual(ui_json["derived"]["gaps_out"], 0)
+        self._apply_ok("--no-reload", "--set=spacing.edge_gaps=false", "--set=spacing.gaps_out=20")
+        self.assertEqual(self._read_json(self.cfg / "quickshell/ui.json")["derived"]["gaps_out"], 0)
         self.assertIn("gaps_out = 0,", (self.cfg / "hypr/ui.lua").read_text(encoding="utf-8"))
 
-        r2 = self.run_apply_ui("--no-reload", "--set=spacing.edge_gaps=true")
-        self.assertEqual(r2.returncode, 0, r2.stderr)
-        ui_json = json.loads((self.cfg / "quickshell/ui.json").read_text(encoding="utf-8"))
-        self.assertEqual(ui_json["derived"]["gaps_out"], 20)
+        self._apply_ok("--no-reload", "--set=spacing.edge_gaps=true")
+        self.assertEqual(self._read_json(self.cfg / "quickshell/ui.json")["derived"]["gaps_out"], 20)
         self.assertIn("gaps_out = 20,", (self.cfg / "hypr/ui.lua").read_text(encoding="utf-8"))
 
     def test_apply_gtk_hides_hidden_files_in_gtk3_and_gtk4(self):
         apply_ui = load_module("apply_ui_unit", LIBEXEC_DIR / "apply-ui")
-        with (self.cfg / "ui/ui.toml").open("rb") as f:
-            cfg = tomllib.load(f)
+        cfg = self._read_toml()
         calls: list[tuple[list[str], str]] = []
 
         def fake_run(cmd, **kwargs):
@@ -578,12 +593,9 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
             json.dumps({"sidebarSide": "right", "shortcuts": {"newTab": "ctrl+t"}}),
             encoding="utf-8",
         )
-        env = {**self.env, "PATH": str(fakebin)}
+        self._apply_ok("--set=theme.name=gruvbox", env={**self.env, "PATH": str(fakebin)})
 
-        r = self.run_apply_ui("--set=theme.name=gruvbox", env=env)
-        self.assertEqual(r.returncode, 0, r.stderr)
-
-        theme = json.loads((ardia_cfg_dir / "themes" / "hal.json").read_text(encoding="utf-8"))
+        theme = self._read_json(ardia_cfg_dir / "themes" / "hal.json")
         for invalid_role in ("surface", "ink", "border"):
             self.assertNotIn(invalid_role, theme["dark"])
         self.assertEqual(theme["dark"]["panel"], "#282828")
@@ -593,9 +605,10 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         self.assertEqual(theme["dark"]["panelBorder"], "#665c54")
         self.assertEqual(theme["dark"]["destructive"], "#fb4934")
 
-        cfg = json.loads((ardia_cfg_dir / "config.json").read_text(encoding="utf-8"))
-        self.assertEqual(cfg, {"sidebarSide": "right", "shortcuts": {"newTab": "ctrl+t"}, "theme": "hal"})
-
+        self.assertEqual(
+            self._read_json(ardia_cfg_dir / "config.json"),
+            {"sidebarSide": "right", "shortcuts": {"newTab": "ctrl+t"}, "theme": "hal"},
+        )
         calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(calls[0][:3], ["call", "profiles.list", "--json"])
         look_params = [json.loads(c[c.index("--params") + 1]) for c in calls[1:] if c[:2] == ["call", "profiles.setLook"]]
@@ -608,25 +621,19 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         fakebin, log = self._make_stub_bin(with_ardia=True)
         env = {**self.env, "PATH": str(fakebin)}
 
-        r_skip = self.run_apply_ui("--no-reload", "--set=theme.name=gruvbox", env=env)
-        self.assertEqual(r_skip.returncode, 0, r_skip.stderr)
+        self._apply_ok("--no-reload", "--set=theme.name=gruvbox", env=env)
         self.assertFalse(log.exists())
         self.assertFalse((self.cfg / "ardia").exists())
 
-        r_prev = self.run_apply_ui("--preview=nord", env=env)
-        self.assertEqual(r_prev.returncode, 0, r_prev.stderr)
-        theme = json.loads((self.cfg / "ardia/config/themes/hal.json").read_text(encoding="utf-8"))
-        self.assertEqual(theme["dark"]["accent"], "#88c0d0")
+        self._apply_ok("--preview=nord", env=env)
+        self.assertEqual(self._read_json(self.cfg / "ardia/config/themes/hal.json")["dark"]["accent"], "#88c0d0")
 
-        r_rest = self.run_apply_ui("--preview-restore", env=env)
-        self.assertEqual(r_rest.returncode, 0, r_rest.stderr)
-        theme = json.loads((self.cfg / "ardia/config/themes/hal.json").read_text(encoding="utf-8"))
-        self.assertEqual(theme["dark"]["accent"], "#83a598")
+        self._apply_ok("--preview-restore", env=env)
+        self.assertEqual(self._read_json(self.cfg / "ardia/config/themes/hal.json")["dark"]["accent"], "#83a598")
 
     def test_ardia_sync_noops_when_missing_and_preserves_malformed_config(self):
         fakebin_missing, _ = self._make_stub_bin(with_ardia=False)
-        r_missing = self.run_apply_ui("--set=theme.name=nord", env={**self.env, "PATH": str(fakebin_missing)})
-        self.assertEqual(r_missing.returncode, 0, r_missing.stderr)
+        self._apply_ok("--set=theme.name=nord", env={**self.env, "PATH": str(fakebin_missing)})
         self.assertFalse((self.cfg / "ardia").exists())
 
         fakebin_ardia, _ = self._make_stub_bin(with_ardia=True)
@@ -634,45 +641,31 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         ardia_cfg_dir.mkdir(parents=True)
         (ardia_cfg_dir / "config.json").write_text("{broken json", encoding="utf-8")
 
-        r_bad = self.run_apply_ui("--set=theme.name=catppuccin", env={**self.env, "PATH": str(fakebin_ardia)})
-        self.assertEqual(r_bad.returncode, 0, r_bad.stderr)
+        self._apply_ok("--set=theme.name=catppuccin", env={**self.env, "PATH": str(fakebin_ardia)})
         self.assertEqual((ardia_cfg_dir / "config.json").read_text(encoding="utf-8"), "{broken json")
-        theme = json.loads((ardia_cfg_dir / "themes" / "hal.json").read_text(encoding="utf-8"))
-        self.assertEqual(theme["dark"]["panel"], "#1e1e2e")
+        self.assertEqual(self._read_json(ardia_cfg_dir / "themes" / "hal.json")["dark"]["panel"], "#1e1e2e")
 
     def test_concurrent_apply_ui_preview_and_commit_serialize_cleanly(self):
+        cmds = [f"--preview={name}" for name in ("nord", "gruvbox", "catppuccin")] + ["--set=theme.name=nord"]
         procs = [
             subprocess.Popen(
-                [sys.executable, str(LIBEXEC_DIR / "apply-ui"), "--no-reload", f"--preview={name}"],
+                [sys.executable, str(LIBEXEC_DIR / "apply-ui"), "--no-reload", flag],
                 env=self.env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
             )
-            for name in ("nord", "gruvbox", "catppuccin")
+            for flag in cmds
         ]
-        procs.append(
-            subprocess.Popen(
-                [sys.executable, str(LIBEXEC_DIR / "apply-ui"), "--no-reload", "--set=theme.name=nord"],
-                env=self.env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-        )
         for p in procs:
             _, err = p.communicate(timeout=15)
             self.assertEqual(p.returncode, 0, err)
         # ui.json and ui.toml remain valid and uncorrupted under parallel preview + commit.
-        parsed_json = json.loads((self.cfg / "quickshell/ui.json").read_text(encoding="utf-8"))
-        self.assertEqual(parsed_json["theme"]["name"], "nord")
-        with (self.cfg / "ui/ui.toml").open("rb") as f:
-            parsed_toml = tomllib.load(f)
-        self.assertEqual(parsed_toml["theme"]["name"], "nord")
+        self.assertEqual(self._read_json(self.cfg / "quickshell/ui.json")["theme"]["name"], "nord")
+        self.assertEqual(self._read_toml()["theme"]["name"], "nord")
 
     def test_vimium_c_json_renders_valid_themed_config(self):
-        r = self.run_apply_ui("--no-reload", "--set=theme.name=catppuccin")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self._apply_ok("--no-reload", "--set=theme.name=catppuccin")
 
         raw = (self.cfg / "vimium-c.json").read_text(encoding="utf-8")
         self.assertNotIn("@", raw)
@@ -690,33 +683,49 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         self.assertIn("#1e1e2e", css)
         self.assertIn("#89b4fa", css)
 
-        r2 = self.run_apply_ui("--no-reload", "--set=theme.name=gruvbox")
-        self.assertEqual(r2.returncode, 0, r2.stderr)
-        css2 = "\n".join(json.loads((self.cfg / "vimium-c.json").read_text(encoding="utf-8"))["userDefinedCss"])
+        self._apply_ok("--no-reload", "--set=theme.name=gruvbox")
+        css2 = "\n".join(self._read_json(self.cfg / "vimium-c.json")["userDefinedCss"])
         self.assertIn("#282828", css2)
         self.assertIn("#83a598", css2)
 
 
 class TestApplyApps(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="test-apply-apps-"))
+        td = tempfile.TemporaryDirectory(prefix="test-apply-apps-")
+        self.addCleanup(td.cleanup)
+        self.tmp = Path(td.name)
         self.cfg = self.tmp / "config"
         self.cfg.mkdir(parents=True)
         shutil.copytree(REPO / "home/.config/apps", self.cfg / "apps")
-        self.old_xdg = os.environ.get("XDG_CONFIG_HOME")
-        os.environ["XDG_CONFIG_HOME"] = str(self.cfg)
+        patcher = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.cfg)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.apps = load_module("apply_apps_unit", LIBEXEC_DIR / "apply-apps")
 
-    def tearDown(self):
-        if self.old_xdg is None:
-            os.environ.pop("XDG_CONFIG_HOME", None)
-        else:
-            os.environ["XDG_CONFIG_HOME"] = self.old_xdg
-        shutil.rmtree(self.tmp, ignore_errors=True)
+    def _read_toml(self, rel: str = "apps/apps.toml") -> dict:
+        return _read_toml(self.cfg / rel)
+
+    def _read_json(self, rel: str = "apps/apps.json"):
+        return _read_json(self.cfg / rel)
+
+    def run_apply_apps(self, *args: str, data_dir: Path | None = None) -> subprocess.CompletedProcess[str]:
+        env = {**os.environ, "XDG_CONFIG_HOME": str(self.cfg)}
+        if data_dir is not None:
+            env["XDG_DATA_HOME"] = str(data_dir)
+        return subprocess.run(
+            [sys.executable, str(LIBEXEC_DIR / "apply-apps"), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+
+    def _apply_ok(self, *args: str, data_dir: Path | None = None) -> subprocess.CompletedProcess[str]:
+        r = self.run_apply_apps(*args, data_dir=data_dir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r
 
     def test_save_and_load_choices_roundtrip(self):
-        with (self.cfg / "apps/catalog.toml").open("rb") as f:
-            catalog = tomllib.load(f)
+        catalog = self._read_toml("apps/catalog.toml")
         choices = {
             "browser": catalog["browsers"][0]["id"],
             "special": [
@@ -730,8 +739,7 @@ class TestApplyApps(unittest.TestCase):
         self.assertEqual(loaded["special"][0]["name"], choices["special"][0]["name"])
 
     def test_rendered_exes_reads_apps_json(self):
-        with (self.cfg / "apps/catalog.toml").open("rb") as f:
-            catalog = tomllib.load(f)
+        catalog = self._read_toml("apps/catalog.toml")
         choices = {
             "browser": catalog["browsers"][0]["id"],
             "special": self.apps.standard(catalog) + [
@@ -742,15 +750,13 @@ class TestApplyApps(unittest.TestCase):
         exes = self.apps.rendered_exes()
         self.assertEqual(set(exes), {s["name"] for s in choices["special"]})
         self.assertTrue(all(isinstance(v, str) and v for v in exes.values()))
-        data = json.loads((self.cfg / "apps/apps.json").read_text(encoding="utf-8"))
-        by_name = {s["name"]: s for s in data["specials"]}
+        by_name = {s["name"]: s for s in self._read_json()["specials"]}
         self.assertEqual(by_name["music"]["icon"], "")
         self.assertEqual(by_name["music"]["appIcon"], "spotify-client")
         self.assertIn("application/pdf=", (self.cfg / "hyprland-mimeapps.list").read_text(encoding="utf-8"))
 
     def test_render_preserves_user_pdf_default_in_mimeapps(self):
-        with (self.cfg / "apps/catalog.toml").open("rb") as f:
-            catalog = tomllib.load(f)
+        catalog = self._read_toml("apps/catalog.toml")
         choices = {"browser": catalog["browsers"][0]["id"], "special": self.apps.standard(catalog)}
         (self.cfg / "mimeapps.list").write_text(
             "[Default Applications]\napplication/pdf=org.kde.okular.desktop\n",
@@ -768,8 +774,7 @@ class TestApplyApps(unittest.TestCase):
         self.assertEqual(self.apps.hypr_special(gone)["exe"], "ghostty +new-window -e agent")
 
     def test_load_choices_skips_legacy_url_entries(self):
-        with (self.cfg / "apps/catalog.toml").open("rb") as f:
-            catalog = tomllib.load(f)
+        catalog = self._read_toml("apps/catalog.toml")
         self.apps.save(
             {
                 "browser": "ardia",
@@ -790,9 +795,7 @@ class TestApplyApps(unittest.TestCase):
             "# leading comment\n[Desktop Entry]\nName=Sample\nExec=/usr/bin/sample-app %u\nIcon=sample-icon\nStartupWMClass=SampleClass\n",
             encoding="utf-8",
         )
-        old_data = os.environ.get("XDG_DATA_HOME")
-        os.environ["XDG_DATA_HOME"] = str(data_dir)
-        try:
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data_dir)}):
             self.assertEqual(self.apps.desktop_entry(""), {})
             found = self.apps.desktop_entry("sample-app")
             self.assertEqual(found["desktop"], "sample-app")
@@ -805,19 +808,6 @@ class TestApplyApps(unittest.TestCase):
                 "/usr/bin/flatpak run --branch=stable --command=foo org.example.Foo",
             )
             self.assertEqual(self.apps.clean_desktop_exec("app --url=%u --flag 100%%"), "app --flag 100%")
-        finally:
-            if old_data is None:
-                os.environ.pop("XDG_DATA_HOME", None)
-            else:
-                os.environ["XDG_DATA_HOME"] = old_data
-
-    def run_apply_apps(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, str(LIBEXEC_DIR / "apply-apps"), *args],
-            env={**os.environ, "XDG_CONFIG_HOME": str(self.cfg)},
-            capture_output=True,
-            text=True,
-        )
 
     def test_cli_add_rebind_switch_app_and_remove_preserves_browser_and_custom_specials(self):
         # Seed apps.toml with a non-default browser and a custom hand-written special.
@@ -832,28 +822,22 @@ class TestApplyApps(unittest.TestCase):
         )
 
         # --dump reports configured specials (including fixed activity), free keys, and unadded catalog presets.
-        r_dump = self.run_apply_apps("--dump")
-        self.assertEqual(r_dump.returncode, 0, r_dump.stderr)
-        dump = json.loads(r_dump.stdout)
+        dump = json.loads(self._apply_ok("--dump").stdout)
         self.assertEqual(dump["browser"], "firefox")
         by_name = {s["name"]: s for s in dump["specials"]}
         self.assertEqual(by_name["calendar"]["key"], "C")
         self.assertFalse(by_name["calendar"]["fixed"])
         self.assertTrue(by_name["activity"]["fixed"])
-        self.assertNotIn("C", dump["freeKeys"])
-        self.assertNotIn("Z", dump["freeKeys"])
-        self.assertNotIn("R", dump["freeKeys"])  # fixed activity key
-        self.assertNotIn("B", dump["freeKeys"])  # reserved browser key
+        for taken in ("C", "Z", "R", "B"):  # configured, custom, fixed activity, reserved browser
+            self.assertNotIn(taken, dump["freeKeys"])
         avail_ids = {c["id"] for c in dump["available"]}
         self.assertIn("files", avail_ids)
         self.assertNotIn("calendar", avail_ids)
         self.assertNotIn("activity", avail_ids)
 
         # --add-special adds a catalog preset with explicit app and default free key.
-        r_add = self.run_apply_apps("--no-reload", "--add-special", "files", "--app", "Yazi")
-        self.assertEqual(r_add.returncode, 0, r_add.stderr)
-        with (self.cfg / "apps/apps.toml").open("rb") as f:
-            toml_after_add = tomllib.load(f)
+        self._apply_ok("--no-reload", "--add-special", "files", "--app", "Yazi")
+        toml_after_add = self._read_toml()
         self.assertEqual(toml_after_add["browser"], "firefox")
         names_after_add = {s["name"]: s for s in toml_after_add["special"]}
         self.assertEqual(names_after_add["files"]["app"], "Yazi")
@@ -861,34 +845,25 @@ class TestApplyApps(unittest.TestCase):
         self.assertEqual(names_after_add["scratch"]["exec"], "mytool")
 
         # --set-key rebinds lowercase input to uppercase and re-renders apps.lua + apps.json.
-        r_key = self.run_apply_apps("--no-reload", "--set-key", "files", "u")
-        self.assertEqual(r_key.returncode, 0, r_key.stderr)
-        apps_json = json.loads((self.cfg / "apps/apps.json").read_text(encoding="utf-8"))
-        json_by_name = {s["name"]: s for s in apps_json["specials"]}
+        self._apply_ok("--no-reload", "--set-key", "files", "u")
+        json_by_name = {s["name"]: s for s in self._read_json()["specials"]}
         self.assertEqual(json_by_name["files"]["key"], "U")
-        apps_lua = (self.cfg / "apps/apps.lua").read_text(encoding="utf-8")
-        self.assertIn('key = "U"', apps_lua)
+        self.assertIn('key = "U"', (self.cfg / "apps/apps.lua").read_text(encoding="utf-8"))
         if shutil.which("luac"):
             self.assertEqual(subprocess.run(["luac", "-p", str(self.cfg / "apps/apps.lua")], capture_output=True).returncode, 0)
 
         # --set-app switches a category's app while keeping its custom key.
-        r_app = self.run_apply_apps("--no-reload", "--set-app", "files", "Nautilus")
-        self.assertEqual(r_app.returncode, 0, r_app.stderr)
-        with (self.cfg / "apps/apps.toml").open("rb") as f:
-            toml_after_app = tomllib.load(f)
-        files_entry = next(s for s in toml_after_app["special"] if s["name"] == "files")
+        self._apply_ok("--no-reload", "--set-app", "files", "Nautilus")
+        files_entry = next(s for s in self._read_toml()["special"] if s["name"] == "files")
         self.assertEqual(files_entry["app"], "Nautilus")
         self.assertEqual(files_entry["key"], "U")
 
         # --remove-special drops only the target while preserving browser and remaining specials.
-        r_rm = self.run_apply_apps("--no-reload", "--remove-special", "files")
-        self.assertEqual(r_rm.returncode, 0, r_rm.stderr)
-        with (self.cfg / "apps/apps.toml").open("rb") as f:
-            toml_after_rm = tomllib.load(f)
+        self._apply_ok("--no-reload", "--remove-special", "files")
+        toml_after_rm = self._read_toml()
         self.assertEqual(toml_after_rm["browser"], "firefox")
         self.assertEqual([s["name"] for s in toml_after_rm["special"]], ["calendar", "scratch"])
-        apps_json_after_rm = json.loads((self.cfg / "apps/apps.json").read_text(encoding="utf-8"))
-        self.assertNotIn("files", {s["name"] for s in apps_json_after_rm["specials"]})
+        self.assertNotIn("files", {s["name"] for s in self._read_json()["specials"]})
 
     def test_cli_validation_rejects_duplicate_reserved_fixed_and_unknown_inputs(self):
         self.apps.save(
@@ -932,13 +907,10 @@ class TestApplyApps(unittest.TestCase):
         orig = repo_target.read_text(encoding="utf-8")
         (self.cfg / "apps/apps.toml").symlink_to(repo_target)
 
-        r = self.run_apply_apps("--no-reload", "--add-special", "files")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self._apply_ok("--no-reload", "--add-special", "files")
         self.assertFalse((self.cfg / "apps/apps.toml").is_symlink())
         self.assertEqual(repo_target.read_text(encoding="utf-8"), orig)
-        with (self.cfg / "apps/apps.toml").open("rb") as f:
-            parsed = tomllib.load(f)
-        files_entry = next(s for s in parsed["special"] if s["name"] == "files")
+        files_entry = next(s for s in self._read_toml()["special"] if s["name"] == "files")
         self.assertNotEqual(files_entry["key"], "F")
         self.assertRegex(files_entry["key"], r"^[A-Z]$")
 
@@ -951,28 +923,14 @@ class TestApplyApps(unittest.TestCase):
             encoding="utf-8",
         )
         self.apps.save({"browser": "ardia", "special": []})
-        r = subprocess.run(
-            [sys.executable, str(LIBEXEC_DIR / "apply-apps"), "--no-reload", "--add-desktop", "pwa-linear"],
-            env={**os.environ, "XDG_CONFIG_HOME": str(self.cfg), "XDG_DATA_HOME": str(data_dir)},
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(r.returncode, 0, r.stderr)
-        with (self.cfg / "apps/apps.toml").open("rb") as f:
-            parsed = tomllib.load(f)
-        added = next(s for s in parsed["special"] if s["name"] == "linear")
+        self._apply_ok("--no-reload", "--add-desktop", "pwa-linear", data_dir=data_dir)
+        added = next(s for s in self._read_toml()["special"] if s["name"] == "linear")
         self.assertEqual(added["desktop"], "pwa-linear")
         self.assertEqual(added["app_icon"], "linear-pwa")
         self.assertEqual(added["exec"], "ardia --app=https://linear.app")
         self.assertIn("chrome-linear", added["class"])
         # Duplicate pin is rejected cleanly.
-        r2 = subprocess.run(
-            [sys.executable, str(LIBEXEC_DIR / "apply-apps"), "--no-reload", "--add-desktop", "pwa-linear"],
-            env={**os.environ, "XDG_CONFIG_HOME": str(self.cfg), "XDG_DATA_HOME": str(data_dir)},
-            capture_output=True,
-            text=True,
-        )
-        self.assertNotEqual(r2.returncode, 0)
+        self.assertNotEqual(self.run_apply_apps("--no-reload", "--add-desktop", "pwa-linear", data_dir=data_dir).returncode, 0)
 
     def test_add_desktop_converts_chromium_app_id_pwa_to_chromeless_app_url(self):
         data_dir = self.tmp / "data"
@@ -1002,33 +960,16 @@ class TestApplyApps(unittest.TestCase):
             encoding="utf-8",
         )
         self.apps.save({"browser": "ardia", "special": []})
-        env = {**os.environ, "XDG_CONFIG_HOME": str(self.cfg), "XDG_DATA_HOME": str(data_dir)}
-        r = subprocess.run(
-            [sys.executable, str(LIBEXEC_DIR / "apply-apps"), "--no-reload", "--add-desktop", f"chrome-{app_id}-Default"],
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(r.returncode, 0, r.stderr)
-        with (self.cfg / "apps/apps.toml").open("rb") as f:
-            parsed = tomllib.load(f)
-        yt = next(s for s in parsed["special"] if s["name"] == "youtube")
+        self._apply_ok("--no-reload", "--add-desktop", f"chrome-{app_id}-Default", data_dir=data_dir)
+        yt = next(s for s in self._read_toml()["special"] if s["name"] == "youtube")
         self.assertIn("--app=https://www.youtube.com/?feature=ytca", yt["exec"])
         self.assertIn("--ozone-platform=wayland", yt["exec"])
         self.assertNotIn("--app-id=", yt["exec"])
         self.assertEqual(yt["class"], r"chrome-www\.youtube\.com__-Default")
         self.assertEqual(yt["app_icon"], "/tmp/yt.png")
 
-        r2 = subprocess.run(
-            [sys.executable, str(LIBEXEC_DIR / "apply-apps"), "--no-reload", "--add-desktop", f"chrome-{other_id}-Default"],
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(r2.returncode, 0, r2.stderr)
-        with (self.cfg / "apps/apps.toml").open("rb") as f:
-            parsed2 = tomllib.load(f)
-        fb = next(s for s in parsed2["special"] if s["name"] == "fallbackapp")
+        self._apply_ok("--no-reload", "--add-desktop", f"chrome-{other_id}-Default", data_dir=data_dir)
+        fb = next(s for s in self._read_toml()["special"] if s["name"] == "fallbackapp")
         self.assertIn("--app=https://app.example.com/", fb["exec"])
         self.assertEqual(fb["class"], r"chrome-app\.example\.com__-Default")
 
@@ -1260,6 +1201,24 @@ class TestShellDebug(unittest.TestCase):
     def setUpClass(cls):
         cls.sd = load_module("shell_debug_unit", LIBEXEC_DIR / "shell-debug")
 
+    def _journal_ev(
+        self,
+        msg: str = "",
+        *,
+        unit: str | None = None,
+        ident: str | None = None,
+        prio: str | None = None,
+        **extra: str,
+    ):
+        entry = {"MESSAGE": msg, **extra}
+        if unit is not None:
+            entry["_SYSTEMD_USER_UNIT"] = unit
+        if ident is not None:
+            entry["SYSLOG_IDENTIFIER"] = ident
+        if prio is not None:
+            entry["PRIORITY"] = prio
+        return self.sd.parse_systemd_journal_entry(entry)
+
     def test_quickshell_parser_classifies_and_filters_noise(self):
         ev = self.sd.parse_quickshell_line(
             "\x1b[33mWARN\x1b[0m scene: @views/actionmenu/SoundSubView.qml[634:-1]: "
@@ -1297,33 +1256,24 @@ class TestShellDebug(unittest.TestCase):
         self.assertIsNotNone(hev)
         self.assertEqual(hev["source"], "hyprland")
         self.assertEqual(hev["location"], "hyprland/workspaces.lua:412")
-
         self.assertIsNone(
             self.sd.parse_hyprland_line("ERR from aquamarine ]: drm: Cannot commit when a page-flip is awaiting")
         )
 
         # Skips self/quickshell, PAM .scope failures, and test probe cleanTimersEv coredumps.
-        self.assertIsNone(self.sd.parse_systemd_journal_entry({"_SYSTEMD_USER_UNIT": "quickshell.service", "MESSAGE": "x"}))
-        self.assertIsNone(self.sd.parse_systemd_journal_entry({"_SYSTEMD_USER_UNIT": "shell-debug.service", "MESSAGE": "x"}))
+        self.assertIsNone(self._journal_ev("x", unit="quickshell.service"))
+        self.assertIsNone(self._journal_ev("x", unit="shell-debug.service"))
+        self.assertIsNone(self._journal_ev("pam_unix(sudo:auth): conversation failed", unit="app-ghostty.scope"))
         self.assertIsNone(
-            self.sd.parse_systemd_journal_entry(
-                {"_SYSTEMD_USER_UNIT": "app-ghostty.scope", "MESSAGE": "pam_unix(sudo:auth): conversation failed"}
+            self._journal_ev(
+                "Process 123 (Hyprland) dumped core\n#1 _ZN6Config3Lua14CConfigManager11cleanTimersEv",
+                ident="systemd-coredump",
             )
         )
-        self.assertIsNone(
-            self.sd.parse_systemd_journal_entry(
-                {
-                    "SYSLOG_IDENTIFIER": "systemd-coredump",
-                    "MESSAGE": "Process 123 (Hyprland) dumped core\n#1 _ZN6Config3Lua14CConfigManager11cleanTimersEv",
-                }
-            )
-        )
-        dump = self.sd.parse_systemd_journal_entry(
-            {
-                "SYSLOG_IDENTIFIER": "systemd-coredump",
-                "PRIORITY": "2",
-                "MESSAGE": "Process 999 (waybar) of user 1000 dumped core.\nStack trace...",
-            }
+        dump = self._journal_ev(
+            "Process 999 (waybar) of user 1000 dumped core.\nStack trace...",
+            ident="systemd-coredump",
+            prio="2",
         )
         self.assertIsNotNone(dump)
         self.assertEqual(dump["message"], "Process (waybar) dumped core")
@@ -1349,12 +1299,12 @@ class TestShellDebug(unittest.TestCase):
             self.assertTrue(notify3)
             self.assertEqual((count1, count2, count3), (1, 2, 3))
 
-            summary = json.loads((Path(td) / "summary.json").read_text(encoding="utf-8"))
+            summary = _read_json(Path(td) / "summary.json")
             self.assertEqual(summary["errors"], 3)
             self.assertEqual(summary["unique"], 1)
 
             store.clear()
-            cleared = json.loads((Path(td) / "summary.json").read_text(encoding="utf-8"))
+            cleared = _read_json(Path(td) / "summary.json")
             self.assertEqual(cleared["total"], 0)
             self.assertEqual(cleared["unique"], 0)
 
@@ -1385,19 +1335,16 @@ class TestShellDebug(unittest.TestCase):
             store = self.sd.EventStore(Path(td), cooldown_sec=60.0)
             store.record(emitted[0], now_mono=10.25)
             runtime_warn = self.sd.parse_quickshell_line(
-                "  WARN scene: @Bar.qml[42:2]: Binding loop detected for property \"width\""
+                '  WARN scene: @Bar.qml[42:2]: Binding loop detected for property "width"'
             )
             store.record(runtime_warn, now_mono=10.30)
 
             evs2, reloaded = asm.feed("  INFO: Configuration Loaded", now_mono=11.0)
             self.assertEqual(evs2, [])
             self.assertTrue(reloaded)
-            removed = store.resolve_reload_errors()
-            self.assertEqual(removed, 1)
-            summary = json.loads((Path(td) / "summary.json").read_text(encoding="utf-8"))
-            self.assertEqual(summary["errors"], 0)
-            self.assertEqual(summary["warnings"], 1)
-            self.assertEqual(summary["unique"], 1)
+            self.assertEqual(store.resolve_reload_errors(), 1)
+            summary = _read_json(Path(td) / "summary.json")
+            self.assertEqual((summary["errors"], summary["warnings"], summary["unique"]), (0, 1, 1))
 
     def test_notification_batcher_coalesces_bursts_and_formats_summary(self):
         batcher = self.sd.NotificationBatcher(batch_sec=0.5, max_wait_sec=1.5)
@@ -1485,10 +1432,8 @@ class TestShellDebug(unittest.TestCase):
             watcher.record(evs_err[0], now_mono=100.0)
             self.sd.EventStore(Path(td)).clear()
             watcher.record(evs_late[0], now_mono=105.0)
-            summary = json.loads((Path(td) / "summary.json").read_text(encoding="utf-8"))
-            self.assertEqual(summary["total"], 1)
-            self.assertEqual(summary["errors"], 0)
-            self.assertEqual(summary["warnings"], 1)
+            summary = _read_json(Path(td) / "summary.json")
+            self.assertEqual((summary["total"], summary["errors"], summary["warnings"]), (1, 0, 1))
 
     def test_reload_toast_grace_delay_and_snappy_runtime_errors(self):
         batcher = self.sd.NotificationBatcher(batch_sec=0.5, max_wait_sec=1.5, reload_grace_sec=2.5)
@@ -1532,63 +1477,48 @@ class TestShellDebug(unittest.TestCase):
         # HAL-124: PipeWire BlueZ node teardown race on Bluetooth disconnect is ignored...
         for node in ("bluez_output.AA_BB_CC_DD_EE_FF.1-82", "bluez_input.AA_BB_CC_DD_EE_FF.0-83"):
             self.assertIsNone(
-                self.sd.parse_systemd_journal_entry(
-                    {
-                        "_SYSTEMD_USER_UNIT": "pipewire.service",
-                        "PRIORITY": "3",
-                        "MESSAGE": f"pw.node: ({node}) running -> error (Received error event)",
-                    }
-                )
+                self._journal_ev(f"pw.node: ({node}) running -> error (Received error event)", unit="pipewire.service", prio="3")
             )
         # ...while real PipeWire errors still alert.
-        pw_real = self.sd.parse_systemd_journal_entry(
-            {
-                "_SYSTEMD_USER_UNIT": "pipewire.service",
-                "PRIORITY": "3",
-                "MESSAGE": "pw.node: (alsa_output.pci-0000_00_1f.3.analog-stereo-42) running -> error (Received error event)",
-            }
+        pw_real = self._journal_ev(
+            "pw.node: (alsa_output.pci-0000_00_1f.3.analog-stereo-42) running -> error (Received error event)",
+            unit="pipewire.service",
+            prio="3",
         )
         self.assertIsNotNone(pw_real)
         self.assertEqual(pw_real["location"], "pipewire.service")
 
         # HAL-125: Hyprland --verify-config abnormal exit without coredump is ignored...
         self.assertIsNone(
-            self.sd.parse_systemd_journal_entry(
-                {
-                    "SYSLOG_IDENTIFIER": "systemd-coredump",
-                    "PRIORITY": "2",
-                    "MESSAGE": "Process 4123 (Hyprland) of user 1000 terminated abnormally without generating a coredump.",
-                }
+            self._journal_ev(
+                "Process 4123 (Hyprland) of user 1000 terminated abnormally without generating a coredump.",
+                ident="systemd-coredump",
+                prio="2",
             )
         )
         self.assertIsNone(
-            self.sd.parse_systemd_journal_entry(
-                {
-                    "SYSLOG_IDENTIFIER": "systemd-coredump",
-                    "PRIORITY": "2",
-                    "COREDUMP_CMDLINE": "/usr/bin/Hyprland --verify-config --config /tmp/verify.lua",
-                    "MESSAGE": "Process 4123 (Hyprland) of user 1000 dumped core.\n#0 unrelated_teardown",
-                }
+            self._journal_ev(
+                "Process 4123 (Hyprland) of user 1000 dumped core.\n#0 unrelated_teardown",
+                ident="systemd-coredump",
+                prio="2",
+                COREDUMP_CMDLINE="/usr/bin/Hyprland --verify-config --config /tmp/verify.lua",
             )
         )
         # ...while real Hyprland coredumps and other services' abnormal exits still alert.
-        hypr_real = self.sd.parse_systemd_journal_entry(
-            {
-                "SYSLOG_IDENTIFIER": "systemd-coredump",
-                "PRIORITY": "2",
-                "MESSAGE": "Process 4123 (Hyprland) of user 1000 dumped core.\n#0 real_crash",
-            }
+        hypr_real = self._journal_ev(
+            "Process 4123 (Hyprland) of user 1000 dumped core.\n#0 real_crash",
+            ident="systemd-coredump",
+            prio="2",
         )
         self.assertIsNotNone(hypr_real)
         self.assertEqual(hypr_real["message"], "Process (Hyprland) dumped core")
-        waybar_no_dump = self.sd.parse_systemd_journal_entry(
-            {
-                "SYSLOG_IDENTIFIER": "systemd-coredump",
-                "PRIORITY": "2",
-                "MESSAGE": "Process 999 (waybar) of user 1000 terminated abnormally without generating a coredump.",
-            }
+        self.assertIsNotNone(
+            self._journal_ev(
+                "Process 999 (waybar) of user 1000 terminated abnormally without generating a coredump.",
+                ident="systemd-coredump",
+                prio="2",
+            )
         )
-        self.assertIsNotNone(waybar_no_dump)
 
         # HAL-140: Transient interactive terminal scopes are ignored...
         for scope in (
@@ -1597,32 +1527,11 @@ class TestShellDebug(unittest.TestCase):
             "app-kitty-999.scope",
         ):
             self.assertIsNone(
-                self.sd.parse_systemd_journal_entry(
-                    {
-                        "_SYSTEMD_USER_UNIT": scope,
-                        "SYSLOG_IDENTIFIER": "pipewire",
-                        "PRIORITY": "3",
-                        "MESSAGE": "pw.conf: can't load config pipewire.conf",
-                    }
-                )
+                self._journal_ev("pw.conf: can't load config pipewire.conf", unit=scope, ident="pipewire", prio="3")
             )
         # ...while the terminal service unit itself and non-terminal app scopes still alert.
-        ghostty_svc = self.sd.parse_systemd_journal_entry(
-            {
-                "_SYSTEMD_USER_UNIT": "app-com.mitchellh.ghostty.service",
-                "PRIORITY": "3",
-                "MESSAGE": "fatal renderer error",
-            }
-        )
-        self.assertIsNotNone(ghostty_svc)
-        firefox_scope = self.sd.parse_systemd_journal_entry(
-            {
-                "_SYSTEMD_USER_UNIT": "app-firefox-1234.scope",
-                "PRIORITY": "3",
-                "MESSAGE": "fatal sandbox crash",
-            }
-        )
-        self.assertIsNotNone(firefox_scope)
+        self.assertIsNotNone(self._journal_ev("fatal renderer error", unit="app-com.mitchellh.ghostty.service", prio="3"))
+        self.assertIsNotNone(self._journal_ev("fatal sandbox crash", unit="app-firefox-1234.scope", prio="3"))
 
 
 class TestAudioDevices(unittest.TestCase):
@@ -1741,8 +1650,6 @@ class TestAudioDevices(unittest.TestCase):
 class TestHal(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if str(HAL_LIB_DIR) not in sys.path:
-            sys.path.insert(0, str(HAL_LIB_DIR))
         import hal
         from hal import cli, health, hypr, ipc, shell, system
         from hal import help as hal_help
@@ -1755,6 +1662,22 @@ class TestHal(unittest.TestCase):
         cls.ipc = ipc
         cls.shell = shell
         cls.system = system
+
+    def _assert_issue(self, res: dict, *needles: str) -> None:
+        self.assertFalse(res["healthy"])
+        self.assertTrue(
+            any(all(n.lower() in i.lower() for n in needles) for i in res["issues"]),
+            res["issues"],
+        )
+
+    @staticmethod
+    def _make_shell_debug_log(root: Path, initial: list[dict] | None = None) -> Path:
+        sd_dir = root / "shell-debug"
+        sd_dir.mkdir(parents=True, exist_ok=True)
+        log_path = sd_dir / "errors.jsonl"
+        text = "\n".join(json.dumps(e) for e in initial) + "\n" if initial else ""
+        log_path.write_text(text, encoding="utf-8")
+        return log_path
 
     def test_monitors_valid_catches_overlaps_and_gaps(self):
         a = {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
@@ -1945,8 +1868,7 @@ class TestHal(unittest.TestCase):
              mock.patch.object(self.ipc, "qs_hal", return_value={"panel": "none"}):
             rc, out, _ = self._run_cli(["state", "--json"])
             self.assertEqual(rc, 0)
-            snap = json.loads(out)
-            self.assertEqual(snap["hyprland"]["monitors"][0]["name"], "eDP-1")
+            self.assertEqual(json.loads(out)["hyprland"]["monitors"][0]["name"], "eDP-1")
             rc_alias, out_alias, _ = self._run_cli(["w", "list", "--json"])
             self.assertEqual(rc_alias, 0)
             self.assertEqual(json.loads(out_alias), [])
@@ -1980,11 +1902,13 @@ class TestHal(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="test-hal-health-") as td:
             state = Path(td) if use_daemon else Path(td) / "missing"
             if use_daemon:
-                sd_dir = state / "shell-debug"
-                sd_dir.mkdir()
-                (sd_dir / "summary.json").write_text(json.dumps(summary or {"errors": 0, "warnings": 0, "unique": 0}), encoding="utf-8")
                 if errors:
-                    (sd_dir / "errors.jsonl").write_text("\n".join(json.dumps(e) for e in errors) + "\n", encoding="utf-8")
+                    self._make_shell_debug_log(state, errors)
+                else:
+                    (state / "shell-debug").mkdir(parents=True, exist_ok=True)
+                (state / "shell-debug/summary.json").write_text(
+                    json.dumps(summary or {"errors": 0, "warnings": 0, "unique": 0}), encoding="utf-8"
+                )
             live_ctx = mock.patch.object(self.health, "_live_shell_qml", return_value=live_shell) if live_shell is not None else contextlib.nullcontext()
             with mock.patch.multiple(
                 self.ipc,
@@ -2025,9 +1949,8 @@ class TestHal(unittest.TestCase):
             return self._cp(argv)
 
         res = self._run_health(summary={"errors": 2, "warnings": 1, "unique": 2}, errors=events, run_fn=fake_run)
-        self.assertFalse(res["healthy"])
+        self._assert_issue(res, "Audio.qml:42", "×2")
         self.assertEqual(res["runtimeErrors"]["source"], "daemon")
-        self.assertTrue(any("Audio.qml:42" in i and "×2" in i for i in res["issues"]), res["issues"])
         # Failed systemd unit is reported once (not duplicated via runtimeErrors).
         self.assertEqual(sum("foo.service" in i for i in res["issues"]), 1)
 
@@ -2051,15 +1974,13 @@ class TestHal(unittest.TestCase):
             return _run
 
         res_scan = self._run_health(use_daemon=False, run_fn=make_scan_run(self._cp(["shell-debug", "scan"], stdout=scan_payload)))
-        self.assertFalse(res_scan["healthy"])
+        self._assert_issue(res_scan, "LookView.qml:9")
         self.assertEqual(res_scan["runtimeErrors"]["source"], "scan")
-        self.assertTrue(any("LookView.qml:9" in i for i in res_scan["issues"]))
 
         # Scan failures must surface as unhealthy rather than silently green.
         res_fail = self._run_health(use_daemon=False, run_fn=make_scan_run(self._cp(["shell-debug", "scan"], rc=1, stderr=b"journalctl failed")))
-        self.assertFalse(res_fail["healthy"])
+        self._assert_issue(res_fail, "shell-debug scan failed")
         self.assertEqual(res_fail["runtimeErrors"]["source"], "error")
-        self.assertTrue(any("shell-debug scan failed" in i for i in res_fail["issues"]))
 
     def test_op_health_detects_configerror_and_emergency_mode(self):
         cfg_err_mon = {**self._NORMAL_MON, "solitaryBlockedBy": ["WINDOWED", "CONFIGERROR"]}
@@ -2080,27 +2001,23 @@ class TestHal(unittest.TestCase):
         self.assertFalse(ok["emergencyMode"]["active"])
 
         res_cfg = self._run_health(monitors=[cfg_err_mon], procs=healthy_procs)
-        self.assertFalse(res_cfg["healthy"])
+        self._assert_issue(res_cfg, "CONFIGERROR", "eDP-1")
         self.assertEqual(res_cfg["monitorConfigErrors"], ["eDP-1"])
-        self.assertTrue(any("CONFIGERROR" in i and "eDP-1" in i for i in res_cfg["issues"]), res_cfg["issues"])
 
         res_emg = self._run_health(binds=emergency_binds, procs=healthy_procs)
-        self.assertFalse(res_emg["healthy"])
+        self._assert_issue(res_emg, "emergency mode")
         self.assertTrue(res_emg["emergencyMode"]["active"])
-        self.assertTrue(any("emergency mode" in i.lower() for i in res_emg["issues"]), res_emg["issues"])
 
         res_empty = self._run_health(binds=[], procs=healthy_procs)
-        self.assertFalse(res_empty["healthy"])
+        self._assert_issue(res_empty, "no keybinds")
         self.assertTrue(res_empty["emergencyMode"]["active"])
-        self.assertTrue(any("no keybinds" in i.lower() for i in res_empty["issues"]), res_empty["issues"])
 
     def test_op_health_flags_runtime_warnings(self):
         res = self._run_health(
             summary={"errors": 0, "warnings": 3, "unique": 1},
             errors=[{"severity": "warn", "source": "quickshell", "location": "IconImage.qml:59", "message": "Cannot open icon", "fingerprint": "w1"}],
         )
-        self.assertFalse(res["healthy"])
-        self.assertTrue(any("runtime warn" in i and "IconImage.qml:59" in i for i in res["issues"]), res["issues"])
+        self._assert_issue(res, "runtime warn", "IconImage.qml:59")
 
     def test_op_health_detects_duplicate_and_stale_quickshell_processes(self):
         Proc = self.health._ProcInfo
@@ -2137,9 +2054,8 @@ class TestHal(unittest.TestCase):
                 Proc(pid=301, ppid=1, comm="quickshell", argv=("/usr/bin/quickshell", "--no-duplicate")),
                 Proc(pid=302, ppid=1, comm="qs", argv=("qs", "--no-duplicate")),
             ])
-            self.assertFalse(dup["healthy"])
+            self._assert_issue(dup, "multiple quickshell", "301", "302")
             self.assertEqual(dup["quickshellProcesses"]["count"], 2)
-            self.assertTrue(any("multiple quickshell" in i and "301" in i and "302" in i for i in dup["issues"]), dup["issues"])
 
             # Quickshell in another session's XDG_RUNTIME_DIR (e.g. hal sandbox) is ignored.
             with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/1000"}):
@@ -2152,26 +2068,23 @@ class TestHal(unittest.TestCase):
 
             # Stray qs -p pointing at a deleted path fails health.
             deleted = run_with_procs([Proc(pid=401, ppid=1, comm="qs", argv=("qs", "-p", str(deleted_shell)))])
-            self.assertFalse(deleted["healthy"])
-            self.assertTrue(any("401" in i and "deleted or missing" in i for i in deleted["issues"]), deleted["issues"])
+            self._assert_issue(deleted, "401", "deleted or missing")
 
             # Stray qs -p pointing at a non-live checkout (including relative path via cwd) fails health.
             non_live = run_with_procs([
                 Proc(pid=501, ppid=1, comm="qs", argv=("qs", "-p", "home/.config/quickshell/shell.qml"), cwd=str(root / "other")),
             ])
-            self.assertFalse(non_live["healthy"])
-            self.assertTrue(any("501" in i and "non-live checkout" in i for i in non_live["issues"]), non_live["issues"])
+            self._assert_issue(non_live, "501", "non-live checkout")
 
     def test_fastmcp_server_instructions_schemas_annotations_and_dispatch(self):
         mcp_py = _mcp_python(self)
         probe = r"""
-import asyncio, json, sys
-from pathlib import Path
+import asyncio, contextlib, json, sys
 from unittest import mock
 
 sys.path.insert(0, sys.argv[1])
 from fastmcp.exceptions import ToolError
-from hal import health, hypr, ipc, mcp_server, shell, system
+from hal import health, mcp_server, shell, system
 
 srv = mcp_server.create_server()
 assert srv.instructions and "hal_health" in srv.instructions and "confirm=true" in srv.instructions
@@ -2216,17 +2129,14 @@ async def run():
             assert "vpn id required" in str(exc)
 
         # Every advertised hal_system subsystem dispatches cleanly.
-        with mock.patch.object(shell, "op_look", return_value={}), \
-             mock.patch.object(system, "op_net", return_value={}), \
-             mock.patch.object(shell, "op_prefs", return_value={}), \
-             mock.patch.object(system, "op_clipboard", return_value={}), \
-             mock.patch.object(shell, "op_weather", return_value={}), \
-             mock.patch.object(health, "op_debug", return_value={}), \
-             mock.patch.object(shell, "op_keys", return_value={}), \
-             mock.patch.object(shell, "op_cmd", return_value={}), \
-             mock.patch.object(shell, "op_app", return_value={}), \
-             mock.patch.object(system, "op_cloud", return_value={}), \
-             mock.patch.object(system, "op_sys", return_value={}):
+        with contextlib.ExitStack() as stack:
+            for mod, attr in (
+                (shell, "op_look"), (system, "op_net"), (shell, "op_prefs"),
+                (system, "op_clipboard"), (shell, "op_weather"), (health, "op_debug"),
+                (shell, "op_keys"), (shell, "op_cmd"), (shell, "op_app"),
+                (system, "op_cloud"), (system, "op_sys"),
+            ):
+                stack.enter_context(mock.patch.object(mod, attr, return_value={}))
             for sub in sys_sub:
                 await srv.call_tool("hal_system", {"subsystem": sub, "action": "status"})
 
@@ -2301,9 +2211,9 @@ asyncio.run(run())
     def test_op_sys_updates_queries_checkupdates_and_pacdiff(self):
         def fake_run(argv, **_kw):
             if argv == ["checkupdates"]:
-                return subprocess.CompletedProcess(argv, 0, stdout=b"linux 6.12-1 -> 6.12-2\n", stderr=b"")
+                return self._cp(argv, stdout=b"linux 6.12-1 -> 6.12-2\n")
             if argv == ["pacdiff", "-o"]:
-                return subprocess.CompletedProcess(argv, 0, stdout=b"/etc/foo.conf.pacnew\n", stderr=b"")
+                return self._cp(argv, stdout=b"/etc/foo.conf.pacnew\n")
             raise AssertionError(f"unexpected call {argv}")
 
         with mock.patch.object(self.system.shutil, "which", side_effect=lambda c: f"/usr/bin/{c}"), \
@@ -2318,7 +2228,7 @@ asyncio.run(run())
 
         def fake_run(argv, **_kw):
             seen.append(argv)
-            return subprocess.CompletedProcess(argv, 0, stdout=b'{"tailscale": {"connected": true}}\n', stderr=b"")
+            return self._cp(argv, stdout=b'{"tailscale": {"connected": true}}\n')
 
         with mock.patch.object(self.ipc, "libexec", return_value="/libexec/network"), \
              mock.patch.object(self.ipc, "run", side_effect=fake_run):
@@ -2332,7 +2242,7 @@ asyncio.run(run())
 
         def fake_run(argv, **_kw):
             seen_argv.append(argv)
-            return subprocess.CompletedProcess(argv, 0, stdout=f"7\t{long_text}\n".encode(), stderr=b"")
+            return self._cp(argv, stdout=f"7\t{long_text}\n".encode())
 
         with mock.patch.object(self.ipc.shutil, "which", side_effect=lambda c: f"/usr/bin/{c}"), \
              mock.patch.object(self.ipc, "run", side_effect=fake_run):
@@ -2386,10 +2296,8 @@ asyncio.run(run())
 
     def test_alert_cursor_delta_reads_truncation_rotation_and_corrupt_lines(self):
         with tempfile.TemporaryDirectory(prefix="test-hal-cursor-") as td:
-            log_path = Path(td) / "shell-debug/errors.jsonl"
-            log_path.parent.mkdir(parents=True)
             old_ev = {"fingerprint": "old", "source": "quickshell", "severity": "error", "location": "Old.qml:1", "message": "old"}
-            log_path.write_text(json.dumps(old_ev) + "\n", encoding="utf-8")
+            log_path = self._make_shell_debug_log(Path(td), [old_ev])
 
             cursor = self.health.AlertCursor(log_path, from_end=True)
             self.assertEqual(cursor.read_new(), [])
@@ -2400,9 +2308,8 @@ asyncio.run(run())
             with log_path.open("a", encoding="utf-8") as fh:
                 fh.write("not valid json\n\n" + json.dumps(e1) + "\n" + json.dumps(e1) + "\n" + json.dumps(w1) + "\n")
 
-            delta = cursor.read_new()
             self.assertEqual(
-                delta,
+                cursor.read_new(),
                 [
                     {"source": "quickshell", "severity": "error", "location": "Bar.qml:12", "message": "boom", "count": 2},
                     {"source": "quickshell", "severity": "warning", "location": "Audio.qml:5", "message": "loop", "count": 1},
@@ -2429,10 +2336,7 @@ asyncio.run(run())
     def test_reload_surfaces_config_and_runtime_errors_with_nonzero_exit(self):
         with tempfile.TemporaryDirectory(prefix="test-hal-reload-") as td:
             root = Path(td)
-            sd_dir = root / "shell-debug"
-            sd_dir.mkdir(parents=True)
-            log_path = sd_dir / "errors.jsonl"
-            log_path.write_text("", encoding="utf-8")
+            log_path = self._make_shell_debug_log(root)
 
             # Clean quickshell reload -> exit 0, healthy=True, no alerts key, empty stderr.
             rc_ok, out_ok, err_ok = self._run_reload(root, ["reload", "quickshell", "--json"])
@@ -2481,10 +2385,7 @@ asyncio.run(run())
 
     def test_cli_mutating_command_surfaces_new_alerts_in_stderr_and_json(self):
         with tempfile.TemporaryDirectory(prefix="test-hal-cli-alert-") as td:
-            sd_dir = Path(td) / "shell-debug"
-            sd_dir.mkdir(parents=True)
-            log_path = sd_dir / "errors.jsonl"
-            log_path.write_text("", encoding="utf-8")
+            log_path = self._make_shell_debug_log(Path(td))
 
             def panel_with_error(_action, _name, _mode):
                 ev = {"fingerprint": "p1", "source": "quickshell", "severity": "error", "location": "Launcher.qml:22", "message": "TypeError: null"}
@@ -2507,13 +2408,10 @@ asyncio.run(run())
         mcp_py = _mcp_python(self)
         with tempfile.TemporaryDirectory(prefix="test-hal-mcp-alerts-") as td:
             state_dir = Path(td) / "state"
-            sd_dir = state_dir / "shell-debug"
-            sd_dir.mkdir(parents=True)
-            log_path = sd_dir / "errors.jsonl"
             # Seed a pre-existing historical error that must NOT fire on the first tool call.
-            log_path.write_text(
-                json.dumps({"fingerprint": "hist", "source": "quickshell", "severity": "error", "location": "Old.qml:1", "message": "historical"}) + "\n",
-                encoding="utf-8",
+            log_path = self._make_shell_debug_log(
+                state_dir,
+                [{"fingerprint": "hist", "source": "quickshell", "severity": "error", "location": "Old.qml:1", "message": "historical"}],
             )
             runner = (
                 "import sys; from unittest import mock; sys.path.insert(0, sys.argv[1]); "
@@ -2557,8 +2455,7 @@ asyncio.run(run())
                 # Call 1 (clean): historical error is skipped; no alerts key and no notification.
                 send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "hal_panel", "arguments": {"action": "open", "name": "launcher"}}})
                 r1, n1 = recv_until_id(2)
-                p1 = json.loads(r1["result"]["content"][0]["text"])
-                self.assertEqual(p1, {"active": "launcher"})
+                self.assertEqual(json.loads(r1["result"]["content"][0]["text"]), {"active": "launcher"})
                 self.assertEqual(n1, [])
 
                 # Inject a new live error into errors.jsonl.
@@ -2578,87 +2475,39 @@ asyncio.run(run())
                 # Call 3 (no new errors): alerts omitted again.
                 send({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "hal_panel", "arguments": {"action": "status"}}})
                 r3, n3 = recv_until_id(4)
-                p3 = json.loads(r3["result"]["content"][0]["text"])
-                self.assertNotIn("alerts", p3)
+                self.assertNotIn("alerts", json.loads(r3["result"]["content"][0]["text"]))
                 self.assertEqual(n3, [])
             finally:
-                if proc.stdin:
-                    proc.stdin.close()
+                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                    if stream:
+                        stream.close()
                 proc.wait(timeout=5)
-
-
-class TestClipboardRegressions(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.cb = load_module("clipboard_cli", LIBEXEC_DIR / "clipboard")
-
-    def test_copy_path_decodes_to_retained_dir_and_copies_without_newline(self):
-        with tempfile.TemporaryDirectory(prefix="test-clip-path-") as td:
-            calls: list[tuple[list[str], object]] = []
-            payloads = {
-                "42": b"\x89PNG\r\n\x1a\npng-bytes",
-                "43": b"RIFF\x00\x00\x00\x00WEBPwebp-bytes",
-                "44": b"\xff\xd8\xff\xe0jpeg-bytes",
-            }
-
-            def fake_run(cmd, **kwargs):
-                calls.append((cmd, kwargs.get("input")))
-                if cmd[:2] == ["cliphist", "decode"]:
-                    return subprocess.CompletedProcess(cmd, 0, stdout=payloads[cmd[2]], stderr=b"")
-                return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
-
-            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": td}), mock.patch.object(
-                self.cb.subprocess, "run", side_effect=fake_run
-            ):
-                self.assertEqual(self.cb.copy_path("42", "PNG"), 0)
-                self.assertEqual(self.cb.copy_path("43"), 0)
-                self.assertEqual(self.cb.copy_path("44"), 0)
-
-            out_dir = Path(td) / "hal-clipboard"
-            for entry_id, ext in (("42", "png"), ("43", "webp"), ("44", "jpg")):
-                expected = out_dir / f"{entry_id}.{ext}"
-                self.assertEqual(expected.read_bytes(), payloads[entry_id])
-                self.assertIn((["wl-copy"], str(expected).encode()), calls)
-
-        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": ""}, clear=False):
-            self.assertEqual(self.cb._retained_dir(), Path("/tmp/hal-clipboard"))
-
-    def test_copy_path_rejects_bad_inputs_and_propagates_failures(self):
-        with mock.patch.object(self.cb.subprocess, "run") as run_mock:
-            self.assertNotEqual(self.cb.copy_path("../bad", "png"), 0)
-            self.assertNotEqual(self.cb.copy_path("42", "../png"), 0)
-            run_mock.assert_not_called()
-
-        with tempfile.TemporaryDirectory(prefix="test-clip-path-fail-") as td:
-            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": td}), mock.patch.object(
-                self.cb.subprocess,
-                "run",
-                return_value=subprocess.CompletedProcess(["cliphist", "decode", "42"], 3, stdout=b""),
-            ):
-                self.assertEqual(self.cb.copy_path("42", "png"), 3)
-                self.assertFalse((Path(td) / "hal-clipboard" / "42.png").exists())
-
-            def fail_copy(cmd, **_kwargs):
-                if cmd[:2] == ["cliphist", "decode"]:
-                    return subprocess.CompletedProcess(cmd, 0, stdout=b"\x89PNG\r\n\x1a\n", stderr=b"")
-                return subprocess.CompletedProcess(cmd, 5, stdout=b"", stderr=b"")
-
-            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": td}), mock.patch.object(
-                self.cb.subprocess, "run", side_effect=fail_copy
-            ):
-                self.assertEqual(self.cb.copy_path("42", "png"), 5)
 
 
 class TestAgentSandbox(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if str(HAL_LIB_DIR) not in sys.path:
-            sys.path.insert(0, str(HAL_LIB_DIR))
         import hal.cli as cli_mod
         import hal.sandbox as sandbox_mod
 
         cls.cli = cli_mod
         cls.sb = sandbox_mod
+
+    def _seed_sandbox(self, theme: str, *, ui_rc: int = 0, ui_err: str = ""):
+        td = tempfile.TemporaryDirectory(prefix="test-sb-seed-")
+        self.addCleanup(td.cleanup)
+        paths = self.sb._make_paths(Path(td.name))
+        calls: list[list[str]] = []
+
+        def fake_run(argv, **_kw):
+            calls.append(argv)
+            if ui_rc and argv[0].endswith("apply-ui"):
+                return subprocess.CompletedProcess(argv, ui_rc, stdout="", stderr=ui_err)
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        with mock.patch.object(self.sb.subprocess, "run", side_effect=fake_run):
+            self.sb._seed_configs(REPO, paths, "none", theme)
+        return paths, calls
 
     def test_parse_monitors_accepts_valid_specs_and_rejects_invalid(self):
         specs = self.sb.parse_monitors("1920x1080, 2560x1440@144@1.25")
@@ -2673,6 +2522,7 @@ class TestAgentSandbox(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="test-sb-stale-") as td:
             rt = Path(td)
             stale_root = Path(tempfile.mkdtemp(prefix="hs-", dir="/tmp"))
+            self.addCleanup(shutil.rmtree, stale_root, True)
             marker = rt / self.sb.MARKER_NAME
             marker.write_text(
                 json.dumps({
@@ -2719,35 +2569,17 @@ class TestAgentSandbox(unittest.TestCase):
                 peek.parse_ppm(bad)
 
     def test_seed_configs_applies_theme_with_set_flag_and_raises_on_error(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self.sb._make_paths(Path(tmp))
-            calls: list[list[str]] = []
+        paths, calls = self._seed_sandbox("dracula")
+        ui_calls = [c for c in calls if c[0].endswith("apply-ui")]
+        self.assertEqual(len(ui_calls), 1)
+        self.assertEqual(ui_calls[0][1:], ["--set=theme.name=dracula", "--no-reload"])
+        # Config subdirs must be real dirs (not symlinks to repo) so apply-ui never mutates the repo.
+        self.assertFalse((paths.config / "btop").is_symlink())
+        self.assertFalse((paths.config / "ghostty").is_symlink())
 
-            def fake_run(argv, **_kw):
-                calls.append(argv)
-                return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
-
-            with mock.patch.object(self.sb.subprocess, "run", side_effect=fake_run):
-                self.sb._seed_configs(REPO, paths, "none", "dracula")
-            ui_calls = [c for c in calls if c[0].endswith("apply-ui")]
-            self.assertEqual(len(ui_calls), 1)
-            self.assertEqual(ui_calls[0][1:], ["--set=theme.name=dracula", "--no-reload"])
-            # Config subdirs must be real dirs (not symlinks to repo) so apply-ui never mutates the repo.
-            self.assertFalse((paths.config / "btop").is_symlink())
-            self.assertFalse((paths.config / "ghostty").is_symlink())
-
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self.sb._make_paths(Path(tmp))
-
-            def fake_fail(argv, **_kw):
-                if argv[0].endswith("apply-ui"):
-                    return subprocess.CompletedProcess(argv, 1, stdout="", stderr="unknown theme: bogus")
-                return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
-
-            with mock.patch.object(self.sb.subprocess, "run", side_effect=fake_fail), \
-                 self.assertRaises(self.sb.HalError) as ctx:
-                self.sb._seed_configs(REPO, paths, "none", "bogus")
-            self.assertIn("unknown theme: bogus", str(ctx.exception))
+        with self.assertRaises(self.sb.HalError) as ctx:
+            self._seed_sandbox("bogus", ui_rc=1, ui_err="unknown theme: bogus")
+        self.assertIn("unknown theme: bogus", str(ctx.exception))
 
     def test_peek_load_theme_bg_reads_snake_case_bg_deep(self):
         peek = load_module("sandbox_peek", LIB_DIR / "sandbox-peek.py")

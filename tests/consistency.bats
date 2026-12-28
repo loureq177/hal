@@ -192,9 +192,9 @@ EOF
     # Not this machine's units and drop-ins.
     export XDG_CONFIG_HOME="$HOME/.config"
     mkdir -p "$HOME/.config/systemd" "$HOME/.local" "$XDG_RUNTIME_DIR"
-    cp -r "$REPO/$UNITS" "$HOME/.config/systemd/user"
-    cp -r "$REPO/home/.local/bin" "$HOME/.local/bin"
-    cp -r "$REPO/home/.local/libexec" "$HOME/.local/libexec"
+    cp -R "$REPO/$UNITS" "$HOME/.config/systemd/user"
+    cp -R "$REPO/home/.local/bin" "$HOME/.local/bin"
+    cp -R "$REPO/home/.local/libexec" "$HOME/.local/libexec"
     cd "$HOME/.config/systemd/user"
     run systemd-analyze --user verify ./*.service ./*.timer ./*.socket
     [[ "$output" != *"Failed to initialize manager"* ]] || skip "systemd cannot start a user manager here"
@@ -206,14 +206,18 @@ EOF
 
 # --- apply-ui ----------------------------------------------------------------
 
-@test "the files apply-ui renders from ui.toml are committed up to date" {
+render_ui_to_tmp() {
     export HOME="$BATS_TEST_TMPDIR/home"
     export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/config"
     export XDG_STATE_HOME="$BATS_TEST_TMPDIR/state"
     mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME"
-    cp -r "$REPO/home/.config/ui" "$XDG_CONFIG_HOME/ui"
+    cp -R "$REPO/home/.config/ui" "$XDG_CONFIG_HOME/ui"
     run python3 "$REPO/home/.local/libexec/hal/apply-ui" --no-reload
     assert_status 0
+}
+
+@test "the files apply-ui renders from ui.toml are committed up to date" {
+    render_ui_to_tmp
     local f found bad=0
     while IFS= read -r f; do
         found=""
@@ -294,15 +298,15 @@ print("quickshell/ui.json")
 
 @test "stow never links secrets or machine-local files" {
     need stow
-    local pkgs="$BATS_TEST_TMPDIR/pkgs" target="$BATS_TEST_TMPDIR/home"
-    mkdir -p "$pkgs/fix/.ssh" "$pkgs/fix/.config/hypr" "$target/.ssh" "$target/.config/hypr"
-    cp "$REPO/.stowrc" "$pkgs/.stowrc"
+    local pkg_dir="$BATS_TEST_TMPDIR/pkgs" target="$BATS_TEST_TMPDIR/home"
+    mkdir -p "$pkg_dir/fix/.ssh" "$pkg_dir/fix/.config/hypr" "$target/.ssh" "$target/.config/hypr"
+    cp "$REPO/.stowrc" "$pkg_dir/.stowrc"
     local secret=(.env .env.local .env-production .ssh/id_ed25519 .ssh/id_rsa .ssh/id_ed25519.pub .ssh/known_hosts
         .ssh/known_hosts.old service.json backup.conf config.local .zshrc.local .zsh_history .config/hypr/local.lua)
     local wanted=(.zshenv .ssh/config.example .config/hypr/local.lua.example .config/hypr/hyprland.lua)
     local f
-    for f in "${secret[@]}" "${wanted[@]}"; do : >"$pkgs/fix/$f"; done
-    (cd "$pkgs" && stow --target "$target" fix)
+    for f in "${secret[@]}" "${wanted[@]}"; do : >"$pkg_dir/fix/$f"; done
+    (cd "$pkg_dir" && stow --target "$target" fix)
 
     local bad=0
     for f in "${secret[@]}"; do
@@ -429,71 +433,59 @@ listed_packages() {
     [[ "$output" == "hal $ver" ]] || fail "hal --version ($output) != hal $ver"
 }
 
-@test "cross-boundary CLI flags to apply-ui and apply-apps are valid" {
-    run python3 -B - "$REPO" <<'EOF'
-import re, subprocess, sys
+run_py_repo_scan() {
+    run python3 -B -c '
+import json, re, subprocess, sys
 from pathlib import Path
-
+SKIP_EXT = (".md", ".txt", ".json", ".toml", ".css", ".png", ".jpg", ".webp", ".qsb")
 repo = Path(sys.argv[1]).resolve()
+def iter_files(*paths, skip_ext=SKIP_EXT):
+    for rel in subprocess.check_output(["git", "-C", str(repo), "ls-files", *paths], text=True).splitlines():
+        p = repo / rel
+        if not p.is_file() or (skip_ext and rel.endswith(skip_ext)):
+            continue
+        try:
+            yield rel, p.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+errors = []
+exec(sys.stdin.read())
+if errors:
+    sys.exit("\n".join(errors))
+' "$REPO" "$@"
+}
+
+@test "cross-boundary CLI flags to apply-ui and apply-apps are valid" {
+    run_py_repo_scan <<'EOF'
 ui_src = (repo / "home/.local/libexec/hal/apply-ui").read_text(encoding="utf-8")
 apps_src = (repo / "home/.local/libexec/hal/apply-apps").read_text(encoding="utf-8")
 
 # Extract accepted --flags directly from apply-ui's option validator and apply-apps's parser.
 ui_val = ui_src.split("def main():", 1)[1].split("unknown option:", 1)[0]
-ui_flags = {f.rstrip("=") for f in re.findall(r'"(--[a-z0-9-]+=?)"', ui_val)}
-ui_flags.update({"--help", "-h"})
-
-apps_flags = set(re.findall(r'add_argument\([^)]*"(--[a-z0-9-]+)"', apps_src))
-apps_flags.update({"--help", "-h"})
-
+ui_flags = {f.rstrip("=") for f in re.findall(r'"(--[a-z0-9-]+=?)"', ui_val)} | {"--help", "-h"}
+apps_flags = set(re.findall(r'add_argument\([^)]*"(--[a-z0-9-]+)"', apps_src)) | {"--help", "-h"}
 valid = {"apply-ui": ui_flags, "apply-apps": apps_flags}
-files = subprocess.check_output(["git", "-C", str(repo), "ls-files", "home", "install"], text=True).splitlines()
-errors = []
 
-for rel in files:
-    p = repo / rel
-    if not p.is_file() or rel.endswith((".md", ".txt", ".json", ".toml", ".css", ".png", ".jpg", ".webp", ".qsb")):
-        continue
+for rel, txt in iter_files("home", "install"):
     if rel in ("home/.local/libexec/hal/apply-ui", "home/.local/libexec/hal/apply-apps"):
         continue
-    try:
-        txt = p.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        continue
     for lineno, line in enumerate(txt.splitlines(), 1):
-        stripped = line.strip()
-        if stripped.startswith(("#", "//", "/*", "*")):
+        if line.strip().startswith(("#", "//", "/*", "*")):
             continue
         for tool in ("apply-ui", "apply-apps"):
             if tool not in line:
                 continue
-            after = line.split(tool, 1)[1]
-            for flag in re.findall(r'(?:["\'\s,])(--[a-z0-9-]+)', after):
+            for flag in re.findall(r'(?:["\'\s,])(--[a-z0-9-]+)', line.split(tool, 1)[1]):
                 if flag not in valid[tool]:
                     errors.append(f"{rel}:{lineno}: passes unknown flag {flag!r} to {tool} (valid: {sorted(valid[tool])})")
-
-if errors:
-    sys.exit("\n".join(errors))
 EOF
     assert_status 0
 }
 
 @test "ui.json keys read in Theme.qml and Python consumers exist in rendered ui.json" {
-    export HOME="$BATS_TEST_TMPDIR/home"
-    export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/config"
-    export XDG_STATE_HOME="$BATS_TEST_TMPDIR/state"
-    mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME"
-    cp -r "$REPO/home/.config/ui" "$XDG_CONFIG_HOME/ui"
-    run python3 "$REPO/home/.local/libexec/hal/apply-ui" --no-reload
-    assert_status 0
-
-    run python3 -B - "$REPO" "$XDG_CONFIG_HOME/quickshell/ui.json" <<'EOF'
-import json, re, subprocess, sys
-from pathlib import Path
-
-repo = Path(sys.argv[1]).resolve()
+    render_ui_to_tmp
+    run_py_repo_scan "$XDG_CONFIG_HOME/quickshell/ui.json" <<'EOF'
 ui = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
-errors = []
 
 # 1. Theme.qml: every ui?.<section>?.<key> or ui.<section>.<key> must exist in ui.json.
 theme = (repo / "home/.config/quickshell/Theme.qml").read_text(encoding="utf-8")
@@ -505,53 +497,25 @@ for lineno, line in enumerate(theme.splitlines(), 1):
             errors.append(f"Theme.qml:{lineno}: unknown ui.json key {sec}.{key}")
 
 # 2. Python consumers that read ui.json: check .get("<key>") on colors/derived/font/opacity/border dicts.
-files = subprocess.check_output(["git", "-C", str(repo), "ls-files", "home/.local"], text=True).splitlines()
-for rel in files:
-    p = repo / rel
-    if not p.is_file():
-        continue
-    try:
-        txt = p.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        continue
+for rel, txt in iter_files("home/.local", skip_ext=()):
     if "ui.json" not in txt:
         continue
     for lineno, line in enumerate(txt.splitlines(), 1):
         for sec, key in re.findall(r'\.get\(["\'](colors|derived|font|opacity|border|theme)["\'][^)]*\)\.get\(["\']([a-zA-Z0-9_]+)["\']', line):
             if isinstance(ui.get(sec), dict) and key not in ui[sec]:
                 errors.append(f"{rel}:{lineno}: unknown ui.json key {sec}.{key}")
-
-if errors:
-    sys.exit("\n".join(errors))
 EOF
     assert_status 0
 }
 
 @test "hyprctl dispatch calls use Lua syntax rather than legacy hyprlang keywords" {
-    run python3 -B - "$REPO" <<'EOF'
-import re, subprocess, sys
-from pathlib import Path
-
-repo = Path(sys.argv[1]).resolve()
-files = subprocess.check_output(["git", "-C", str(repo), "ls-files", "home", "install"], text=True).splitlines()
+    run_py_repo_scan <<'EOF'
 bad_legacy = re.compile(r'hyprctl["\']?\s*,?\s*["\']?dispatch["\']?\s*,?\s*["\']?\s*(exit|exec|dpms|killactive|movetoworkspace|workspace|swapwindow|togglefloating|fullscreen)\b')
-errors = []
-for rel in files:
-    p = repo / rel
-    if not p.is_file() or rel.endswith((".md", ".txt", ".json", ".toml", ".png", ".jpg", ".webp", ".qsb")):
-        continue
-    try:
-        txt = p.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        continue
+for rel, txt in iter_files("home", "install"):
     for lineno, line in enumerate(txt.splitlines(), 1):
         s = line.strip()
-        if s.startswith(("#", "//", "--")):
-            continue
-        if bad_legacy.search(line):
+        if not s.startswith(("#", "//", "--")) and bad_legacy.search(line):
             errors.append(f"{rel}:{lineno}: legacy hyprlang hyprctl dispatch syntax (must use hl.dsp.*): {s}")
-if errors:
-    sys.exit("\n".join(errors))
 EOF
     assert_status 0
 }
