@@ -26,6 +26,17 @@ setup_qs_env() {
     ln -s "$REPO/home/.local/lib/dotfiles" "$QS_TMP/.local/lib/dotfiles"
     printf '{"barPosition":"top"}\n' >"$QS_TMP/cfg/quickshell/prefs.json"
 
+    # Minimal CI containers omit hardware-only system tools (brightnessctl, nmcli, etc.).
+    # Provide empty-exit shims only when absent so `Process failed to start` stays strict
+    # for all internal hal binaries and libexec scripts.
+    local ext_tool
+    for ext_tool in brightnessctl nmcli powerprofilesctl playerctl pactl wpctl; do
+        if ! command -v "$ext_tool" >/dev/null 2>&1; then
+            printf '#!/usr/bin/env sh\nexit 1\n' >"$QS_TMP/.local/bin/$ext_tool"
+            chmod +x "$QS_TMP/.local/bin/$ext_tool"
+        fi
+    done
+
     # Render real apps.json / apps.lua from catalog.toml so Prefs & Commands load real outputs.
     env -u XDG_DATA_HOME \
         HOME="$QS_TMP" \
