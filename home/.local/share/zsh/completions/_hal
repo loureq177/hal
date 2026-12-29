@@ -35,6 +35,7 @@ _hal() {
     'net:Manage Wi-Fi, Bluetooth, DNS, Tailscale, and VPN'
     'capture:Non-blocking screenshot (screen, window, region) & OCR'
     'clipboard:Inspect, decode, copy, or wipe clipboard history'
+    'inbox:Quick Capture brain dump (hook or ~/Inbox.md)'
     'keys:Search Hyprland and shell keyboard shortcuts'
     'cmd:List or execute Quickshell launcher commands'
     'app:List/launch desktop applications and default app roles'
@@ -120,7 +121,7 @@ _hal() {
         2) _hal_dyn panels 'panel' ;;
         3)
           case "$arg1" in
-            launcher) compadd apps clipboard emoji keys settings ;;
+            launcher) compadd apps capture clipboard emoji keys settings ;;
             actions) compadd main sound network bluetooth nightlight focus record ;;
             look) compadd theme wallpaper accent ;;
           esac
