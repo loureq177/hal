@@ -540,6 +540,21 @@ def user_has_pdf_default():
     return bool(cp.get("Default Applications", "application/pdf", fallback="").strip())
 
 
+_CHROMIUM_BINS = {"ardia", "chromium", "google-chrome", "google-chrome-stable", "brave", "brave-browser"}
+_LCD_COMPOSITE_FLAG = "--enable-prefer-compositing-to-lcd-text"
+
+
+def ensure_chromium_compositing(exe):
+    try:
+        tokens = shlex.split(exe)
+    except ValueError:
+        return exe
+    if not tokens or Path(tokens[0]).name not in _CHROMIUM_BINS or _LCD_COMPOSITE_FLAG in tokens:
+        return exe
+    tokens.insert(1, _LCD_COMPOSITE_FLAG)
+    return " ".join(shlex.quote(t) for t in tokens)
+
+
 def resolve_specials(choices):
     raw_specials = choices.get("special", [])
     desktop_index = _scan_desktop_index() if any("exec" in s for s in raw_specials) else []
@@ -549,6 +564,7 @@ def resolve_specials(choices):
             merged = {**desktop_entry(s["exec"], desktop_index), **s}
             if pwa := normalize_chromium_pwa(merged["exec"], find_desktop_path(merged.get("desktop"))):
                 merged = {**merged, "exec": pwa[0], "class": regex_literal(pwa[1])}
+            merged["exec"] = ensure_chromium_compositing(merged["exec"])
             specials.append(merged)
         else:
             specials.append(s)
