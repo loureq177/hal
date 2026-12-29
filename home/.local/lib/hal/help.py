@@ -60,7 +60,7 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("clean", ("sysclean",), "hal clean [--auto]", "Clean caches, orphans, logs, clipboard & trash"),
     CmdSpec("events", (), "hal events [--count N]", "Stream Hyprland socket2 events as NDJSON"),
     CmdSpec("eval", (), "hal eval <LUA>", "Evaluate Lua inside running Hyprland"),
-    CmdSpec("sandbox", ("sb",), "hal sandbox <start|stop|status|exec|capture|peek> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
+    CmdSpec("sandbox", ("sb",), "hal sandbox <start|stop|status|exec|capture|peek|smoke> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
     CmdSpec("completions", (), "hal completions [zsh]", "Print zsh completion script"),
     CmdSpec("hook", (), "hal hook [pre-invocation|stop|install]", "Agent lifecycle desktop-health hook (Antigravity hooks.json)"),
     CmdSpec("mcp", (), "hal mcp", "Run self-steering FastMCP stdio server"),
