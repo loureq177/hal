@@ -18,7 +18,10 @@ PanelWindow {
 	readonly property var shownSpecial: lastSpecialName === "sandbox"
 		? ({ icon: "bot", title: "Agent Sandbox" })
 		: (lastSpecialName !== "" ? Prefs.findSpecial(lastSpecialName) : null)
+	readonly property bool bottom: Prefs.values.barPosition === "bottom"
 	readonly property int barOffset: Theme.barMarginY + Theme.barHeight - Theme.barGapTrim
+	readonly property int topOffset: bottom ? 0 : barOffset
+	readonly property int bottomOffset: bottom ? barOffset : 0
 	readonly property int margin: 46
 	readonly property bool marginHovered: topStrip.hovered || bottomStrip.hovered || leftStrip.hovered || rightStrip.hovered
 
@@ -86,7 +89,7 @@ PanelWindow {
 	EdgeStrip {
 		id: topStrip
 		x: 0
-		y: overlay.barOffset
+		y: overlay.topOffset
 		width: parent.width
 		height: overlay.margin
 
@@ -145,7 +148,7 @@ PanelWindow {
 	EdgeStrip {
 		id: bottomStrip
 		x: 0
-		y: parent.height - overlay.margin
+		y: parent.height - overlay.bottomOffset - overlay.margin
 		width: parent.width
 		height: overlay.margin
 	}
@@ -153,7 +156,7 @@ PanelWindow {
 	EdgeStrip {
 		id: leftStrip
 		x: 0
-		y: overlay.barOffset + overlay.margin
+		y: overlay.topOffset + overlay.margin
 		width: overlay.margin
 		height: Math.max(0, parent.height - overlay.barOffset - overlay.margin * 2)
 	}
@@ -161,7 +164,7 @@ PanelWindow {
 	EdgeStrip {
 		id: rightStrip
 		x: parent.width - overlay.margin
-		y: overlay.barOffset + overlay.margin
+		y: overlay.topOffset + overlay.margin
 		width: overlay.margin
 		height: Math.max(0, parent.height - overlay.barOffset - overlay.margin * 2)
 	}

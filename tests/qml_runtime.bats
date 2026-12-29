@@ -123,6 +123,7 @@ d = json.loads(sys.argv[1])
 assert d["ok"] is True, d
 assert d["singletonCount"] == 14, d
 assert d["widgetCount"] >= 15, d
+assert d["specialFsOn"] is True and d["specialFsHidden"] is False, d
 assert d["themeBgMain"].startswith("#") and len(d["themeBgMain"]) >= 7, d
 assert d["themeTextMain"].startswith("#") and len(d["themeTextMain"]) >= 7, d
 assert d["specialsCount"] > 0, d
