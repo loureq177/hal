@@ -481,10 +481,12 @@ function M.create(env)
 		local active = mon.active_workspace
 		if active ~= nil and not active.special then
 			local live_ws = api.get_workspace(active.id)
-			if live_ws ~= nil then
+			if live_ws ~= nil and live_ws.monitor ~= nil and live_ws.monitor.name == mon.name then
 				return live_ws
 			end
-			return active
+			if live_ws == nil and active.monitor ~= nil and active.monitor.name == mon.name then
+				return active
+			end
 		end
 		for _, ws in ipairs(workspaces) do
 			if ws.monitor ~= nil and ws.monitor.name == mon.name then
@@ -1232,6 +1234,8 @@ function M.create(env)
 		if r.target ~= nil then
 			aim_cursor_at_entry(r.target, dir)
 			move(win, r.target.id)
+		elseif r.neighbor ~= nil then
+			move(win, new_on_monitor(r.workspaces, {}, r.neighbor, "right"))
 		elseif r.horiz and (r.current.windows or 0) > 1 then
 			move(win, new_on_monitor(r.workspaces, r.own, r.mon, dir))
 		end
