@@ -142,8 +142,6 @@ Drawer {
 	}
 	readonly property var activeTileSpecs: activeTileIds.map(id => tileMap[id]).filter(Boolean)
 	readonly property var inactiveTileSpecs: inactiveTileIds.map(id => tileMap[id]).filter(Boolean)
-	readonly property bool hasRecordTile: activeTileIds.includes("record")
-	readonly property bool hasAwakeTile: activeTileIds.includes("awake")
 	readonly property int tileHeight: Math.max(70, Theme.fontSize * 3 + 28)
 
 	// The keyboard's place: a slider's row, or a row and column of the tiles.
@@ -828,9 +826,7 @@ Drawer {
 			} else {
 				var shortcuts = [
 					{ ok: true, key: volRow.key, run: () => { win.navRow = 0; shifted ? Audio.toggleMute() : volRow.pageRequested(); } },
-					{ ok: briRow.visible, key: briRow.key, run: () => { win.navRow = 1; briRow.pageRequested(); } },
-					{ ok: awakeChip.visible, key: awakeChip.key, run: () => awakeChip.run() },
-					{ ok: recordChip.visible, key: recordChip.key, run: () => shifted ? (Modes.recording ? Modes.stopRecording() : Modes.startRecording()) : recordChip.run() }
+					{ ok: briRow.visible, key: briRow.key, run: () => { win.navRow = 1; briRow.pageRequested(); } }
 				];
 				var hit = shortcuts.find(s => s.ok && key === s.key.charCodeAt(0));
 				if (hit) {
@@ -848,7 +844,6 @@ Drawer {
 			event.accepted = true;
 		}
 
-		// Normal header: memory, optional Record/Keep awake chips, and Edit (E).
 		Scrollable {
 			id: mainFlick
 			anchors.fill: parent
@@ -859,56 +854,6 @@ Drawer {
 				id: mainCol
 				width: mainFlick.width
 				spacing: 10
-
-		RowLayout {
-			visible: !win.editing
-			Layout.fillWidth: true
-			spacing: 8
-
-			Status {
-				visible: System.memoryPercent >= 0
-				icon: "memory-stick"
-				iconColor: System.memoryPercent >= 90 ? Theme.critical : System.memoryPercent >= 75 ? Theme.warning : Theme.textDim
-				text: System.memoryPercent + "%"
-				tabular: true
-			}
-
-			Item {
-				Layout.fillWidth: true
-			}
-
-			Status {
-				id: recordChip
-				visible: !win.hasRecordTile
-				active: Modes.recording
-				tone: Theme.critical
-				run: () => { win.subView = "record"; }
-				key: "R"
-				icon: Modes.recording ? "circle-stop" : "video"
-				iconColor: active ? Theme.critical : Theme.textDim
-				text: Modes.recording ? "Recording" : "Record"
-				textColor: active ? Theme.critical : Theme.textMain
-			}
-
-			Status {
-				id: awakeChip
-				visible: !win.hasAwakeTile
-				readonly property var cmd: Commands.get("awake")
-				active: cmd?.active ?? false
-				run: () => cmd?.run()
-				key: "A"
-				icon: "coffee"
-				iconColor: active ? Theme.accentBlue : Theme.textDim
-				text: "Keep awake"
-			}
-
-			Status {
-				run: () => win.enterEdit()
-				key: "E"
-				icon: "pencil"
-				iconSize: 14
-			}
-		}
 
 		// Inline edit header: title, live keyboard hint, Reset (R), Done (Esc).
 		RowLayout {
