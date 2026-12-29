@@ -737,7 +737,9 @@ do
 		machine = { laptop = { output = panel }, monitors = { { output = desk_b1, position = "0x0", laptop = "-3000x0" } } },
 	})
 	eng_bad_local.place(false)
-	expect(rule_pos(fake_bad_local, panel) == "auto", "gap guard did not fall back to 'auto' when local.lua had a gap, got " .. tostring(rule_pos(fake_bad_local, panel)))
+	local bad_pos = rule_pos(fake_bad_local)
+	expect(bad_pos[panel] == "0x0" and bad_pos[desk_b1] == "1920x0",
+		string.format("gap guard did not pack gapped local.lua layout cleanly: panel=%s desk_b1=%s", tostring(bad_pos[panel]), tostring(bad_pos[desk_b1])))
 
 	-- E: Desktop (no built-in panel) applies saved displays.lua layout on S.place() and re-applies after hotplug.
 	local d1 = mk_mon({ id = 1, name = "DP-1", description = "Desk Left", width = 2560, height = 1440 })
@@ -793,6 +795,98 @@ do
 	local fake_dpms, eng_dpms = mk_eng({ dark_ext }, nil, { machine = {} })
 	eng_dpms.place()
 	expect(fake_dpms.dpms["DP-6"] == "on", "S.place() did not wake sole remaining DPMS-off monitor")
+
+	-- H (HAL-305): Stateful Hyprland simulator proving zero-overlap, zero-gap invariant across
+	--    offline scale/rotation changes, stale layouts, hotplug/unplug, forget, and clamshell/3-screen
+	--    transitions (modeling Hyprland's duplicate-"auto" no-op and 0x0 spawn on hotplug).
+	local function assert_valid_geom(mons, label)
+		local r = {}
+		for _, m in ipairs(mons) do
+			if m.name ~= "FALLBACK" and m.enabled ~= false and m.x > -10000 then
+				local w, h = util.logical_size(m)
+				table.insert(r, { n = m.name, x = m.x, y = m.y, w = w, h = h })
+			end
+		end
+		if #r < 2 then return end
+		for i = 1, #r - 1 do
+			for j = i + 1, #r do
+				local a, b = r[i], r[j]
+				expect(not (a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h), "HAL-305 (" .. label .. "): overlap")
+			end
+		end
+		local seen, q, cnt, hd = { [1] = true }, { 1 }, 1, 1
+		while hd <= #q do
+			local a = r[q[hd]]; hd = hd + 1
+			for j = 1, #r do
+				local b = r[j]
+				if not seen[j] and (((a.x + a.w == b.x or b.x + b.w == a.x) and a.y < b.y + b.h and b.y < a.y + a.h)
+					or ((a.y + a.h == b.y or b.y + b.h == a.y) and a.x < b.x + b.w and b.x < a.x + a.w)) then
+					seen[j], cnt = true, cnt + 1; table.insert(q, j)
+				end
+			end
+		end
+		expect(cnt == #r, string.format("HAL-305 (%s): gap (%d/%d connected)", label, cnt, #r))
+	end
+
+	local sim_displays, sim_rules, sim_lid = {}, {}, false
+	local sim_fake = make_fake_hl({ monitors = {}, workspaces = {} })
+	local function apply_sim_rule(m, r)
+		m.enabled = not r.disabled
+		if r.disabled then return end
+		if type(r.scale) == "number" then m.scale = r.scale end
+		if type(r.transform) == "number" then m.transform = r.transform end
+		local px, py = tostring(r.position or ""):match("^(-?%d+)x(-?%d+)$")
+		if px then m.x, m.y = tonumber(px), tonumber(py) end -- duplicate "auto" is intentionally a no-op
+	end
+	sim_fake.hl.monitor = function(r)
+		table.insert(sim_fake.monitor_rules, r)
+		if r.output ~= "" then sim_rules[r.output] = r end
+		for _, m in ipairs(sim_fake.monitors) do
+			if m.name == r.output or (m.description and "desc:" .. m.description == r.output) then apply_sim_rule(m, r) end
+		end
+	end
+	local sim_eng = ws_mod.create({ hl = sim_fake.hl, machine = machine_cfg, lid_closed = function() return sim_lid end, load_displays = function() return sim_displays end })
+	local function sim_plug(m)
+		table.insert(sim_fake.monitors, m)
+		local r = sim_rules["desc:" .. m.description] or sim_rules[m.name]
+		if r then apply_sim_rule(m, r) else m.x, m.y = 0, 0 end
+	end
+
+	for idx, sc in ipairs({ 0.8, 1.0, 1.1, 1.2, 1.25, 1.5 }) do
+		local rot = (idx % 2 == 0) and 1 or 0
+		sim_displays = { [panel] = { scale = sc }, [desk_a] = { scale = 1.1, transform = rot }, ["layout:" .. desk_a .. "|" .. panel] = { [panel] = "0x160", [desk_a] = "1745x0" } }
+		local m_edp = mk_mon({ description = "Panel A", scale = sc })
+		local m_ext = mk_mon({ id = 1, name = "DP-4", description = "Monitor A", width = 2560, height = 1440, scale = 1.1, transform = rot })
+		sim_fake.monitors, sim_rules, sim_lid = { m_edp }, {}, false
+		sim_eng.init_rules(); sim_eng.place(false)
+		sim_plug(m_ext); sim_eng.place(false); assert_valid_geom(sim_fake.monitors, "hotplug sc=" .. sc)
+		if sc == 1.2 and rot == 0 then expect(m_edp.x == 0 and m_edp.y == 160 and m_ext.x == 1600 and m_ext.y == 0, "HAL-305: expected 0x160 + 1600x0") end
+		sim_eng.forget(panel); assert_valid_geom(sim_fake.monitors, "forget sc=" .. sc)
+		sim_lid = true; sim_eng.place(true); assert_valid_geom(sim_fake.monitors, "clamshell sc=" .. sc)
+		sim_lid = false; sim_eng.place(false); assert_valid_geom(sim_fake.monitors, "lid-open sc=" .. sc)
+		sim_displays[desk_b1], sim_displays[desk_b2] = { scale = 0.9 }, { scale = 0.9 }
+		sim_fake.monitors = { m_edp }; sim_eng.place(false)
+		sim_plug(mk_mon({ id = 2, name = "DP-5", description = "Monitor B1", scale = 0.9 })); sim_eng.place(false); assert_valid_geom(sim_fake.monitors, "2-mon sc=" .. sc)
+		sim_plug(mk_mon({ id = 3, name = "DP-6", description = "Monitor B2", x = 1920, scale = 0.9 })); sim_eng.place(false); assert_valid_geom(sim_fake.monitors, "3-mon sc=" .. sc)
+		sim_lid = true; sim_eng.place(true); assert_valid_geom(sim_fake.monitors, "clamshell-2ext sc=" .. sc)
+		sim_lid = false; sim_eng.place(false); assert_valid_geom(sim_fake.monitors, "lid-open-3mon sc=" .. sc)
+	end
+
+	-- Stale vertical local.lua (`320x1440` under 1.1-scaled 1309px ext) packs vertically; overlapping desktop peers pack flush.
+	local m_v_edp, m_v_ext = mk_mon({ description = "Panel A", scale = 1.2 }), mk_mon({ id = 1, name = "DP-4", description = "Monitor A", width = 2560, height = 1440, scale = 1.1 })
+	local fake_vert, eng_vert = mk_eng({ m_v_edp }, { [panel] = { scale = 1.2 }, [desk_a] = { scale = 1.1 } })
+	eng_vert.place(false); fake_vert.monitors, fake_vert.monitor_rules = { m_v_edp, m_v_ext }, {}; eng_vert.place(false)
+	local vp = rule_pos(fake_vert)
+	expect(vp[desk_a] == "0x0" and vp[panel] == "363x1309", "HAL-305: vertical pack failed")
+
+	local fake_peers, eng_peers = mk_eng(
+		{ mk_mon({ id = 1, name = "DP-1", description = "Desk Left", scale = 0.9 }), mk_mon({ id = 2, name = "DP-2", description = "Desk Right", x = 1920, scale = 0.9 }) },
+		{ ["desc:Desk Left"] = { scale = 0.9 }, ["desc:Desk Right"] = { scale = 0.9 }, ["layout:desc:Desk Left|desc:Desk Right"] = { ["desc:Desk Left"] = "0x0", ["desc:Desk Right"] = "1920x0" } },
+		{ machine = {} }
+	)
+	eng_peers.place()
+	local pp = rule_pos(fake_peers)
+	expect(pp["desc:Desk Left"] == "0x0" and pp["desc:Desk Right"] == "2133x0", "HAL-305: peer pack failed")
 end
 
 -- 4. compact() breaks renumbering cycles and reserves free id 1 before focused occupied first workspace.
