@@ -109,14 +109,15 @@ LauncherPane {
 			return "→ / Enter open · ↑↓ browse";
 		if (!current)
 			return currentRow ? (showRail ? "← categories · Enter open" : "Enter open") : "";
+		var railBack = showRail ? " · Tab/Esc categories" : "";
 		if (Settings.hasSlider(current))
-			return "←→ adjust · Ctrl+E " + (current.kind === "enum" ? "list" : "type") + resetSuffix;
+			return "←→ adjust · Ctrl+E " + (current.kind === "enum" ? "list" : "type") + railBack + resetSuffix;
 		if (current.kind === "bool")
-			return "Enter / ←→ toggle" + resetSuffix;
+			return "Enter / ←→ toggle" + railBack + resetSuffix;
 		if (current.kind === "shortcut")
-			return "Enter rebind" + (current.stepCustom ? " · ←→ switch app" : "") + (current.remove ? " · Del×2 remove" : "");
+			return "Enter rebind" + (current.stepCustom ? " · ←→ switch app" : "") + (current.remove ? " · Del×2 remove" : "") + railBack;
 		if (Settings.canStep(current))
-			return "←→ cycle · Enter " + (current.kind === "enum" ? "list" : "type") + resetSuffix;
+			return "←→ cycle · Enter " + (current.kind === "enum" ? "list" : "type") + railBack + resetSuffix;
 		if (current.kind === "arrange")
 			return "Enter arrange" + resetSuffix;
 		if (current.kind === "text" || current.kind === "color")
