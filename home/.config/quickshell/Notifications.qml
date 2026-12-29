@@ -83,10 +83,8 @@ Singleton {
 				root.flushHeld();
 		}
 		function onSharingChanged() {
-			for (var i = root.toasts.count - 1; Modes.sharing && i >= 0; i--) {
-				if (root.toasts.get(i).urgency !== NotificationUrgency.Critical)
-					root.toasts.remove(i);
-			}
+			if (Modes.sharing)
+				root.clearNonCriticalToasts();
 		}
 	}
 
@@ -524,14 +522,21 @@ Singleton {
 			root.activate(nid);
 	}
 
-	// Opening any panel dismisses transient toasts; closing a panel after Focus ended flushes held ones.
+	function clearNonCriticalToasts(): void {
+		for (var i = root.toasts.count - 1; i >= 0; i--) {
+			if (root.toasts.get(i).urgency !== NotificationUrgency.Critical)
+				root.toasts.remove(i);
+		}
+	}
+
+	// Opening any panel hides non-critical toasts while preserving critical alerts (e.g. ringing alarms).
 	Connections {
 		target: Panels
 		function onActiveChanged() {
 			if (Panels.active === "notifications")
 				root.heldDuringQuiet = [];
 			if (Panels.active !== "")
-				root.toasts.clear();
+				root.clearNonCriticalToasts();
 			else if (!Modes.quiet && root.heldDuringQuiet.length > 0)
 				root.flushHeld();
 		}

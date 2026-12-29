@@ -30,6 +30,11 @@ Drawer {
 	property real targetContentHeight: 0
 	property int selectedNid: 0
 	property string selectedApp: ""
+	readonly property bool clearArmed: clearConfirm.armed !== ""
+
+	Confirm {
+		id: clearConfirm
+	}
 
 	// Latest grouped nid snapshots (appName -> array of nids) and payload map (nid -> notification dict).
 	property var groupSnapshots: ({})
@@ -409,12 +414,15 @@ Drawer {
 	}
 
 	onVisibleChanged: {
-		if (!visible)
+		if (!visible) {
+			clearConfirm.reset();
 			purgeLeaving();
+		}
 	}
 
 	onOpened: {
 		closeWhenCleared = false;
+		clearConfirm.reset();
 		suppressAnim = true;
 		purgeLeaving();
 		for (var g = 0; g < groupsModel.count; g++)
@@ -429,10 +437,12 @@ Drawer {
 	}
 
 	function activate(nid: int): void {
+		clearConfirm.reset();
 		Notifications.activate(nid);
 	}
 
 	function _prepareDismiss(remaining: int, nextNid: int): void {
+		clearConfirm.reset();
 		if (remaining <= 0) {
 			closingHeight = Math.max(140, flick.contentHeight);
 			closeWhenCleared = true;
@@ -451,7 +461,9 @@ Drawer {
 		Notifications.dismissApp(appName);
 	}
 
-	function clearAll(): void {
+	function clearAll(byPointer: bool): void {
+		if (!clearConfirm.ask("clear", byPointer === true))
+			return;
 		closingHeight = Math.max(140, flick.contentHeight);
 		closeWhenCleared = true;
 		Notifications.clear();
@@ -463,6 +475,12 @@ Drawer {
 		focus: true
 
 		Keys.onPressed: event => {
+			if (event.key === Qt.Key_Escape && win.clearArmed) {
+				if (!event.isAutoRepeat)
+					clearConfirm.reset();
+				event.accepted = true;
+				return;
+			}
 			var vis = win.visibleCards();
 			if (vis.length === 0)
 				return;
@@ -470,6 +488,7 @@ Drawer {
 			var curIdx = Math.max(0, vis.findIndex(v => v.nid === win.selectedNid));
 			var nextIdx = ListNav.step(event, vis.length, curIdx);
 			if (nextIdx >= 0) {
+				clearConfirm.reset();
 				win.selectedNid = vis[nextIdx].nid;
 				event.accepted = true;
 				return;
@@ -480,7 +499,7 @@ Drawer {
 				win.activate(vis[curIdx].nid);
 				event.accepted = true;
 			} else if (event.key === Qt.Key_C) {
-				win.clearAll();
+				win.clearAll(false);
 				event.accepted = true;
 			} else if (event.key === Qt.Key_X || event.key === Qt.Key_Delete) {
 				win.dismissCard(vis[curIdx].nid);
@@ -765,10 +784,11 @@ Drawer {
 										Layout.rightMargin: 12
 										implicitHeight: Theme.controlHeightSmall
 										hitPadding: 6
-										icon: "list-x"
-										text: "Clear all"
-										key: "C"
-										onClicked: win.clearAll()
+										icon: win.clearArmed ? "triangle-alert" : "list-x"
+										text: win.clearArmed ? (clearConfirm.byPointer ? "Click again" : "Press C again") : "Clear all"
+										danger: win.clearArmed
+										key: win.clearArmed ? "" : "C"
+										onClicked: win.clearAll(true)
 									}
 
 									StyledText {
