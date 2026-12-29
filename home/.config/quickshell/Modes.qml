@@ -657,6 +657,80 @@ Singleton {
 				root._refreshDebugEntries();
 		}
 	}
+	// AI-Agent Attention Queue ($XDG_RUNTIME_DIR/hal_agents.json): watched live with Focus batching.
+	readonly property var agentState: {
+		var empty = { working: 0, needsYou: 0, done: 0, total: 0, label: "", items: [] };
+		var parsed = agentsMarker.parseJson(null);
+		return parsed && typeof parsed === "object" && Array.isArray(parsed.items) ? parsed : empty;
+	}
+	readonly property var agentItems: agentState.items
+	onAgentItemsChanged: _onAgentsUpdated()
+	readonly property int agentsWorking: Number(agentState.working) || 0
+	readonly property int agentsNeedsYou: Number(agentState.needsYou) || 0
+	readonly property int agentsDone: Number(agentState.done) || 0
+	readonly property int agentsCount: Number(agentState.total) || 0
+	readonly property string agentsLabel: String(agentState.label || "")
+	property var _seenNeedsYouIds: []
+	property var _heldAgentIds: []
+
+	onQuietChanged: {
+		if (!quiet && _heldAgentIds.length > 0) {
+			var waiting = agentItems.filter(a => a.state === "needs-you" && _heldAgentIds.includes(a.id));
+			_heldAgentIds = [];
+			if (waiting.length > 0) {
+				var names = waiting.map(a => a.name || a.id).slice(0, 3).join(", ");
+				var title = waiting.length === 1 ? "1 agent needs your input" : waiting.length + " agents need your input";
+				Quickshell.execDetached(["notify-send", "-a", "Agents", "-u", "normal", title, names]);
+			}
+		}
+	}
+
+	function _onAgentsUpdated(): void {
+		var curNeeds = agentItems.filter(a => a.state === "needs-you").map(a => String(a.id));
+		var arrived = curNeeds.filter(id => !_seenNeedsYouIds.includes(id));
+		_seenNeedsYouIds = curNeeds;
+		if (arrived.length > 0 && quiet) {
+			var merged = _heldAgentIds.slice();
+			for (var id of arrived) {
+				if (!merged.includes(id))
+					merged.push(id);
+			}
+			_heldAgentIds = merged;
+		}
+	}
+
+	function jumpToAgent(item: var): void {
+		var target = String(item?.target || "").trim();
+		if (target === "")
+			return;
+		if (target.startsWith("0x"))
+			Hypr.focusWhenFree(target);
+		else if (target.includes("://"))
+			Hypr.exec(["xdg-open", target]);
+		else
+			Hypr.focusApp(target, String(item?.name || ""));
+	}
+
+	function dismissAgent(id: string): void {
+		if (!id)
+			return;
+		agentControl.run([Commands.localBin + "hal", "agents", "remove", id]);
+	}
+
+	function clearAgents(scope: string): void {
+		agentControl.run([Commands.localBin + "hal", "agents", "clear", scope || "done"]);
+	}
+
+	CommandRunner {
+		id: agentControl
+		mode: "queue"
+	}
+
+	Marker {
+		id: agentsMarker
+		path: Prefs.runDir + "/hal_agents.json"
+	}
+
 	Marker { id: sandboxMarker; path: Prefs.runDir + "/hal_sandbox" }
 
 	FileView {
