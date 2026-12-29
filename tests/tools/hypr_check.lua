@@ -1322,7 +1322,7 @@ do
 		"HAL-294: no-anim-special-overlay layer rule must set no_anim without blur")
 
 	-- Regression test (HAL-293): Agent sandbox is bound to SUPER + SHIFT + A and sandbox-peek starts silently.
-	local sb_bind = lookup_by(state.binds, "desc", "Special workspaces: Agent sandbox")
+	local sb_bind = lookup_by(state.binds, "desc", "Quick Apps: Agent sandbox")
 	expect(sb_bind ~= nil and sb_bind.key == "A" and table.concat(sb_bind.mods or {}, "+") == "SUPER+SHIFT",
 		"HAL-293: Agent sandbox must be bound to SUPER + SHIFT + A")
 	local peek_rule = lookup_by(state.window_rules, "name", "sandbox-peek")

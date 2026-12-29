@@ -1969,7 +1969,7 @@ class TestHal(unittest.TestCase):
     _NORMAL_MON = {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0, "solitaryBlockedBy": ["WINDOWED", "CANDIDATE"]}
     _NORMAL_BINDS = [
         {"modmask": 0, "key": "switch:on:Lid Switch", "has_description": False, "description": "", "dispatcher": "function: 0x1"},
-        {"modmask": 64, "key": "B", "has_description": True, "description": "Essential: Browser", "dispatcher": "HL.Dispatcher(exec_cmd)"},
+        {"modmask": 64, "key": "B", "has_description": True, "description": "Apps & Launcher: Browser", "dispatcher": "HL.Dispatcher(exec_cmd)"},
         {"modmask": 64, "key": "Q", "has_description": True, "description": "Windows: Close window", "dispatcher": "HL.Dispatcher(close)"},
         {"modmask": 64, "key": "M", "has_description": True, "description": "Windows: Toggle floating", "dispatcher": "function: 0x2"},
     ]
