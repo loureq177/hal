@@ -39,7 +39,7 @@ Rules & Conventions:
 - For visual or UI verification: prefer `hal sandbox` (`start` / `exec` / `capture` / `stop`) so
   live UI tests run in an isolated headless Hyprland + Quickshell session without disturbing the
   user's desktop (works even while the host desktop is locked; the user can peek live via the bar
-  icon or `SUPER + SHIFT + Z`). On the host desktop, open/toggle panels with `hal_panel`, capture
+  icon or `SUPER + SHIFT + A`). On the host desktop, open/toggle panels with `hal_panel`, capture
   PNGs or OCR text with `hal_capture`, and confirm zero runtime/Lua/QML regressions with
   `hal_health`. Keep live desktop captures strictly local in chat — never upload them to public
   PRs, issues, or gists.

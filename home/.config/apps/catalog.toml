@@ -2,7 +2,7 @@
 # Users can pin any installed desktop app or browser PWA from Settings › Quick Apps.
 
 # Taken by other SUPER + SHIFT binds (binds.lua): browser, moving/killing windows, agent sandbox.
-reserved = ["B", "H", "J", "K", "L", "Q", "Z"]
+reserved = ["A", "B", "H", "J", "K", "L", "Q"]
 
 # Default browsers rendered into apps.lua and hyprland-mimeapps.list.
 browsers = [
