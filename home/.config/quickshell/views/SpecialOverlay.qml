@@ -61,7 +61,8 @@ PanelWindow {
 	exclusiveZone: 0
 
 	WlrLayershell.layer: WlrLayer.Top
-	WlrLayershell.namespace: "quickshell"
+	// Own namespace keeps blur-shell-panels off this full-screen layer above special workspaces.
+	WlrLayershell.namespace: "quickshell-special"
 	WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
 	NumberAnimation {
@@ -99,7 +100,7 @@ PanelWindow {
 			width: pillRow.implicitWidth + 20
 			height: Math.min(overlay.margin - 12, Theme.controlHeightSmall + 2)
 			radius: height / 2
-			color: overlay.marginHovered ? Theme.surfaceHover : Theme.surface
+			color: overlay.marginHovered ? Theme.alpha(Theme.bgHover, 0.96) : Theme.alpha(Theme.bgCard, 0.94)
 			border.color: overlay.marginHovered ? Theme.tileBorderHover : Theme.tileBorder
 			border.width: Theme.hairline
 			scale: 0.94 + 0.06 * overlay.progress
