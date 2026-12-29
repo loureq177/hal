@@ -166,6 +166,13 @@ EOF
     out="$(qs_call hal panel bogus-action "" "")"
     jq -e '.ok == false' >/dev/null <<<"$out" || qs_fail "expected ok=false for invalid panel action, got: $out"
 
+    # Regression check (HAL-286): numeric string prefs (e.g. ZIP code) stay strings; kelvin enforces 2500..5500.
+    out="$(qs_call hal prefs set weatherCity 10001)"
+    jq -e '.ok == true and .data.value == "10001"' >/dev/null <<<"$out" || qs_fail "prefs set numeric string failed: $out"
+    qs_call hal prefs reset weatherCity "" >/dev/null
+    out="$(qs_call hal mode nightlight kelvin 6500)"
+    jq -e '.ok == false' >/dev/null <<<"$out" || qs_fail "expected ok=false for out-of-range kelvin 6500: $out"
+
     # 2b. Exercise real `hal` Python CLI end-to-end against live HalIpc.qml (no mocks).
     local cli_cmd
     for cli_cmd in "state" "panel status" "mode" "notifications list" "power status" "look status" "prefs list"; do

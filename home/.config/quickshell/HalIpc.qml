@@ -246,8 +246,12 @@ Scope {
 				return root.ok({ locked: true });
 			}
 			if (act === "screensaver") {
-				if (!Panels.locked)
-					Panels.screensaver = !Panels.screensaver;
+				if (!Panels.locked) {
+					if (Panels.screensaver)
+						Panels.screensaver = false;
+					else
+						Panels.startScreensaver();
+				}
 				return root.ok({ screensaver: Panels.screensaver });
 			}
 			return root.err("unknown panel action: " + act);
@@ -301,8 +305,8 @@ Scope {
 					status: () => null, on: tog, off: tog, toggle: tog,
 					kelvin: () => {
 						var k = parseInt(value || "", 10);
-						if (isNaN(k) || k < 1500 || k > 6500)
-							return "kelvin must be 1500..6500";
+						if (isNaN(k) || k < 2500 || k > 5500)
+							return "kelvin must be 2500..5500";
 						Modes.setNightLightKelvin(k);
 					},
 					schedule: () => {
@@ -559,13 +563,17 @@ Scope {
 					Prefs.reset(key);
 					return root.ok({ key: key, value: Prefs.values[key] });
 				}
-				var parsed;
-				try {
-					parsed = JSON.parse(value);
-				} catch (e) {
-					parsed = value;
-				}
 				var defVal = Prefs.defaults[key];
+				var parsed;
+				if (typeof defVal === "string") {
+					parsed = String(value);
+				} else {
+					try {
+						parsed = JSON.parse(value);
+					} catch (e) {
+						parsed = value;
+					}
+				}
 				if (Array.isArray(defVal) ? !Array.isArray(parsed) : typeof parsed !== typeof defVal)
 					return root.err("invalid type for pref " + key + " (expected " + (Array.isArray(defVal) ? "array" : typeof defVal) + ")");
 				Prefs.set(key, parsed);

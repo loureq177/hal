@@ -105,7 +105,7 @@ def query_default(mime):
 
 
 def update_mimeapps_file(path, mimes, desktop_id):
-    cp = configparser.RawConfigParser(interpolation=None)
+    cp = configparser.RawConfigParser(interpolation=None, strict=False)
     cp.optionxform = str
     if path.is_file():
         cp.read(path, encoding="utf-8")

@@ -47,7 +47,7 @@ PREVIEW_TEMPLATES = ("ghostty.conf", "nvim.lua", "btop.theme")
 
 # Built-in (or ~/.config/bat/themes) bat syntax theme closest to each desktop theme.
 BAT_THEMES = {
-    "github": "github-dark",
+    "github": "ansi",
     "catppuccin": "Catppuccin Mocha",
     "dracula": "Dracula",
     "gruvbox": "gruvbox-dark",
@@ -352,7 +352,7 @@ def apply_theme(cfg, was):
     name = cfg["theme"]["name"]
     try:
         palette = load_theme(name)["colors"]
-    except (OSError, KeyError):
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
         set_value(f"theme.name={was}", remember=False)
         sys.exit(f"apply-ui: no colours in themes/{name}.toml")
     path = CONFIG_DIR / "ui" / "ui.toml"
@@ -465,7 +465,7 @@ def build_values(cfg):
         "diff_del_emph": mix_hex(c["bg_main"], c["critical"], 0.36),
         "diff_chg_bg": mix_hex(c["bg_main"], c["accent_blue"], 0.14),
         "diff_txt_bg": mix_hex(c["bg_main"], c["warning"], 0.28),
-        "bat_theme": BAT_THEMES.get(cfg["theme"]["name"], "github-dark"),
+        "bat_theme": BAT_THEMES.get(cfg["theme"]["name"], "ansi"),
     }
     # "Adwaita Sans 12" as Qt reads a font: "Adwaita Sans,12".
     family, _, size = cfg["font"]["ui"].rpartition(" ")
