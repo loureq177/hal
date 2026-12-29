@@ -43,6 +43,16 @@ Drawer {
 	readonly property bool showing: groupsModel.count > 0
 	contentHeight: showing ? Math.max(1, targetContentHeight) : closeWhenCleared ? closingHeight : 140
 
+	readonly property string hintsTitle: "Notifications"
+	readonly property var hints: win.showing ? [
+		{ key: "JK", label: "Select" },
+		{ key: "↵", label: "Open" },
+		{ key: "X", label: "Dismiss" },
+		{ key: "Space", label: "Expand card" },
+		{ key: "Tab", label: "Expand group" },
+		{ key: "C", label: "Clear all" }
+	] : []
+
 	ListModel {
 		id: groupsModel
 	}

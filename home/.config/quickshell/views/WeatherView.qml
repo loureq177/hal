@@ -12,6 +12,15 @@ Drawer {
 	cardWidth: Math.min(576, width - 32)
 	contentHeight: weatherCol.implicitHeight
 
+	readonly property string hintsTitle: "Weather"
+	readonly property var hints: [
+		{ key: "H / L", label: "Page hours" },
+		{ key: "J / K", label: "Scroll" },
+		{ key: "R", label: "Refresh" },
+		{ key: "S", label: "Location" },
+		{ key: "Esc", label: "Close" }
+	]
+
 	onOpened: {
 		Weather.refresh();
 		chartCanvas.requestPaint();
@@ -127,6 +136,7 @@ Drawer {
 					outlined: false
 					hitPadding: 5
 					icon: "map-pin"
+					key: "S"
 					text: Weather.location
 					onClicked: Panels.open("launcher", "settings", { section: "desktop", back: { panel: "weather" } })
 				}
@@ -188,6 +198,7 @@ Drawer {
 				visible: Weather.lastError !== ""
 				Layout.alignment: Qt.AlignHCenter
 				icon: "rotate-cw"
+				key: "R"
 				text: "Retry"
 				onClicked: Weather.refresh()
 			}

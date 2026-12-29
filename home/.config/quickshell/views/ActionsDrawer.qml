@@ -34,6 +34,113 @@ Drawer {
 	tall: subView === "sound"
 	contentHeight: (pages[subView] ?? mainPage).implicitHeight
 
+	readonly property string hintsTitle: editing ? "Actions · Edit"
+		: subView === "sound" ? "Sound"
+		: subView === "network" || subView === "wifi" ? "Network"
+		: subView === "bluetooth" ? "Bluetooth"
+		: subView === "nightlight" ? "Warm light"
+		: subView === "focus" ? "Focus"
+		: subView === "record" ? "Record"
+		: subView === "debug" ? "Error watcher"
+		: "Actions"
+
+	readonly property var hints: {
+		if (!win.shown)
+			return [];
+		if (editing) {
+			var ed = [
+				{ key: "HJKL", label: "Move selection" },
+				{ key: "Shift+HJKL", label: "Reorder tile" },
+				{ key: "↵ / Space", label: editInAvailable ? "Add tile" : "Remove tile" }
+			];
+			if (Prefs.changed("quickActions"))
+				ed.push({ key: "R", label: "Reset default" });
+			ed.push({ key: "Esc / E", label: "Done" });
+			return ed;
+		}
+		if (subView === "main") {
+			var onSlider = navRow < sliders.length;
+			return onSlider ? [
+				{ key: "←→", label: "Adjust level" },
+				{ key: "Space", label: navRow === 0 ? "Mute" : "—" },
+				{ key: "↵ / O", label: "Open page" },
+				{ key: "Shift+key", label: "Quick flip tile" },
+				{ key: "E", label: "Edit tiles" }
+			].filter(h => h.label !== "—") : [
+				{ key: "HJKL", label: "Navigate" },
+				{ key: "Space", label: "Toggle switch" },
+				{ key: "↵ / O", label: "Open page" },
+				{ key: "Shift+key", label: "Quick flip tile" },
+				{ key: "E", label: "Edit tiles" }
+			];
+		}
+		if (subView === "sound") {
+			return [
+				{ key: "HJKL", label: "Navigate / level" },
+				{ key: "Space / ↵", label: "Play or pick" },
+				{ key: "S / M", label: "Mute out / mic" },
+				{ key: "P / N", label: "Prev / next track" },
+				{ key: "O", label: "Focus app" },
+				{ key: "Esc", label: "Back" }
+			];
+		}
+		if (subView === "network" || subView === "wifi") {
+			return [
+				{ key: "JK", label: "Navigate" },
+				{ key: "↵", label: "Connect / toggle" },
+				{ key: "Space", label: "Wi-Fi on/off" },
+				{ key: "X", label: "Forget network" },
+				{ key: "Esc", label: "Back" }
+			];
+		}
+		if (subView === "bluetooth") {
+			return [
+				{ key: "JK", label: "Navigate" },
+				{ key: "↵", label: "Connect / pair" },
+				{ key: "Space", label: "Bluetooth on/off" },
+				{ key: "R", label: "Rename device" },
+				{ key: "X", label: "Forget device" },
+				{ key: "Esc", label: "Back" }
+			];
+		}
+		if (subView === "nightlight") {
+			return [
+				{ key: "←→", label: "Warmth strength" },
+				{ key: "Space", label: "Toggle warm light" },
+				{ key: "Esc", label: "Back" }
+			];
+		}
+		if (subView === "focus") {
+			return [
+				{ key: "JK", label: "Navigate" },
+				{ key: "↵", label: "Select" },
+				{ key: "Space", label: "Toggle" },
+				{ key: "Esc", label: "Back" }
+			];
+		}
+		if (subView === "record") {
+			var rec = [{ key: "JK", label: "Navigate" }];
+			if (!Modes.recording)
+				rec.push({ key: "Tab", label: "Switch target" });
+			rec.push(
+				{ key: "Space", label: "Toggle option" },
+				{ key: "↵", label: Modes.recording ? "Stop recording" : "Start recording" },
+				{ key: "Esc", label: "Back" }
+			);
+			return rec;
+		}
+		if (subView === "debug") {
+			return [
+				{ key: "JK", label: "Navigate" },
+				{ key: "↵ / O", label: "Open log" },
+				{ key: "Space", label: "Toggle watcher" },
+				{ key: "C", label: "Clear log" },
+				{ key: "Esc", label: "Back" }
+			];
+		}
+		return [];
+	}
+
 	// Available Quick Actions tiles; active subset & order come from Prefs.quickActionIds.
 	// Shortcuts avoid H/J/K/L (Vim nav), O (open page), S (sound), D (display), E (edit).
 	readonly property var tileCatalog: [
@@ -855,27 +962,17 @@ Drawer {
 				width: mainFlick.width
 				spacing: 10
 
-		// Inline edit header: title, live keyboard hint, Reset (R), Done (Esc).
+		// Inline edit header: title, Reset (R), Done (Esc).
 		RowLayout {
 			visible: win.editing
 			Layout.fillWidth: true
 			spacing: 8
 
-			ColumnLayout {
+			StyledText {
 				Layout.fillWidth: true
-				spacing: 0
-
-				StyledText {
-					text: "Edit quick actions"
-					font.pixelSize: Theme.fontSizeLarge
-					font.bold: true
-				}
-
-				StyledText {
-					text: "Drag or Shift+Arrows · Enter toggle"
-					font.pixelSize: Theme.fontSizeTiny
-					color: Theme.textDim
-				}
+				text: "Edit quick actions"
+				font.pixelSize: Theme.fontSizeLarge
+				font.bold: true
 			}
 
 			Status {

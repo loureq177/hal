@@ -59,6 +59,22 @@ OverlayPanel {
 	autoDismiss: false
 	onBackdropPressed: closeOrBack()
 
+	readonly property string hintsTitle: root.mode === "accent2" ? "Second accent"
+		: root.mode === "accent" ? "Accent"
+		: root.mode === "wallpaper" ? "Wallpaper"
+		: "Theme"
+	readonly property var hints: root.editingHex ? [
+		{ key: "↵", label: "Apply hex" },
+		{ key: "Esc", label: "Cancel" }
+	] : (root.isAccent ? [
+		{ key: "←→ / HL", label: "Preview" },
+		{ key: "#", label: "Custom hex" },
+		{ key: "↵ / Esc", label: "Done" }
+	] : [
+		{ key: "←→ / HL", label: "Preview" },
+		{ key: "↵ / Esc", label: "Done" }
+	])
+
 	Component.onDestruction: Theme.clearPreview()
 
 	onShownChanged: {

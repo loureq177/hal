@@ -459,7 +459,10 @@ Singleton {
 			entry("recordMic", "Recording", "Microphone", "Capture microphone input by default when recording", "mic",
 				{ keywords: "record screen microphone mic voice" }),
 			entry("recordCam", "Recording", "Webcam overlay", "Show the floating camera overlay by default when recording", "camera",
-				{ keywords: "record screen camera webcam" })
+				{ keywords: "record screen camera webcam" }),
+			_prefEntry("shortcutHints", "keyboard", "", "Shortcut hints",
+				"Show contextual shortcuts in the bottom-left corner while a panel is open (hold Super anytime to peek)", "keyboard",
+				{ keywords: "which-key hints cheatsheet overlay corner shortcuts keybinds help" })
 		]);
 	}
 

@@ -25,6 +25,11 @@ Singleton {
 	property string osdScreen: ""
 	// The screen whose bar is back over a fullscreen window (hyprland/binds.lua), until left.
 	property string peekScreen: ""
+	// Live contextual shortcuts state for WhichKey (bottom-left corner card).
+	property bool recordOverlayActive: false
+	property bool whichKeyHeld: false
+	// Per-panel visibility override: 0 follows Prefs.values.shortcutHints, 1 pins on, -1 hides.
+	property int whichKeyOverride: 0
 	// Fullscreen terminal-style screensaver overlay across all monitors.
 	property bool screensaver: false
 	// Shared generative shader clock so multi-monitor surfaces and screensaver->lock handoff stay phase-locked.
@@ -37,11 +42,34 @@ Singleton {
 	signal lockRefocus()
 	signal relock(bool instant)
 
+	onActiveChanged: {
+		whichKeyOverride = 0;
+		whichKeyHeld = false;
+	}
+	onRecordOverlayActiveChanged: {
+		whichKeyOverride = 0;
+		whichKeyHeld = false;
+	}
+	onLockedChanged: {
+		if (locked) {
+			whichKeyHeld = false;
+			whichKeyOverride = 0;
+		}
+	}
 	onScreensaverChanged: {
+		if (screensaver) {
+			whichKeyHeld = false;
+			whichKeyOverride = 0;
+		}
 		if (!screensaver && !locked)
 			screensaverFadeTail.restart();
 		else
 			screensaverFadeTail.stop();
+	}
+
+	function toggleWhichKey(): void {
+		var currentlyShown = whichKeyOverride === 1 || (whichKeyOverride === 0 && Prefs.values.shortcutHints);
+		whichKeyOverride = currentlyShown ? -1 : 1;
 	}
 
 	Timer {
@@ -177,9 +205,12 @@ Singleton {
 					return;
 				var moved = root.focusedWindow !== "" && addr !== root.focusedWindow;
 				root.focusedWindow = addr;
-				if (moved)
+				if (moved) {
+					root.whichKeyHeld = false;
 					root.close();
+				}
 			} else if (ev.name === "workspacev2" || ev.name === "activespecial" || ev.name === "focusedmon") {
+				root.whichKeyHeld = false;
 				root.close();
 			} else if (ev.name === "openwindow" && root.active !== "") {
 				// Hyprland withholds the focus from a window opened under a panel: the panel goes, the window gets it.
@@ -208,10 +239,23 @@ Singleton {
 					root.peekScreen = Hyprland.focusedMonitor?.name ?? "";
 				else if (modelData === "lock")
 					root.lockScreen();
+				else if (modelData === "launcher-keys"
+					&& ((root.active !== "" && !(root.active === "launcher" && root.mode === "keys")) || root.recordOverlayActive))
+					root.toggleWhichKey();
 				else
 					root.toggle(...modelData.split("-"));
 			}
 		}
+	}
+
+	GlobalShortcut {
+		appid: "shell"
+		name: "whichkey-hold"
+		onPressed: {
+			if (!root.locked && !root.screensaver)
+				root.whichKeyHeld = true;
+		}
+		onReleased: root.whichKeyHeld = false
 	}
 
 	IpcHandler {

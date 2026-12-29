@@ -25,6 +25,29 @@ LauncherPane {
 	icon: commandsOnly ? "zap" : q.startsWith("=") ? "calculator" : "search"
 	placeholder: "Search…"
 	error: Settings.lastError
+	hintsTitle: "Launcher"
+	hints: {
+		if (!pane.visible)
+			return [];
+		if (pane.q === "") {
+			return [
+				{ key: "↵", label: "Launch" },
+				{ key: "/", label: "Commands" },
+				{ key: "=", label: "Calculate" },
+				{ key: "Del×2", label: "Hide app" },
+				{ key: "Ctrl+Shift+HL", label: "Switch tab" }
+			];
+		}
+		var out = [{ key: "↵", label: currentSetting?.kind === "bool" ? "Toggle" : "Open" }];
+		if (Settings.canStep(currentSetting))
+			out.push({ key: "←→", label: "Adjust" });
+		if (currentSetting && Settings.changed(currentSetting))
+			out.push({ key: "Ctrl+R", label: "Reset" });
+		if (currentRow?.entry)
+			out.push({ key: "Del×2", label: "Hide app" });
+		out.push({ key: "Ctrl+Shift+HL", label: "Switch tab" });
+		return out;
+	}
 	// Whole rows of tiles, as many as the launcher has room for: none cut at the bottom.
 	preferredHeight: q === "" ? Math.min(list.preferredHeight, tileRoom.rows * list.tileHeight) : list.preferredHeight
 	// What a command accepts after its name ("/timer ", "focus "): its hint after the text.

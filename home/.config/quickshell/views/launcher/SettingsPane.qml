@@ -87,7 +87,7 @@ LauncherPane {
 			return liveEditing ? "Press A–Z for SUPER+SHIFT+<key> on " + liveEditing.label : "";
 		if (railFocused) {
 			if (section === "changed")
-				return changedEntries.length + " customized " + (changedEntries.length === 1 ? "setting" : "settings") + " — Ctrl+R resets one";
+				return changedEntries.length + " customized " + (changedEntries.length === 1 ? "setting" : "settings");
 			return Settings.page(section)?.desc ?? "";
 		}
 		if (!current)
@@ -97,33 +97,73 @@ LauncherPane {
 		return current.desc ?? "";
 	}
 
-	readonly property string footerHint: {
+	hintsTitle: mode === "arrange" ? "Settings · Arrange"
+		: mode === "bind" ? "Settings · Bind"
+		: mode === "choose" ? "Settings · Pick"
+		: mode === "type" ? "Settings · Edit"
+		: "Settings"
+
+	hints: {
+		if (!pane.visible)
+			return [];
 		var canReset = current !== null && Settings.changed(current);
-		var resetSuffix = canReset ? " · Ctrl+R reset" : "";
-		if (mode === "choose")
-			return "Enter pick · Esc back" + resetSuffix;
-		if (mode === "type")
-			return (Settings.canStep(liveEditing) ? "↑↓ / Ctrl+HL step · " : "") + "Enter apply · Esc cancel" + resetSuffix;
-		if (mode === "bind")
-			return "A–Z bind · Esc cancel";
-		if (railFocused)
-			return "→ / Enter open · ↑↓ browse";
-		if (!current)
-			return currentRow ? (showRail ? "← categories · Enter open" : "Enter open") : "";
-		var backPrefix = showRail ? "← categories · " : "";
-		if (Settings.hasSlider(current))
-			return backPrefix + "Enter " + (current.kind === "enum" ? "pick" : "adjust") + resetSuffix;
-		if (current.kind === "bool")
-			return backPrefix + "Enter toggle" + resetSuffix;
-		if (current.kind === "shortcut")
-			return backPrefix + "Enter rebind" + (current.stepCustom ? " · Ctrl+E switch app" : "") + (current.remove ? " · Del×2 remove" : "");
-		if (Settings.canStep(current))
-			return backPrefix + "Enter " + (current.kind === "enum" ? "list" : "edit") + resetSuffix;
-		if (current.kind === "arrange")
-			return backPrefix + "Enter arrange" + resetSuffix;
-		if (current.kind === "text" || current.kind === "color")
-			return backPrefix + "Enter edit" + resetSuffix;
-		return backPrefix + "Enter open" + resetSuffix;
+		var list = [];
+		if (mode === "arrange") {
+			list = [
+				{ key: "Arrows", label: "Move screen" },
+				{ key: "Tab", label: "Next screen" },
+				{ key: "↵", label: "Apply" },
+				{ key: "Esc", label: "Cancel" }
+			];
+		} else if (mode === "bind") {
+			list = [
+				{ key: "A–Z", label: "Assign shortcut" },
+				{ key: "Esc", label: "Cancel" }
+			];
+		} else if (mode === "choose") {
+			list = [
+				{ key: "↑↓", label: "Select" },
+				{ key: "↵", label: "Pick" },
+				{ key: "Esc", label: "Back" }
+			];
+		} else if (mode === "type") {
+			if (Settings.canStep(liveEditing))
+				list.push({ key: "↑↓", label: "Step value" });
+			list.push({ key: "↵", label: "Apply" }, { key: "Esc", label: "Cancel" });
+		} else if (railFocused) {
+			list = [
+				{ key: "→ / ↵", label: "Open section" },
+				{ key: "↑↓", label: "Browse" },
+				{ key: "Tab", label: "Switch column" }
+			];
+		} else if (!current) {
+			if (showRail)
+				list.push({ key: "←", label: "Categories" });
+			if (currentRow)
+				list.push({ key: "↵", label: "Open" });
+		} else {
+			if (showRail)
+				list.push({ key: "←", label: "Categories" });
+			if (current.kind === "bool")
+				list.push({ key: "↵", label: "Toggle" });
+			else if (current.kind === "shortcut") {
+				list.push({ key: "↵", label: "Rebind" });
+				if (current.stepCustom)
+					list.push({ key: "Ctrl+E", label: "Switch app" });
+				if (current.remove)
+					list.push({ key: "Del×2", label: "Remove" });
+			} else if (Settings.hasSlider(current))
+				list.push({ key: "↵", label: current.kind === "enum" ? "Pick" : "Adjust" });
+			else if (current.kind === "arrange")
+				list.push({ key: "↵", label: "Arrange" });
+			else if (Settings.canStep(current))
+				list.push({ key: "↵", label: current.kind === "enum" ? "List" : "Edit" });
+			else
+				list.push({ key: "↵", label: "Edit" });
+		}
+		if (canReset && mode !== "arrange" && mode !== "bind" && !railFocused)
+			list.push({ key: "Ctrl+R", label: "Reset" });
+		return list;
 	}
 
 	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : mode === "bind" ? "keyboard" : "pencil"
@@ -131,8 +171,8 @@ LauncherPane {
 		: mode === "bind" || mode === "type" ? false
 		: q === ""
 	editable: mode !== "arrange" && mode !== "bind"
-	placeholder: mode === "arrange" ? (arrangement.dirty ? "Enter: apply the arrangement · Esc: cancel" : "Arrange the screens")
-		: mode === "bind" ? "Press A–Z for " + (editing?.label ?? "shortcut") + " · Esc: cancel"
+	placeholder: mode === "arrange" ? "Arrange the screens"
+		: mode === "bind" ? "Press A–Z for " + (editing?.label ?? "shortcut")
 		: mode === "choose" ? "Filter " + (editing?.label ?? "").toLowerCase() + (editing?.customHint ? ", " + editing.customHint : "") + "…"
 		: mode === "type" ? "Value for " + (editing?.label ?? "").toLowerCase() + (editing ? Settings.range(editing) : "")
 		: !Settings.loaded ? "Loading settings…"
@@ -524,7 +564,6 @@ LauncherPane {
 		railDimmed: pane.mode !== "browse"
 		footerVisible: pane.mode !== "arrange"
 		footerDetail: pane.footerDetail
-		footerHint: pane.footerHint
 		onPicked: key => pane.selectSection(key)
 
 		// Compact sub-header shown inside the right pane when picking an enum choice.

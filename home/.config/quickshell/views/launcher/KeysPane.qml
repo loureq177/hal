@@ -17,6 +17,21 @@ LauncherPane {
 	grid: showRail
 	canGoBack: q !== "" || layout.focusPane === "list" || Panels.returnTo !== null
 	preferredHeight: showRail ? Theme.listHeight : Math.min(Theme.listHeight, list.preferredHeight + layout.footerHeight)
+	hintsTitle: "Shortcuts"
+	hints: !pane.visible ? []
+		: layout.railFocused ? [
+			{ key: "→ / ↵", label: "View shortcuts" },
+			{ key: "↑↓", label: "Categories" },
+			{ key: "Ctrl+Shift+HL", label: "Switch tab" }
+		]
+		: pane.showRail ? [
+			{ key: "← / Esc", label: "Categories" },
+			{ key: "↑↓", label: "Scroll" }
+		]
+		: [
+			{ key: "↑↓", label: "Browse matches" },
+			{ key: "Esc", label: "Clear search" }
+		]
 
 	readonly property var categoryIcons: ({
 		"Apps & Launcher": "search",
@@ -115,9 +130,6 @@ LauncherPane {
 		footerDetail: pane.showRail
 			? pane.activeCategory + " · " + list.count + (list.count === 1 ? " shortcut" : " shortcuts")
 			: list.count + (list.count === 1 ? " match" : " matches")
-		footerHint: layout.railFocused ? "→ / Enter list · ↑↓ categories"
-			: pane.showRail ? "← / Esc categories · ↑↓ scroll"
-			: "Esc clear search"
 		onPicked: key => {
 			pane.section = key;
 			layout.focusRail();
