@@ -2814,6 +2814,28 @@ class TestAgentSandbox(unittest.TestCase):
     def test_detect_repo_defaults_to_repo_root(self):
         self.assertEqual(self.sb._detect_repo(None), REPO)
 
+    def test_prewarm_peek_spawns_hidden_viewer_and_updates_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = Path(tmp) / "run"
+            root = Path(tmp) / "sb"
+            (root / "logs").mkdir(parents=True)
+            rt.mkdir(parents=True)
+            st = self.sb.SandboxState(
+                hyprland_pid=111, quickshell_pid=222, dbus_pid=333, peek_pid=None,
+                wayland_display="wayland-1", hyprland_signature="sig", runtime_dir=str(rt),
+                root=str(root), repo=str(REPO), monitors=["HEADLESS-1:1920x1080@60@1"],
+                started_at=0.0, env={"HAL_SANDBOX": "1"},
+            )
+            fake_proc = mock.Mock(pid=9876)
+            with (
+                mock.patch.object(self.sb, "_resolve_host_hypr_env", return_value={"HYPRLAND_INSTANCE_SIGNATURE": "host"}),
+                mock.patch.object(self.sb, "_spawn_logged", return_value=fake_proc) as spawn_mock,
+            ):
+                updated = self.sb._prewarm_peek(st, rt)
+            self.assertEqual(updated.peek_pid, 9876)
+            self.assertEqual(self.sb.read_state(rt).peek_pid, 9876)
+            self.assertTrue(any("sandbox-peek.py" in arg for arg in spawn_mock.call_args.args[0]))
+
 
 class Hal286RegressionTests(unittest.TestCase):
     def test_shell_debug_selector_handles_split_utf8_and_blocking_io(self):
