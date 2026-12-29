@@ -1,6 +1,7 @@
 import Quickshell
 import Quickshell.Io
 import QtQuick
+import QtTest
 import "widgets"
 
 // Headless QML runtime harness executed under QT_QPA_PLATFORM=offscreen by tests/qml_runtime.bats.
@@ -20,47 +21,87 @@ ShellRoot {
 		onSettled: settledCount++
 	}
 
-	// Offscreen widget mount verifying QML imports, Theme tokens, and property bindings.
-	Item {
-		id: widgetStage
+	// Offscreen window hosting interactive widgets so QtTest sends real wheel, click, and key events.
+	Window {
+		id: behaviorWindow
+		visible: true
 		width: 480
-		height: 360
+		height: 520
 
-		ListModel {
-			id: sampleActions
-			ListElement { identifier: "open"; text: "Open" }
+		TestCase {
+			id: uiEvents
+			name: "HalBehavioral"
+			when: false
 		}
 
-		StyledText { text: "Runtime smoke" }
-		LineIcon { name: "terminal" }
-		AppIcon { lineIcon: "terminal" }
-		HotkeyHint { key: "K" }
-		TextButton { text: "Apply"; icon: "check"; key: "A" }
-		IconButton { icon: "x" }
+		Flickable {
+			id: wheelFlick
+			x: 0
+			y: 0
+			width: 300
+			height: 200
+			contentWidth: 300
+			contentHeight: 1200
+			interactive: true
+
+			WheelScroll {
+				id: sampleWheelScroll
+				flickable: wheelFlick
+			}
+
+			Column {
+				width: 300
+				Item {
+					width: 300
+					height: 80
+					WheelSteps {
+						id: innerWheelSteps
+						property int hits: 0
+						z: 1
+						onStepped: hits++
+					}
+				}
+				Item {
+					width: 300
+					height: 1120
+					MouseArea {
+						anchors.fill: parent
+						hoverEnabled: true
+					}
+				}
+			}
+		}
+
 		PillBar {
 			id: samplePillBar
+			x: 0
+			y: 210
 			width: 240
 			model: [{ key: "a", label: "Auto" }, { key: "b", label: "Cloudflare" }]
+			property string pickedKey: ""
+			onPicked: (_idx, item) => pickedKey = item.key
 		}
-		ScrubSlider { width: 80; height: 20; fraction: 0.5 }
-		Toggle { on: true }
-		SectionDivider { title: "General" }
-		EmptyState { icon: "bell-off"; text: "Quiet" }
-		ErrorBanner { message: "Sample error" }
-		ListHighlight { selected: true }
-		Level { value: 0.5 }
-		CornerClock {}
-		LockStatusHud {}
-		Confirm { armed: "test" }
+
 		SelectList {
 			id: sampleSelectList
+			x: 0
+			y: 260
 			width: 240
 			height: 120
-			model: ["one", "two"]
+			model: ["one", "two", "three"]
+			delegate: Item {
+				width: 240
+				height: 24
+			}
+			property int lastActivated: -1
+			onActivated: idx => lastActivated = idx
 		}
+
 		NotificationCard {
 			id: sampleNotifCard
-			width: 320
+			x: 0
+			y: 390
+			width: 220
 			nid: 1
 			appName: "TestApp"
 			summary: "Summary"
@@ -72,9 +113,12 @@ ShellRoot {
 			time: 1700000000000
 			urgency: 1
 		}
+
 		NotificationCard {
 			id: sampleArrayNotifCard
-			width: 320
+			x: 240
+			y: 390
+			width: 220
 			nid: 2
 			appName: "TestApp"
 			summary: "Array actions"
@@ -86,6 +130,35 @@ ShellRoot {
 			time: 1700000000000
 			urgency: 1
 		}
+	}
+
+	ListModel {
+		id: sampleActions
+		ListElement { identifier: "open"; text: "Open" }
+	}
+
+	// Offscreen widget mount verifying QML imports, Theme tokens, and property bindings.
+	Item {
+		id: widgetStage
+		width: 480
+		height: 360
+
+		StyledText { text: "Runtime smoke" }
+		LineIcon { name: "terminal" }
+		AppIcon { lineIcon: "terminal" }
+		HotkeyHint { key: "K" }
+		TextButton { text: "Apply"; icon: "check"; key: "A" }
+		IconButton { icon: "x" }
+		ScrubSlider { width: 80; height: 20; fraction: 0.5 }
+		Toggle { on: true }
+		SectionDivider { title: "General" }
+		EmptyState { icon: "bell-off"; text: "Quiet" }
+		ErrorBanner { message: "Sample error" }
+		ListHighlight { selected: true }
+		Level { value: 0.5 }
+		CornerClock {}
+		LockStatusHud {}
+		Confirm { armed: "test" }
 	}
 
 	IpcHandler {
@@ -180,6 +253,52 @@ ShellRoot {
 				settledCount: reentrantRunner.settledCount,
 				busy: reentrantRunner.busy,
 			});
+		}
+
+		function runBehavioral(): string {
+			// 1. Real wheel over nested WheelSteps must hit WheelSteps without scrolling Flickable.
+			innerWheelSteps.hits = 0;
+			wheelFlick.contentY = 0;
+			sampleWheelScroll.byPointer = false;
+			uiEvents.mouseWheel(wheelFlick, 150, 40, 0, -120);
+			var sliderHits = innerWheelSteps.hits;
+			var sliderStoleScroll = sampleWheelScroll.byPointer;
+
+			// 2. Real wheel over a normal row must hit WheelScroll and start scrolling Flickable.
+			uiEvents.mouseWheel(wheelFlick, 150, 150, 0, -120);
+			var rowInnerHits = innerWheelSteps.hits;
+			var rowHitWheelScroll = sampleWheelScroll.byPointer;
+
+			// 3. Real pointer click on second iconless PillBar item emits picked("b").
+			samplePillBar.pickedKey = "";
+			uiEvents.mouseClick(samplePillBar, 180, samplePillBar.height / 2);
+
+			// 4. Real keyboard navigation (Down, K, J, Return) on SelectList.
+			behaviorWindow.requestActivate();
+			sampleSelectList.currentIndex = 0;
+			sampleSelectList.lastActivated = -1;
+			sampleSelectList.forceActiveFocus();
+			uiEvents.keyClick(Qt.Key_Down);
+			var idxDown = sampleSelectList.currentIndex;
+			uiEvents.keyClick(Qt.Key_K);
+			var idxK = sampleSelectList.currentIndex;
+			uiEvents.keyClick(Qt.Key_J);
+			uiEvents.keyClick(Qt.Key_Return);
+
+			return JSON.stringify({
+				sliderHits: sliderHits,
+				sliderStoleScroll: sliderStoleScroll,
+				rowInnerHits: rowInnerHits,
+				rowHitWheelScroll: rowHitWheelScroll,
+				pickedKey: samplePillBar.pickedKey,
+				idxDown: idxDown,
+				idxK: idxK,
+				activatedIndex: sampleSelectList.lastActivated,
+			});
+		}
+
+		function wheelScrollPosition(): string {
+			return JSON.stringify({ contentY: Math.round(wheelFlick.contentY) });
 		}
 
 		function settingsStatus(): string {
