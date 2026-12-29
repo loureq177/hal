@@ -1,0 +1,36 @@
+name: ci-image
+
+on:
+  schedule:
+    # Weekly Sunday rebuild so Arch rolling packages stay current with desktop hosts.
+    - cron: "0 3 * * 0"
+  push:
+    branches: [main]
+    paths:
+      - ".github/ci/Dockerfile"
+      - ".github/workflows/ci-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ci-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and push CI image
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/hal-ci:latest
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker build -t "$IMAGE" .github/ci
+          docker push "$IMAGE"
