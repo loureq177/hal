@@ -90,6 +90,7 @@ end
 for _, rule in ipairs({
 	{ name = "no-anim-capture", match = { namespace = "^(hyprpicker|selection)$" }, no_anim = true },
 	{ name = "no-anim-wallpaper", match = { namespace = "^wallpaper$" }, no_anim = true },
+	{ name = "no-anim-special-overlay", match = { namespace = "^quickshell-special$" }, no_anim = true },
 	-- Shell animates its own panels; ignore_alpha (0.72) sits above backdrop dim (<=0.70) and below frosted glass (0.78).
 	{
 		name = "blur-shell-panels",

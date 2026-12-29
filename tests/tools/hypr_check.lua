@@ -63,7 +63,7 @@ os.getenv = function(name)
 	return orig_getenv(name)
 end
 
-local state = { binds = {}, window_rules = {}, configs = {}, events = {}, dispatches = {}, timers = {} }
+local state = { binds = {}, window_rules = {}, layer_rules = {}, configs = {}, events = {}, dispatches = {}, timers = {} }
 
 local function make_dsp_proxy(prefix)
 	return setmetatable({}, {
@@ -119,7 +119,7 @@ _G.hl = {
 	end,
 	define_submap = noop,
 	window_rule = function(spec) table.insert(state.window_rules, spec) end,
-	layer_rule = noop,
+	layer_rule = function(spec) table.insert(state.layer_rules, spec) end,
 	workspace_rule = noop,
 	animation = noop,
 	curve = noop,
@@ -1195,6 +1195,12 @@ do
 	hl.exec_cmd = orig_exec
 	expect(#execs == 1 and execs[1]:find("sandbox stop", 1, true) ~= nil,
 		"HAL-281: util.close_special('sandbox') did not invoke 'hal sandbox stop'")
+
+	-- Regression test (HAL-294): SpecialOverlay uses its own no-blur layer namespace so full-screen
+	-- stencil+blur passes never run on top of scrolling special workspace windows.
+	local sp_layer = lookup_by(state.layer_rules, "name", "no-anim-special-overlay")
+	expect(sp_layer ~= nil and sp_layer.no_anim and not sp_layer.blur,
+		"HAL-294: no-anim-special-overlay layer rule must set no_anim without blur")
 end
 
 print(string.format("hyprland.lua ok: %d binds, %d window rules, %d configs", #state.binds, #state.window_rules, #state.configs))
