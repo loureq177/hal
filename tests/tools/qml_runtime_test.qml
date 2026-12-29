@@ -233,6 +233,16 @@ ShellRoot {
 			Notifications.dismiss(901);
 			Notifications.dismiss(902);
 			Notifications.dismiss(903);
+			// Regression check (HAL-314): clearNonCriticalToasts keeps Critical toasts pinned.
+			var toastRow = (id, urg) => ({
+				nid: id, appName: "Timer", rawApp: "Timer", desktopEntry: "", summary: "Alarm", body: "",
+				urgency: urg, image: "", appIcon: "", actions: [], time: 1700000000000, shownAt: 0, timeout: 0, held: false
+			});
+			Notifications.toasts.insert(0, toastRow(951, 1));
+			Notifications.toasts.insert(0, toastRow(952, 2));
+			Notifications.clearNonCriticalToasts();
+			var criticalKept = Notifications.toasts.count === 1 && Notifications.toasts.get(0).nid === 952;
+			Notifications.toasts.clear();
 			return JSON.stringify({
 				ok: true,
 				singletonCount: singletons.length,
@@ -245,6 +255,7 @@ ShellRoot {
 				wheelScrollStacked: wheelScrollStacked,
 				focusSummaryOk: focusSummaryOk,
 				focusSummaryDismissOk: focusSummaryDismissOk,
+				criticalKept: criticalKept,
 				notifActionsModel: sampleNotifCard.actionList.length,
 				notifActionsArray: sampleArrayNotifCard.actionList.length,
 				themeBgMain: String(Theme.bgMain),
