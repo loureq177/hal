@@ -17,7 +17,8 @@ ListView {
 	// One highlight sliding from row to row; off for rows that light up on
 	// their own (ListHighlight), as the notification cards do.
 	property bool slidingHighlight: true
-	readonly property int rowWidth: width - (scrollBar && ScrollBar.vertical.visible ? 10 : 0)
+	// Constant width when scrollBar is enabled so ThinScrollBar.visible never reflows rows in a binding loop.
+	readonly property int rowWidth: width - (scrollBar ? 10 : 0)
 	readonly property alias gliding: scrolling.gliding
 	readonly property alias pointerScrolling: scrolling.byPointer
 
