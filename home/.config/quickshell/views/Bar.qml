@@ -890,7 +890,7 @@ PanelWindow {
 
 				Item {
 					id: listeningWave
-					readonly property int visibleBars: 15
+					readonly property int visibleBars: 26
 					readonly property real barW: 2.5
 					readonly property real barGap: 2.5
 					readonly property real pitch: barW + barGap
@@ -920,7 +920,7 @@ PanelWindow {
 						property: "scrollX"
 						from: 0
 						to: -listeningWave.pitch
-						duration: 50
+						duration: 70
 						easing.type: Easing.Linear
 					}
 
@@ -1164,7 +1164,7 @@ PanelWindow {
 				onRightClicked: Audio.togglePrimaryPlayback()
 
 				NumberAnimation on idlePhase {
-					running: audioPill.shown && !Audio.muted && bar.shown > 0
+					running: audioPill.shown && !Audio.muted && !Audio.spectrumActive && bar.shown > 0
 					from: 0
 					to: Math.PI * 2
 					duration: 1350
@@ -1213,7 +1213,7 @@ PanelWindow {
 						color: audioPill.textColor
 					}
 
-					// Wider 5-bar reactive green equalizer inside fixed 15px height so Lit's FBO stays steady.
+					// 9-band live frequency spectrum (bass -> treble on X, amplitude on Y).
 					Row {
 						anchors.verticalCenter: parent.verticalCenter
 						height: 15
@@ -1221,22 +1221,26 @@ PanelWindow {
 						spacing: 2.2
 
 						Repeater {
-							model: 5
+							model: 9
 
 							Rectangle {
 								required property int index
-								readonly property var shape: [0.55, 0.88, 1.0, 0.84, 0.58]
-								readonly property real env: shape[index]
-								readonly property real breath: 0.5 + 0.5 * Math.sin(audioPill.idlePhase + index * 1.15)
-								readonly property real baseH: 3 + env * 2.5
-								readonly property real reach: 3.5 + env * 5
-								readonly property real energy: Math.max(breath * 0.34, audioPill.smoothLevel * (0.68 + 0.32 * breath) * env)
+								readonly property var bands: Audio.spectrum
+								readonly property real bandVal: index < bands.length ? Number(bands[index]) || 0 : 0
+								readonly property real breath: 0.5 + 0.5 * Math.sin(audioPill.idlePhase + index * 0.85)
+								readonly property real level: Audio.spectrumActive
+									? bandVal
+									: Math.max(breath * 0.28, audioPill.smoothLevel * (0.65 + 0.35 * breath))
 
 								anchors.verticalCenter: parent.verticalCenter
-								width: 2.8
-								height: Math.max(3, Math.min(14, baseH + reach * energy))
-								radius: 1.4
+								width: 2.6
+								height: Math.max(3, Math.min(14, 3 + 11 * level))
+								radius: 1.3
 								color: audioPill.textColor
+
+								Behavior on height {
+									NumberAnimation { duration: 60; easing.type: Easing.OutCubic }
+								}
 
 								Behavior on color {
 									ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
