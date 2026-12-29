@@ -66,9 +66,10 @@ Singleton {
 		return Qt.formatDateTime(new Date(ms), "hh:mm");
 	}
 
+	// Session-scoped in XDG_RUNTIME_DIR: survives shell reloads, resets on reboot so focusWallpaper never hides the wallpaper after restart.
 	JsonStore {
 		id: focusStore
-		path: Prefs.stateDir + "/quickshell/focus.json"
+		path: Prefs.runDir + "/focus.json"
 	}
 	Connections {
 		target: Prefs.values
