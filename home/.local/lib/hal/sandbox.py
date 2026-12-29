@@ -21,6 +21,7 @@ from typing import Any
 from hal import HalError, ipc, system
 
 DEFAULT_MONITORS = "1920x1080"
+DEFAULT_THEME = "catppuccin"
 DEFAULT_WALLPAPER = "dark-waters.jpg"
 FALLBACK_WALLPAPER = "hyprland.webp"
 READY_TIMEOUT_SEC = 15.0
@@ -692,7 +693,7 @@ _START_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("--monitors", {"default": DEFAULT_MONITORS, "help": "Comma-separated WxH[@Hz][@scale] virtual monitors"}),
     ("--repo", {"default": None, "help": "Path to hal checkout (defaults to current install)"}),
     ("--wallpaper", {"default": DEFAULT_WALLPAPER, "help": "Bundled wallpaper filename or 'none'"}),
-    ("--theme", {"default": None, "help": "Optional theme name to apply inside the sandbox"}),
+    ("--theme", {"default": DEFAULT_THEME, "help": f"Theme name to apply inside the sandbox (default: {DEFAULT_THEME})"}),
     ("--no-shell", {"action": "store_true", "help": "Start isolated Hyprland without Quickshell"}),
     ("--no-peek", {"action": "store_true", "help": "Skip pre-warming the hidden host peek viewer"}),
     ("--reuse", {"action": "store_true", "help": "Return existing running sandbox instead of failing"}),
@@ -797,7 +798,7 @@ def _smoke_sandbox(args: argparse.Namespace) -> dict[str, Any]:
     if not (was_running and args.reuse):
         start_ns = argparse.Namespace(
             monitors=DEFAULT_MONITORS, repo=args.repo, wallpaper=DEFAULT_WALLPAPER,
-            theme=None, no_shell=False, no_peek=not args.keep, reuse=args.reuse,
+            theme=DEFAULT_THEME, no_shell=False, no_peek=not args.keep, reuse=args.reuse,
         )
         _start_sandbox(start_ns)
     try:
