@@ -2811,6 +2811,9 @@ class TestAgentSandbox(unittest.TestCase):
         self.assertEqual(res["panelsChecked"], 2)
         self.assertEqual(stopped, [True])
 
+    def test_detect_repo_defaults_to_repo_root(self):
+        self.assertEqual(self.sb._detect_repo(None), REPO)
+
 
 class Hal286RegressionTests(unittest.TestCase):
     def test_shell_debug_selector_handles_split_utf8_and_blocking_io(self):

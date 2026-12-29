@@ -230,7 +230,7 @@ def _sandbox_lock(host_runtime: Path | None = None) -> Iterator[None]:
 
 
 def _detect_repo(explicit: str | None) -> Path:
-    repo = Path(explicit).expanduser().resolve() if explicit else Path(__file__).resolve().parents[3]
+    repo = Path(explicit).expanduser().resolve() if explicit else Path(__file__).resolve().parents[4]
     if not (repo / "home/.config/hypr/hyprland.lua").is_file():
         raise HalError(f"not a hal repo checkout: {repo}")
     return repo
