@@ -171,11 +171,19 @@ def parse_monitors(raw: str) -> list[MonitorSpec]:
     return specs
 
 
-def is_pid_alive(pid: int | None, expected_comm: str | None = None) -> bool:
+def is_pid_alive(pid: int | None, expected_comm: str | tuple[str, ...] | None = None) -> bool:
     if pid is None or pid <= 1:
         return False
     stat = ipc.read_proc_stat(pid)
-    return stat is not None and stat[1] != "Z" and (expected_comm is None or stat[0] == expected_comm)
+    if stat is None or stat[1] == "Z":
+        return False
+    if expected_comm is None:
+        return True
+    return stat[0] in expected_comm if isinstance(expected_comm, tuple) else stat[0] == expected_comm
+
+
+_QS_COMMS = ("qs", "quickshell")
+_PEEK_COMMS = ("python3", "python")
 
 
 def _marker_path(host_runtime: Path | None = None) -> Path:
@@ -416,7 +424,7 @@ def _wait_quickshell(env: dict[str, str], proc: subprocess.Popen[bytes]) -> None
         raise HalError("timed out waiting for sandbox Quickshell IPC")
 
 
-def _signal_pid(pid: int | None, expected_comm: str | None, sig: int) -> None:
+def _signal_pid(pid: int | None, expected_comm: str | tuple[str, ...] | None, sig: int) -> None:
     if not is_pid_alive(pid, expected_comm):
         return
     assert pid is not None
@@ -427,7 +435,7 @@ def _signal_pid(pid: int | None, expected_comm: str | None, sig: int) -> None:
         os.killpg(pgid, sig) if pgid == pid else os.kill(pid, sig)
 
 
-def _stop_pids(targets: list[tuple[int | None, str | None]]) -> None:
+def _stop_pids(targets: list[tuple[int | None, str | tuple[str, ...] | None]]) -> None:
     for pid, comm in targets:
         _signal_pid(pid, comm, signal.SIGTERM)
     if not ipc.wait_until(2.0, 0.05, lambda: not any(is_pid_alive(pid, comm) for pid, comm in targets)):
@@ -437,7 +445,7 @@ def _stop_pids(targets: list[tuple[int | None, str | None]]) -> None:
 
 def _cleanup_state(state: SandboxState | None, host_runtime: Path) -> None:
     if state is not None:
-        _stop_pids([(state.peek_pid, None), (state.quickshell_pid, None), (state.dbus_pid, "dbus-daemon")])
+        _stop_pids([(state.peek_pid, _PEEK_COMMS), (state.quickshell_pid, _QS_COMMS), (state.dbus_pid, "dbus-daemon")])
         # Hyprland 0.57.x segfaults inside Lua teardown (~CHLWorkspace) on SIGTERM/exit and triggers
         # systemd-coredump; once all sandbox clients and D-Bus have exited, SIGKILL avoids spurious cores.
         _signal_pid(state.hyprland_pid, "Hyprland", signal.SIGKILL)
@@ -490,7 +498,7 @@ def _launch_sandbox(args: argparse.Namespace, specs: list[MonitorSpec], repo: Pa
             env=inner_env,
         )
     except Exception:
-        _stop_pids([(qs_proc.pid if qs_proc else None, None), (dbus_proc.pid if dbus_proc else None, "dbus-daemon")])
+        _stop_pids([(qs_proc.pid if qs_proc else None, _QS_COMMS), (dbus_proc.pid if dbus_proc else None, "dbus-daemon")])
         _signal_pid(hypr_proc.pid if hypr_proc else None, "Hyprland", signal.SIGKILL)
         shutil.rmtree(root, ignore_errors=True)
         raise
@@ -527,12 +535,12 @@ def _status_payload(state: SandboxState | None, host_runtime: Path) -> dict[str,
     return {
         "running": True,
         "hyprlandPid": state.hyprland_pid,
-        "quickshellPid": state.quickshell_pid if is_pid_alive(state.quickshell_pid) else None,
+        "quickshellPid": state.quickshell_pid if is_pid_alive(state.quickshell_pid, _QS_COMMS) else None,
         "waylandDisplay": state.wayland_display,
         "hyprlandSignature": state.hyprland_signature,
         "runtimeDir": state.runtime_dir,
         "monitors": state.monitors,
-        "peeking": is_pid_alive(state.peek_pid),
+        "peeking": is_pid_alive(state.peek_pid, _PEEK_COMMS),
         "repo": state.repo,
         "logDir": str(Path(state.root) / "logs"),
         "marker": str(_marker_path(host_runtime)),
@@ -616,15 +624,15 @@ def _peek_sandbox(close_only: bool) -> dict[str, Any]:
         state = _require_live_state(host_runtime, locked=True)
         host_env = _resolve_host_hypr_env(host_runtime)
         if close_only:
-            _stop_pids([(state.peek_pid, None)])
+            _stop_pids([(state.peek_pid, _PEEK_COMMS)])
             _write_state(dataclasses.replace(state, peek_pid=None), host_runtime)
             return {"peeking": False, "closed": True}
 
-        if is_pid_alive(state.peek_pid) and _has_mapped_peek(host_env):
+        if is_pid_alive(state.peek_pid, _PEEK_COMMS) and _has_mapped_peek(host_env):
             _host_special_call("toggle", host_env)
             return {"peeking": True, "toggled": True, "pid": state.peek_pid}
 
-        _stop_pids([(state.peek_pid, None)])
+        _stop_pids([(state.peek_pid, _PEEK_COMMS)])
         peek_log_path = Path(state.root) / "logs/peek.log"
         proc = _spawn_logged(
             [sys.executable, str(_peek_script_path()), "--state", str(_marker_path(host_runtime))],
@@ -633,7 +641,7 @@ def _peek_sandbox(close_only: bool) -> dict[str, Any]:
         )
         _write_state(dataclasses.replace(state, peek_pid=proc.pid), host_runtime)
         if not _wait_peek_window(host_env, proc):
-            _stop_pids([(proc.pid, None)])
+            _stop_pids([(proc.pid, _PEEK_COMMS)])
             _write_state(dataclasses.replace(state, peek_pid=None), host_runtime)
             raise HalError("sandbox peek viewer failed to open", tip=f"inspect {peek_log_path}")
         _host_special_call("show", host_env)
