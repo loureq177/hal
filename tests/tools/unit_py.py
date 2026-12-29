@@ -2845,6 +2845,23 @@ class TestAgentSandbox(unittest.TestCase):
             self.assertEqual(self.sb.read_state(rt).peek_pid, 9876)
             self.assertTrue(any("sandbox-peek.py" in arg for arg in spawn_mock.call_args.args[0]))
 
+    def test_audio_spectrum_separates_bass_and_treble_sine_waves(self):
+        import array
+        import math
+
+        spec = load_module("audio_spectrum", LIB_DIR / "audio-spectrum.py")
+        sr = spec.SAMPLE_RATE
+        n = spec.WINDOW
+        bass = array.array("h", (int(20000 * math.sin(2 * math.pi * 130 * i / sr)) for i in range(n)))
+        treble = array.array("h", (int(20000 * math.sin(2 * math.pi * 5800 * i / sr)) for i in range(n)))
+        bass_bands = spec.compute_bands(bass)
+        treble_bands = spec.compute_bands(treble)
+        self.assertEqual(len(bass_bands), 9)
+        self.assertEqual(bass_bands.index(max(bass_bands)), 1)
+        self.assertEqual(treble_bands.index(max(treble_bands)), 7)
+        self.assertGreater(bass_bands[1], 0.5)
+        self.assertGreater(treble_bands[7], 0.5)
+
 
 class Hal286RegressionTests(unittest.TestCase):
     def test_shell_debug_selector_handles_split_utf8_and_blocking_io(self):

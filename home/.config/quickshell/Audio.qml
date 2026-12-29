@@ -1,6 +1,7 @@
 pragma Singleton
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Io
 import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
 import QtQuick
@@ -34,6 +35,9 @@ Singleton {
 	property real micLevel: 0
 	// Live output level while non-system audio plays, 0..1.
 	property real outputLevel: 0
+	// Live 9-band frequency spectrum (bass -> treble, 0..1) while bar equalizer is shown.
+	property var spectrum: [0, 0, 0, 0, 0, 0, 0, 0, 0]
+	property bool spectrumActive: false
 	// Tracks whether non-silent audio is actively reaching the sink (clears ~280 ms after pause
 	// instead of waiting 4-5 s for browsers/Spotify to cork their PipeWire stream).
 	property bool sinkAudible: false
@@ -698,6 +702,35 @@ Singleton {
 
 	// Sink monitor: enabled while any non-system link is Active and unmuted.
 	// Drives both the bar's green equalizer and fast ~280 ms silence/pause detection.
+	Process {
+		id: spectrumProc
+		running: !Modes.inSandbox && Prefs.values.barAudio && root.playing && !root.muted
+		command: [
+			"setpriv", "--pdeathsig", "TERM",
+			"python3", Quickshell.env("HOME") + "/.local/lib/dotfiles/audio-spectrum.py"
+		]
+		onRunningChanged: {
+			if (!running) {
+				root.spectrumActive = false;
+				root.spectrum = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+			}
+		}
+		stdout: SplitParser {
+			onRead: line => {
+				var parts = line.trim().split(/\s+/);
+				if (parts.length !== 9)
+					return;
+				var bands = [];
+				for (var i = 0; i < 9; i++) {
+					var v = Number(parts[i]);
+					bands.push(isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
+				}
+				root.spectrum = bands;
+				root.spectrumActive = true;
+			}
+		}
+	}
+
 	PwNodePeakMonitor {
 		id: sinkPeak
 		node: root.sink
