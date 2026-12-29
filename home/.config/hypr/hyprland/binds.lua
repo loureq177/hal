@@ -213,11 +213,14 @@ end
 -- it back (Panels.qml). Asked here: a strip of the shell's there would take the edge from the app.
 -- Only while some window is fullscreen: the timer stops itself once none is left.
 do
+	local function monitor_fullscreen(m)
+		local ws = m and (m.active_special_workspace or m.active_workspace)
+		return ws ~= nil and ws.has_fullscreen == true
+	end
 	local rested = 0
 	local watch
 	watch = hl.timer(function()
 		local c, m = hl.get_cursor_pos(), hl.get_monitor_at_cursor()
-		local ws = m and m.active_workspace
 		local at_edge = false
 		if c and m then
 			if util.bar_bottom() then
@@ -227,7 +230,7 @@ do
 				at_edge = c.y - m.y < 2
 			end
 		end
-		if not (ws and ws.has_fullscreen and at_edge) then
+		if not (monitor_fullscreen(m) and at_edge) then
 			rested = 0
 			for _, w in ipairs(hl.get_workspaces()) do
 				if w.has_fullscreen then
