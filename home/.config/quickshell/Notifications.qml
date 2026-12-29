@@ -389,18 +389,38 @@ Singleton {
 		root._scheduleHistorySave();
 	}
 
+	function clearHistoryActions(nid): void {
+		var i = root.indexIn(root.history, nid);
+		if (i < 0 || (root.history.get(i).actions?.count ?? 0) === 0)
+			return;
+		// Partial set() updates nested list roles and emits dataChanged; setProperty() corrupts them.
+		root.history.set(i, { actions: [] });
+	}
+
 	function invoke(nid, identifier: string): void {
 		var n = root.live(nid);
 		var action = n?.actions.find(a => a.identifier === identifier);
-		if (!action)
+		if (!action) {
+			if (!n || root.buttonActions(n.actions).length === 0)
+				root.clearHistoryActions(nid);
 			return;
-		if (!n.resident && Panels.active === "notifications")
-			Panels.close("notifications");
-		action.invoke();
-		if (n.resident)
+		}
+		if (n.resident) {
+			action.invoke();
 			root.removeFrom(root.toasts, nid);
-		else
+			return;
+		}
+		var run = () => {
+			var liveNotif = root.live(nid);
+			var liveAction = liveNotif?.actions.find(a => a.identifier === identifier);
+			if (liveAction)
+				liveAction.invoke();
 			root.dismiss(nid);
+		};
+		if (Panels.active === "notifications")
+			Commands.afterClose(run);
+		else
+			run();
 	}
 
 	// A click on the card: its default action, or else its app's window.
@@ -562,6 +582,7 @@ Singleton {
 			n.closed.connect(() => {
 				root.unhold(id);
 				root.removeFrom(root.toasts, id);
+				root.clearHistoryActions(id);
 				var idx = root.indexIn(root.history, id);
 				if (idx >= 0) {
 					var row = root.history.get(idx);
