@@ -865,6 +865,15 @@ class TestApplyApps(unittest.TestCase):
         self.assertEqual([s["name"] for s in toml_after_rm["special"]], ["calendar", "scratch"])
         self.assertNotIn("files", {s["name"] for s in self._read_json()["specials"]})
 
+    def test_ensure_chromium_compositing_injects_flag_once(self):
+        fn = self.apps.ensure_chromium_compositing
+        wa = "ardia --ozone-platform=wayland --app=https://web.whatsapp.com"
+        once = fn(wa)
+        self.assertIn("--enable-prefer-compositing-to-lcd-text", once)
+        self.assertEqual(fn(once), once)
+        self.assertEqual(fn("/usr/lib/ardia/ardia --app=https://example.com").count("--enable-prefer-compositing-to-lcd-text"), 1)
+        self.assertEqual(fn("firefox https://example.com"), "firefox https://example.com")
+
     def test_cli_validation_rejects_duplicate_reserved_fixed_and_unknown_inputs(self):
         self.apps.save(
             {
