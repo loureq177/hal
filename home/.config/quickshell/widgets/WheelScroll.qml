@@ -17,16 +17,18 @@ MouseArea {
 	// Pixels a touchpad pixel moves: Firefox (GTK 3) scrolls 4 (÷10 by GDK, ×40 pan multiplier).
 	readonly property real fingerGain: 4
 
-	// Over the contents, not inside them (where Flickable puts its children),
-	// so it gets the wheel before the rows do. Clicks and hover pass through.
+	// Sit between Flickable itself and contentItem (z: 1 > WheelScroll z: 0 > Flickable):
+	// inner wheel handlers (WheelSteps sliders, nested horizontal WheelScroll) win first,
+	// while unhandled wheel events still hit WheelScroll instead of Flickable's built-in handler.
 	Component.onCompleted: {
 		parent = flickable;
+		flickable.contentItem.z = Math.max(flickable.contentItem.z, 1);
 		flickable.boundsBehavior = Flickable.StopAtBounds;
 		flickable.flickDeceleration = 1500;
 		flickable.maximumFlickVelocity = 6000;
 	}
 	anchors.fill: parent
-	z: 1
+	z: 0
 	acceptedButtons: Qt.NoButton
 
 	readonly property real start: horizontal ? flickable.originX : flickable.originY

@@ -118,19 +118,31 @@ Drawer {
 		toggle: () => Settings.cyclePowerProfile()
 	}] : [])
 
-	readonly property var activeTileSpecs: {
+	readonly property var tileMap: {
 		var byId = {};
 		for (const item of tileCatalog)
 			byId[item.id] = item;
-		var chosen = Prefs.quickActionIds.map(id => byId[id]).filter(x => x);
-		return chosen.length > 0 ? chosen : tileCatalog.slice(0, 4);
+		return byId;
 	}
-	readonly property var inactiveTileSpecs: {
-		var activeSet = {};
-		for (const item of activeTileSpecs)
-			activeSet[item.id] = true;
-		return tileCatalog.filter(item => !activeSet[item.id]);
+	readonly property var catalogIds: [
+		"network", "bluetooth", "nightlight", "focus", "awake", "record",
+		"screenshot", "ocr", "picker", "dictation", "debug"
+	].concat(Modes.batteryCareSupported ? ["batterycare"] : [], Settings.powerProfiles.length > 1 ? ["power"] : [])
+	readonly property var activeTileIds: {
+		var avail = {};
+		for (const id of catalogIds)
+			avail[id] = true;
+		var chosen = Prefs.quickActionIds.filter(id => avail[id]);
+		return chosen.length > 0 ? chosen : catalogIds.slice(0, 4);
 	}
+	readonly property var inactiveTileIds: {
+		var active = {};
+		for (const id of activeTileIds)
+			active[id] = true;
+		return catalogIds.filter(id => !active[id]);
+	}
+	readonly property var activeTileSpecs: activeTileIds.map(id => tileMap[id])
+	readonly property var inactiveTileSpecs: inactiveTileIds.map(id => tileMap[id])
 	readonly property bool hasRecordTile: activeTileSpecs.some(t => t.id === "record")
 	readonly property bool hasAwakeTile: activeTileSpecs.some(t => t.id === "awake")
 	readonly property int tileHeight: Math.max(70, Theme.fontSize * 3 + 28)
@@ -979,21 +991,22 @@ Drawer {
 
 					Repeater {
 						id: tileRepeater
-						model: win.activeTileSpecs
+						model: win.activeTileIds
 
 						delegate: Tile {
-							required property var modelData
+							required property string modelData
 							required property int index
+							readonly property var spec: win.tileMap[modelData]
 							tileIndex: index
-							tileId: modelData.id
-							key: modelData.key
-							title: modelData.title
-							icon: modelData.icon
-							subtitle: modelData.subtitle
-							active: modelData.active
-							tint: modelData.tint
-							page: modelData.page
-							toggle: modelData.toggle
+							tileId: modelData
+							key: spec?.key ?? ""
+							title: spec?.title ?? ""
+							icon: spec?.icon ?? ""
+							subtitle: spec?.subtitle ?? ""
+							active: spec?.active ?? false
+							tint: spec?.tint ?? Theme.accentBlue
+							page: spec?.page ?? ""
+							toggle: spec?.toggle ?? null
 						}
 					}
 				}
@@ -1031,19 +1044,20 @@ Drawer {
 					rowSpacing: 6
 
 					Repeater {
-						model: win.inactiveTileSpecs
+						model: win.inactiveTileIds
 
 						delegate: Rectangle {
 							id: availTile
-							required property var modelData
+							required property string modelData
 							required property int index
+							readonly property var spec: win.tileMap[modelData]
 							readonly property bool selected: win.editing && win.editInAvailable && win.editIndex === index
 
 							Layout.fillWidth: true
 							Layout.preferredWidth: 1
 							Layout.preferredHeight: 46
 							radius: Theme.roundingElement
-							opacity: win.dragId === availTile.modelData.id ? 0.25 : 1
+							opacity: win.dragId === availTile.modelData ? 0.25 : 1
 							color: availTile.selected ? Theme.hoverBg : Theme.raised
 							border.color: availTile.selected ? Theme.accentBlue : Theme.tileBorder
 							border.width: availTile.selected ? Theme.borderSize : Theme.hairline
@@ -1053,8 +1067,8 @@ Drawer {
 
 							TileFace {
 								compact: true
-								icon: availTile.modelData.icon
-								title: availTile.modelData.title
+								icon: availTile.spec?.icon ?? ""
+								title: availTile.spec?.title ?? ""
 								highlighted: availTile.selected
 								trailing: "+"
 								trailingColor: availTile.selected ? Theme.accentBlue : Theme.textMuted

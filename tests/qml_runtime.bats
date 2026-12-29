@@ -126,6 +126,8 @@ assert d["widgetCount"] >= 15, d
 assert d["specialFsOn"] is True and d["specialFsHidden"] is False, d
 assert d["nightSlotSameAcrossMidnight"] is True, d
 assert d["accelHasEmpty"] is False, d
+assert len(d["pillLabelWidths"]) == 2 and all(w > 10 for w in d["pillLabelWidths"]), d
+assert d["wheelScrollStacked"] is True, d
 assert d["themeBgMain"].startswith("#") and len(d["themeBgMain"]) >= 7, d
 assert d["themeTextMain"].startswith("#") and len(d["themeTextMain"]) >= 7, d
 assert d["specialsCount"] > 0, d

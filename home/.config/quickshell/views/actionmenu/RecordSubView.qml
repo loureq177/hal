@@ -23,9 +23,9 @@ SubViewPage {
 		{ key: "custom", label: "Custom", icon: "screen-share", hotkey: "C" }
 	]
 	readonly property var sources: [
-		{ kind: "audio", text: "Computer audio", icon: "volume-2", hotkey: "A", on: Modes.recordingAudio, disabled: false },
-		{ kind: "mic", text: "Microphone", icon: "mic", hotkey: "M", on: Modes.recordingMic, disabled: false },
-		{ kind: "cam", text: "Webcam", icon: "webcam", hotkey: "W", on: !root.portalCapture && Modes.recordingCam, disabled: root.portalCapture }
+		{ kind: "audio", text: "Computer audio", icon: "volume-2", hotkey: "A" },
+		{ kind: "mic", text: "Microphone", icon: "mic", hotkey: "M" },
+		{ kind: "cam", text: "Webcam", icon: "webcam", hotkey: "W" }
 	]
 	property int navRow: 0
 	readonly property int modeOffset: Modes.recording ? 0 : 1
@@ -137,11 +137,14 @@ SubViewPage {
 			required property var modelData
 			required property int index
 			readonly property int rowIndex: root.modeOffset + index
+			readonly property bool disabled: modelData.kind === "cam" && root.portalCapture
+			readonly property bool on: modelData.kind === "audio" ? Modes.recordingAudio
+				: modelData.kind === "mic" ? Modes.recordingMic : (!disabled && Modes.recordingCam)
 
 			selected: root.navRow === rowIndex
-			interactive: !modelData.disabled
+			interactive: !disabled
 			rightMargin: 4
-			opacity: modelData.disabled ? 0.42 : 1.0
+			opacity: disabled ? 0.42 : 1.0
 
 			Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
 
@@ -154,26 +157,26 @@ SubViewPage {
 			LineIcon {
 				name: opt.modelData.icon
 				size: 18
-				color: opt.modelData.on ? (Modes.recording ? Theme.critical : Theme.accentBlue) : Theme.textDim
+				color: opt.on ? (Modes.recording ? Theme.critical : Theme.accentBlue) : Theme.textDim
 			}
 
 			StyledText {
 				Layout.fillWidth: true
 				text: opt.modelData.text
-				color: opt.modelData.on ? Theme.textMain : Theme.textDim
+				color: opt.on ? Theme.textMain : Theme.textDim
 				elide: Text.ElideRight
 			}
 
 			HotkeyHint {
-				visible: !opt.modelData.disabled
+				visible: !opt.disabled
 				key: opt.modelData.hotkey
 				lit: opt.selected
 			}
 
 			Toggle {
-				on: opt.modelData.on
+				on: opt.on
 				tone: Modes.recording ? Theme.critical : Theme.accentBlue
-				interactive: !opt.modelData.disabled
+				interactive: !opt.disabled
 				onToggled: {
 					root.navRow = opt.rowIndex;
 					root.flip(opt.modelData.kind);

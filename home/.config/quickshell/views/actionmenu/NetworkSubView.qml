@@ -525,6 +525,7 @@ SubViewPage {
 					activeKey: root.netStatus?.dns?.preset ?? "auto"
 					focusedIndex: root.extraRow === 0 ? root.dnsIndex : -1
 					interactive: System.online && !netActionRun.busy
+					useHoverSelect: true
 					opacity: System.online ? 1 : 0.45
 					outlined: true
 					pillHeight: Theme.controlHeightSmall + 4
@@ -532,9 +533,12 @@ SubViewPage {
 					onHovered: idx => {
 						root.dnsIndex = idx;
 						root.extraRow = 0;
+						netCard.forceActiveFocus();
 					}
 					onPicked: (idx, item) => {
 						root.dnsIndex = idx;
+						root.extraRow = 0;
+						netCard.forceActiveFocus();
 						root.runNetAction(["dns", item.key]);
 					}
 				}

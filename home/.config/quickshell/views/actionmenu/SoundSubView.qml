@@ -245,6 +245,8 @@ SubViewPage {
 				Audio.step(2 * side);
 			} else if (target?.kind === "mic") {
 				Audio.setInputVolume(Audio.inputVolume + 2 * side);
+			} else if (side < 0) {
+				root.backRequested();
 			} else {
 				return;
 			}
@@ -851,24 +853,21 @@ SubViewPage {
 							spacing: 16
 
 							Repeater {
-								model: [
-									{ col: 0, icon: "skip-back", primary: false, active: false, interactive: heroCard.p?.canGoPrevious ?? false },
-									{ col: 1, icon: (heroCard.p?.isPlaying ?? false) ? "pause" : "play", primary: true, active: heroCard.p?.isPlaying ?? false, interactive: heroCard.p?.canTogglePlaying ?? false },
-									{ col: 2, icon: "skip-forward", primary: false, active: false, interactive: heroCard.p?.canGoNext ?? false }
-								]
+								model: 3
 
 								delegate: TransportBtn {
-									required property var modelData
+									required property int index
+									readonly property var p: heroCard.p
 									anchors.verticalCenter: parent.verticalCenter
-									icon: modelData.icon
-									primary: modelData.primary
-									active: modelData.active
-									focused: root.navRow === root.transportRow && root.transportCol === modelData.col
-									interactive: modelData.interactive
+									icon: index === 0 ? "skip-back" : index === 2 ? "skip-forward" : (p?.isPlaying ?? false) ? "pause" : "play"
+									primary: index === 1
+									active: index === 1 && (p?.isPlaying ?? false)
+									focused: root.navRow === root.transportRow && root.transportCol === index
+									interactive: index === 0 ? (p?.canGoPrevious ?? false) : index === 2 ? (p?.canGoNext ?? false) : (p?.canTogglePlaying ?? false)
 									onTriggered: {
 										root.navRow = root.transportRow;
-										root.transportCol = modelData.col;
-										root.triggerTransport(modelData.col);
+										root.transportCol = index;
+										root.triggerTransport(index);
 									}
 								}
 							}
