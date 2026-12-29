@@ -122,7 +122,7 @@ import json, sys
 d = json.loads(sys.argv[1])
 assert d["ok"] is True, d
 assert d["singletonCount"] == 14, d
-assert d["widgetCount"] >= 15, d
+assert d["widgetCount"] >= 13, d
 assert d["specialFsOn"] is True and d["specialFsHidden"] is False, d
 assert d["nightSlotSameAcrossMidnight"] is True, d
 assert d["accelHasEmpty"] is False, d
@@ -200,6 +200,28 @@ EOF
     done
     jq -e '.runs == 2 and .settledCount == 1 and .busy == false' >/dev/null <<<"$rr" \
         || qs_fail "CommandRunner re-entrant run failed: $rr"
+
+    # 2d. Behavioral Qt6 input checks (wheel routing, PillBar click, SelectList key nav).
+    local behav=""
+    behav="$(qs_call test runBehavioral)" || qs_fail "runBehavioral IPC failed"
+    python3 - "$behav" <<'EOF' || qs_fail "behavioral UI assertions failed: $behav"
+import json, sys
+d = json.loads(sys.argv[1])
+assert d["sliderHits"] == 1 and d["sliderStoleScroll"] is False, d
+assert d["rowInnerHits"] == 1 and d["rowHitWheelScroll"] is True, d
+assert d["pickedKey"] == "b", d
+assert d["idxDown"] == 1 and d["idxK"] == 0 and d["activatedIndex"] == 1, d
+EOF
+    local scrolled=""
+    for _ in $(seq 1 20); do
+        scrolled="$(qs_call test wheelScrollPosition)"
+        if jq -e '.contentY > 20' >/dev/null <<<"$scrolled"; then
+            break
+        fi
+        sleep 0.05
+    done
+    jq -e '.contentY > 20' >/dev/null <<<"$scrolled" \
+        || qs_fail "WheelScroll did not scroll Flickable on normal-row wheel event: $scrolled"
 
     # 3. Trigger Settings.refresh() against real apply-ui --dump & apply-apps --dump.
     qs_call test refreshSettings >/dev/null

@@ -939,12 +939,12 @@ EOF
     local fakehome="$BATS_TEST_TMPDIR/home"
     local fakebin="$BATS_TEST_TMPDIR/bin"
     local calls="$BATS_TEST_TMPDIR/calls.log"
-    mkdir -p "$fakehome" "$fakebin"
+    mkdir -p "$fakehome" "$fakebin" "$BATS_TEST_TMPDIR/run"
     : >"$calls"
 
     run_self() {
         (cd "$BATS_TEST_TMPDIR" && env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" \
-            XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
+            XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
             HYPRLAND_INSTANCE_SIGNATURE="test-sig" "$fakehome/.local/bin/hal" update --self)
     }
 
