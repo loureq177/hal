@@ -911,6 +911,31 @@ do
 	fake_preserve.focus_calls, fake_preserve.active_ws, fake_preserve.active_win = {}, ws_dp6_b, nil
 	eng_preserve.focus("left")
 	expect(#fake_preserve.focus_calls == 1 and fake_preserve.focus_calls[1].workspace == ws_dp6_a.id, "focus('left') across workspaces overrode window focus instead of focusing workspace only")
+
+	-- Regression (HAL-306): if Hyprland leaves a neighbor monitor's `active_workspace` pointing at
+	-- a foreign workspace owned by the current monitor, focus(), throw(), and step() must ignore
+	-- the stale foreign reference and target the neighbor's own workspace (or allocate one).
+	local m_left = mk_mon({ id = 0, name = "eDP-1", x = 0, y = 160, scale = 1.2 })
+	local m_right = mk_mon({ id = 1, name = "DP-4", x = 1600, y = 0, width = 2560, height = 1440, scale = 1.1 })
+	local ws_l = mk_ws(3, m_left, { visible = true })
+	local ws_r = mk_ws(4, m_right, { visible = true })
+	m_left.active_workspace = ws_l
+	m_right.active_workspace = ws_l -- stale foreign active_workspace pointing at eDP-1's ws 3
+	local w_l = mk_win("0x306a", ws_l, { at = { x = 10, y = 200 }, size = { x = 1580, y = 860 } })
+	local fake_foreign = make_fake_hl({
+		monitors = { m_left, m_right }, workspaces = { ws_l, ws_r },
+		windows = { w_l }, active_ws = ws_l, active_win = w_l,
+	})
+	local eng_foreign = ws_mod.create({ hl = fake_foreign.hl })
+	eng_foreign.focus("right")
+	expect(fake_foreign.active_ws == ws_r, "HAL-306: focus('right') deadlocked on foreign active_workspace instead of focusing DP-4's ws 4")
+	fake_foreign.active_ws, fake_foreign.active_win, fake_foreign.moved_win = ws_l, w_l, {}
+	eng_foreign.throw("right")
+	expect(fake_foreign.moved_win["0x306a"] and fake_foreign.moved_win["0x306a"].workspace == ws_r.id, "HAL-306: throw('right') did not move window to DP-4's ws 4")
+	-- Also when the neighbor monitor has zero workspaces listed, throw('right') allocates one on it.
+	fake_foreign.workspaces, fake_foreign.active_ws, fake_foreign.active_win, fake_foreign.moved_win = { ws_l }, ws_l, w_l, {}
+	eng_foreign.throw("right")
+	expect(fake_foreign.moved_win["0x306a"] and fake_foreign.moved_win["0x306a"].workspace == 4, "HAL-306: throw('right') to empty neighbor did not allocate new workspace on DP-4")
 end
 
 -- 8. util.focus_app prefers non-special window whose title matches the hint.
