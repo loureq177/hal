@@ -650,7 +650,7 @@ PanelWindow {
 				isActive: Panels.active === "launcher"
 				panel: "launcher"
 				tipEnabled: shown && !isActive
-				tipText: Keybinds.chordFor("Essential: Launcher") ? "Launcher · " + Keybinds.prose(Keybinds.chordFor("Essential: Launcher")) : "Launcher"
+				tipText: Keybinds.chordFor("Apps & Launcher: Launcher") ? "Launcher · " + Keybinds.prose(Keybinds.chordFor("Apps & Launcher: Launcher")) : "Launcher"
 				onActivated: Panels.toggle("launcher", "apps")
 			}
 

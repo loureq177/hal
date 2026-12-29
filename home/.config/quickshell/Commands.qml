@@ -307,7 +307,7 @@ Singleton {
 		{ id: "power-profile", group: "modes", name: "Cycle power profile", desc: () => Settings.powerProfileLabel, icon: "gauge", keywords: "power profile performance balanced saver battery cpu tdp", run: () => Settings.cyclePowerProfile() }
 	] : [], [
 
-		{ id: "sound", group: "connections", bind: "System & Tools: Sound", name: "Sound", desc: "Output, microphone", icon: "volume-2", keywords: "audio speakers headphones input", run: () => open("actions", "sound") },
+		{ id: "sound", group: "connections", bind: "System: Sound", name: "Sound", desc: "Output, microphone", icon: "volume-2", keywords: "audio speakers headphones input", run: () => open("actions", "sound") },
 		{ id: "mic", group: "connections", name: Audio.inputMuted ? "Unmute microphone" : "Mute microphone", icon: Audio.inputMuted ? "mic" : "mic-off", keywords: "mic", run: () => Audio.toggleInputMute() },
 		{ id: "network", group: "connections", name: "Network", icon: "wifi", keywords: "wifi wireless internet network dns vpn tailscale", run: () => open("actions", "network") },
 		{ id: "bluetooth", group: "connections", name: "Bluetooth", icon: "bluetooth", keywords: "headphones", run: () => open("actions", "bluetooth") },
@@ -318,22 +318,22 @@ Singleton {
 		{ id: "accent", group: "appearance", name: "Accent", desc: "Change the highlight color", icon: "droplet", keywords: "accent color highlight tint look", run: () => open("look", "accent") },
 
 		{ id: "settings", group: "system", name: "Settings", icon: "settings", keywords: "config preferences", run: () => open("launcher", "settings") },
-		{ id: "clipboard", group: "system", bind: "Launcher: Clipboard", name: "Clipboard", icon: "clipboard", keywords: "history paste", run: () => open("launcher", "clipboard") },
-		{ id: "emoji", group: "system", bind: "Launcher: Emoji", name: "Emoji", icon: "smile", keywords: "smiley", run: () => open("launcher", "emoji") },
-		{ id: "keys", group: "system", bind: "Launcher: Shortcuts", name: "Shortcuts", icon: "keyboard", keywords: "shortcuts hotkeys binds", run: () => open("launcher", "keys") },
-		{ id: "actions", group: "system", bind: "System & Tools: Actions", name: "Actions", desc: "Volume, brightness and the switches", icon: "sliders-horizontal", keywords: "quick settings", run: () => open("actions", "") },
-		{ id: "weather", group: "system", bind: "System & Tools: Weather", name: "Weather", icon: "cloud-sun", run: () => open("weather", "") },
-		{ id: "notifications", group: "system", bind: "Notifications: Toggle notification center", name: "Notifications", icon: "bell", run: () => open("notifications", "") },
+		{ id: "clipboard", group: "system", bind: "Apps & Launcher: Clipboard", name: "Clipboard", icon: "clipboard", keywords: "history paste", run: () => open("launcher", "clipboard") },
+		{ id: "emoji", group: "system", bind: "Apps & Launcher: Emoji", name: "Emoji", icon: "smile", keywords: "smiley", run: () => open("launcher", "emoji") },
+		{ id: "keys", group: "system", bind: "Apps & Launcher: Shortcuts", name: "Shortcuts", icon: "keyboard", keywords: "shortcuts hotkeys binds", run: () => open("launcher", "keys") },
+		{ id: "actions", group: "system", bind: "System: Actions", name: "Actions", desc: "Volume, brightness and the switches", icon: "sliders-horizontal", keywords: "quick settings", run: () => open("actions", "") },
+		{ id: "weather", group: "system", bind: "System: Weather", name: "Weather", icon: "cloud-sun", run: () => open("weather", "") },
+		{ id: "notifications", group: "system", bind: "System: Toggle notification center", name: "Notifications", icon: "bell", run: () => open("notifications", "") },
 		{ id: "sysupdate", group: "system", name: "System update", icon: "package", keywords: "sysupdate", run: () => terminal("sysupdate") },
 		{ id: "sysclean", group: "system", name: "System cleanup", desc: "Caches, orphaned packages, the trash", icon: "trash", keywords: "sysclean", run: () => terminal("sysclean") },
 		{ id: "debug", group: "system", name: "Error watcher", desc: "Watch shell and system runtime errors", icon: "bug", active: Modes.debug, tint: Modes.debugErrors > 0 ? Theme.critical : Theme.warning, keywords: "debug error watcher errors warnings log diagnostics", run: () => Modes.toggleDebug() },
 		{ id: "debug-log", group: "system", name: "Error log", desc: "View recorded shell and system errors", icon: "terminal", keywords: "debug error watcher errors warnings log journal", run: () => Modes.openDebugLog() },
 		{ id: "debug-clear", group: "system", name: "Clear error log", desc: "Reset recorded runtime errors", icon: "trash", keywords: "debug error watcher clear reset log", run: () => Modes.clearDebugLog() }
 	], Modes.sandbox ? [
-		{ id: "sandbox-peek", group: "system", bind: "Special workspaces: Agent sandbox", name: "Agent sandbox", desc: "Peek at the running agent sandbox", icon: "bot", tint: Theme.accentPurple, keywords: "sandbox agent headless peek preview", run: () => Hypr.toggleSpecial("sandbox", "") }
+		{ id: "sandbox-peek", group: "system", bind: "Quick Apps: Agent sandbox", name: "Agent sandbox", desc: "Peek at the running agent sandbox", icon: "bot", tint: Theme.accentPurple, keywords: "sandbox agent headless peek preview", run: () => Hypr.toggleSpecial("sandbox", "") }
 	] : [], [
 
-		{ id: "power", group: "session", bind: "Session: Power menu", name: "Power menu", icon: "power", keywords: "shutdown session", run: () => open("power", "") },
+		{ id: "power", group: "session", bind: "System: Power menu", name: "Power menu", icon: "power", keywords: "shutdown session", run: () => open("power", "") },
 		{ id: "screensaver", group: "session", name: "Screensaver", desc: "Topographic animated screensaver", icon: "terminal", keywords: "idle screen saver topo", run: () => Panels.startScreensaver() },
 		{ id: "lock", group: "session", name: "Lock", icon: "lock", run: () => Panels.lockScreen() },
 		{ id: "suspend", group: "session", name: "Suspend", icon: "bed", run: () => root.suspend() },

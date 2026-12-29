@@ -367,7 +367,7 @@ OverlayPanel {
 									required property string modelData
 									readonly property bool open: root.scope === modelData
 
-									command: modelData === "apps" ? ({ name: "Apps & search", icon: "search", bind: "Essential: Launcher" }) : Commands.get(modelData)
+									command: modelData === "apps" ? ({ name: "Apps & search", icon: "search", bind: "Apps & Launcher: Launcher" }) : Commands.get(modelData)
 									iconColor: open ? Theme.accentBlue : Theme.textDim
 									onClicked: {
 										if (!open)
