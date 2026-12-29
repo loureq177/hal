@@ -51,6 +51,11 @@ OverlayPanel {
 
 	readonly property bool isPlace: req !== null && req.kind === "place"
 	readonly property bool isCountdown: req !== null && req.kind === "countdown"
+
+	readonly property string hintsTitle: root.isPlace ? "Camera placement" : "Recording"
+	readonly property var hints: root.isPlace
+		? [["1–4", "Snap corner"], ["HJKL", "Snap edge"], ["0", "Reset size"], ["↵ / Space", "Start"], ["Esc", "Cancel"]]
+		: [["↵ / Space", "Start now"], ["Esc", "Cancel"]]
 	readonly property int margin: 16
 	readonly property int borderPx: Theme.borderSize
 	readonly property int minSide: 120
@@ -200,6 +205,7 @@ OverlayPanel {
 	}
 
 	onActiveChanged: {
+		Panels.recordOverlayActive = active;
 		if (active)
 			focusStage();
 	}
@@ -571,13 +577,6 @@ OverlayPanel {
 				anchors.centerIn: parent
 				spacing: 12
 
-				StyledText {
-					anchors.verticalCenter: parent.verticalCenter
-					text: "Drag camera or edges · 1–4 corners · 0 reset · Esc cancel"
-					font.pixelSize: Theme.fontSizeTiny
-					color: Theme.textDim
-				}
-
 				TextButton {
 					anchors.verticalCenter: parent.verticalCenter
 					primary: true
@@ -628,13 +627,6 @@ OverlayPanel {
 						easing.type: Easing.BezierSpline
 						easing.bezierCurve: Theme.easeOutQuint
 					}
-				}
-
-				StyledText {
-					anchors.horizontalCenter: parent.horizontalCenter
-					text: "Click or Enter to start · Esc to cancel"
-					font.pixelSize: Theme.fontSizeTiny
-					color: Theme.textDim
 				}
 			}
 		}

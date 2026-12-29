@@ -134,6 +134,8 @@ assert d["wheelScrollStacked"] is True, d
 assert d["focusSummaryOk"] is True and d["focusSummaryDismissOk"] is True, d
 assert d["criticalKept"] is True, d
 assert d["focusedNativeSuppressed"] is True and d["focusedBrowserAllowed"] is True, d
+assert d["whichKeyDefault"] is True and d["whichKeyHidden"] is True and d["whichKeyPinned"] is True and d["whichKeyReset"] is True, d
+assert d["launcherShellEntries"] == 0, d
 assert d["notifActionsModel"] == 1 and d["notifActionsArray"] == 1, d
 assert d["themeBgMain"].startswith("#") and len(d["themeBgMain"]) >= 7, d
 assert d["themeTextMain"].startswith("#") and len(d["themeTextMain"]) >= 7, d

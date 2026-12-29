@@ -106,6 +106,7 @@ _G.hl = {
 				desc = opts.description,
 				submap = opts.submap,
 				release = opts.release,
+				long_press = opts.long_press,
 				locked = opts.locked,
 				["repeat"] = opts.repeating,
 				mouse = opts.mouse,
@@ -201,7 +202,7 @@ end
 for _, b in ipairs(state.binds) do
 	if type(b) == "table" and b.key then
 		local flags = {}
-		for _, flag in ipairs({ "release", "locked", "repeat", "mouse", "transparent", "non_consuming", "ignore_mods" }) do
+		for _, flag in ipairs({ "release", "long_press", "locked", "repeat", "mouse", "transparent", "non_consuming", "ignore_mods" }) do
 			if b[flag] then table.insert(flags, flag) end
 		end
 		local sig = table.concat({ tostring(b.submap or ""), norm_mods(b.mods), tostring(b.key):lower(), table.concat(flags, ",") }, "|")

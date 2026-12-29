@@ -13,6 +13,8 @@ Item {
 	property bool editable: true
 	property string error: ""
 	property bool grid: false
+	property var hints: []
+	property string hintsTitle: ""
 
 	signal queryRequested(string text)
 	signal selectAllRequested()

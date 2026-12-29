@@ -19,12 +19,18 @@ LauncherPane {
 
 	icon: "clipboard"
 	view: list
-	placeholder: editing ? "Ctrl+Enter: paste · Esc: save"
-		: expanded ? (whole.isImage ? "Enter: paste · Ctrl+P: copy path · Esc: back" : "Enter: paste · Ctrl+E: edit · Esc: back")
+	placeholder: editing ? "Editing snippet…"
+		: expanded ? (whole.isImage ? "Image preview" : "Snippet preview")
 		: "Search the clipboard…"
 	canGoBack: expanded
 	editable: !expanded
 	preferredHeight: Theme.listHeight * 2
+	hintsTitle: editing ? "Clipboard · Edit" : expanded ? "Clipboard · Preview" : "Clipboard"
+	hints: !pane.visible ? []
+		: editing ? [["Ctrl+↵", "Paste"], ["Ctrl+S", "Save"], ["Esc", "Save & back"]]
+		: expanded ? [["↵", "Paste"], whole.isImage ? ["Ctrl+P", "Copy path"] : ["Ctrl+E", "Edit"], ["Del", "Delete"], ["Tab / Esc", "Back"]]
+		: !current ? [["Ctrl+Shift+HL", "Switch tab"]]
+		: [["↵", "Paste"], ["Tab", "Preview"], imageInfo(current.preview) ? ["Ctrl+P", "Copy path"] : ["Ctrl+E", "Edit"], ["Del", "Delete"]]
 
 	readonly property var items: {
 		var tokens = query.trim().toLowerCase().split(/\s+/).filter(t => t !== "");

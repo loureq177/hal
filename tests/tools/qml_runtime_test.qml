@@ -254,6 +254,16 @@ ShellRoot {
 				{ class: "chromium", title: "GitHub" },
 				""
 			);
+			// Regression check (HAL-322): WhichKey toggle state machine and deduplicated shellEntries.
+			var whichKeyDefault = Prefs.values.shortcutHints === true;
+			Panels.open("launcher", "settings");
+			Panels.toggleWhichKey();
+			var whichKeyHidden = Panels.whichKeyOverride === -1;
+			Panels.toggleWhichKey();
+			var whichKeyPinned = Panels.whichKeyOverride === 1;
+			Panels.close();
+			var whichKeyReset = Panels.whichKeyOverride === 0 && !Panels.whichKeyHeld;
+			var launcherShellEntries = Keybinds.shellEntries.filter(e => e.category === "Apps & Launcher").length;
 			return JSON.stringify({
 				ok: true,
 				singletonCount: singletons.length,
@@ -269,6 +279,11 @@ ShellRoot {
 				criticalKept: criticalKept,
 				focusedNativeSuppressed: focusedNativeSuppressed,
 				focusedBrowserAllowed: focusedBrowserAllowed,
+				whichKeyDefault: whichKeyDefault,
+				whichKeyHidden: whichKeyHidden,
+				whichKeyPinned: whichKeyPinned,
+				whichKeyReset: whichKeyReset,
+				launcherShellEntries: launcherShellEntries,
 				notifActionsModel: sampleNotifCard.actionList.length,
 				notifActionsArray: sampleArrayNotifCard.actionList.length,
 				themeBgMain: String(Theme.bgMain),

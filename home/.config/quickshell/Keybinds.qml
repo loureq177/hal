@@ -28,11 +28,6 @@ Singleton {
 	})
 
 	readonly property var shellEntries: [
-		{ category: "Apps & Launcher", chord: "/", action: "Filter commands", icon: "terminal" },
-		{ category: "Apps & Launcher", chord: "=", action: "Calculate an expression", icon: "calculator" },
-		{ category: "Apps & Launcher", chord: "CTRL + R", action: "Reset the selected setting", icon: "rotate-ccw" },
-		{ category: "Apps & Launcher", chord: "CTRL + E", action: "Type an exact setting value or edit clipboard", icon: "pencil" },
-		{ category: "Apps & Launcher", chord: "DELETE × 2", action: "Hide the app picked (Settings › Apps shows it again)", icon: "eye-off" },
 		{ category: "Quick Apps", chord: "RIGHT-CLICK BAR ICON", action: "Close a quick app", icon: "mouse", special: true },
 		{ category: "Windows", chord: "3 FINGERS ↔", action: "Switch workspace", icon: "hand" },
 		{ category: "Quick Apps", chord: "3 FINGERS ↑", action: "Open the last quick app", icon: "hand", special: true },

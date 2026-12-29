@@ -79,6 +79,9 @@ OverlayPanel {
 		}
 	}
 
+	readonly property var hints: root.pane ? root.pane.hints : []
+	readonly property string hintsTitle: root.pane ? root.pane.hintsTitle : ""
+
 	NumberAnimation {
 		id: contentFade
 		target: content
