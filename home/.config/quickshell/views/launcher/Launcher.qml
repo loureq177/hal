@@ -9,56 +9,9 @@ OverlayPanel {
 	id: root
 
 	property string scope: "apps"
-	property bool normalMode: false
-	readonly property bool defaultNormalScope: scope === "settings" || scope === "keys"
 	readonly property var panes: ({ apps: apps, emoji: emoji, clipboard: clipboard, keys: keys, settings: settings })
 	readonly property var pane: panes[scope]
 	readonly property var lists: ["apps", "clipboard", "emoji", "keys", "settings"]
-
-	function enterInsert(selectText: bool): void {
-		root.normalMode = false;
-		search.focusInput();
-		if (selectText)
-			search.selectAll();
-	}
-
-	function handleNormalKey(key: int, ctrl: bool, shift: bool, held: bool): bool {
-		if (ctrl)
-			return false;
-		if (shift && (key === Qt.Key_H || key === Qt.Key_L)) {
-			var tabOrder = root.lists;
-			Panels.open("launcher", tabOrder[(tabOrder.indexOf(root.scope) + (key === Qt.Key_H ? -1 : 1) + tabOrder.length) % tabOrder.length]);
-			return true;
-		}
-		if (!shift && (key === Qt.Key_I || key === Qt.Key_A || key === Qt.Key_Slash)) {
-			if (key === Qt.Key_Slash && root.scope === "apps" && search.text === "")
-				search.text = "/";
-			root.enterInsert(false);
-			input.cursorPosition = input.text.length;
-			return true;
-		}
-		if (key === Qt.Key_Q) {
-			if (!held) Panels.close("launcher");
-			return true;
-		}
-		if (key === Qt.Key_R) {
-			if (!held) root.pane.resetValue();
-			return true;
-		}
-		if (key === Qt.Key_E) {
-			if (!held) root.pane.editValue();
-			return true;
-		}
-		if (key === Qt.Key_P) {
-			if (!held) root.pane.copyPath();
-			return true;
-		}
-		if (key === Qt.Key_D) {
-			if (!held) root.pane.removeValue();
-			return true;
-		}
-		return false;
-	}
 
 	panelName: "launcher"
 	boostKey: "modal"
@@ -83,7 +36,6 @@ OverlayPanel {
 				contentFade.restart();
 		}
 		root.scope = next;
-		root.normalMode = (next === "settings" || next === "keys");
 		search.clear();
 		search.focusInput();
 		root.pane.opened(params);
@@ -119,10 +71,11 @@ OverlayPanel {
 		target: root.pane
 		function onQueryRequested(text) {
 			search.text = text;
-			root.enterInsert(false);
+			search.focusInput();
 		}
 		function onSelectAllRequested() {
-			root.enterInsert(true);
+			search.focusInput();
+			search.selectAll();
 		}
 	}
 
@@ -207,7 +160,7 @@ OverlayPanel {
 					MouseArea {
 						anchors.fill: parent
 						cursorShape: search.editable ? Qt.IBeamCursor : Qt.ArrowCursor
-						onClicked: root.enterInsert(false)
+						onClicked: search.focusInput()
 					}
 
 					RowLayout {
@@ -238,8 +191,8 @@ OverlayPanel {
 							font.pixelSize: Theme.fontSizeLarge
 							color: Theme.textMain
 							selectionColor: Theme.accentBlue
-							readOnly: !search.editable || root.normalMode
-							cursorVisible: search.editable && !root.normalMode && activeFocus
+							readOnly: !search.editable
+							cursorVisible: search.editable && activeFocus
 							focus: true
 							clip: true
 
@@ -249,15 +202,10 @@ OverlayPanel {
 									return;
 								}
 								var ctrl = event.modifiers & Qt.ControlModifier;
-								var shift = event.modifiers & Qt.ShiftModifier;
-								var held = event.isAutoRepeat;
-								if (root.normalMode && root.handleNormalKey(event.key, ctrl, shift, held)) {
-									event.accepted = true;
-									return;
-								}
-								var vim = (ctrl || root.normalMode) ? [Qt.Key_H, Qt.Key_J, Qt.Key_K, Qt.Key_L].indexOf(event.key) : -1;
+								var vim = ctrl ? [Qt.Key_H, Qt.Key_J, Qt.Key_K, Qt.Key_L].indexOf(event.key) : -1;
 								var key = vim < 0 ? event.key : [Qt.Key_Left, Qt.Key_Down, Qt.Key_Up, Qt.Key_Right][vim];
-								if (ctrl && shift && (vim === 0 || vim === 3)) {
+								var held = event.isAutoRepeat;
+								if (ctrl && event.modifiers & Qt.ShiftModifier && (vim === 0 || vim === 3)) {
 									var order = root.lists;
 									Panels.open("launcher", order[(order.indexOf(root.scope) + (vim === 0 ? -1 : 1) + order.length) % order.length]);
 									event.accepted = true;
@@ -271,31 +219,25 @@ OverlayPanel {
 									root.pane.stepColumn(-1, held);
 								else if (search.leftRightNavigate && key === Qt.Key_Right)
 									root.pane.stepColumn(1, held);
-								else if (root.normalMode && key === Qt.Key_Left)
-									root.pane.back();
-								else if (vim >= 0 && !root.normalMode)
+								else if (vim >= 0)
 									input.cursorPosition = Math.max(0, Math.min(input.text.length, input.cursorPosition + (key === Qt.Key_Right ? 1 : -1)));
 								else if (key === Qt.Key_Tab || key === Qt.Key_Backtab)
-									root.pane.tab(shift || key === Qt.Key_Backtab ? -1 : 1, held);
-								else if (key === Qt.Key_Backspace && (input.text === "" || root.normalMode)) {
+									root.pane.tab(event.modifiers & Qt.ShiftModifier || key === Qt.Key_Backtab ? -1 : 1, held);
+								else if (key === Qt.Key_Backspace && input.text === "") {
 									if (!root.pane.back() && root.scope !== "apps")
 										Panels.open("launcher", "apps");
-								} else if (key === Qt.Key_Return || key === Qt.Key_Enter || (root.normalMode && key === Qt.Key_Space)) {
+								} else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
 									if (!held) root.pane.activate();
 								} else if (key === Qt.Key_Escape) {
-									if (!held) {
-										if (!root.normalMode && (input.text !== "" || root.defaultNormalScope))
-											root.normalMode = true;
-										else if (!root.pane.back())
-											Panels.close("launcher");
-									}
+									if (!held && !root.pane.back())
+										Panels.close("launcher");
 								} else if (ctrl && key === Qt.Key_R) {
 									if (!held) root.pane.resetValue();
 								} else if (ctrl && key === Qt.Key_E) {
 									if (!held) root.pane.editValue();
 								} else if (ctrl && key === Qt.Key_P) {
 									if (!held) root.pane.copyPath();
-								} else if (key === Qt.Key_Delete && (root.normalMode || input.cursorPosition === input.text.length)) {
+								} else if (key === Qt.Key_Delete && input.cursorPosition === input.text.length) {
 									if (!held) root.pane.removeValue();
 								} else
 									return;
@@ -326,33 +268,6 @@ OverlayPanel {
 									id: fontMetrics
 									font: input.font
 								}
-							}
-						}
-
-						Rectangle {
-							visible: root.normalMode && search.editable
-							Layout.alignment: Qt.AlignVCenter
-							implicitWidth: modeLabel.implicitWidth + 14
-							implicitHeight: Theme.controlHeightSmall
-							radius: Theme.roundingSubtle
-							color: Theme.tint(Theme.accentBlue)
-							border.color: Theme.tintBorder(Theme.accentBlue)
-							border.width: Theme.hairline
-
-							StyledText {
-								id: modeLabel
-								anchors.centerIn: parent
-								text: "NORMAL"
-								font.family: Theme.fontMono
-								font.pixelSize: Theme.fontSizeTiny
-								font.bold: true
-								color: Theme.accentBlue
-							}
-
-							MouseArea {
-								anchors.fill: parent
-								cursorShape: Qt.PointingHandCursor
-								onClicked: root.enterInsert(false)
 							}
 						}
 
