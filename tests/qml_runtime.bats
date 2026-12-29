@@ -124,6 +124,8 @@ assert d["ok"] is True, d
 assert d["singletonCount"] == 14, d
 assert d["widgetCount"] >= 15, d
 assert d["specialFsOn"] is True and d["specialFsHidden"] is False, d
+assert d["nightSlotSameAcrossMidnight"] is True, d
+assert d["accelHasEmpty"] is False, d
 assert d["themeBgMain"].startswith("#") and len(d["themeBgMain"]) >= 7, d
 assert d["themeTextMain"].startswith("#") and len(d["themeTextMain"]) >= 7, d
 assert d["specialsCount"] > 0, d
@@ -182,6 +184,19 @@ EOF
         jq -e 'type == "object" or type == "array"' >/dev/null <<<"$out" \
             || qs_fail "hal ${cli_argv[*]} --json returned non-JSON: $out"
     done
+
+    # 2c. Regression check (HAL-285): CommandRunner handles re-entrant run() inside done without premature settled.
+    qs_call test testReentrantRunner >/dev/null
+    local rr=""
+    for _ in $(seq 1 30); do
+        rr="$(qs_call test reentrantRunnerStatus)"
+        if jq -e '.runs == 2 and .busy == false' >/dev/null <<<"$rr"; then
+            break
+        fi
+        sleep 0.1
+    done
+    jq -e '.runs == 2 and .settledCount == 1 and .busy == false' >/dev/null <<<"$rr" \
+        || qs_fail "CommandRunner re-entrant run failed: $rr"
 
     # 3. Trigger Settings.refresh() against real apply-ui --dump & apply-apps --dump.
     qs_call test refreshSettings >/dev/null

@@ -233,6 +233,7 @@ Scope {
 		password = "";
 		pendingSecret = "";
 		checking = false;
+		timedOut = false;
 		errorText = "";
 		errorPulse = false;
 	}
@@ -274,6 +275,7 @@ Scope {
 		stopAuthTimers();
 		inputRevealed = false;
 		checking = true;
+		timedOut = false;
 		errorText = "";
 		errorPulse = false;
 		pendingSecret = password;
