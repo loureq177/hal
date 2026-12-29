@@ -243,6 +243,17 @@ ShellRoot {
 			Notifications.clearNonCriticalToasts();
 			var criticalKept = Notifications.toasts.count === 1 && Notifications.toasts.get(0).nid === 952;
 			Notifications.toasts.clear();
+			// Regression check (HAL-313): focused native app is suppressed while multi-tab browser alerts stay allowed.
+			var focusedNativeSuppressed = Notifications.isSenderFocused(
+				{ appName: "Ghostty", desktopEntry: "com.mitchellh.ghostty", body: "" },
+				{ class: "com.mitchellh.ghostty", title: "zsh" },
+				""
+			);
+			var focusedBrowserAllowed = !Notifications.isSenderFocused(
+				{ appName: "Chromium", desktopEntry: "chromium", body: "" },
+				{ class: "chromium", title: "GitHub" },
+				""
+			);
 			return JSON.stringify({
 				ok: true,
 				singletonCount: singletons.length,
@@ -256,6 +267,8 @@ ShellRoot {
 				focusSummaryOk: focusSummaryOk,
 				focusSummaryDismissOk: focusSummaryDismissOk,
 				criticalKept: criticalKept,
+				focusedNativeSuppressed: focusedNativeSuppressed,
+				focusedBrowserAllowed: focusedBrowserAllowed,
 				notifActionsModel: sampleNotifCard.actionList.length,
 				notifActionsArray: sampleArrayNotifCard.actionList.length,
 				themeBgMain: String(Theme.bgMain),
