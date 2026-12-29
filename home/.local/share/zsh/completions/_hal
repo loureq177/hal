@@ -35,6 +35,7 @@ _hal() {
     'net:Manage Wi-Fi, Bluetooth, DNS, Tailscale, and VPN'
     'capture:Non-blocking screenshot (screen, window, region) & OCR'
     'clipboard:Inspect, decode, copy, or wipe clipboard history'
+    'agents:Report or inspect AI-Agent Attention Queue status'
     'keys:Search Hyprland and shell keyboard shortcuts'
     'cmd:List or execute Quickshell launcher commands'
     'app:List/launch desktop applications and default app roles'
@@ -100,7 +101,7 @@ _hal() {
     s) cmd=state ;; h) cmd=health ;; p) cmd=panel ;; a) cmd=audio ;;
     bri|b) cmd=brightness ;; w) cmd=window ;; ws) cmd=workspace ;; m) cmd=monitor ;;
     n|notifications) cmd=notif ;; l) cmd=look ;; bluetooth) cmd=net ;; c) cmd=capture ;;
-    cb) cmd=clipboard ;; k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;;
+    cb) cmd=clipboard ;; ag) cmd=agents ;; k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;;
     sb) cmd=sandbox ;; sysupdate) cmd=update ;; sysclean) cmd=clean ;;
     focus|dnd|nightlight|awake|battery-care|timer|record|dictation)
       pos=(mode "$cmd" "${pos[@]:1}")

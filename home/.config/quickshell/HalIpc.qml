@@ -160,7 +160,14 @@ Scope {
 			debug: Modes.debug,
 			debugErrors: Modes.debugErrors,
 			debugWarnings: Modes.debugWarnings,
-			sandbox: Modes.sandbox
+			sandbox: Modes.sandbox,
+			agents: {
+				working: Modes.agentsWorking,
+				needsYou: Modes.agentsNeedsYou,
+				done: Modes.agentsDone,
+				total: Modes.agentsCount,
+				label: Modes.agentsLabel
+			}
 		};
 	}
 

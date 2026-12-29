@@ -2936,6 +2936,41 @@ class Hal286RegressionTests(unittest.TestCase):
             da.update_mimeapps_file(p, ["text/plain"], "nvim.desktop")
             self.assertIn("text/plain=nvim.desktop", p.read_text(encoding="utf-8"))
 
+    def test_agents_attention_queue_lifecycle_sorting_and_cli(self):
+        from hal import agents, cli
+
+        with tempfile.TemporaryDirectory(prefix="test-agents-") as td, mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": td}):
+            empty = agents.op_agents("status")
+            self.assertEqual((empty["total"], empty["label"]), (0, ""))
+
+            agents.op_agents("set", "claude-1", "working", "Refactoring auth", name="Claude · api", target="ghostty")
+            agents.op_agents("set", "codex-2", "needs-you", "Approve migration?", name="Codex · db", target="0xdeadbeef")
+            snap = agents.op_agents("set", "t3-3", "done", "Opened PR #180", name="T3 · hal")
+            self.assertEqual((snap["working"], snap["needsYou"], snap["done"]), (1, 1, 1))
+            self.assertEqual(snap["label"], "1 working · 1 needs you")
+            # Needs-you must sort first, then working, then done.
+            self.assertEqual([i["id"] for i in snap["items"]], ["codex-2", "claude-1", "t3-3"])
+
+            # Clearing done keeps active agents.
+            after_clear = agents.op_agents("clear", "done")
+            self.assertEqual([i["id"] for i in after_clear["items"]], ["codex-2", "claude-1"])
+
+            # CLI set with --name and --target works end-to-end.
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli.main(["agents", "set", "opencode-4", "working", "Running", "tests", "--name", "OpenCode", "--target", "kitty", "--json"])
+            self.assertEqual(rc, 0)
+            cli_res = json.loads(buf.getvalue())
+            self.assertEqual(cli_res["working"], 2)
+            self.assertEqual(cli_res["label"], "2 working · 1 needs you")
+
+            with self.assertRaises(agents.HalError):
+                agents.op_agents("set", "bad-1", "bogus")
+
+            agents.op_agents("remove", "codex-2")
+            self.assertEqual(agents.op_agents("status")["needsYou"], 0)
+            self.assertEqual(agents.op_agents("clear", "all")["total"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
