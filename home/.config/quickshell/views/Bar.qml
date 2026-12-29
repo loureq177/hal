@@ -7,7 +7,6 @@ import Quickshell.Services.SystemTray
 import Quickshell.Wayland
 import Quickshell.Widgets
 import QtQuick
-import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Shapes
 
@@ -312,10 +311,10 @@ PanelWindow {
 			? Qt.size(Math.ceil(actualSize * ratio), Math.ceil(actualSize * ratio))
 			: Qt.size(0, 0)
 		layer.enabled: !colored
-		layer.effect: MultiEffect {
-			saturation: -1.0
-			colorization: 1.0
-			colorizationColor: monoRoot.tint
+		layer.samplerName: "source"
+		layer.effect: ShaderEffect {
+			property color tint: monoRoot.tint
+			fragmentShader: Qt.resolvedUrl("../shaders/mono.frag.qsb")
 		}
 	}
 
