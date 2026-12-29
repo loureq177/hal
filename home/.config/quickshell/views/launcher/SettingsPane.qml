@@ -5,8 +5,9 @@ import QtQuick
 import QtQuick.Layouts
 
 // Fixed 2-column master-detail Settings: left category rail previews the selected category's
-// settings live on the right with inline toggles/sliders (←/→ steps directly, Ctrl+E types an
-// exact value while keeping ↑/↓ and Ctrl+H/L live stepping, Ctrl+R resets, typing searches all).
+// settings live on the right. ← / Ctrl+H always returns from column 2 to categories (even on
+// sliders/toggles), while Enter / → / Ctrl+L activates or opens slider adjustment (↑/↓ and
+// Ctrl+H/L live step, type exact value), Ctrl+R resets, and typing searches all.
 LauncherPane {
 	id: pane
 
@@ -109,27 +110,26 @@ LauncherPane {
 			return "→ / Enter open · ↑↓ browse";
 		if (!current)
 			return currentRow ? (showRail ? "← categories · Enter open" : "Enter open") : "";
-		var railBack = showRail ? " · Tab/Esc categories" : "";
+		var backPrefix = showRail ? "← categories · " : "";
 		if (Settings.hasSlider(current))
-			return "←→ adjust · Ctrl+E " + (current.kind === "enum" ? "list" : "type") + railBack + resetSuffix;
+			return backPrefix + "Enter " + (current.kind === "enum" ? "pick" : "adjust") + resetSuffix;
 		if (current.kind === "bool")
-			return "Enter / ←→ toggle" + railBack + resetSuffix;
+			return backPrefix + "Enter toggle" + resetSuffix;
 		if (current.kind === "shortcut")
-			return "Enter rebind" + (current.stepCustom ? " · ←→ switch app" : "") + (current.remove ? " · Del×2 remove" : "") + railBack;
+			return backPrefix + "Enter rebind" + (current.stepCustom ? " · Ctrl+E switch app" : "") + (current.remove ? " · Del×2 remove" : "");
 		if (Settings.canStep(current))
-			return "←→ cycle · Enter " + (current.kind === "enum" ? "list" : "type") + railBack + resetSuffix;
+			return backPrefix + "Enter " + (current.kind === "enum" ? "list" : "edit") + resetSuffix;
 		if (current.kind === "arrange")
-			return "Enter arrange" + resetSuffix;
+			return backPrefix + "Enter arrange" + resetSuffix;
 		if (current.kind === "text" || current.kind === "color")
-			return "Enter edit" + resetSuffix;
-		return (showRail ? "← categories · " : "") + "Enter open" + resetSuffix;
+			return backPrefix + "Enter edit" + resetSuffix;
+		return backPrefix + "Enter open" + resetSuffix;
 	}
 
 	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : mode === "bind" ? "keyboard" : "pencil"
 	grid: mode === "arrange" ? true
 		: mode === "bind" || mode === "type" ? false
-		: mode === "choose" ? q === ""
-		: q === "" || Settings.canStep(current)
+		: q === ""
 	editable: mode !== "arrange" && mode !== "bind"
 	placeholder: mode === "arrange" ? (arrangement.dirty ? "Enter: apply the arrangement · Esc: cancel" : "Arrange the screens")
 		: mode === "bind" ? "Press A–Z for " + (editing?.label ?? "shortcut") + " · Esc: cancel"
@@ -199,10 +199,6 @@ LauncherPane {
 		}
 		if (railFocused) {
 			layout.stepColumn(delta, repeat);
-			return;
-		}
-		if (mode === "browse" && Settings.canStep(current)) {
-			list.keepIndex(() => Settings.step(current, delta));
 			return;
 		}
 		if (repeat)
@@ -278,8 +274,7 @@ LauncherPane {
 		pane.queryRequested("");
 	}
 
-	// From bare Finder search: open the setting's category focused on that row.
-	// Slider settings stay in browse mode so ←/→ adjust immediately without hijacking the input bar.
+	// From bare Finder search: open the setting's category focused on that row and enter its editor.
 	function edit(e: var): void {
 		section = e.section || firstSection;
 		layout.focusPane = "list";
@@ -290,8 +285,7 @@ LauncherPane {
 			list.currentIndex = idx;
 			list.positionViewAtIndex(idx, ListView.Contain);
 			var target = i >= 0 ? list.items[i].entry : e;
-			if (!Settings.hasSlider(target))
-				enter(target);
+			enter(target);
 		});
 	}
 
@@ -306,7 +300,9 @@ LauncherPane {
 	function editValue(): void {
 		if (mode !== "browse" || railFocused || !current || current.readOnly)
 			return;
-		if (current.kind === "int" || current.kind === "float" || current.kind === "text" || current.kind === "color")
+		if (current.kind === "shortcut" && current.stepCustom)
+			list.keepIndex(() => Settings.step(current, 1));
+		else if (current.kind === "int" || current.kind === "float" || current.kind === "text" || current.kind === "color")
 			enterSubmode("type", current, Settings.inputText(current));
 		else if (current.kind === "enum" && Settings.hasSlider(current))
 			enterSubmode("choose", current, "");
@@ -445,9 +441,6 @@ LauncherPane {
 			});
 			return;
 		}
-		// Slider settings adjust directly inline with ←/→ or pointer drag; Ctrl+E opens exact value input.
-		if (Settings.hasSlider(e))
-			return;
 		if (e.kind === "shortcut")
 			enterSubmode("bind", e, undefined);
 		else if (e.kind === "arrange")
