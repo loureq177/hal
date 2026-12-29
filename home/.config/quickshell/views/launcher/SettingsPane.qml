@@ -97,73 +97,33 @@ LauncherPane {
 		return current.desc ?? "";
 	}
 
-	hintsTitle: mode === "arrange" ? "Settings · Arrange"
-		: mode === "bind" ? "Settings · Bind"
-		: mode === "choose" ? "Settings · Pick"
-		: mode === "type" ? "Settings · Edit"
-		: "Settings"
+	hintsTitle: ({ arrange: "Settings · Arrange", bind: "Settings · Bind", choose: "Settings · Pick", type: "Settings · Edit" })[mode] ?? "Settings"
 
 	hints: {
 		if (!pane.visible)
 			return [];
-		var canReset = current !== null && Settings.changed(current);
-		var list = [];
-		if (mode === "arrange") {
-			list = [
-				{ key: "Arrows", label: "Move screen" },
-				{ key: "Tab", label: "Next screen" },
-				{ key: "↵", label: "Apply" },
-				{ key: "Esc", label: "Cancel" }
-			];
-		} else if (mode === "bind") {
-			list = [
-				{ key: "A–Z", label: "Assign shortcut" },
-				{ key: "Esc", label: "Cancel" }
-			];
-		} else if (mode === "choose") {
-			list = [
-				{ key: "↑↓", label: "Select" },
-				{ key: "↵", label: "Pick" },
-				{ key: "Esc", label: "Back" }
-			];
-		} else if (mode === "type") {
-			if (Settings.canStep(liveEditing))
-				list.push({ key: "↑↓", label: "Step value" });
-			list.push({ key: "↵", label: "Apply" }, { key: "Esc", label: "Cancel" });
-		} else if (railFocused) {
-			list = [
-				{ key: "→ / ↵", label: "Open section" },
-				{ key: "↑↓", label: "Browse" },
-				{ key: "Tab", label: "Switch column" }
-			];
-		} else if (!current) {
-			if (showRail)
-				list.push({ key: "←", label: "Categories" });
-			if (currentRow)
-				list.push({ key: "↵", label: "Open" });
-		} else {
-			if (showRail)
-				list.push({ key: "←", label: "Categories" });
-			if (current.kind === "bool")
-				list.push({ key: "↵", label: "Toggle" });
-			else if (current.kind === "shortcut") {
-				list.push({ key: "↵", label: "Rebind" });
-				if (current.stepCustom)
-					list.push({ key: "Ctrl+E", label: "Switch app" });
-				if (current.remove)
-					list.push({ key: "Del×2", label: "Remove" });
-			} else if (Settings.hasSlider(current))
-				list.push({ key: "↵", label: current.kind === "enum" ? "Pick" : "Adjust" });
-			else if (current.kind === "arrange")
-				list.push({ key: "↵", label: "Arrange" });
-			else if (Settings.canStep(current))
-				list.push({ key: "↵", label: current.kind === "enum" ? "List" : "Edit" });
-			else
-				list.push({ key: "↵", label: "Edit" });
-		}
-		if (canReset && mode !== "arrange" && mode !== "bind" && !railFocused)
-			list.push({ key: "Ctrl+R", label: "Reset" });
-		return list;
+		var reset = current !== null && Settings.changed(current) && mode !== "arrange" && mode !== "bind" && !railFocused ? [["Ctrl+R", "Reset"]] : [];
+		if (mode === "arrange")
+			return [["Arrows", "Move screen"], ["Tab", "Next screen"], ["↵", "Apply"], ["Esc", "Cancel"]];
+		if (mode === "bind")
+			return [["A–Z", "Assign shortcut"], ["Esc", "Cancel"]];
+		if (mode === "choose")
+			return [["↑↓", "Select"], ["↵", "Pick"], ["Esc", "Back"]].concat(reset);
+		if (mode === "type")
+			return (Settings.canStep(liveEditing) ? [["↑↓", "Step value"]] : []).concat([["↵", "Apply"], ["Esc", "Cancel"]], reset);
+		if (railFocused)
+			return [["→ / ↵", "Open section"], ["↑↓", "Browse"], ["Tab", "Switch column"]];
+		var out = showRail ? [["←", "Categories"]] : [];
+		if (!current)
+			return currentRow ? out.concat([["↵", "Open"]]) : out;
+		if (current.kind === "shortcut")
+			return out.concat([["↵", "Rebind"]], current.stepCustom ? [["Ctrl+E", "Switch app"]] : [], current.remove ? [["Del×2", "Remove"]] : []);
+		var verb = current.kind === "bool" ? "Toggle"
+			: Settings.hasSlider(current) ? (current.kind === "enum" ? "Pick" : "Adjust")
+			: current.kind === "arrange" ? "Arrange"
+			: Settings.canStep(current) ? (current.kind === "enum" ? "List" : "Edit")
+			: "Edit";
+		return out.concat([["↵", verb]], reset);
 	}
 
 	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : mode === "bind" ? "keyboard" : "pencil"

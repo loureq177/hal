@@ -39,18 +39,10 @@ OverlayPanel {
 	dimBackdrop: true
 
 	readonly property string hintsTitle: "Power"
-	readonly property var hints: {
-		var out = [
-			{ key: "←→ / HL", label: "Select" },
-			{ key: "↵", label: "Run" }
-		];
-		if (Commands.sleepBlocked && !root.hasPendingPower)
-			out.push({ key: "W", label: "When done" });
-		if (root.hasPendingPower)
-			out.push({ key: "X", label: "Cancel pending" });
-		out.push({ key: "Esc", label: "Close" });
-		return out;
-	}
+	readonly property var hints: [["←→ / HL", "Select"], ["↵", "Run"]].concat(
+		Commands.sleepBlocked && !root.hasPendingPower ? [["W", "When done"]] : [],
+		root.hasPendingPower ? [["X", "Cancel pending"]] : [],
+		[["Esc", "Close"]])
 
 	onShownChanged: {
 		if (shown) {

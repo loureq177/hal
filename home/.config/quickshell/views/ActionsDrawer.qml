@@ -34,111 +34,32 @@ Drawer {
 	tall: subView === "sound"
 	contentHeight: (pages[subView] ?? mainPage).implicitHeight
 
-	readonly property string hintsTitle: editing ? "Actions · Edit"
-		: subView === "sound" ? "Sound"
-		: subView === "network" || subView === "wifi" ? "Network"
-		: subView === "bluetooth" ? "Bluetooth"
-		: subView === "nightlight" ? "Warm light"
-		: subView === "focus" ? "Focus"
-		: subView === "record" ? "Record"
-		: subView === "debug" ? "Error watcher"
-		: "Actions"
-
+	readonly property var subViewTitles: ({ sound: "Sound", network: "Network", wifi: "Network", bluetooth: "Bluetooth", nightlight: "Warm light", focus: "Focus", record: "Record", debug: "Error watcher" })
+	readonly property var subViewHints: ({
+		sound: [["HJKL", "Navigate / level"], ["Space / ↵", "Play or pick"], ["S / M", "Mute out / mic"], ["P / N", "Prev / next track"], ["O", "Focus app"], ["Esc", "Back"]],
+		network: [["JK", "Navigate"], ["↵", "Connect / toggle"], ["Space", "Wi-Fi on/off"], ["X", "Forget network"], ["Esc", "Back"]],
+		wifi: [["JK", "Navigate"], ["↵", "Connect / toggle"], ["Space", "Wi-Fi on/off"], ["X", "Forget network"], ["Esc", "Back"]],
+		bluetooth: [["JK", "Navigate"], ["↵", "Connect / pair"], ["Space", "Bluetooth on/off"], ["R", "Rename device"], ["X", "Forget device"], ["Esc", "Back"]],
+		nightlight: [["←→", "Warmth strength"], ["Space", "Toggle warm light"], ["Esc", "Back"]],
+		focus: [["JK", "Navigate"], ["↵", "Select"], ["Space", "Toggle"], ["Esc", "Back"]],
+		debug: [["JK", "Navigate"], ["↵ / O", "Open log"], ["Space", "Toggle watcher"], ["C", "Clear log"], ["Esc", "Back"]]
+	})
+	readonly property string hintsTitle: editing ? "Actions · Edit" : (subViewTitles[subView] ?? "Actions")
 	readonly property var hints: {
 		if (!win.shown)
 			return [];
-		if (editing) {
-			var ed = [
-				{ key: "HJKL", label: "Move selection" },
-				{ key: "Shift+HJKL", label: "Reorder tile" },
-				{ key: "↵ / Space", label: editInAvailable ? "Add tile" : "Remove tile" }
-			];
-			if (Prefs.changed("quickActions"))
-				ed.push({ key: "R", label: "Reset default" });
-			ed.push({ key: "Esc / E", label: "Done" });
-			return ed;
-		}
-		if (subView === "main") {
-			var onSlider = navRow < sliders.length;
-			return onSlider ? [
-				{ key: "←→", label: "Adjust level" },
-				{ key: "Space", label: navRow === 0 ? "Mute" : "—" },
-				{ key: "↵ / O", label: "Open page" },
-				{ key: "Shift+key", label: "Quick flip tile" },
-				{ key: "E", label: "Edit tiles" }
-			].filter(h => h.label !== "—") : [
-				{ key: "HJKL", label: "Navigate" },
-				{ key: "Space", label: "Toggle switch" },
-				{ key: "↵ / O", label: "Open page" },
-				{ key: "Shift+key", label: "Quick flip tile" },
-				{ key: "E", label: "Edit tiles" }
-			];
-		}
-		if (subView === "sound") {
-			return [
-				{ key: "HJKL", label: "Navigate / level" },
-				{ key: "Space / ↵", label: "Play or pick" },
-				{ key: "S / M", label: "Mute out / mic" },
-				{ key: "P / N", label: "Prev / next track" },
-				{ key: "O", label: "Focus app" },
-				{ key: "Esc", label: "Back" }
-			];
-		}
-		if (subView === "network" || subView === "wifi") {
-			return [
-				{ key: "JK", label: "Navigate" },
-				{ key: "↵", label: "Connect / toggle" },
-				{ key: "Space", label: "Wi-Fi on/off" },
-				{ key: "X", label: "Forget network" },
-				{ key: "Esc", label: "Back" }
-			];
-		}
-		if (subView === "bluetooth") {
-			return [
-				{ key: "JK", label: "Navigate" },
-				{ key: "↵", label: "Connect / pair" },
-				{ key: "Space", label: "Bluetooth on/off" },
-				{ key: "R", label: "Rename device" },
-				{ key: "X", label: "Forget device" },
-				{ key: "Esc", label: "Back" }
-			];
-		}
-		if (subView === "nightlight") {
-			return [
-				{ key: "←→", label: "Warmth strength" },
-				{ key: "Space", label: "Toggle warm light" },
-				{ key: "Esc", label: "Back" }
-			];
-		}
-		if (subView === "focus") {
-			return [
-				{ key: "JK", label: "Navigate" },
-				{ key: "↵", label: "Select" },
-				{ key: "Space", label: "Toggle" },
-				{ key: "Esc", label: "Back" }
-			];
-		}
-		if (subView === "record") {
-			var rec = [{ key: "JK", label: "Navigate" }];
-			if (!Modes.recording)
-				rec.push({ key: "Tab", label: "Switch target" });
-			rec.push(
-				{ key: "Space", label: "Toggle option" },
-				{ key: "↵", label: Modes.recording ? "Stop recording" : "Start recording" },
-				{ key: "Esc", label: "Back" }
-			);
-			return rec;
-		}
-		if (subView === "debug") {
-			return [
-				{ key: "JK", label: "Navigate" },
-				{ key: "↵ / O", label: "Open log" },
-				{ key: "Space", label: "Toggle watcher" },
-				{ key: "C", label: "Clear log" },
-				{ key: "Esc", label: "Back" }
-			];
-		}
-		return [];
+		if (editing)
+			return [["HJKL", "Move selection"], ["Shift+HJKL", "Reorder tile"], ["↵ / Space", editInAvailable ? "Add tile" : "Remove tile"]]
+				.concat(Prefs.changed("quickActions") ? [["R", "Reset default"]] : [], [["Esc / E", "Done"]]);
+		if (subView === "main")
+			return (navRow < sliders.length
+				? [["←→", "Adjust level"]].concat(navRow === 0 ? [["Space", "Mute"]] : [])
+				: [["HJKL", "Navigate"], ["Space", "Toggle switch"]]
+			).concat([["↵ / O", "Open page"], ["Shift+key", "Quick flip tile"], ["E", "Edit tiles"]]);
+		if (subView === "record")
+			return [["JK", "Navigate"]].concat(Modes.recording ? [] : [["Tab", "Switch target"]],
+				[["Space", "Toggle option"], ["↵", Modes.recording ? "Stop recording" : "Start recording"], ["Esc", "Back"]]);
+		return subViewHints[subView] ?? [];
 	}
 
 	// Available Quick Actions tiles; active subset & order come from Prefs.quickActionIds.

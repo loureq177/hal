@@ -26,32 +26,11 @@ LauncherPane {
 	editable: !expanded
 	preferredHeight: Theme.listHeight * 2
 	hintsTitle: editing ? "Clipboard · Edit" : expanded ? "Clipboard · Preview" : "Clipboard"
-	hints: {
-		if (!pane.visible)
-			return [];
-		if (editing) {
-			return [
-				{ key: "Ctrl+↵", label: "Paste" },
-				{ key: "Ctrl+S", label: "Save" },
-				{ key: "Esc", label: "Save & back" }
-			];
-		}
-		if (expanded) {
-			var exp = [{ key: "↵", label: "Paste" }];
-			exp.push(whole.isImage ? { key: "Ctrl+P", label: "Copy path" } : { key: "Ctrl+E", label: "Edit" });
-			exp.push({ key: "Del", label: "Delete" }, { key: "Tab / Esc", label: "Back" });
-			return exp;
-		}
-		if (!current)
-			return [{ key: "Ctrl+Shift+HL", label: "Switch tab" }];
-		var listHints = [
-			{ key: "↵", label: "Paste" },
-			{ key: "Tab", label: "Preview" }
-		];
-		listHints.push(imageInfo(current.preview) ? { key: "Ctrl+P", label: "Copy path" } : { key: "Ctrl+E", label: "Edit" });
-		listHints.push({ key: "Del", label: "Delete" });
-		return listHints;
-	}
+	hints: !pane.visible ? []
+		: editing ? [["Ctrl+↵", "Paste"], ["Ctrl+S", "Save"], ["Esc", "Save & back"]]
+		: expanded ? [["↵", "Paste"], whole.isImage ? ["Ctrl+P", "Copy path"] : ["Ctrl+E", "Edit"], ["Del", "Delete"], ["Tab / Esc", "Back"]]
+		: !current ? [["Ctrl+Shift+HL", "Switch tab"]]
+		: [["↵", "Paste"], ["Tab", "Preview"], imageInfo(current.preview) ? ["Ctrl+P", "Copy path"] : ["Ctrl+E", "Edit"], ["Del", "Delete"]]
 
 	readonly property var items: {
 		var tokens = query.trim().toLowerCase().split(/\s+/).filter(t => t !== "");

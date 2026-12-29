@@ -53,16 +53,9 @@ OverlayPanel {
 	readonly property bool isCountdown: req !== null && req.kind === "countdown"
 
 	readonly property string hintsTitle: root.isPlace ? "Camera placement" : "Recording"
-	readonly property var hints: root.isPlace ? [
-		{ key: "1–4", label: "Snap corner" },
-		{ key: "HJKL", label: "Snap edge" },
-		{ key: "0", label: "Reset size" },
-		{ key: "↵ / Space", label: "Start" },
-		{ key: "Esc", label: "Cancel" }
-	] : [
-		{ key: "↵ / Space", label: "Start now" },
-		{ key: "Esc", label: "Cancel" }
-	]
+	readonly property var hints: root.isPlace
+		? [["1–4", "Snap corner"], ["HJKL", "Snap edge"], ["0", "Reset size"], ["↵ / Space", "Start"], ["Esc", "Cancel"]]
+		: [["↵ / Space", "Start now"], ["Esc", "Cancel"]]
 	readonly property int margin: 16
 	readonly property int borderPx: Theme.borderSize
 	readonly property int minSide: 120

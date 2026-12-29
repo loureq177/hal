@@ -13,13 +13,7 @@ Drawer {
 	contentHeight: weatherCol.implicitHeight
 
 	readonly property string hintsTitle: "Weather"
-	readonly property var hints: [
-		{ key: "H / L", label: "Page hours" },
-		{ key: "J / K", label: "Scroll" },
-		{ key: "R", label: "Refresh" },
-		{ key: "S", label: "Location" },
-		{ key: "Esc", label: "Close" }
-	]
+	readonly property var hints: [["H / L", "Page hours"], ["J / K", "Scroll"], ["R", "Refresh"], ["S", "Location"], ["Esc", "Close"]]
 
 	onOpened: {
 		Weather.refresh();

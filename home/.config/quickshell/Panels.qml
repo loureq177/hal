@@ -42,34 +42,25 @@ Singleton {
 	signal lockRefocus()
 	signal relock(bool instant)
 
-	onActiveChanged: {
-		whichKeyOverride = 0;
+	function clearWhichKey(): void {
 		whichKeyHeld = false;
-	}
-	onRecordOverlayActiveChanged: {
 		whichKeyOverride = 0;
-		whichKeyHeld = false;
 	}
-	onLockedChanged: {
-		if (locked) {
-			whichKeyHeld = false;
-			whichKeyOverride = 0;
-		}
+
+	function toggleWhichKey(): void {
+		whichKeyOverride = (whichKeyOverride === 1 || (whichKeyOverride === 0 && Prefs.values.shortcutHints)) ? -1 : 1;
 	}
+
+	onActiveChanged: clearWhichKey()
+	onRecordOverlayActiveChanged: clearWhichKey()
+	onLockedChanged: { if (locked) clearWhichKey(); }
 	onScreensaverChanged: {
-		if (screensaver) {
-			whichKeyHeld = false;
-			whichKeyOverride = 0;
-		}
+		if (screensaver)
+			clearWhichKey();
 		if (!screensaver && !locked)
 			screensaverFadeTail.restart();
 		else
 			screensaverFadeTail.stop();
-	}
-
-	function toggleWhichKey(): void {
-		var currentlyShown = whichKeyOverride === 1 || (whichKeyOverride === 0 && Prefs.values.shortcutHints);
-		whichKeyOverride = currentlyShown ? -1 : 1;
 	}
 
 	Timer {

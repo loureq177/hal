@@ -59,21 +59,9 @@ OverlayPanel {
 	autoDismiss: false
 	onBackdropPressed: closeOrBack()
 
-	readonly property string hintsTitle: root.mode === "accent2" ? "Second accent"
-		: root.mode === "accent" ? "Accent"
-		: root.mode === "wallpaper" ? "Wallpaper"
-		: "Theme"
-	readonly property var hints: root.editingHex ? [
-		{ key: "↵", label: "Apply hex" },
-		{ key: "Esc", label: "Cancel" }
-	] : (root.isAccent ? [
-		{ key: "←→ / HL", label: "Preview" },
-		{ key: "#", label: "Custom hex" },
-		{ key: "↵ / Esc", label: "Done" }
-	] : [
-		{ key: "←→ / HL", label: "Preview" },
-		{ key: "↵ / Esc", label: "Done" }
-	])
+	readonly property string hintsTitle: ({ accent2: "Second accent", accent: "Accent", wallpaper: "Wallpaper" })[root.mode] ?? "Theme"
+	readonly property var hints: root.editingHex ? [["↵", "Apply hex"], ["Esc", "Cancel"]]
+		: [["←→ / HL", "Preview"]].concat(root.isAccent ? [["#", "Custom hex"]] : [], [["↵ / Esc", "Done"]])
 
 	Component.onDestruction: Theme.clearPreview()
 

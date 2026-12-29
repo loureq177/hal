@@ -19,19 +19,9 @@ LauncherPane {
 	preferredHeight: showRail ? Theme.listHeight : Math.min(Theme.listHeight, list.preferredHeight + layout.footerHeight)
 	hintsTitle: "Shortcuts"
 	hints: !pane.visible ? []
-		: layout.railFocused ? [
-			{ key: "→ / ↵", label: "View shortcuts" },
-			{ key: "↑↓", label: "Categories" },
-			{ key: "Ctrl+Shift+HL", label: "Switch tab" }
-		]
-		: pane.showRail ? [
-			{ key: "← / Esc", label: "Categories" },
-			{ key: "↑↓", label: "Scroll" }
-		]
-		: [
-			{ key: "↑↓", label: "Browse matches" },
-			{ key: "Esc", label: "Clear search" }
-		]
+		: layout.railFocused ? [["→ / ↵", "View shortcuts"], ["↑↓", "Categories"], ["Ctrl+Shift+HL", "Switch tab"]]
+		: pane.showRail ? [["← / Esc", "Categories"], ["↑↓", "Scroll"]]
+		: [["↑↓", "Browse matches"], ["Esc", "Clear search"]]
 
 	readonly property var categoryIcons: ({
 		"Apps & Launcher": "search",
