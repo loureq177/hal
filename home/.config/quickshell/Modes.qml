@@ -71,6 +71,56 @@ Singleton {
 		id: focusStore
 		path: Prefs.runDir + "/focus.json"
 	}
+
+	// Local-first "Now" goal anchor & Next queue (~/.local/state/hal/now.json, written by `hal now`).
+	readonly property var nowState: nowMarker.parseJson({ now: "", next: [], doneToday: 0, doneDate: "", hooks: [] })
+	readonly property string nowText: String(nowState.now ?? "").trim()
+	readonly property var nowNext: Array.isArray(nowState.next) ? nowState.next : []
+	readonly property int nowDoneToday: String(nowState.doneDate ?? "") === Qt.formatDate(Panels.now, "yyyy-MM-dd")
+		? Math.max(0, Number(nowState.doneToday) || 0) : 0
+	readonly property bool nowHasPullHook: Array.isArray(nowState.hooks) && nowState.hooks.includes("pull")
+
+	function reloadNow(): void {
+		nowMarker.reload();
+	}
+
+	function _runNow(args: var): void {
+		nowControl.run([Commands.localBin + "hal", "now"].concat(args), {
+			done: () => root.reloadNow()
+		});
+	}
+
+	function setNow(text: string): void {
+		var clean = String(text ?? "").trim();
+		if (clean !== "")
+			_runNow(["set", clean]);
+	}
+
+	function doneNow(promoteNext): void {
+		_runNow(promoteNext ? ["done", "--next"] : ["done"]);
+	}
+
+	function clearNow(): void {
+		_runNow(["clear"]);
+	}
+
+	function addNext(text: string): void {
+		var clean = String(text ?? "").trim();
+		if (clean !== "")
+			_runNow(["add", clean]);
+	}
+
+	function pickNext(index: int): void {
+		_runNow(["next", String(index + 1)]);
+	}
+
+	function dropNext(index: int): void {
+		_runNow(["drop", String(index + 1)]);
+	}
+
+	function pullNow(): void {
+		_runNow(["pull"]);
+	}
 	Connections {
 		target: Prefs.values
 		function onFocusDimChanged() {
@@ -621,6 +671,13 @@ Singleton {
 		id: recordControl
 		mode: "queue"
 	}
+
+	CommandRunner {
+		id: nowControl
+		mode: "queue"
+	}
+
+	Marker { id: nowMarker; path: Prefs.stateDir + "/hal/now.json" }
 
 	Marker { id: awakeMarker; path: Prefs.runDir + "/awake_inhibit.pid" }
 	Marker { id: recordingMarker; path: Prefs.runDir + "/recording_status" }

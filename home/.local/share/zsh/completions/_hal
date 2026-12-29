@@ -24,6 +24,7 @@ _hal() {
     'health:Check Hyprland, Lua, Quickshell IPC, runtime logs, monitors & systemd'
     'panel:Open, close, toggle, or inspect Quickshell panels'
     'mode:Control desktop modes (focus, nightlight, awake, battery-care, timer, record, dictation, debug)'
+    'now:Visible current goal anchor, Next queue & tracker hooks'
     'audio:Master/mic volume, per-app streams, output & input devices'
     'media:Control MPRIS media playback (play, pause, next, prev, seek)'
     'brightness:Get or set display backlight level'
@@ -53,7 +54,7 @@ _hal() {
     'sandbox:Manage isolated headless Hyprland + Quickshell agent sandbox'
     'completions:Print shell completion script (zsh)'
     'hook:Agent lifecycle desktop-health hook (pre-invocation, stop, install)'
-    'mcp:Run FastMCP stdio server for AI agents (11 tools + live resources)'
+    'mcp:Run FastMCP stdio server for AI agents (12 tools + live resources)'
     'screenshot:Interactive screenshot capture (region, fullscreen)'
     'record-screen:Screen recording capture and controls'
     'ocr:Interactive screen OCR to clipboard'
@@ -113,6 +114,9 @@ _hal() {
   case "$cmd" in
     help)
       (( ${#pos} == 1 )) && _hal_dyn commands 'command'
+      ;;
+    now)
+      (( ${#pos} == 1 )) && _hal_acts 'status:Show current goal and Next queue' 'set:Set current goal' 'done:Complete current goal' 'clear:Clear current goal' 'add:Append item to Next queue' 'next:Promote item from Next queue' 'drop:Remove item from Next queue' 'pull:Pull tasks via tracker hook'
       ;;
     panel)
       case ${#pos} in
