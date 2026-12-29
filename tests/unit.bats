@@ -1123,18 +1123,23 @@ EOF
     setup_capture_env
     local hypr_log="$BATS_TEST_TMPDIR/hypr.log"
     local clip_log="$BATS_TEST_TMPDIR/clip.log"
-    mkdir -p "$fakehome/.local/libexec/hal"
+    local venv_bin="$fakehome/.local/share/hal/dictation-venv/bin"
+    mkdir -p "$fakehome/.local/libexec/hal" "$venv_bin"
     cp "$REPO/home/.local/libexec/hal/dictation" "$fakehome/.local/libexec/hal/dictation"
     chmod +x "$fakehome/.local/libexec/hal/dictation"
 
-    make_stub "$fakebin" onnx-asr 'echo "hello world"'
+    # Fake dictation venv python: fail `ask` (daemon absent) and succeed on `transcribe` fallback.
+    make_stub "$venv_bin" python '
+        if [[ "${3:-}" == "transcribe" ]]; then
+            echo "hello world"
+            exit 0
+        fi
+        exit 1
+    '
     make_stub "$fakebin" sox 'cp "$1" "$6"'
     make_stub "$fakebin" hyprctl "printf '%s\n' \"\$*\" >>\"$hypr_log\""
     make_stub "$fakehome/.local/libexec/hal" clipboard "cat >\"$clip_log\""
-    cat >"$fakehome/.local/lib/dotfiles/dictation-model.py" <<'EOF'
-import sys
-sys.exit(1)
-EOF
+    : >"$fakehome/.local/lib/dotfiles/dictation-model.py"
 
     # Seed a recording state + >=8KB audio file, then run `dictation stop` (second Super+D press).
     printf 'recording\n' >"$rundir/dictation"
@@ -1142,6 +1147,7 @@ EOF
     dd if=/dev/zero of="$rundir/dictation_raw.wav" bs=1024 count=10 2>/dev/null
 
     run env HOME="$fakehome" PATH="$fakebin:/usr/bin:/bin" XDG_RUNTIME_DIR="$rundir" \
+        XDG_DATA_HOME="$fakehome/.local/share" \
         "$fakehome/.local/libexec/hal/dictation" stop
     assert_status 0
     [[ ! -e "$rundir/dictation" ]] || fail "transcribing state marker was left behind"
