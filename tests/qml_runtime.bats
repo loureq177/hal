@@ -132,6 +132,7 @@ assert d["accelHasEmpty"] is False, d
 assert len(d["pillLabelWidths"]) == 2 and all(w > 10 for w in d["pillLabelWidths"]), d
 assert d["wheelScrollStacked"] is True, d
 assert d["focusSummaryOk"] is True and d["focusSummaryDismissOk"] is True, d
+assert d["criticalKept"] is True, d
 assert d["notifActionsModel"] == 1 and d["notifActionsArray"] == 1, d
 assert d["themeBgMain"].startswith("#") and len(d["themeBgMain"]) >= 7, d
 assert d["themeTextMain"].startswith("#") and len(d["themeTextMain"]) >= 7, d
