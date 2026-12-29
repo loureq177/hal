@@ -2788,6 +2788,29 @@ class TestAgentSandbox(unittest.TestCase):
         with mock.patch.object(self.sb.ipc, "read_proc_stat", return_value=("quickshell", "S")):
             self.assertTrue(self.sb.is_pid_alive(9999, self.sb._QS_COMMS))
 
+    def test_smoke_sandbox_opens_panels_checks_health_and_stops(self):
+        fake_state = self.sb.SandboxState(
+            hyprland_pid=111, quickshell_pid=222, dbus_pid=333, peek_pid=None,
+            wayland_display="wayland-1", hyprland_signature="sig", runtime_dir="/tmp/r",
+            root="/tmp/sb", repo="/tmp/repo", monitors=["HEADLESS-1:1920x1080@60@1"],
+            started_at=0.0, env={"HAL_SANDBOX": "1"},
+        )
+        stopped: list[bool] = []
+        with (
+            mock.patch.object(self.sb, "read_state", return_value=None),
+            mock.patch.object(self.sb, "_start_sandbox"),
+            mock.patch.object(self.sb, "_require_live_state", return_value=fake_state),
+            mock.patch.object(self.sb, "_smoke_panels", return_value=["launcher", "actions"]),
+            mock.patch.object(self.sb, "_smoke_notifications", return_value=True),
+            mock.patch.object(self.sb, "_smoke_hal_json", return_value={"healthy": True, "runtimeErrors": {"errors": 0, "warnings": 0}}),
+            mock.patch.object(self.sb, "_stop_sandbox", side_effect=lambda: stopped.append(True)),
+        ):
+            res, rc = self.sb.op_sandbox(["smoke", "--repo", "/tmp/repo"])
+        self.assertIsNone(rc)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["panelsChecked"], 2)
+        self.assertEqual(stopped, [True])
+
 
 class Hal286RegressionTests(unittest.TestCase):
     def test_shell_debug_selector_handles_split_utf8_and_blocking_io(self):
