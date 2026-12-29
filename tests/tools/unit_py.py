@@ -2750,6 +2750,7 @@ class TestAgentSandbox(unittest.TestCase):
                 peek.parse_ppm(bad)
 
     def test_seed_configs_applies_theme_with_set_flag_and_raises_on_error(self):
+        self.assertEqual(self.sb.DEFAULT_THEME, "catppuccin")
         paths, calls = self._seed_sandbox("dracula")
         ui_calls = [c for c in calls if c[0].endswith("apply-ui")]
         self.assertEqual(len(ui_calls), 1)
