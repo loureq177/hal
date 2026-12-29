@@ -95,6 +95,8 @@ Singleton {
 	readonly property int historyLimit: 100
 	readonly property int maxToasts: 4
 	readonly property int toastTimeoutMs: 8000
+	// Sentinel nid outside real (>0) and restored (-1..-historyLimit) ranges for transient Focus summaries.
+	readonly property int summaryToastNid: -1000000
 
 	// Milliseconds since the epoch: far past what an int holds.
 	property double lastSoundAt: 0
@@ -266,27 +268,44 @@ Singleton {
 		var ids = root.heldDuringQuiet;
 		root.heldDuringQuiet = [];
 		var alive = ids.filter(id => root.indexIn(root.history, id) >= 0);
-		var show = alive.slice(-root.maxToasts);
-		if (show.length === 0)
+		if (alive.length === 0)
 			return;
-		var now = Date.now();
+		var apps = [];
 		var play = false;
-		for (const id of show) {
+		for (var k = alive.length - 1; k >= 0; k--) {
+			var id = alive[k];
 			var n = root.live(id);
-			if (n) {
-				root.toasts.insert(0, root.row(n));
-				if (!n.hints["suppress-sound"])
-					play = true;
-			} else {
-				var hi = root.indexIn(root.history, id);
-				if (hi < 0)
-					continue;
-				root.toasts.insert(0, root._snapshotRow(root.history.get(hi), {
-					actions: [], shownAt: now, timeout: root.toastTimeoutMs, held: false
-				}));
+			if (!n || !n.hints["suppress-sound"])
 				play = true;
-			}
+			var hi = root.indexIn(root.history, id);
+			var app = hi >= 0 ? (root.history.get(hi).appName || "").trim() : "";
+			if (app !== "" && !apps.includes(app))
+				apps.push(app);
 		}
+		var count = alive.length;
+		var shownApps = apps.slice(0, 3);
+		var extraApps = apps.length - shownApps.length;
+		var body = shownApps.length > 0
+			? "From " + shownApps.join(", ") + (extraApps > 0 ? " +" + extraApps + " more" : "") + " · click to open"
+			: "Click to open Notification Center";
+		var now = Date.now();
+		root.removeFrom(root.toasts, root.summaryToastNid);
+		root.toasts.insert(0, {
+			nid: root.summaryToastNid,
+			appName: "Focus",
+			rawApp: "Focus",
+			desktopEntry: "",
+			summary: count === 1 ? "Focus ended · 1 notification waiting" : "Focus ended · " + count + " notifications waiting",
+			body: body,
+			urgency: NotificationUrgency.Normal,
+			image: "",
+			appIcon: "",
+			actions: [],
+			time: now,
+			shownAt: now,
+			timeout: root.toastTimeoutMs,
+			held: false
+		});
 		root.overflowToasts(root.maxToasts);
 		if (play)
 			root.playSound();
@@ -381,6 +400,10 @@ Singleton {
 	}
 
 	function dismiss(nid): void {
+		if (nid === root.summaryToastNid) {
+			root.removeFrom(root.toasts, nid);
+			return;
+		}
 		root.live(nid)?.dismiss();
 		root.unhold(nid);
 		root.removeFrom(root.toasts, nid);
@@ -425,6 +448,11 @@ Singleton {
 
 	// A click on the card: its default action, or else its app's window.
 	function activate(nid): void {
+		if (nid === root.summaryToastNid) {
+			root.removeFrom(root.toasts, nid);
+			Panels.open("notifications");
+			return;
+		}
 		var i = root.indexIn(root.history, nid);
 		var entry = i >= 0 ? root.history.get(i) : null;
 		var isDefault = a => a.identifier === "default";
