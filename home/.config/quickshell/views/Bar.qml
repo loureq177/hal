@@ -855,8 +855,9 @@ PanelWindow {
 
 		// Focus that ends on its own counts down there too, while the timer & dictation are off.
 		// Click opens Focus controls; right-click turns Focus off.
+		readonly property bool focusInCenter: Modes.focusLeft > 0 && Modes.timerLeft === 0 && Modes.dictation === ""
 		BarCountdown {
-			wanted: Modes.focusLeft > 0 && Modes.timerLeft === 0 && Modes.dictation === "" && Panels.osdScreen !== bar.screenName
+			wanted: strip.focusInCenter && Panels.osdScreen !== bar.screenName
 			barBottom: bar.bottom
 			secondsLeft: Modes.focusLeft
 			total: (Modes.focusUntil - Modes.focusFrom) / 1000
@@ -1260,6 +1261,21 @@ PanelWindow {
 			}
 
 			Pill {
+				id: focusPill
+				shown: Modes.focus && !strip.focusInCenter
+				icon: "bell-off"
+				isActive: Panels.active === "actions" && Panels.mode === "focus"
+				tone: Theme.warning
+				textColor: Theme.warning
+				panel: "actions"
+				tipEnabled: shown && !isActive
+				tipText: (Modes.focusUntil > 0 ? "Focus until " + Modes.clockText(Modes.focusUntil) : "Focus")
+					+ " · click: controls · right-click: turn off"
+				onActivated: Panels.toggle("actions", "focus")
+				onRightClicked: Modes.focus = false
+			}
+
+			Pill {
 				id: awakePill
 				shown: Modes.awake
 				icon: "coffee"
@@ -1309,12 +1325,13 @@ PanelWindow {
 				isActive: Panels.active === "actions" && Panels.mode !== "bluetooth"
 					&& !(Modes.recording && Panels.mode === "record")
 					&& !(audioPill.shown && Panels.mode === "sound")
+					&& !(focusPill.shown && Panels.mode === "focus")
 				panel: "actions"
 				tipEnabled: Panels.active !== "actions"
 				tipText: Battery.present
 					? [Battery.summary, [Modes.awake ? "Keep awake" : "", Modes.batteryCare ? "Battery care" : ""].filter(t => t !== "").join(" · ")].filter(t => t !== "").join("\n")
 					: [System.wiredUp && !System.wifiUp ? "Ethernet" : System.wifi ? System.wifiStatus : (System.online ? "Ethernet" : "Disconnected"), Modes.awake ? "Keep awake" : ""].filter(t => t !== "").join(" · ")
-				onActivated: Panels.active === "actions" && (Panels.mode === "bluetooth" || (Modes.recording && Panels.mode === "record") || (audioPill.shown && Panels.mode === "sound")) ? Panels.open("actions") : Panels.toggle("actions")
+				onActivated: Panels.active === "actions" && (Panels.mode === "bluetooth" || (Modes.recording && Panels.mode === "record") || (audioPill.shown && Panels.mode === "sound") || (focusPill.shown && Panels.mode === "focus")) ? Panels.open("actions") : Panels.toggle("actions")
 
 				// Only when down; online, only with no battery indicator to open Actions by.
 				LineIcon {
