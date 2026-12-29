@@ -93,6 +93,8 @@ Singleton {
 	readonly property int historyLimit: 100
 	readonly property int maxToasts: 4
 	readonly property int toastTimeoutMs: 8000
+	// Generic multi-tab browsers: never suppress background-tab alerts just because the browser is focused.
+	readonly property var multiTabBrowsers: ["ardia", "chromium", "google-chrome", "firefox", "zen", "zen-browser", "brave", "brave-browser"]
 	// Sentinel nid outside real (>0) and restored (-1..-historyLimit) ranges for transient Focus summaries.
 	readonly property int summaryToastNid: -1000000
 
@@ -249,6 +251,41 @@ Singleton {
 		Quickshell.execDetached(["pw-play", "/usr/share/sounds/freedesktop/stereo/message.oga"]);
 	}
 
+	// True when the user is actively looking at the app/special that sent `n`.
+	function isSenderFocused(n, activeWin, visibleSpecial): bool {
+		if (Panels.locked || Panels.active !== "")
+			return false;
+		var win = activeWin !== undefined ? activeWin : Hyprland.activeToplevel;
+		var visibleSp = visibleSpecial !== undefined ? String(visibleSpecial || "") : Hypr.visibleSpecialOn(Hyprland.focusedMonitor);
+		var web = root.specialForBody(n.body);
+		var cls = String(win?.wayland?.appId || win?.lastIpcObject?.class || win?.class || "").trim().toLowerCase();
+		if (web !== null) {
+			if (visibleSp !== "" && visibleSp === web.name)
+				return true;
+			var title = String(win?.title || "").trim().toLowerCase();
+			return (cls.startsWith("chrome-") || cls.startsWith("chromium-"))
+				&& web.app !== "" && title.includes(web.app.toLowerCase());
+		}
+		var notifDisplay = root.displayAppName(n, null).trim().toLowerCase();
+		if (visibleSp !== "") {
+			var sp = Prefs.findSpecial(visibleSp);
+			if (sp && String(sp.app || "").trim().toLowerCase() === notifDisplay && notifDisplay !== "")
+				return true;
+		}
+		if (cls === "" || root.multiTabBrowsers.includes(cls))
+			return false;
+		var winEntry = DesktopEntries.byId(cls) ?? DesktopEntries.heuristicLookup(cls);
+		var winName = String(winEntry?.name || "").trim().toLowerCase();
+		var winId = String(winEntry?.id || "").trim().toLowerCase().replace(/\.desktop$/, "");
+		var notifDesktop = String(n.desktopEntry || "").trim().toLowerCase().replace(/\.desktop$/, "");
+		var notifRaw = String(n.appName || "").trim().toLowerCase();
+		if (notifDesktop !== "" && (cls === notifDesktop || winId === notifDesktop))
+			return true;
+		if (notifDisplay !== "" && (cls === notifDisplay || winName === notifDisplay))
+			return true;
+		return notifRaw !== "" && (cls === notifRaw || winName === notifRaw);
+	}
+
 	// The toasts from `from` on sink away under the newer ones.
 	function overflowToasts(from: int): void {
 		for (var j = root.toasts.count - 1; j >= from; j--) {
@@ -315,6 +352,8 @@ Singleton {
 				root.heldDuringQuiet = root.heldDuringQuiet.concat([n.id]);
 			return;
 		}
+		if (n.urgency !== NotificationUrgency.Critical && root.isSenderFocused(n))
+			return;
 		var i = root.indexIn(root.toasts, n.id);
 		if (i >= 0) {
 			var updated = root.row(n);
