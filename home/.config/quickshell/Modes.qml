@@ -426,21 +426,34 @@ Singleton {
 	// Shared 1 Hz clock: ticks Focus countdown and triggers scheduled night-light ramps.
 	property bool nightLightQueried: false
 
+	function _nightSlot(now: var): var {
+		var sec = _nowSec(now);
+		var nightAt = _rampTriggerSec(nightStart);
+		var dayAt = _rampTriggerSec(dayStart);
+		var inNight = nightAt < dayAt ? (sec >= nightAt && sec < dayAt) : (sec >= nightAt || sec < dayAt);
+		var anchor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+		if (inNight && nightAt > dayAt && sec < dayAt)
+			anchor.setDate(anchor.getDate() - 1);
+		return {
+			inNight: inNight,
+			key: anchor.getFullYear() + "-" + anchor.getMonth() + "-" + anchor.getDate() + ":" + (inNight ? "night" : "day"),
+		};
+	}
+
 	Connections {
 		target: Panels
 		function onNowChanged() {
 			root.tickFocus();
 			if (!root.nightLightQueried)
 				return;
-			var now = Panels.now;
-			var sec = root._nowSec(now);
-			var nightAt = root._rampTriggerSec(root.nightStart);
-			var dayAt = root._rampTriggerSec(root.dayStart);
-			var inNight = nightAt < dayAt ? (sec >= nightAt && sec < dayAt) : (sec >= nightAt || sec < dayAt);
-			var key = now.getFullYear() + "-" + now.getMonth() + "-" + now.getDate() + ":" + (inNight ? "night" : "day");
-			if (inNight !== root.nightLight && nightLightRamp.lastTrigger !== key) {
-				nightLightRamp.lastTrigger = key;
-				root.startNightLightRamp(inNight, root.nightLightRampSec * 1000);
+			var slot = root._nightSlot(Panels.now);
+			if (slot.inNight === root.nightLight) {
+				nightLightRamp.lastTrigger = slot.key;
+				return;
+			}
+			if (nightLightRamp.lastTrigger !== slot.key) {
+				nightLightRamp.lastTrigger = slot.key;
+				root.startNightLightRamp(slot.inNight, root.nightLightRampSec * 1000);
 			}
 		}
 	}
@@ -451,6 +464,7 @@ Singleton {
 
 	// Until the schedule's next change, fading smoothly so the eyes adapt.
 	function toggleNightLight(): void {
+		nightLightRamp.lastTrigger = _nightSlot(Panels.now).key;
 		startNightLightRamp(!nightLight, nightLightRampSec * 1000);
 	}
 
@@ -458,6 +472,7 @@ Singleton {
 	function setNightLightKelvin(kelvin: int): void {
 		if (kelvin === nightLightKelvin && nightLight && !nightLightRamp.running)
 			return;
+		nightLightRamp.lastTrigger = _nightSlot(Panels.now).key;
 		nightLightRamp.stop();
 		nightLight = true;
 		nightLightKelvin = kelvin;
@@ -576,12 +591,18 @@ Singleton {
 	}
 
 	component Marker: FileView {
+		id: markerView
 		property string state: ""
 		printErrors: false
 		watchChanges: true
-		onFileChanged: reload()
+		onFileChanged: _debounce.restart()
 		onLoaded: state = text().trim()
 		onLoadFailed: state = ""
+
+		property Timer _debounce: Timer {
+			interval: 25
+			onTriggered: markerView.reload()
+		}
 
 		function parseJson(fallback): var {
 			if (!loaded || state === "")

@@ -13,6 +13,7 @@ QtObject {
 	property var command: []
 	readonly property bool busy: _busy
 	property bool _busy: false
+	property bool _exiting: false
 
 	signal finished(int code, string out, string err)
 	signal settled(int code)
@@ -33,7 +34,7 @@ QtObject {
 		});
 		_busy = Q.isBusy(_state);
 		if (res.action === "start")
-			_launch(res.entry);
+			_exiting ? _schedule(res.entry) : _launch(res.entry);
 		else if (res.action === "kill")
 			_stopActive();
 	}
@@ -118,13 +119,18 @@ QtObject {
 			var res = Q.finish(root._state, runGen, code);
 			root._busy = Q.isBusy(root._state);
 			if (!res.stale) {
-				if (res.done)
-					res.done(code, stdoutText, stderrText);
-				root.finished(code, stdoutText, stderrText);
+				root._exiting = true;
+				try {
+					if (res.done)
+						res.done(code, stdoutText, stderrText);
+					root.finished(code, stdoutText, stderrText);
+				} finally {
+					root._exiting = false;
+				}
 			}
 			if (res.action === "start")
 				root._schedule(res.entry);
-			else if (res.settled)
+			else if (res.settled && !root._busy)
 				root.settled(res.settledCode);
 		}
 	}

@@ -13,6 +13,13 @@ ShellRoot {
 
 	HalIpc {}
 
+	CommandRunner {
+		id: reentrantRunner
+		property int runs: 0
+		property int settledCount: 0
+		onSettled: settledCount++
+	}
+
 	// Offscreen widget mount verifying QML imports, Theme tokens, and property bindings.
 	Item {
 		id: widgetStage
@@ -81,12 +88,18 @@ ShellRoot {
 			var specialFsHidden = Hypr.fullscreenOn(scr);
 			Hypr.activeSpecials = origActive;
 			Hypr.specialFullscreen = origFs;
+			// Regression checks (HAL-285): night-light midnight slot anchor + accel_profile has no invalid "".
+			var beforeMid = Modes._nightSlot(new Date(2026, 11, 28, 23, 30, 0));
+			var afterMid = Modes._nightSlot(new Date(2026, 11, 29, 0, 15, 0));
+			var accelChoices = Settings.curated["input:accel_profile"]?.choices ?? [];
 			return JSON.stringify({
 				ok: true,
 				singletonCount: singletons.length,
 				widgetCount: widgetStage.children.length,
 				specialFsOn: specialFsOn,
 				specialFsHidden: specialFsHidden,
+				nightSlotSameAcrossMidnight: beforeMid.inNight && afterMid.inNight && beforeMid.key === afterMid.key,
+				accelHasEmpty: accelChoices.some(c => c[0] === ""),
 				themeBgMain: String(Theme.bgMain),
 				themeTextMain: String(Theme.textMain),
 				specialsCount: Prefs.specials.length,
@@ -101,6 +114,26 @@ ShellRoot {
 		function refreshSettings(): string {
 			Settings.refresh();
 			return JSON.stringify({ ok: true });
+		}
+
+		function testReentrantRunner(): string {
+			reentrantRunner.runs = 0;
+			reentrantRunner.settledCount = 0;
+			reentrantRunner.run(["true"], {
+				done: () => {
+					reentrantRunner.runs++;
+					reentrantRunner.run(["true"], { done: () => { reentrantRunner.runs++; } });
+				},
+			});
+			return JSON.stringify({ ok: true });
+		}
+
+		function reentrantRunnerStatus(): string {
+			return JSON.stringify({
+				runs: reentrantRunner.runs,
+				settledCount: reentrantRunner.settledCount,
+				busy: reentrantRunner.busy,
+			});
 		}
 
 		function settingsStatus(): string {

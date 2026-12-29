@@ -83,7 +83,7 @@ Singleton {
 		"input:numlock_by_default": { section: "keyboard", sub: "Typing", label: "Num Lock on at start", icon: "keyboard" },
 		"input:sensitivity": { section: "mouse", sub: "Mouse", label: "Pointer speed", icon: "gauge", min: -1, max: 1, step: 0.05, desc: "Slower below 0, faster above; the touchpad's too" },
 		"input:accel_profile": { section: "mouse", sub: "Mouse", label: "Acceleration", icon: "mouse-pointer-2",
-			choices: [["", "Default"], ["adaptive", "Faster as it moves faster"], ["flat", "The same at any speed"]] },
+			choices: [["adaptive", "Faster as it moves faster"], ["flat", "The same at any speed"]] },
 		"input:natural_scroll": { section: "mouse", sub: "Mouse", label: "Natural scrolling", icon: "arrow-down-up", desc: "The page moves with the wheel, as on a phone" },
 		"input:scroll_factor": { section: "mouse", sub: "Mouse", label: "Scroll speed", icon: "mouse", unit: "×", min: 0.2, max: 5, step: 0.1 },
 		"input:left_handed": { section: "mouse", sub: "Mouse", label: "Left-handed", icon: "mouse", desc: "The buttons swapped" },
@@ -525,8 +525,8 @@ Singleton {
 
 	readonly property var bedtimeEntries: bedtime ? [_timeChoiceEntry(
 		"bedtime", "bedtime", "Bedtime", "Bedtime at", "moon", halfHours(20, 23),
-		bedtime.at, bedtime.def, "Each night until 07:00, with a warning 15 minutes before",
-		"bedtime curfew night sleep dim", v => setBedtime(v), () => setBedtime(bedtime.def)
+		bedtime.at, bedtime.def, "Each night, with a warning 15 minutes before",
+		"bedtime curfew night sleep", v => setBedtime(v), () => setBedtime(bedtime.def)
 	)] : []
 
 	function setBedtime(at: string): void {
@@ -868,6 +868,7 @@ Singleton {
 		root.displayGen++;
 		if (Object.keys(root.saved).length > 0) {
 			root.saved = {};
+			hyprDescribe.answer = undefined;
 			reloadWhenSaved = true;
 			write();
 		}
@@ -1018,6 +1019,7 @@ Singleton {
 		var next = Object.assign({}, root.saved);
 		delete next[name];
 		root.saved = next;
+		hyprDescribe.answer = undefined;
 		reloadWhenSaved = true;
 		write();
 	}

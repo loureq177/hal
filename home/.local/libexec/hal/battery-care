@@ -46,4 +46,6 @@ if [[ -n "$want" && "$want" != "$enabled" ]]; then
     enabled="$(prop ChargeThresholdEnabled)"
 fi
 
-if [[ "$enabled" == true ]]; then echo on >"$MARKER"; else echo off >"$MARKER"; fi
+tmp="$MARKER.tmp.$$"
+printf '%s\n' "$([[ "$enabled" == true ]] && echo on || echo off)" >"$tmp"
+mv -f "$tmp" "$MARKER"
