@@ -11,7 +11,8 @@ import QtQuick.Layouts
 SubViewPage {
 	id: root
 
-	showHeader: false
+	title: "Sound"
+	showHeader: true
 	showToggle: false
 	spacing: 6
 
