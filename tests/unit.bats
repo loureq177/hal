@@ -135,7 +135,7 @@ stub_slurp() {
     fi
 }
 
-@test "tasks.sh runs steps in parallel, records logs, prints details, and counts failures" {
+@test "tasks.sh runs steps in parallel, records logs, prints inline details, and aligns multi-phase runs" {
     local log="$BATS_TEST_TMPDIR/tasks.log"
     run bash -c '
         set -euo pipefail
@@ -148,15 +148,25 @@ stub_slurp() {
         task "Alpha" step_ok
         task "Beta" step_warn
         task "Gamma" step_fail
-        run_tasks "Testing"
+        run_tasks "Testing" 10
+        task "LongerName" step_warn
+        run_tasks "" 10
         echo "FAILED=$TASKS_FAILED"
     ' _ "$REPO" "$log"
     assert_status 0
-    [[ "$output" == *"✓ Alpha"* && "$output" == *"1 updated"* ]] || fail "missing ok row:" "$output"
-    [[ "$output" == *"⚠ Beta"* && "$output" == *"2 orphans"* ]] || fail "missing warn row:" "$output"
-    [[ "$output" == *"✗ Gamma"* && "$output" == *"Failed (exit 7)"* ]] || fail "missing fail row:" "$output"
-    [[ "$output" == *"pkg  1 → 2"* ]] || fail "missing task_detail output:" "$output"
+    [[ "$(grep -c '^● Testing$' <<<"$output")" == "1" ]] || fail "expected single Testing header:" "$output"
+    [[ "$output" == *"✓ Alpha     "* && "$output" == *"1 updated"* ]] || fail "missing aligned ok row:" "$output"
+    [[ "$output" == *"│ pkg  1 → 2"* ]] || fail "missing inline detail rail:" "$output"
+    [[ "$output" != *"● Alpha"* ]] || fail "unexpected detached detail header:" "$output"
+    [[ "$output" == *"⚠ Beta      "* && "$output" == *"2 orphans"* ]] || fail "missing warn row:" "$output"
+    [[ "$output" == *"✗ Gamma     "* && "$output" == *"Failed (exit 7)"* ]] || fail "missing fail row:" "$output"
+    [[ "$output" == *"│ boom details"* ]] || fail "missing inline failure tail:" "$output"
     [[ "$output" == *"FAILED=1"* ]] || fail "TASKS_FAILED not incremented:" "$output"
+    local alpha_line detail_line beta_line
+    alpha_line=$(grep -n "✓ Alpha" <<<"$output" | cut -d: -f1)
+    detail_line=$(grep -n "│ pkg  1 → 2" <<<"$output" | cut -d: -f1)
+    beta_line=$(grep -n "⚠ Beta" <<<"$output" | cut -d: -f1)
+    ((alpha_line < detail_line && detail_line < beta_line)) || fail "detail not inline under Alpha:" "$output"
     grep -q "noisy line" "$log" || fail "full step output missing from TASKS_LOG"
 }
 
@@ -266,6 +276,8 @@ EOF
     [[ "$output" == *"broken"* && "$output" == *"2 updated, 1 failed"* ]] || fail "missing failed container summary:" "$output"
     [[ "$output" == *"personal-tools"* && "$output" == *"2 updated"* ]] || fail "missing sysupdate.d hook row:" "$output"
     [[ "$output" == *"Ignored non-executable hook"* && "$output" == *"not-executable.sh"* ]] || fail "missing non-executable hook warning:" "$output"
+    [[ "$(grep -c '^● Updating$' <<<"$output")" == "1" ]] || fail "expected single Updating header:" "$output"
+    [[ "$output" != *"● System packages"* && "$output" != *"● Flatpak apps"* && "$output" != *"● Zsh plugins"* && "$output" != *"1 steps"* ]] || fail "unexpected duplicated section header:" "$output"
 }
 
 @test "sysupdate step_zsh names updated plugins from git HEAD instead of git Updating hash lines" {
