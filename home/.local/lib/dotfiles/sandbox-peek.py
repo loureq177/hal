@@ -238,11 +238,24 @@ class SandboxPeekApp(Gtk.Application):
         keys.connect("key-pressed", self._on_key_pressed)
         win.add_controller(keys)
         win.set_child(overlay)
-        win.connect("close-request", lambda _w: self.stop_event.set() or False)
+        win.connect("close-request", self._on_close_request)
         win.present()
 
         threading.Thread(target=self._visibility_loop, name="sandbox-vis", daemon=True).start()
         threading.Thread(target=self._capture_loop, name="sandbox-cap", daemon=True).start()
+
+    def _on_close_request(self, _win: Gtk.Window) -> bool:
+        self.stop_event.set()
+        if self.state_path.is_file() and _is_hyprland_alive(self.sandbox_pid):
+            hal_bin = Path.home() / ".local/bin/hal"
+            with contextlib.suppress(OSError):
+                subprocess.Popen(
+                    [str(hal_bin) if hal_bin.is_file() else "hal", "sandbox", "stop"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+        return False
 
     def _on_key_pressed(
         self,
@@ -263,6 +276,8 @@ class SandboxPeekApp(Gtk.Application):
 
 
 def main(argv: list[str]) -> int:
+    if os.environ.get("HAL_SANDBOX"):
+        return 0
     parser = argparse.ArgumentParser(description="Live read-only GTK4 peek viewer for HAL agent sandbox")
     parser.add_argument("--state", type=Path, required=True, help="Path to host hal_sandbox state JSON")
     app = SandboxPeekApp(parser.parse_args(argv).state)

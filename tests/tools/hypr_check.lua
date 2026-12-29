@@ -1186,6 +1186,15 @@ do
 	local last_disp = state.dispatches[#state.dispatches]
 	expect(#state.dispatches == peek_before + 1 and type(last_disp) == "table" and last_disp.kind == "global" and last_disp.args[1] == "shell:bar-peek",
 		"HAL-277: bar-peek did not trigger over a fullscreen special workspace")
+
+	-- Regression test (HAL-281): close_special('sandbox') invokes `hal sandbox stop` even when no peek window is open.
+	local execs = {}
+	local orig_exec = hl.exec_cmd
+	hl.exec_cmd = function(cmd) table.insert(execs, cmd) end
+	util_mod.close_special("sandbox")
+	hl.exec_cmd = orig_exec
+	expect(#execs == 1 and execs[1]:find("sandbox stop", 1, true) ~= nil,
+		"HAL-281: util.close_special('sandbox') did not invoke 'hal sandbox stop'")
 end
 
 print(string.format("hyprland.lua ok: %d binds, %d window rules, %d configs", #state.binds, #state.window_rules, #state.configs))
