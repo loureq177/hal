@@ -494,6 +494,7 @@ Drawer {
 		property bool highlighted: false
 		property bool badgeInteractive: false
 		property bool badgeBorder: false
+		property bool hasSubmenu: false
 		property string trailing: ""
 		property color trailingColor: Theme.textDim
 		property int trailingShift: 0
@@ -543,6 +544,14 @@ Drawer {
 			}
 		}
 
+		// Hairline divider distinguishing split toggle+submenu tiles from unified action tiles.
+		Rectangle {
+			visible: face.badgeInteractive && face.hasSubmenu
+			Layout.preferredWidth: 1
+			Layout.preferredHeight: 26
+			color: face.active ? Theme.tintBorder(face.tint) : Theme.tileBorder
+		}
+
 		ColumnLayout {
 			Layout.fillWidth: true
 			spacing: 2
@@ -567,8 +576,19 @@ Drawer {
 			}
 		}
 
+		LineIcon {
+			visible: face.hasSubmenu
+			name: "chevron-right"
+			size: 16
+			color: face.trailingColor
+			transform: Translate {
+				x: face.trailingShift
+				Behavior on x { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+			}
+		}
+
 		StyledText {
-			visible: face.trailing !== ""
+			visible: !face.hasSubmenu && face.trailing !== ""
 			text: face.trailing
 			font.pixelSize: face.compact ? Theme.fontSizeLarge : Theme.fontSize
 			font.bold: true
@@ -706,8 +726,9 @@ Drawer {
 			tint: tile.tint
 			highlighted: tile.selected
 			badgeInteractive: !win.editing && tile.switchable
-			badgeBorder: true
-			trailing: !win.editing && tile.page !== "" ? "›" : ""
+			badgeBorder: !win.editing && tile.switchable
+			hasSubmenu: !win.editing && tile.page !== ""
+			trailing: ""
 			trailingColor: tile.selected ? Theme.textMain : Theme.textDim
 			trailingShift: tile.selected && !win.editing ? 2 : 0
 			onBadgePressed: tilePress.restart()
