@@ -51,6 +51,9 @@ setup_qs_env() {
     ln -s "$REPO/home/.local/lib/hal" "$QS_TMP/.local/lib/hal"
     ln -s "$REPO/home/.local/lib/dotfiles" "$QS_TMP/.local/lib/dotfiles"
     printf '{"barPosition":"top"}\n' >"$QS_TMP/cfg/quickshell/prefs.json"
+    # Regression guard (HAL-292): stale persistent focus.json must not re-enable Focus mode after reboot.
+    mkdir -p "$QS_TMP/state/quickshell"
+    printf '{"dnd":true,"from":1,"until":0}\n' >"$QS_TMP/state/quickshell/focus.json"
 
     # Minimal CI containers omit hardware-only system tools (brightnessctl, nmcli, etc.).
     # Provide empty-exit shims only when absent so `Process failed to start` stays strict
@@ -242,6 +245,12 @@ assert d["lastError"] == "", f"Settings.refresh recorded lastError: {d}"
 EOF
 
     # 4. Run real apply-ui theme switch and verify Theme.qml updates live without warnings.
+    # Also assert stale stateDir/quickshell/focus.json did not auto-enable Focus mode (HAL-292).
+    local focus_st
+    focus_st="$(qs_call hal mode focus status "")"
+    jq -e '.ok == true and .data.focus == false' >/dev/null <<<"$focus_st" \
+        || qs_fail "Modes.qml restored Focus mode from persistent stateDir instead of session runDir: $focus_st"
+
     local before_bg
     before_bg="$(jq -r '.themeBgMain' <<<"$st")"
     qs_apply_env python3 "$REPO/home/.local/libexec/hal/apply-ui" --set=theme.name=dracula --no-reload >/dev/null
