@@ -29,6 +29,8 @@ MARKER_NAME = "hal_sandbox"
 LOCK_NAME = "hal-sandbox.lock"
 PEEK_APP_CLASS = "hal.sandbox.peek"
 SPECIAL_NAME = "sandbox"
+RECORDING_RETENTION_DAYS = 30
+RECORDING_FPS = 20
 
 _SHIM_SCRIPTS: dict[str, str] = {
     "nmcli": "#!/usr/bin/env sh\nexit 0\n",
@@ -77,6 +79,8 @@ _STATE_FIELDS: tuple[tuple[str, str, Callable[[Any], Any]], ...] = (
     ("quickshell_pid", "quickshellPid", _opt_pid),
     ("dbus_pid", "dbusPid", _opt_pid),
     ("peek_pid", "peekPid", _opt_pid),
+    ("recording_pid", "recordingPid", _opt_pid),
+    ("recording_path", "recordingPath", lambda v: str(v) if v else None),
     ("wayland_display", "waylandDisplay", lambda v: str(v or "")),
     ("hyprland_signature", "hyprlandSignature", lambda v: str(v or "")),
     ("runtime_dir", "runtimeDir", lambda v: str(v or "")),
@@ -123,6 +127,8 @@ class SandboxState:
     monitors: list[str]
     started_at: float
     env: dict[str, str]
+    recording_pid: int | None = None
+    recording_path: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {"pid": self.hyprland_pid, **{key: getattr(self, attr) for attr, key, _ in _STATE_FIELDS}}
@@ -184,6 +190,54 @@ def is_pid_alive(pid: int | None, expected_comm: str | tuple[str, ...] | None = 
 
 _QS_COMMS = ("qs", "quickshell")
 _PEEK_COMMS = ("python3", "python")
+_REC_COMMS = ("wf-recorder",)
+
+
+def _recordings_dir() -> Path:
+    base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    return base / "hal/sandbox-recordings"
+
+
+def _prune_old_recordings(directory: Path, now: float | None = None, retention_days: int = RECORDING_RETENTION_DAYS) -> int:
+    if not directory.is_dir():
+        return 0
+    cutoff = (time.time() if now is None else now) - retention_days * 86400
+    removed = 0
+    for item in directory.glob("*.mp4"):
+        with contextlib.suppress(OSError):
+            if item.is_file() and item.stat().st_mtime < cutoff:
+                item.unlink()
+                removed += 1
+    return removed
+
+
+def _start_recording(inner_env: dict[str, str], logs_dir: Path, output_name: str) -> tuple[int | None, str | None]:
+    recorder = shutil.which("wf-recorder")
+    if not recorder:
+        return None, None
+    rec_dir = _recordings_dir()
+    try:
+        rec_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None, None
+    _prune_old_recordings(rec_dir)
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+    out_path = rec_dir / f"sandbox-{stamp}-{os.getpid()}.mp4"
+    proc = _spawn_logged(
+        [recorder, "-o", output_name, "-f", str(out_path), "-r", str(RECORDING_FPS)],
+        inner_env,
+        logs_dir / "recorder.log",
+    )
+    return proc.pid, str(out_path)
+
+
+def _stop_recording(pid: int | None) -> None:
+    if not is_pid_alive(pid, _REC_COMMS):
+        return
+    # SIGINT lets wf-recorder finalize the MP4 moov atom cleanly before Hyprland shuts down.
+    _signal_pid(pid, _REC_COMMS, signal.SIGINT)
+    if not ipc.wait_until(3.0, 0.05, lambda: not is_pid_alive(pid, _REC_COMMS)):
+        _stop_pids([(pid, _REC_COMMS)])
 
 
 def _marker_path(host_runtime: Path | None = None) -> Path:
@@ -445,6 +499,7 @@ def _stop_pids(targets: list[tuple[int | None, str | tuple[str, ...] | None]]) -
 
 def _cleanup_state(state: SandboxState | None, host_runtime: Path) -> None:
     if state is not None:
+        _stop_recording(state.recording_pid)
         _stop_pids([(state.peek_pid, _PEEK_COMMS), (state.quickshell_pid, _QS_COMMS), (state.dbus_pid, "dbus-daemon")])
         # Hyprland 0.57.x segfaults inside Lua teardown (~CHLWorkspace) on SIGTERM/exit and triggers
         # systemd-coredump; once all sandbox clients and D-Bus have exited, SIGKILL avoids spurious cores.
@@ -483,11 +538,17 @@ def _launch_sandbox(args: argparse.Namespace, specs: list[MonitorSpec], repo: Pa
             )
             _wait_quickshell(inner_env, qs_proc)
 
+        rec_pid, rec_path = (None, None)
+        if not getattr(args, "no_record", False) and monitors:
+            rec_pid, rec_path = _start_recording(inner_env, paths.logs, monitors[0].split(":", 1)[0])
+
         return SandboxState(
             hyprland_pid=hypr_proc.pid,
             quickshell_pid=qs_proc.pid if qs_proc is not None else None,
             dbus_pid=dbus_proc.pid,
             peek_pid=None,
+            recording_pid=rec_pid,
+            recording_path=rec_path,
             wayland_display=sock,
             hyprland_signature=sig,
             runtime_dir=str(paths.runtime),
@@ -543,6 +604,7 @@ def _status_payload(state: SandboxState | None, host_runtime: Path) -> dict[str,
         "runtimeDir": state.runtime_dir,
         "monitors": state.monitors,
         "peeking": is_pid_alive(state.peek_pid, _PEEK_COMMS),
+        "recording": state.recording_path,
         "repo": state.repo,
         "logDir": str(Path(state.root) / "logs"),
         "marker": str(_marker_path(host_runtime)),
@@ -695,6 +757,7 @@ _START_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("--theme", {"default": None, "help": "Optional theme name to apply inside the sandbox"}),
     ("--no-shell", {"action": "store_true", "help": "Start isolated Hyprland without Quickshell"}),
     ("--no-peek", {"action": "store_true", "help": "Skip pre-warming the hidden host peek viewer"}),
+    ("--no-record", {"action": "store_true", "help": "Disable default MP4 session recording"}),
     ("--reuse", {"action": "store_true", "help": "Return existing running sandbox instead of failing"}),
 )
 _CAPTURE_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (

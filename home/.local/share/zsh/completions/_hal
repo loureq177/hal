@@ -329,7 +329,7 @@ _hal() {
         1) _hal_acts 'start:Start isolated headless Hyprland + Quickshell sandbox' 'stop:Stop running sandbox and close peek viewer' 'status:Inspect running sandbox status' 'exec:Run a command inside the running sandbox' 'capture:Capture a PNG screenshot from the sandbox' 'peek:Toggle live peek window on special:sandbox' 'smoke:Run headless panel and notification smoke tour' ;;
         2)
           case "$sub" in
-            start) compadd -- --monitors --repo --wallpaper --theme --no-shell --no-peek --reuse ;;
+            start) compadd -- --monitors --repo --wallpaper --theme --no-shell --no-peek --no-record --reuse ;;
             capture) compadd -- --monitor --geom ;;
             peek) compadd -- --close ;;
             smoke) compadd -- --repo --keep --reuse ;;
