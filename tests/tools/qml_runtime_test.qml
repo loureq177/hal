@@ -90,8 +90,15 @@ ShellRoot {
 			height: 120
 			model: ["one", "two", "three"]
 			delegate: Item {
-				width: 240
-				height: 24
+				width: sampleSelectList.rowWidth
+				height: Math.max(24, wrapSample.implicitHeight)
+				Text {
+					id: wrapSample
+					required property string modelData
+					width: parent.width
+					wrapMode: Text.Wrap
+					text: modelData
+				}
 			}
 			property int lastActivated: -1
 			onActivated: idx => lastActivated = idx
@@ -284,6 +291,17 @@ ShellRoot {
 			var idxK = sampleSelectList.currentIndex;
 			uiEvents.keyClick(Qt.Key_J);
 			uiEvents.keyClick(Qt.Key_Return);
+			var activatedIdx = sampleSelectList.lastActivated;
+
+			// 5. Regression check (HAL-317): crossing overflow threshold with wrapping rows bound
+			// to SelectList.rowWidth must toggle ThinScrollBar without triggering a visible binding loop.
+			var longModel = [];
+			for (var n = 0; n < 20; n++)
+				longModel.push("Overflow row " + n + " with enough text to wrap at 230px width");
+			sampleSelectList.model = longModel;
+			sampleSelectList.forceLayout();
+			sampleSelectList.model = ["one", "two", "three"];
+			sampleSelectList.forceLayout();
 
 			return JSON.stringify({
 				sliderHits: sliderHits,
@@ -293,7 +311,7 @@ ShellRoot {
 				pickedKey: samplePillBar.pickedKey,
 				idxDown: idxDown,
 				idxK: idxK,
-				activatedIndex: sampleSelectList.lastActivated,
+				activatedIndex: activatedIdx,
 			});
 		}
 
