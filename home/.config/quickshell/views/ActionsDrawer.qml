@@ -124,10 +124,9 @@ Drawer {
 			byId[item.id] = item;
 		return byId;
 	}
-	readonly property var catalogIds: [
-		"network", "bluetooth", "nightlight", "focus", "awake", "record",
-		"screenshot", "ocr", "picker", "dictation", "debug"
-	].concat(Modes.batteryCareSupported ? ["batterycare"] : [], Settings.powerProfiles.length > 1 ? ["power"] : [])
+	// Derive catalogIds from tileMap so tileCatalog -> tileMap -> catalogIds -> activeTileIds
+	// stays linear and never exposes an id before tileMap has its entry.
+	readonly property var catalogIds: Object.keys(tileMap)
 	readonly property var activeTileIds: {
 		var avail = {};
 		for (const id of catalogIds)
@@ -141,10 +140,10 @@ Drawer {
 			active[id] = true;
 		return catalogIds.filter(id => !active[id]);
 	}
-	readonly property var activeTileSpecs: activeTileIds.map(id => tileMap[id])
-	readonly property var inactiveTileSpecs: inactiveTileIds.map(id => tileMap[id])
-	readonly property bool hasRecordTile: activeTileSpecs.some(t => t.id === "record")
-	readonly property bool hasAwakeTile: activeTileSpecs.some(t => t.id === "awake")
+	readonly property var activeTileSpecs: activeTileIds.map(id => tileMap[id]).filter(Boolean)
+	readonly property var inactiveTileSpecs: inactiveTileIds.map(id => tileMap[id]).filter(Boolean)
+	readonly property bool hasRecordTile: activeTileIds.includes("record")
+	readonly property bool hasAwakeTile: activeTileIds.includes("awake")
 	readonly property int tileHeight: Math.max(70, Theme.fontSize * 3 + 28)
 
 	// The keyboard's place: a slider's row, or a row and column of the tiles.
