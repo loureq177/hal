@@ -116,6 +116,7 @@ LauncherPane {
 		lineIcon: sp.icon,
 		usage: "special:" + sp.name,
 		keywords: [sp.name, sp.title, sp.keywords].join(" "),
+		chord: sp.key ? "SUPER + SHIFT + " + String(sp.key).toUpperCase() : "",
 		run: () => Hypr.toggleSpecial(sp.name)
 	})))
 
