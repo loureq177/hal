@@ -49,7 +49,7 @@ detail_rows() {
         ((${#name} > width)) && width=${#name}
     done
     for i in "${!names[@]}"; do
-        task_detail "$(printf '    %-*s  %s%s%s' "$width" "${names[i]}" "$_C_DIM" "${rest[i]}" "$_C_NC")"
+        task_detail "$(printf '%-*s  %s%s%s' "$width" "${names[i]}" "$_C_DIM" "${rest[i]}" "$_C_NC")"
     done
 }
 
@@ -353,10 +353,14 @@ main() {
     ((HAL_ONLY == 0)) && [[ -t 0 ]] && { sudo -v || exit 1; }
     RUN_START=${EPOCHREALTIME/[.,]/}
 
+    local width=0
+    ((HAL_ONLY == 0)) && width=15
+    _log_info "Updating"
+
     local hal_failed=0
     if [[ -n "$hal_repo" ]]; then
         task "hal" hal_self_update
-        run_tasks "hal"
+        run_tasks "" "$width"
         hal_failed=$TASKS_FAILED
         if [[ -f "$TASKS_DIR/hal.attention" ]]; then
             while IFS= read -r line; do
@@ -370,7 +374,7 @@ main() {
         [[ -f "$PACMAN_LOG" ]] && pacman_log_start=$(wc -l <"$PACMAN_LOG" 2>/dev/null || echo 0)
 
         task "System packages" step_pacman
-        run_tasks "System packages"
+        run_tasks "" "$width"
 
         queue "Flatpak apps" flatpak step_flatpak
         queue "Firmware" fwupdmgr step_firmware
@@ -393,7 +397,7 @@ main() {
             task "${hook_name%.sh}" "$hook"
         done
         shopt -u nullglob
-        run_tasks "Updating"
+        run_tasks "" "$width"
 
         [[ -f "$TASKS_DIR/pacman.rc" ]] && pacman_rc=$(<"$TASKS_DIR/pacman.rc")
         command -v pacdiff >/dev/null 2>&1 && check_pacnew
@@ -435,7 +439,7 @@ main() {
     ((HAL_ONLY)) && summary_label="hal updated"
     elapsed=$(_elapsed "$RUN_START")
     if ((TASKS_FAILED)); then
-        printf '\n%s✗ Finished in %s (%d step(s) failed)%s\n' "$_C_RED$_C_BOLD" "$elapsed" "$TASKS_FAILED" "$_C_NC"
+        printf '\n%s✗ Finished in %s (%d %s failed)%s\n' "$_C_RED$_C_BOLD" "$elapsed" "$TASKS_FAILED" "$( ((TASKS_FAILED == 1)) && echo step || echo steps )" "$_C_NC"
     else
         _log_total "$summary_label" "$elapsed"
     fi
