@@ -517,6 +517,8 @@ def _start_sandbox(args: argparse.Namespace) -> dict[str, Any]:
             _cleanup_state(existing, host_runtime)
         state = _launch_sandbox(args, specs, repo, host_runtime)
         _write_state(state, host_runtime)
+        if not getattr(args, "no_peek", False):
+            state = _prewarm_peek(state, host_runtime)
         return _status_payload(state, host_runtime)
 
 
@@ -618,6 +620,24 @@ def _wait_peek_window(host_env: dict[str, str], proc: subprocess.Popen[bytes]) -
     return ipc.wait_until(PEEK_MAP_TIMEOUT_SEC, 0.08, check) is True
 
 
+def _prewarm_peek(state: SandboxState, host_runtime: Path) -> SandboxState:
+    """Spawn the read-only peek viewer silently on special:sandbox so SUPER+SHIFT+A opens instantly."""
+    try:
+        host_env = _resolve_host_hypr_env(host_runtime)
+        peek_script = _peek_script_path()
+    except HalError:
+        return state
+    peek_log_path = Path(state.root) / "logs/peek.log"
+    proc = _spawn_logged(
+        [sys.executable, str(peek_script), "--state", str(_marker_path(host_runtime))],
+        host_env,
+        peek_log_path,
+    )
+    updated = dataclasses.replace(state, peek_pid=proc.pid)
+    _write_state(updated, host_runtime)
+    return updated
+
+
 def _peek_sandbox(close_only: bool) -> dict[str, Any]:
     host_runtime = ipc.runtime_dir()
     with _sandbox_lock(host_runtime):
@@ -628,9 +648,17 @@ def _peek_sandbox(close_only: bool) -> dict[str, Any]:
             _write_state(dataclasses.replace(state, peek_pid=None), host_runtime)
             return {"peeking": False, "closed": True}
 
-        if is_pid_alive(state.peek_pid, _PEEK_COMMS) and _has_mapped_peek(host_env):
-            _host_special_call("toggle", host_env)
-            return {"peeking": True, "toggled": True, "pid": state.peek_pid}
+        if is_pid_alive(state.peek_pid, _PEEK_COMMS):
+            if _has_mapped_peek(host_env):
+                _host_special_call("toggle", host_env)
+                return {"peeking": True, "toggled": True, "pid": state.peek_pid}
+            if ipc.wait_until(
+                PEEK_MAP_TIMEOUT_SEC,
+                0.05,
+                lambda: _has_mapped_peek(host_env) or (False if is_pid_alive(state.peek_pid, _PEEK_COMMS) else "exited"),
+            ) is True:
+                _host_special_call("show", host_env)
+                return {"peeking": True, "started": True, "pid": state.peek_pid}
 
         _stop_pids([(state.peek_pid, _PEEK_COMMS)])
         peek_log_path = Path(state.root) / "logs/peek.log"
@@ -666,6 +694,7 @@ _START_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("--wallpaper", {"default": DEFAULT_WALLPAPER, "help": "Bundled wallpaper filename or 'none'"}),
     ("--theme", {"default": None, "help": "Optional theme name to apply inside the sandbox"}),
     ("--no-shell", {"action": "store_true", "help": "Start isolated Hyprland without Quickshell"}),
+    ("--no-peek", {"action": "store_true", "help": "Skip pre-warming the hidden host peek viewer"}),
     ("--reuse", {"action": "store_true", "help": "Return existing running sandbox instead of failing"}),
 )
 _CAPTURE_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
@@ -768,7 +797,7 @@ def _smoke_sandbox(args: argparse.Namespace) -> dict[str, Any]:
     if not (was_running and args.reuse):
         start_ns = argparse.Namespace(
             monitors=DEFAULT_MONITORS, repo=args.repo, wallpaper=DEFAULT_WALLPAPER,
-            theme=None, no_shell=False, reuse=args.reuse,
+            theme=None, no_shell=False, no_peek=not args.keep, reuse=args.reuse,
         )
         _start_sandbox(start_ns)
     try:

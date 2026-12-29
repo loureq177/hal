@@ -95,7 +95,7 @@ do
 	-- In the order of their keys.
 	local bind = section("Special workspaces")
 	bind("SUPER + grave", "Toggle special workspace", specials.toggle_last)
-	bind("SUPER + SHIFT + Z", "Agent sandbox", calls(specials.toggle, "sandbox"))
+	bind("SUPER + SHIFT + A", "Agent sandbox", calls(specials.toggle, "sandbox"))
 	local keyed = {}
 	for name, app in pairs(specials.list) do
 		if app.key then

@@ -117,7 +117,6 @@ class SandboxPeekApp(Gtk.Application):
         self.placeholder: Gtk.Label | None = None
         self.stop_event = threading.Event()
         self.visible_event = threading.Event()
-        self.visible_event.set()
         self.frame_lock = threading.Lock()
         self.pending_frame: tuple[int, int, bytes] | None = None
         self.frame_scheduled = False
@@ -149,6 +148,9 @@ class SandboxPeekApp(Gtk.Application):
         return False
 
     def _capture_loop(self) -> None:
+        # Grab one initial frame immediately so pre-warmed peek displays live pixels on first open.
+        if self.state_path.is_file() and _is_hyprland_alive(self.sandbox_pid):
+            self._capture_once()
         while not self.stop_event.is_set():
             if not self.state_path.is_file() or not _is_hyprland_alive(self.sandbox_pid):
                 GLib.idle_add(self.quit)
@@ -186,7 +188,9 @@ class SandboxPeekApp(Gtk.Application):
             except OSError:
                 return
             # Query initial visibility after subscribing to socket2 so no transition is missed.
-            if not _query_special_visible():
+            if _query_special_visible():
+                self.visible_event.set()
+            else:
                 self.visible_event.clear()
             buf = ""
             while not self.stop_event.is_set():
