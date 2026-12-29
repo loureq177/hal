@@ -673,6 +673,126 @@ _CAPTURE_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("--monitor", {"default": None, "help": "Virtual monitor name (e.g. HEADLESS-1)"}),
     ("--geom", {"default": None, "help": "Region geometry 'X,Y WxH'"}),
 )
+_SMOKE_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("--repo", {"default": None, "help": "Path to hal checkout (defaults to current install)"}),
+    ("--keep", {"action": "store_true", "help": "Keep sandbox running after smoke tour finishes"}),
+    ("--reuse", {"action": "store_true", "help": "Run against an already-running sandbox if present"}),
+)
+_SMOKE_PANELS: tuple[tuple[str, str], ...] = (
+    ("launcher", ""),
+    ("launcher", "emoji"),
+    ("launcher", "clipboard"),
+    ("launcher", "settings"),
+    ("actions", ""),
+    ("actions", "network"),
+    ("actions", "bluetooth"),
+    ("actions", "sound"),
+    ("actions", "record"),
+    ("notifications", ""),
+    ("weather", ""),
+    ("look", ""),
+)
+
+
+def _smoke_hal_json(env: dict[str, str], *argv: str) -> Any:
+    res = ipc.run(["hal", *argv, "--json"], env=env, timeout=10.0, check=True)
+    try:
+        return json.loads(res.stdout.decode(errors="replace"))
+    except json.JSONDecodeError as exc:
+        raise HalError(f"hal {' '.join(argv)} returned invalid JSON") from exc
+
+
+def _smoke_panels(env: dict[str, str]) -> list[str]:
+    checked: list[str] = []
+    for panel, mode in _SMOKE_PANELS:
+        argv = ("panel", "open", panel, *([mode] if mode else ()))
+        _smoke_hal_json(env, *argv)
+        if not ipc.wait_until(2.0, 0.05, lambda p=panel: _smoke_hal_json(env, "panel", "status").get("active") == p):
+            raise HalError(f"sandbox smoke: panel '{panel}' ({mode or 'default'}) failed to open")
+        checked.append(f"{panel}:{mode}" if mode else panel)
+    _smoke_hal_json(env, "panel", "close")
+    return checked
+
+
+def _smoke_notifications(env: dict[str, str]) -> bool:
+    if not shutil.which("notify-send") or not shutil.which("gdbus"):
+        return False
+    proc = subprocess.Popen(
+        ["notify-send", "-a", "Smoke", "-A", "copy=Copy", "Smoke title", "Smoke body"],
+        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        nid: int | None = None
+
+        def _has_action() -> bool:
+            nonlocal nid
+            items = _smoke_hal_json(env, "notifications", "list").get("items") or []
+            for item in items:
+                if item.get("app") == "Smoke" and any(a.get("id") == "copy" for a in (item.get("actions") or [])):
+                    nid = int(item["id"])
+                    return True
+            return False
+
+        if not ipc.wait_until(3.0, 0.08, _has_action) or nid is None:
+            raise HalError("sandbox smoke: notification action button did not appear")
+
+        ipc.run(
+            [
+                "gdbus", "call", "--session",
+                "--dest", "org.freedesktop.Notifications",
+                "--object-path", "/org/freedesktop/Notifications",
+                "--method", "org.freedesktop.Notifications.CloseNotification",
+                str(nid),
+            ],
+            env=env, timeout=5.0, check=True,
+        )
+
+        def _cleared() -> bool:
+            items = _smoke_hal_json(env, "notifications", "list").get("items") or []
+            return any(int(item.get("id", -1)) == nid and not (item.get("actions") or []) for item in items)
+
+        if not ipc.wait_until(3.0, 0.08, _cleared):
+            raise HalError("sandbox smoke: stale notification action button did not clear on CloseNotification")
+        _smoke_hal_json(env, "notifications", "clear")
+        return True
+    finally:
+        with contextlib.suppress(OSError):
+            proc.terminate()
+            proc.wait(timeout=1.0)
+
+
+def _smoke_sandbox(args: argparse.Namespace) -> dict[str, Any]:
+    t0 = time.monotonic()
+    host_runtime = ipc.runtime_dir()
+    was_running = (prev := read_state(host_runtime)) is not None and _is_state_live(prev)
+    if not (was_running and args.reuse):
+        start_ns = argparse.Namespace(
+            monitors=DEFAULT_MONITORS, repo=args.repo, wallpaper=DEFAULT_WALLPAPER,
+            theme=None, no_shell=False, reuse=args.reuse,
+        )
+        _start_sandbox(start_ns)
+    try:
+        state = _require_live_state(host_runtime)
+        panels = _smoke_panels(state.env)
+        notif_ok = _smoke_notifications(state.env)
+        health_out = _smoke_hal_json(state.env, "health")
+        rt = health_out.get("runtimeErrors") or {}
+        rt_errs, rt_warns = int(rt.get("errors", 0)), int(rt.get("warnings", 0))
+        if not health_out.get("healthy") or rt_errs > 0 or rt_warns > 0:
+            raise HalError(
+                f"sandbox smoke failed health check (issues={health_out.get('issues')}, "
+                f"runtimeErrors={rt_errs}, warnings={rt_warns})"
+            )
+        return {
+            "ok": True,
+            "elapsedSec": round(time.monotonic() - t0, 2),
+            "panelsChecked": len(panels),
+            "notificationsChecked": notif_ok,
+            "health": {"healthy": True, "runtimeErrors": rt_errs, "warnings": rt_warns},
+        }
+    finally:
+        if not args.keep and not (was_running and args.reuse):
+            _stop_sandbox()
 
 
 def op_sandbox(argv: list[str]) -> tuple[Any, int | None]:
@@ -688,11 +808,12 @@ def op_sandbox(argv: list[str]) -> tuple[Any, int | None]:
         "stop": _stop_sandbox,
         "capture": lambda: _capture_sandbox(_parse_subargs("hal sandbox capture", _CAPTURE_ARGS, rest)),
         "peek": lambda: _peek_sandbox(close_only="--close" in rest),
+        "smoke": lambda: _smoke_sandbox(_parse_subargs("hal sandbox smoke", _SMOKE_ARGS, rest)),
     }
     if (handler := handlers.get(action)) is not None:
         return handler(), None
     raise HalError(
         f"unknown sandbox action: {action}",
         code=2,
-        tip="expected one of: start, stop, status, exec, capture, peek",
+        tip="expected one of: start, stop, status, exec, capture, peek, smoke",
     )
