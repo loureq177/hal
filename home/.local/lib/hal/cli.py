@@ -366,6 +366,8 @@ def main(argv: list[str]) -> int:
 
     raw_cmd = positional[0] if positional else "state"
     cmd, rest = resolve_command(raw_cmd), positional[1:]
+    if raw_cmd.lower() == "bluetooth":
+        rest = ["bt", *rest]
     if cmd == "help":
         return _print_help(rest[0] if rest else None, color_mode, strict=bool(rest))
 

@@ -205,8 +205,8 @@ async def hal_system(
     routes: dict[str, Any] = {
         "look": lambda: shell.op_look(action, value or target),
         "net": lambda: system.op_net(action, target, value),
-        "prefs": lambda: shell.op_prefs(action, target, value),
-        "clipboard": lambda: system.op_clipboard(action, target or value),
+        "prefs": lambda: shell.op_prefs("list" if action == "status" else action, target, value),
+        "clipboard": lambda: system.op_clipboard("list" if action == "status" else action, target or value),
         "weather": lambda: shell.op_weather(action),
         "debug": lambda: health.op_debug(action),
         "keys": lambda: shell.op_keys(target or ("" if action == "status" else action)),

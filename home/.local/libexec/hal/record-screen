@@ -50,8 +50,10 @@ BAR_OFFSET=34
 if [[ -r "$CFG_DIR/quickshell/ui.json" ]]; then
     read -r BORDER_SIZE BAR_OFFSET < <(
         jq -r '[(.border.size // 2), (.derived.bar_offset // 34)] | @tsv' \
-            "$CFG_DIR/quickshell/ui.json" 2>/dev/null || echo "2 34"
-    )
+            "$CFG_DIR/quickshell/ui.json" 2>/dev/null || true
+    ) || true
+    BORDER_SIZE=${BORDER_SIZE:-2}
+    BAR_OFFSET=${BAR_OFFSET:-34}
 fi
 
 atomic_write_file() {
@@ -312,7 +314,7 @@ region_safe_top() {
             "\($m.y) \($f)"
           end
         ' 2>/dev/null || true
-    )
+    ) || true
     local top=$y
     if [[ -n "${mon_y:-}" && "$fs" != "true" ]] && ((y < mon_y + BAR_OFFSET)); then
         top=$((mon_y + BAR_OFFSET))
@@ -427,7 +429,7 @@ read_cam_prefs() {
     read -r -a vals < <(
         jq -r '[(.recordCamX // 1000), (.recordCamY // 1000), (.recordCamW // 360), (.recordCamH // 202)] | @tsv' \
             "$prefs" 2>/dev/null || true
-    )
+    ) || true
     for i in 0 1 2 3; do
         local -n ref="${names[$i]}"
         if [[ -z "$ref" && "${vals[$i]:-}" =~ ^[0-9]+$ ]]; then

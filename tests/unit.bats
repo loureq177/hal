@@ -1167,6 +1167,7 @@ EOF
     assert_status 0
     [[ "$(readlink -f "$fakehome/.config/hypr/hyprland.lua")" == "$repo_b/home/.config/hypr/hyprland.lua" ]] || fail "did not swap to repo_b"
     grep -q "disable_autoreload = true" "$calls" || fail "did not pause Hyprland autoreload before swap"
+    grep -q "disable_autoreload = false" "$calls" || fail "did not restore Hyprland autoreload after swap"
 
     # 2. Conflict in repo_a rolls back cleanly to repo_b so hyprland.lua is never left unlinked.
     printf '# conflict\n' >"$repo_a/home/.config/hypr/conflict.conf"
@@ -1208,4 +1209,47 @@ EOF
     run env PATH="$fakebin:/usr/bin:/bin" FAKE_BLOCK_INHIBITED="" sh -c "$cmd"
     assert_status 0
     grep -qx "suspend" "$log" || fail "did not suspend when no block inhibitor was active"
+}
+
+@test "sysupdate preserves pacman failure exit code and tasks.sh keeps named rc files" {
+    local fakebin fakehome
+    fakebin="$BATS_TEST_TMPDIR/bin"
+    fakehome="$BATS_TEST_TMPDIR/home"
+    mkdir -p "$fakebin" "$fakehome/.local/state/sysupdate" "$fakehome/.config"
+    make_stub "$fakebin" sudo 'echo "target not found: bogus"; exit 7'
+    make_stub "$fakebin" notify-send 'exit 0'
+    make_stub "$fakebin" flatpak 'echo "flatpak error detail"; exit 3'
+    make_stub "$fakebin" fwupdmgr 'exit 2'
+    make_stub "$fakebin" uv 'exit 0'
+    make_stub "$fakebin" tldr 'exit 0'
+
+    run env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" \
+        XDG_CONFIG_HOME="$fakehome/.config" XDG_STATE_HOME="$fakehome/.local/state" \
+        PACMAN_DB_LOCK="$BATS_TEST_TMPDIR/nonexistent.lck" \
+        PACMAN_LOG="$BATS_TEST_TMPDIR/nonexistent.log" \
+        "$REPO/home/.local/libexec/hal/sysupdate"
+    assert_status 7
+    grep -q "flatpak error detail" "$fakehome/.local/state/sysupdate/last.log" \
+        || fail "flatpak failure output was swallowed in sysupdate log"
+}
+
+@test "record-screen tolerates empty ui.json and empty prefs.json under set -e" {
+    local fakehome lib="$BATS_TEST_TMPDIR/record-screen-lib.sh"
+    fakehome="$BATS_TEST_TMPDIR/home"
+    mkdir -p "$fakehome/.config/quickshell" "$fakehome/run" "$fakehome/.local"
+    ln -s "$REPO/home/.local/lib" "$fakehome/.local/lib"
+    : >"$fakehome/.config/quickshell/ui.json"
+    : >"$fakehome/.config/quickshell/prefs.json"
+    sed '/^case /,$d' "$REPO/home/.local/libexec/hal/record-screen" >"$lib"
+
+    run env HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" XDG_RUNTIME_DIR="$fakehome/run" \
+        bash -c '
+            set -euo pipefail
+            source "$1"
+            CAM_X="" CAM_Y="" CAM_W="" CAM_H=""
+            read_cam_prefs
+            printf "%s %s\n" "$BORDER_SIZE" "$BAR_OFFSET"
+        ' _ "$lib"
+    assert_status 0
+    [[ "$output" == "2 34" ]] || fail "unexpected defaults on empty ui.json: $output"
 }

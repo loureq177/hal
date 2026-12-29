@@ -152,7 +152,10 @@ run_tasks() {
         trap - INT TERM HUP
     else
         wait "${_TASK_PIDS[@]}" 2>/dev/null || true
-        for ((i = 0; i < n; i++)); do _task_settle "$i"; done
+        for ((i = 0; i < n; i++)); do
+            [[ -f "$TASKS_DIR/$i.rc" ]] || printf '137\n' >"$TASKS_DIR/$i.rc"
+            _task_settle "$i"
+        done
         printf '%s●%s %s%s%s  %s%d steps · %s%s\n' "$_C_BLUE" "$_C_NC" "$_C_BOLD" "$title" "$_C_NC" "$_C_DIM" "$n" "$(_elapsed "$started")" "$_C_NC"
         for ((i = 0; i < n; i++)); do _task_row "$i" 0 "$width" "$cols"; done
     fi
@@ -180,5 +183,5 @@ run_tasks() {
         cat -- "$TASKS_DIR/$i.details"
     done
     _TASK_LABELS=() _TASK_FUNCS=() _TASK_PIDS=() _TASK_TEXT=() _TASK_KIND=()
-    rm -f -- "$TASKS_DIR"/*.{start,end,rc,out,status,details}
+    rm -f -- "$TASKS_DIR"/[0-9]*.{start,end,rc,out,status,details}
 }

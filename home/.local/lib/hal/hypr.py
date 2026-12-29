@@ -92,8 +92,10 @@ def _window_float(target: str, value: str, extra: str) -> dict[str, Any]:
 def _window_move(target: str, value: str) -> dict[str, Any]:
     if not target:
         raise HalError("target workspace id required")
+    addr = _resolve_window_address(value)
     ws_arg = target if target.isdigit() else ipc.lua_quote(target)
-    return _dispatch_window(value, f"hl.dsp.window.move({{{{ workspace = {ws_arg}, window = {{addr}} }}}})", extra={"workspace": target})
+    ipc.hypr_dispatch(f"hl.dsp.window.move({{ workspace = {ws_arg}, window = {ipc.lua_quote(addr)} }})")
+    return {"window": addr, "workspace": target}
 
 
 def _window_resize(target: str, value: str, extra: str) -> dict[str, Any]:

@@ -88,7 +88,8 @@ step_pacman() {
         return 1
     fi
     task_status "Syncing databases"
-    local line
+    local line rc=0
+    set +e
     sudo -n pacman -Syu --noconfirm 2>&1 | while IFS= read -r line; do
         printf '%s\n' "$line"
         case $line in
@@ -97,7 +98,8 @@ step_pacman() {
         ":: Running post-transaction hooks...") task_status "Running hooks" ;;
         esac
     done
-    local rc=${PIPESTATUS[0]}
+    rc=${PIPESTATUS[0]}
+    set -e
     printf '%s\n' "$rc" >"$TASKS_DIR/pacman.rc"
     ((rc == 0)) || return "$rc"
 
@@ -118,9 +120,10 @@ step_pacman() {
 
 step_flatpak() {
     task_status "Checking apps"
-    local out rows=""
-    out=$(flatpak update -y --noninteractive 2>&1)
+    local out rows="" rc=0
+    out=$(flatpak update -y --noninteractive 2>&1) || rc=$?
     printf '%s\n' "$out"
+    ((rc == 0)) || return "$rc"
     rows=$(awk '
         /^[[:space:]]*[0-9]+\.[[:space:]]+/ {
             sub(/^[[:space:]]*[0-9]+\.[[:space:]]+(\[[^]]*\][[:space:]]+)?/, "")
@@ -141,9 +144,10 @@ step_firmware() {
         return 0
     fi
     task_status "Installing firmware"
-    local out rows=""
-    out=$(fwupdmgr update -y 2>&1)
+    local out rows="" rc=0
+    out=$(fwupdmgr update -y 2>&1) || rc=$?
     printf '%s\n' "$out"
+    ((rc == 0)) || return "$rc"
     rows=$(awk '/Successfully installed firmware|Updating / { gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print "firmware\t" $0 }' <<<"$out" || true)
     [[ -z "$rows" ]] || detail_rows <<<"$rows"
     echo "Updated"
@@ -164,8 +168,10 @@ step_zsh() {
     done
     # Non-interactive (-fc): an interactive shell (-ic) leaves zinit's parallel jobs in its job
     # table and exits 1 with "warning: N jobs SIGHUPed".
-    out=$(zsh -fc 'source "$1/zinit.zsh" && zinit self-update && zinit update --parallel' _ "$zinit" 2>&1)
+    local rc=0
+    out=$(zsh -fc 'source "$1/zinit.zsh" && zinit self-update && zinit update --parallel' _ "$zinit" 2>&1) || rc=$?
     printf '%s\n' "$out"
+    ((rc == 0)) || return "$rc"
     for repo in "$zinit" "$zinit_root/plugins"/* "$zinit_root/snippets"/*; do
         [[ -d "$repo/.git" ]] || continue
         rev=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || true)
@@ -203,9 +209,10 @@ step_zsh() {
 
 step_nvim() {
     task_status "Syncing Lazy plugins"
-    local out clean rows=""
-    out=$(nvim --headless "+Lazy! sync" +qa 2>&1)
+    local out clean rows="" rc=0
+    out=$(nvim --headless "+Lazy! sync" +qa 2>&1) || rc=$?
     printf '%s\n' "$out"
+    ((rc == 0)) || return "$rc"
     clean=$(strip_ansi <<<"$out")
     rows=$(awk '
         /^\[[^]]+\][[:space:]]+(checkout|clone)[[:space:]]+\|/ {
@@ -254,9 +261,10 @@ step_uv() {
 
 step_tldr() {
     task_status "Refreshing cache"
-    local out
-    out=$(tldr --update 2>&1)
+    local out rc=0
+    out=$(tldr --update 2>&1) || rc=$?
     printf '%s\n' "$out"
+    ((rc == 0)) || return "$rc"
     grep -qiE 'already up to date|no update' <<<"$out" && echo "Up to date" || echo "Updated"
 }
 

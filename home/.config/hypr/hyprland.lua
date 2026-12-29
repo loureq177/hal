@@ -159,9 +159,6 @@ hl.on("hyprland.start", function()
 		"~/.local/libexec/hal/apply-ui --gtk",
 		"~/.local/libexec/hal/wallpaper init",
 	}
-	if apps.browser.exec == "firefox" then
-		table.insert(cmds, "sh -c '[ -x ~/.local/bin/firefox-apply ] && ~/.local/bin/firefox-apply'")
-	end
 	for _, cmd in ipairs(machine.autostart) do
 		table.insert(cmds, cmd)
 	end

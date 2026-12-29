@@ -9,6 +9,7 @@ summary.json) with deduplicated desktop notifications.
 from __future__ import annotations
 
 import argparse
+import codecs
 import contextlib
 import fcntl
 import hashlib
@@ -824,14 +825,20 @@ def _scan_journal_events(since: str) -> list[dict[str, Any]]:
     if not shutil.which("journalctl"):
         return []
     events: list[dict[str, Any]] = []
-    qs = subprocess.run(_journal_cmd("quickshell", "--since", since, "--no-pager"), capture_output=True, text=True, check=False)
+    qs = subprocess.run(
+        _journal_cmd("quickshell", "--since", since, "--no-pager"),
+        capture_output=True, text=True, errors="replace", check=False,
+    )
     qs_assembler = QuickshellLogAssembler()
     for line in qs.stdout.splitlines():
         emitted, _ = qs_assembler.feed(line)
         events.extend(emitted)
     events.extend(qs_assembler.flush(force=True))
 
-    sys_res = subprocess.run(_journal_cmd("systemd", "--since", since, "--no-pager"), capture_output=True, text=True, check=False)
+    sys_res = subprocess.run(
+        _journal_cmd("systemd", "--since", since, "--no-pager"),
+        capture_output=True, text=True, errors="replace", check=False,
+    )
     for line in sys_res.stdout.splitlines():
         with contextlib.suppress(json.JSONDecodeError):
             if ev := parse_systemd_journal_entry(json.loads(line)):
@@ -887,21 +894,30 @@ def _read_selector_lines(
     sel: selectors.BaseSelector,
     buffers: dict[str, str],
     wait: float,
+    decoders: dict[str, codecs.IncrementalDecoder] | None = None,
 ) -> Iterator[tuple[str, str]]:
     for key, _ in sel.select(timeout=wait):
         tag = str(key.data)
         try:
-            chunk = key.fileobj.read()  # type: ignore[union-attr]
+            raw = os.read(key.fileobj.fileno(), 65536)  # type: ignore[union-attr]
+        except BlockingIOError:
+            continue
         except OSError:
-            chunk = ""
-        if not chunk:
+            raw = b""
+        dec = decoders.get(tag) if decoders is not None else None
+        if not raw:
+            if dec is not None:
+                buffers[tag] += dec.decode(b"", final=True)
+            if buffers[tag]:
+                yield tag, buffers[tag]
+                buffers[tag] = ""
             # Child stdout hit EOF; unregister so select() cannot busy-spin at 100% CPU.
             with contextlib.suppress(KeyError, ValueError):
                 sel.unregister(key.fileobj)
             with contextlib.suppress(OSError):
                 key.fileobj.close()  # type: ignore[union-attr]
             continue
-        buffers[tag] += chunk
+        buffers[tag] += dec.decode(raw, final=False) if dec is not None else raw.decode("utf-8", errors="replace")
         while "\n" in buffers[tag]:
             line, buffers[tag] = buffers[tag].split("\n", 1)
             yield tag, line
@@ -916,15 +932,16 @@ class _LogWatcher:
         self.batcher = NotificationBatcher(batch_sec=float(os.environ.get("SHELL_DEBUG_BATCH_MS", DEFAULT_BATCH_MS)) / 1000.0)
         self.hypr_tail = _HyprLogTailer()
         self.sel = selectors.DefaultSelector()
-        self.procs: list[subprocess.Popen[str]] = []
+        self.procs: list[subprocess.Popen[bytes]] = []
         self.buffers = {"quickshell": "", "systemd": ""}
+        self.decoders = {tag: codecs.getincrementaldecoder("utf-8")("replace") for tag in self.buffers}
         self.seen_cfg_fps: set[str] = set()
         self.stop = False
 
     def _spawn(self, tag: str, argv: list[str]) -> None:
         if not shutil.which(argv[0]):
             return
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.procs.append(proc)
         assert proc.stdout is not None
         os.set_blocking(proc.stdout.fileno(), False)
@@ -977,7 +994,7 @@ class _LogWatcher:
         try:
             while not self.stop:
                 wait = 0.15 if (self.qs.has_pending or self.batcher.has_pending) else 1.0
-                for tag, line in _read_selector_lines(self.sel, self.buffers, wait):
+                for tag, line in _read_selector_lines(self.sel, self.buffers, wait, self.decoders):
                     self._handle_stream_line(tag, line)
                 for ev in self.qs.flush():
                     self._handle(ev)
