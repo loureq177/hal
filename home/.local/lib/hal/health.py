@@ -127,6 +127,13 @@ class AlertCursor:
         if (st := self._stat()) is not None:
             self.offset, self._ino = st.st_size, st.st_ino
 
+    def snapshot(self) -> tuple[int, int | None]:
+        return self.offset, self._ino
+
+    def restore(self, offset: int, ino: int | None) -> None:
+        self.offset = max(0, offset)
+        self._ino = ino if isinstance(ino, int) else None
+
     def read_new(self) -> list[dict[str, Any]]:
         if (st := self._stat()) is None or (self._ino == st.st_ino and st.st_size == self.offset):
             return []
@@ -353,19 +360,24 @@ def _check_qs(timeout: float = 6.0) -> bool:
         return False
 
 
-def _check_monitors() -> tuple[dict[str, Any], list[str]]:
-    try:
-        monitors = ipc.hypr_json("monitors") or []
-    except HalError:
-        return {"valid": False, "overlaps": [], "connected": False}, []
-    flagged = [
+def config_error_monitors(monitors: Any) -> list[str]:
+    if not isinstance(monitors, list):
+        return []
+    return [
         str(m.get("name") or "unknown")
         for m in monitors
         if isinstance(m, dict)
         and isinstance(m.get("solitaryBlockedBy"), list)
         and any(str(reason).upper() == "CONFIGERROR" for reason in m["solitaryBlockedBy"])
     ]
-    return ipc.monitors_valid(monitors), flagged
+
+
+def _check_monitors() -> tuple[dict[str, Any], list[str]]:
+    try:
+        monitors = ipc.hypr_json("monitors") or []
+    except HalError:
+        return {"valid": False, "overlaps": [], "connected": False}, []
+    return ipc.monitors_valid(monitors), config_error_monitors(monitors)
 
 
 def _is_emergency_super_bind(bind: dict[str, Any], *, exit_only: bool = False) -> bool:
