@@ -175,6 +175,124 @@ class TestDictationModel(unittest.TestCase):
         self.assertGreater(l_lvl, n_lvl)
         self.assertLessEqual(l_lvl, 1.0)
 
+    def test_on_ac_power_handles_mains_usb_pd_device_scope_and_desktop(self):
+        with tempfile.TemporaryDirectory(prefix="test-power-") as td:
+            root = Path(td)
+            # Desktop (no battery entries): treated as plugged in.
+            self.assertTrue(self.dm.on_ac_power(str(root)))
+
+            bat = root / "BAT0"
+            bat.mkdir()
+            (bat / "type").write_text("Battery\n", encoding="utf-8")
+            self.assertFalse(self.dm.on_ac_power(str(root)))
+
+            # Peripheral USB device (scope=Device) must not count as AC power.
+            mouse = root / "hid-mouse"
+            mouse.mkdir()
+            (mouse / "type").write_text("USB\n", encoding="utf-8")
+            (mouse / "scope").write_text("Device\n", encoding="utf-8")
+            (mouse / "online").write_text("1\n", encoding="utf-8")
+            self.assertFalse(self.dm.on_ac_power(str(root)))
+
+            # USB-C PD charger online -> AC power.
+            usbc = root / "ucsi-usb"
+            usbc.mkdir()
+            (usbc / "type").write_text("USB_PD\n", encoding="utf-8")
+            (usbc / "online").write_text("1\n", encoding="utf-8")
+            self.assertTrue(self.dm.on_ac_power(str(root)))
+
+            # USB-C offline, Mains online -> AC power.
+            (usbc / "online").write_text("0\n", encoding="utf-8")
+            ac = root / "ADP1"
+            ac.mkdir()
+            (ac / "type").write_text("Mains\n", encoding="utf-8")
+            (ac / "online").write_text("1\n", encoding="utf-8")
+            self.assertTrue(self.dm.on_ac_power(str(root)))
+
+    def test_select_device_respects_power_vram_and_override(self):
+        from types import SimpleNamespace
+
+        gb = 1024**3
+        igpu = SimpleNamespace(name="Vulkan0", kind="vulkan", device_type="igpu", memory_free=6 * gb)
+        dgpu = SimpleNamespace(name="Vulkan1", kind="vulkan", device_type="gpu", memory_free=4 * gb)
+        small_dgpu = SimpleNamespace(name="Vulkan1", kind="vulkan", device_type="gpu", memory_free=1 * gb)
+        cpu = SimpleNamespace(name="CPU", kind="cpu", device_type="cpu", memory_free=16 * gb)
+        model_size = int(1.4 * gb)
+
+        self.assertIs(self.dm.select_device([igpu, dgpu, cpu], ac_power=True, model_bytes=model_size), dgpu)
+        self.assertIs(self.dm.select_device([igpu, dgpu, cpu], ac_power=False, model_bytes=model_size), igpu)
+        self.assertIs(self.dm.select_device([igpu, small_dgpu, cpu], ac_power=True, model_bytes=model_size), igpu)
+        self.assertIsNone(self.dm.select_device([igpu, dgpu, cpu], ac_power=True, model_bytes=model_size, override="cpu"))
+        self.assertIs(self.dm.select_device([igpu, dgpu, cpu], ac_power=False, model_bytes=model_size, override="gpu"), dgpu)
+        self.assertIsNone(self.dm.select_device([cpu], ac_power=True, model_bytes=model_size))
+
+    def test_recommend_model_8gb_threshold_and_override(self):
+        # 8 GB nominal laptop (~7 GiB visible after UMA carveout) with Vulkan or 4 cores -> 2b.
+        self.assertEqual(self.dm.recommend_model(override="", mem_mib=7000, cpu_cores=2, has_vulkan_gpu=True), "2b")
+        self.assertEqual(self.dm.recommend_model(override="", mem_mib=7000, cpu_cores=4, has_vulkan_gpu=False), "2b")
+        # 4 GB machine or weak 2-core CPU-only laptop -> nano.
+        self.assertEqual(self.dm.recommend_model(override="", mem_mib=3800, cpu_cores=4, has_vulkan_gpu=True), "nano")
+        self.assertEqual(self.dm.recommend_model(override="", mem_mib=7500, cpu_cores=2, has_vulkan_gpu=False), "nano")
+        # Explicit user override always wins.
+        self.assertEqual(self.dm.recommend_model(override="2b", mem_mib=3800, cpu_cores=2, has_vulkan_gpu=False), "2b")
+        self.assertEqual(self.dm.recommend_model(override="nano", mem_mib=32000, cpu_cores=16, has_vulkan_gpu=True), "nano")
+
+    def test_find_model_prefers_2b_then_nano_and_honors_override(self):
+        with tempfile.TemporaryDirectory(prefix="test-models-") as td:
+            root = Path(td)
+            self.assertIsNone(self.dm.find_model(str(root), override=""))
+            nano = root / self.dm.MODEL_FILES["nano"]
+            nano.write_bytes(b"gguf")
+            self.assertEqual(self.dm.find_model(str(root), override=""), str(nano))
+            two_b = root / self.dm.MODEL_FILES["2b"]
+            two_b.write_bytes(b"gguf")
+            self.assertEqual(self.dm.find_model(str(root), override=""), str(two_b))
+            self.assertEqual(self.dm.find_model(str(root), override="nano"), str(nano))
+
+    def test_engine_falls_back_to_cpu_when_gpu_run_fails(self):
+        from types import SimpleNamespace
+
+        calls: list[str] = []
+
+        class FakeSession:
+            def __init__(self, label: str):
+                self.label = label
+
+            def run(self, _pcm, *, transcript_style="default"):
+                calls.append(f"{self.label}:{transcript_style}")
+                if self.label == "gpu":
+                    raise RuntimeError("vulkan shader failed")
+                return SimpleNamespace(text="  clean transcript  ")
+
+            def close(self):
+                pass
+
+        class FakeModel:
+            def __init__(self, _path, *, backend="auto", device=None):
+                self.label = "cpu" if backend == "cpu" else device.device_type
+
+            def session(self, *, n_threads=0):
+                return FakeSession(self.label)
+
+            def close(self):
+                pass
+
+        dgpu = SimpleNamespace(name="Vulkan1", kind="vulkan", device_type="gpu", memory_free=8 * 1024**3)
+        fake_tc = SimpleNamespace(backends=lambda: [dgpu], Model=FakeModel)
+
+        with tempfile.TemporaryDirectory(prefix="test-engine-") as td:
+            model = Path(td) / "m.gguf"
+            model.write_bytes(b"x" * 16)
+            with mock.patch.object(self.dm, "_import_transcribe", return_value=fake_tc) as imp:
+                eng = self.dm._Engine(str(model), ac_power=False, device_override="gpu")
+                imp.assert_called_once_with(allow_dgpu=True)
+                self.assertEqual(eng.device_type, "gpu")
+                out = eng.run_pcm([0.1, 0.2])
+                self.assertEqual(out, "clean transcript")
+                self.assertEqual(eng.device_type, "cpu")
+                self.assertEqual(calls, ["gpu:clean", "cpu:clean"])
+                eng.close()
+
 
 class TestClipboard(unittest.TestCase):
     @classmethod
