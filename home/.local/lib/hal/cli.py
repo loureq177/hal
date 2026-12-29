@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from hal import VERSION, HalError, health, hypr, ipc, sandbox, shell, system
+from hal import VERSION, HalError, health, hooks, hypr, ipc, sandbox, shell, system
 from hal.fmt import Style, print_alerts, print_result
 from hal.help import (
     COMMAND_BY_NAME,
@@ -25,7 +25,7 @@ from hal.help import (
 )
 
 _VALUE_FLAGS = {"--geom", "--monitor", "--output", "--lang", "--count", "--color"}
-_ALERT_SKIP_COMMANDS = {"health", "debug", "state", "reload"}
+_ALERT_SKIP_COMMANDS = {"health", "debug", "state", "reload", "hook"}
 
 # Declarative positional command dispatch: cmd -> (module, op_attr, arg_defaults).
 _POS_DISPATCH: dict[str, tuple[Any, str, tuple[str, ...]]] = {
@@ -298,6 +298,9 @@ def _exec_mcp(rest: list[str]) -> int:
 def _handle_special(cmd: str, rest: list[str], options: dict[str, str]) -> int | None:
     if cmd == "mcp":
         return _exec_mcp(rest)
+    if cmd == "hook":
+        print(json.dumps(hooks.run_hook(_arg(rest, 0))))
+        return 0
     if cmd in LIBEXEC_PASSTHROUGH:
         script = ipc.libexec(LIBEXEC_PASSTHROUGH[cmd][0])
         os.execv(script, [script, *rest])
