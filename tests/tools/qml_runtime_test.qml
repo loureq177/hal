@@ -214,6 +214,25 @@ ShellRoot {
 			var wheelScrollStacked = wheelChild !== null
 				&& wheelChild.z >= 0
 				&& sampleSelectList.contentItem.z > wheelChild.z;
+			// Regression check (HAL-312): Focus-end flushHeld collapses held alerts into 1 summary toast.
+			var flushRow = (id, app) => ({
+				nid: id, appName: app, rawApp: app, desktopEntry: "", summary: "Msg " + id, body: "",
+				urgency: 1, image: "", appIcon: "", actions: [], time: 1700000000000, shownAt: 0, timeout: 8000, held: false
+			});
+			Notifications.history.insert(0, flushRow(901, "Mail"));
+			Notifications.history.insert(0, flushRow(902, "WhatsApp"));
+			Notifications.history.insert(0, flushRow(903, "WhatsApp"));
+			Notifications.heldDuringQuiet = [901, 902, 903];
+			Notifications.flushHeld();
+			var focusSummaryOk = Notifications.toasts.count === 1
+				&& Notifications.toasts.get(0).nid === Notifications.summaryToastNid
+				&& Notifications.toasts.get(0).summary.includes("3 notifications waiting")
+				&& Notifications.toasts.get(0).body.includes("WhatsApp");
+			Notifications.dismiss(Notifications.summaryToastNid);
+			var focusSummaryDismissOk = Notifications.toasts.count === 0 && Notifications.indexIn(Notifications.history, 903) >= 0;
+			Notifications.dismiss(901);
+			Notifications.dismiss(902);
+			Notifications.dismiss(903);
 			return JSON.stringify({
 				ok: true,
 				singletonCount: singletons.length,
@@ -224,6 +243,8 @@ ShellRoot {
 				accelHasEmpty: accelChoices.some(c => c[0] === ""),
 				pillLabelWidths: pillLabelWidths,
 				wheelScrollStacked: wheelScrollStacked,
+				focusSummaryOk: focusSummaryOk,
+				focusSummaryDismissOk: focusSummaryDismissOk,
 				notifActionsModel: sampleNotifCard.actionList.length,
 				notifActionsArray: sampleArrayNotifCard.actionList.length,
 				themeBgMain: String(Theme.bgMain),
