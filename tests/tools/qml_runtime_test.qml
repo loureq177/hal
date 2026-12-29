@@ -59,6 +59,7 @@ ShellRoot {
 			model: ["one", "two"]
 		}
 		NotificationCard {
+			id: sampleNotifCard
 			width: 320
 			nid: 1
 			appName: "TestApp"
@@ -68,6 +69,20 @@ ShellRoot {
 			appIcon: ""
 			desktopEntry: ""
 			actions: sampleActions
+			time: 1700000000000
+			urgency: 1
+		}
+		NotificationCard {
+			id: sampleArrayNotifCard
+			width: 320
+			nid: 2
+			appName: "TestApp"
+			summary: "Array actions"
+			body: "Body line"
+			image: ""
+			appIcon: ""
+			desktopEntry: ""
+			actions: [{ identifier: "copy", text: "Copy" }]
 			time: 1700000000000
 			urgency: 1
 		}
@@ -129,6 +144,8 @@ ShellRoot {
 				accelHasEmpty: accelChoices.some(c => c[0] === ""),
 				pillLabelWidths: pillLabelWidths,
 				wheelScrollStacked: wheelScrollStacked,
+				notifActionsModel: sampleNotifCard.actionList.length,
+				notifActionsArray: sampleArrayNotifCard.actionList.length,
 				themeBgMain: String(Theme.bgMain),
 				themeTextMain: String(Theme.textMain),
 				specialsCount: Prefs.specials.length,
