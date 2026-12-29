@@ -9,6 +9,7 @@ summary.json) with deduplicated desktop notifications.
 from __future__ import annotations
 
 import argparse
+import atexit
 import codecs
 import contextlib
 import fcntl
@@ -40,6 +41,7 @@ MAX_BATCH_WAIT_SEC = 1.5
 RELOAD_TOAST_GRACE_SEC = 2.5
 CAUSED_BY_FLUSH_SEC = 0.15
 RELOAD_TEARDOWN_GRACE_SEC = 2.0
+MAX_NOTIFICATION_WAITERS = 4
 
 # --- Noise filters & parsers -------------------------------------------------
 
@@ -618,22 +620,69 @@ def format_batch_notification(items: list[tuple[dict[str, Any], int]], log_path:
     return ("critical" if errors else "normal"), title, "\n".join(lines)[:380], snippet
 
 
+_notify_waiters_lock = threading.Lock()
+_notify_waiters: list[subprocess.Popen[str]] = []
+
+
+def _terminate_waiter(proc: subprocess.Popen[str]) -> None:
+    if proc.poll() is not None:
+        return
+    with contextlib.suppress(OSError):
+        proc.terminate()
+    try:
+        proc.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            proc.kill()
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            proc.wait(timeout=1)
+
+
+def _cleanup_notification_waiters() -> None:
+    with _notify_waiters_lock:
+        waiters = list(_notify_waiters)
+        _notify_waiters.clear()
+    for proc in waiters:
+        _terminate_waiter(proc)
+
+
+atexit.register(_cleanup_notification_waiters)
+
+
 def _dispatch_notification(urgency: str, title: str, body: str, snippet: str) -> None:
     if not shutil.which("notify-send"):
         return
     self_bin = str(Path.home() / ".local/libexec/hal/shell-debug")
+    try:
+        # No timeout: notify-send waits while the center keeps it so buttons stay live.
+        proc = subprocess.Popen(
+            [
+                "notify-send", "-a", "Error watcher", "-u", urgency,
+                "-A", "copy=Copy for agent", "-A", "open=Open log",
+                title, body,
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return
 
-    def _dispatch() -> None:
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            res = subprocess.run(
-                [
-                    "notify-send", "-a", "Error watcher", "-u", urgency,
-                    "-A", "copy=Copy for agent", "-A", "open=Open log",
-                    title, body,
-                ],
-                capture_output=True, text=True, timeout=30,
-            )
-            action = res.stdout.strip()
+    evicted: list[subprocess.Popen[str]] = []
+    with _notify_waiters_lock:
+        _notify_waiters[:] = [p for p in _notify_waiters if p.poll() is None]
+        _notify_waiters.append(proc)
+        while len(_notify_waiters) > MAX_NOTIFICATION_WAITERS:
+            evicted.append(_notify_waiters.pop(0))
+    for old in evicted:
+        _terminate_waiter(old)
+
+    def _wait() -> None:
+        try:
+            stdout, _ = proc.communicate()
+            if proc.returncode != 0:
+                return
+            action = (stdout or "").strip()
             if action == "copy" and shutil.which("wl-copy"):
                 subprocess.run(["wl-copy"], input=snippet, text=True, check=False)
             elif action == "open" and shutil.which("ghostty"):
@@ -641,8 +690,13 @@ def _dispatch_notification(urgency: str, title: str, body: str, snippet: str) ->
                     ["ghostty", "+new-window", "-e", "sh", "-c", f'{shlex.quote(self_bin)} log; exec "$SHELL"'],
                     start_new_session=True,
                 )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        finally:
+            with _notify_waiters_lock, contextlib.suppress(ValueError):
+                _notify_waiters.remove(proc)
 
-    threading.Thread(target=_dispatch, daemon=True).start()
+    threading.Thread(target=_wait, daemon=True).start()
 
 
 # --- Hyprland log & configerrors helpers -------------------------------------
@@ -1023,6 +1077,7 @@ class _LogWatcher:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 proc.kill()
+        _cleanup_notification_waiters()
         marker.unlink(missing_ok=True)
 
 

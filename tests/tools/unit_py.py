@@ -1533,6 +1533,81 @@ class TestShellDebug(unittest.TestCase):
         self.assertIsNotNone(self._journal_ev("fatal renderer error", unit="app-com.mitchellh.ghostty.service", prio="3"))
         self.assertIsNotNone(self._journal_ev("fatal sandbox crash", unit="app-firefox-1234.scope", prio="3"))
 
+    def _make_fake_waiter(self):
+        import threading
+
+        class FakeWaiter:
+            def __init__(self) -> None:
+                self.returncode: int | None = None
+                self.terminated = False
+                self._done = threading.Event()
+                self._stdout = ""
+
+            def poll(self) -> int | None:
+                return self.returncode
+
+            def resolve(self, stdout: str, rc: int = 0) -> None:
+                self._stdout = stdout
+                self.returncode = rc
+                self._done.set()
+
+            def terminate(self) -> None:
+                self.terminated = True
+                self.returncode = -15
+                self._done.set()
+
+            def wait(self, timeout: float | None = None) -> int:
+                self._done.wait(timeout)
+                return self.returncode if self.returncode is not None else 0
+
+            def communicate(self) -> tuple[str, None]:
+                self._done.wait(2.0)
+                return self._stdout, None
+
+        return FakeWaiter()
+
+    def test_notification_waiters_bounded_and_cleaned_up(self):
+        import threading
+
+        spawned = []
+        copied: list[str] = []
+        copied_ev = threading.Event()
+
+        def fake_popen(cmd, **kwargs):
+            self.assertEqual(cmd[0], "notify-send")
+            self.assertNotIn("timeout", kwargs)
+            w = self._make_fake_waiter()
+            spawned.append(w)
+            return w
+
+        def fake_run(cmd, **kwargs):
+            if cmd[0] == "wl-copy":
+                copied.append(kwargs.get("input", ""))
+                copied_ev.set()
+            return mock.Mock(returncode=0)
+
+        self.sd._cleanup_notification_waiters()
+        with (
+            mock.patch.object(self.sd.shutil, "which", return_value="/usr/bin/tool"),
+            mock.patch.object(self.sd.subprocess, "Popen", side_effect=fake_popen),
+            mock.patch.object(self.sd.subprocess, "run", side_effect=fake_run),
+        ):
+            cap = self.sd.MAX_NOTIFICATION_WAITERS
+            for i in range(cap + 2):
+                self.sd._dispatch_notification("normal", f"T{i}", f"B{i}", f"snip-{i}")
+
+            self.assertTrue(all(w.terminated for w in spawned[:2]))
+            self.assertTrue(all(not w.terminated for w in spawned[2:]))
+            self.assertEqual(len(self.sd._notify_waiters), cap)
+
+            spawned[-1].resolve("copy\n", rc=0)
+            self.assertTrue(copied_ev.wait(1.0))
+            self.assertEqual(copied, [f"snip-{cap + 1}"])
+
+            self.sd._cleanup_notification_waiters()
+            self.assertEqual(self.sd._notify_waiters, [])
+            self.assertTrue(all(w.terminated for w in spawned[2:-1]))
+
 
 class TestAudioDevices(unittest.TestCase):
     @classmethod

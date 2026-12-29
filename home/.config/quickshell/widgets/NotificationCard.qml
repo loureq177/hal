@@ -55,6 +55,21 @@ Rectangle {
 	readonly property bool hasTitle: summary !== "" || !isToast
 	readonly property string cleanBody: body.replace(/\n\s*\n/g, "\n")
 	readonly property bool hasBody: cleanBody !== ""
+	// Center passes a plain JS array (copyActions); toasts pass a ListModel role.
+	readonly property int actionCount: root.actions?.count ?? root.actions?.length ?? 0
+	readonly property var actionList: {
+		if (!root.actions || actionCount <= 0)
+			return [];
+		if (Array.isArray(root.actions))
+			return root.actions;
+		var out = [];
+		for (var i = 0; i < actionCount; i++) {
+			var a = root.actions.get(i);
+			if (a)
+				out.push({ identifier: a.identifier, text: a.text });
+		}
+		return out;
+	}
 
 	signal activated()
 	signal dismissed()
@@ -254,20 +269,20 @@ Rectangle {
 			Layout.fillWidth: true
 			Layout.topMargin: 2
 			spacing: 8
-			visible: (root.actions?.count ?? 0) > 0
+			visible: root.actionList.length > 0
 
 			Repeater {
-				model: root.actions
+				model: root.actionList
 
 				delegate: TextButton {
-					required property string identifier
-					required text
+					required property var modelData
 
 					Layout.fillWidth: true
+					text: modelData.text ?? ""
 					subtle: true
 					hitPadding: 5
 					radius: root.isToast ? Theme.roundingElement : Theme.roundingSubtle
-					onClicked: Notifications.invoke(root.nid, identifier)
+					onClicked: Notifications.invoke(root.nid, modelData.identifier ?? "")
 				}
 			}
 		}
