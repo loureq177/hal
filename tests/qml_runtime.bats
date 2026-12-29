@@ -161,6 +161,7 @@ EOF
         "weather|status"
         "keybinds|"
         "commands|list|"
+        "now|status||"
         "apps|list|"
     )
     local out call
@@ -185,7 +186,7 @@ EOF
 
     # 2b. Exercise real `hal` Python CLI end-to-end against live HalIpc.qml (no mocks).
     local cli_cmd
-    for cli_cmd in "state" "panel status" "mode" "notifications list" "power status" "look status" "prefs list"; do
+    for cli_cmd in "state" "panel status" "mode" "now status" "notifications list" "power status" "look status" "prefs list"; do
         IFS=' ' read -r -a cli_argv <<<"$cli_cmd"
         out="$(qs_env "$QS_TMP/.local/bin/hal" "${cli_argv[@]}" --json 2>&1)" \
             || qs_fail "hal ${cli_argv[*]} --json failed against live offscreen HalIpc: $out"
