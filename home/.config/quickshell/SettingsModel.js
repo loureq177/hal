@@ -317,6 +317,8 @@ function stepped(e, delta) {
 }
 
 function canStep(e) {
+	if (e && e.stepCustom && !e.readOnly)
+		return true;
 	if (!e || e.stepless || e.readOnly)
 		return false;
 	if (e.kind === "enum")
