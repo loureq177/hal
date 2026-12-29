@@ -2936,6 +2936,35 @@ class Hal286RegressionTests(unittest.TestCase):
             da.update_mimeapps_file(p, ["text/plain"], "nvim.desktop")
             self.assertIn("text/plain=nvim.desktop", p.read_text(encoding="utf-8"))
 
+    def test_focus_block_domain_normalization_apply_and_clean_restore(self):
+        fb = load_module("focus_block_309", LIBEXEC_DIR / "focus-block")
+        self.assertEqual(
+            fb.normalize_domains("https://www.youtube.com/watch?v=1, reddit.com, bad domain, x.com, youtube.com"),
+            ["youtube.com", "reddit.com", "x.com"],
+        )
+        with tempfile.TemporaryDirectory(prefix="test-focus-block-") as td:
+            hosts = Path(td) / "hosts"
+            original = "127.0.0.1 localhost\n::1 localhost\n"
+            hosts.write_text(original, encoding="utf-8")
+            with mock.patch.dict(os.environ, {"HAL_HOSTS_FILE": str(hosts)}):
+                applied = fb.apply_domains("youtube.com, reddit.com")
+                self.assertTrue(applied["ok"])
+                self.assertEqual(applied["domains"], ["youtube.com", "reddit.com"])
+                body = hosts.read_text(encoding="utf-8")
+                self.assertIn("0.0.0.0 youtube.com www.youtube.com", body)
+                self.assertIn("127.0.0.1 localhost", body)
+                self.assertEqual(fb.status()["domains"], ["youtube.com", "reddit.com"])
+
+                # Partial unblock (5-min escape hatch for youtube.com) keeps reddit.com blocked.
+                partial = fb.apply_domains("reddit.com")
+                self.assertEqual(partial["domains"], ["reddit.com"])
+                self.assertNotIn("youtube.com", hosts.read_text(encoding="utf-8"))
+
+                # Clear restores original hosts content verbatim.
+                cleared = fb.apply_domains("")
+                self.assertTrue(cleared["ok"])
+                self.assertEqual(hosts.read_text(encoding="utf-8"), original)
+
 
 if __name__ == "__main__":
     unittest.main()

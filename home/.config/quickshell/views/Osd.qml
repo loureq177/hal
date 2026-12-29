@@ -17,6 +17,7 @@ PanelWindow {
 	// A fresh window's first frame comes late: the growth waits for it, or it starts a third grown.
 	property bool drawn: false
 	property string killName: ""
+	property string blockedLabel: ""
 	property string mediaAction: ""
 	property string mediaLabel: ""
 	readonly property bool open: shown && drawn
@@ -27,10 +28,11 @@ PanelWindow {
 		: kind === "wallpaper" ? "image"
 		: kind === "timer" ? "timer"
 		: kind === "focus" ? (Modes.focus ? "bell-off" : "bell")
+		: kind === "focus-blocked" ? "shield"
 		: kind === "kill" ? "circle-x"
 		: muted ? "volume-x" : Audio.icon
 	readonly property color tone: muted || (kind === "media" && mediaAction === "pause") ? Theme.textDim
-		: kind === "focus" && Modes.focus ? Theme.warning
+		: (kind === "focus" && Modes.focus) || kind === "focus-blocked" ? Theme.warning
 		: kind === "kill" ? Theme.critical
 		: Theme.accentBlue
 	readonly property bool hasLevel: kind === "volume" || kind === "brightness" || kind === "timer"
@@ -39,6 +41,7 @@ PanelWindow {
 		: kind === "media" ? (mediaLabel !== "" ? mediaLabel : mediaAction === "pause" ? "Paused" : mediaAction === "next" ? "Next" : mediaAction === "previous" ? "Previous" : "Playing")
 		: kind === "timer" ? Modes.timerText(Modes.timerLeft)
 		: kind === "focus" ? (!Modes.focus ? "Focus off" : Modes.focusUntil > 0 ? "Focus until " + Modes.clockText(Modes.focusUntil) : "Focus")
+		: kind === "focus-blocked" ? "Blocked in Focus · " + blockedLabel
 		: kind === "kill" ? (Keybinds.prose(Keybinds.chordFor("Windows: Kill window")) || "Press") + " again to kill " + killName + ", all its windows"
 		: kind === "mic" ? (muted ? "Muted" : "On")
 		: kind === "wallpaper" ? Theme.wallpaperName
@@ -130,7 +133,7 @@ PanelWindow {
 
 	Timer {
 		id: hideTimer
-		interval: win.kind === "timer" ? 3000 : win.kind === "focus" || win.kind === "kill" ? 2500 : win.kind === "media" ? 1800 : 1200
+		interval: win.kind === "timer" ? 3000 : win.kind === "focus" || win.kind === "kill" ? 2500 : win.kind === "focus-blocked" ? 2000 : win.kind === "media" ? 1800 : 1200
 		onTriggered: win.shown = false
 	}
 
@@ -202,7 +205,7 @@ PanelWindow {
 				// Fixed width for numeric levels so 9% -> 10% -> "Muted" never shifts the bar.
 				StyledText {
 					anchors.verticalCenter: parent.verticalCenter
-					readonly property int cap: win.kind === "kill" ? 640 : win.kind === "media" ? 320 : win.kind === "wallpaper" ? 300 : 0
+					readonly property int cap: win.kind === "kill" ? 640 : win.kind === "focus-blocked" ? 360 : win.kind === "media" ? 320 : win.kind === "wallpaper" ? 300 : 0
 					width: win.fixedNumeric ? Math.round(50 * Theme.fontSizeBar / 15) : cap > 0 ? Math.min(implicitWidth, cap) : implicitWidth
 					horizontalAlignment: win.fixedNumeric ? Text.AlignRight : Text.AlignLeft
 					elide: win.kind === "media" ? Text.ElideRight : cap > 0 ? Text.ElideMiddle : Text.ElideNone
@@ -272,6 +275,10 @@ PanelWindow {
 		function onFocusUntilChanged() {
 			if (Modes.focus && Panels.active !== "actions")
 				win.show("focus");
+		}
+		function onFocusBlocked(label) {
+			win.blockedLabel = label;
+			win.show("focus-blocked");
 		}
 	}
 

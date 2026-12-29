@@ -1328,6 +1328,18 @@ do
 	local peek_rule = lookup_by(state.window_rules, "name", "sandbox-peek")
 	expect(peek_rule ~= nil and peek_rule.workspace == "special:sandbox silent" and peek_rule.no_initial_focus,
 		"HAL-293: sandbox-peek rule must open silently with no_initial_focus for pre-warming")
+
+	-- Regression test (HAL-309): Focus hard blocker matches configured apps/specials and clears on Focus off.
+	util_mod.focus_block_sync(true, "messages,steam")
+	expect(util_mod.focus_block_match("messages", "", "") == "messages",
+		"HAL-309: blocked special should match while Focus is active")
+	expect(util_mod.focus_block_match("", "steam", "Steam") == "steam",
+		"HAL-309: blocked regular app class should match while Focus is active")
+	expect(util_mod.focus_block_match("files", "org.gnome.Nautilus", "Files") == nil,
+		"HAL-309: unblocked app must not match")
+	util_mod.focus_block_sync(false, "messages,steam")
+	expect(util_mod.focus_block_match("", "steam", "") == nil,
+		"HAL-309: turning Focus off must clear app blocking")
 end
 
 print(string.format("hyprland.lua ok: %d binds, %d window rules, %d configs", #state.binds, #state.window_rules, #state.configs))
