@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # Lightweight parallel task runner with theme-accent spinners for sysupdate and sysclean.
-# Usage: task LABEL FN ...; run_tasks TITLE
+# Usage: task LABEL FN ...; run_tasks [TITLE] [MIN_WIDTH]
 # A step's last printed line is its summary (prefix ⚠ to warn); `task_status TEXT` updates
-# its live status; `task_detail LINE...` prints indented details below after the batch finishes.
+# its live status; `task_detail LINE...` prints details inline beneath its step row.
 
 TASKS_DIR=$(mktemp -d "${TMPDIR:-/tmp}/tasks.XXXXXX")
 TASKS_LOG=${TASKS_LOG:-}
@@ -88,7 +88,10 @@ _task_row() {
     else
         text=${_TASK_TEXT[i]}
         case ${_TASK_KIND[i]} in
-        ok) mark="$_C_BLUE✓$_C_NC" ;;
+        ok)
+            mark="$_C_BLUE✓$_C_NC"
+            [[ $text == "Up to date"* || $text == "Skipped"* ]] && color=$_C_DIM
+            ;;
         warn) mark="$_C_YELLOW⚠$_C_NC"; color=$_C_YELLOW ;;
         fail) mark="$_C_RED✗$_C_NC"; color=$_C_RED ;;
         esac
@@ -98,6 +101,15 @@ _task_row() {
     ((${#text} <= room)) || text="${text:0:room-1}…"
     printf '%s  %s %-*s  %s%6s%s  %s%s%s\n' \
         "$_T_CL" "$mark" "$width" "${_TASK_LABELS[i]}" "$_C_DIM" "$elapsed" "$_C_NC" "$color" "$text" "$_C_NC"
+}
+
+_task_inline() {
+    local i=$1
+    [[ -s "$TASKS_DIR/$i.details" ]] &&
+        sed -E "/^[[:space:]]*$/d; s/^[[:space:]]+//; s/^/${_T_CL}    ${_C_DIM}│${_C_NC} /" "$TASKS_DIR/$i.details"
+    [[ "${_TASK_KIND[i]}" == fail && -s "$TASKS_DIR/$i.out" ]] &&
+        tail -n 12 "$TASKS_DIR/$i.out" | sed "s/^/${_T_CL}    ${_C_RED}│${_C_NC} /"
+    return 0
 }
 
 _tasks_abort() {
@@ -115,15 +127,14 @@ _tasks_abort() {
 }
 
 run_tasks() {
-    local title=$1 n=${#_TASK_LABELS[@]} i started width=0 frame=0 finished cols=200
+    local title=${1:-} width=${2:-0} n=${#_TASK_LABELS[@]} i frame=0 finished cols=200
     ((n > 0)) || return 0
-    started=${EPOCHREALTIME/[.,]/}
     for ((i = 0; i < n; i++)); do
         _task_spawn "$i"
         ((${#_TASK_LABELS[i]} > width)) && width=${#_TASK_LABELS[i]}
     done
     _tasks_sweep
-    printf '\n'
+    [[ -n "$title" ]] && _log_info "$title"
     if [[ -t 1 ]]; then
         cols=$(tput cols 2>/dev/null || echo 80)
         printf '\e[?25l'
@@ -134,17 +145,15 @@ run_tasks() {
                 if [[ -z "${_TASK_KIND[i]:-}" && ! -f "$TASKS_DIR/$i.rc" ]] && ! kill -0 "${_TASK_PIDS[i]}" 2>/dev/null; then
                     printf '137\n' >"$TASKS_DIR/$i.rc"
                 fi
-                [[ -z "${_TASK_KIND[i]:-}" && -f "$TASKS_DIR/$i.rc" ]] && _task_settle "$i"
-                [[ -n "${_TASK_KIND[i]:-}" ]] && finished=$((finished + 1))
+                if [[ -z "${_TASK_KIND[i]:-}" && -f "$TASKS_DIR/$i.rc" ]]; then _task_settle "$i"; fi
+                if [[ -n "${_TASK_KIND[i]:-}" ]]; then finished=$((finished + 1)); fi
             done
-            ((frame == 0)) || printf '\e[%dA' $((n + 1))
-            if ((finished < n)); then
-                printf '%s%s●%s %s%s%s  %s%d/%d%s\n' "$_T_CL" "${_T_SWEEP[frame % ${#_T_SWEEP[@]}]}" "$_C_NC" "$_C_BOLD" "$title" "$_C_NC" "$_C_DIM" "$finished" "$n" "$_C_NC"
-            else
-                printf '%s%s●%s %s%s%s  %s%d steps · %s%s\n' "$_T_CL" "$_C_BLUE" "$_C_NC" "$_C_BOLD" "$title" "$_C_NC" "$_C_DIM" "$n" "$(_elapsed "$started")" "$_C_NC"
-            fi
-            for ((i = 0; i < n; i++)); do _task_row "$i" "$frame" "$width" "$cols"; done
-            ((finished == n)) && break
+            if ((frame > 0)); then printf '\e[%dA' "$n"; fi
+            for ((i = 0; i < n; i++)); do
+                _task_row "$i" "$frame" "$width" "$cols"
+                if ((finished == n)); then _task_inline "$i"; fi
+            done
+            if ((finished == n)); then break; fi
             frame=$((frame + 1))
             sleep 0.08
         done
@@ -155,9 +164,9 @@ run_tasks() {
         for ((i = 0; i < n; i++)); do
             [[ -f "$TASKS_DIR/$i.rc" ]] || printf '137\n' >"$TASKS_DIR/$i.rc"
             _task_settle "$i"
+            _task_row "$i" 0 "$width" "$cols"
+            _task_inline "$i"
         done
-        printf '%s●%s %s%s%s  %s%d steps · %s%s\n' "$_C_BLUE" "$_C_NC" "$_C_BOLD" "$title" "$_C_NC" "$_C_DIM" "$n" "$(_elapsed "$started")" "$_C_NC"
-        for ((i = 0; i < n; i++)); do _task_row "$i" 0 "$width" "$cols"; done
     fi
     wait "${_TASK_PIDS[@]}" 2>/dev/null || true
 
@@ -168,19 +177,7 @@ run_tasks() {
             printf '== %s (exit %s)\n%s\n\n' "${_TASK_LABELS[i]}" "$(<"$TASKS_DIR/$i.rc")" "$out" |
                 sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/.*\r(.)/\1/; s/\r$//' >>"$TASKS_LOG"
         fi
-        if [[ "${_TASK_KIND[i]}" == fail ]]; then
-            TASKS_FAILED=$((TASKS_FAILED + 1))
-            printf '\n  %s%s:%s\n' "$_C_RED" "${_TASK_LABELS[i]}" "$_C_NC"
-            [[ -z "$out" ]] || tail -n 12 <<<"$out" | sed 's/^/    /'
-        fi
-    done
-    if ((TASKS_FAILED > 0)) && [[ -n "$TASKS_LOG" ]]; then
-        printf '    %sFull log: %s%s\n' "$_C_DIM" "${TASKS_LOG/#$HOME/\~}" "$_C_NC"
-    fi
-    for ((i = 0; i < n; i++)); do
-        [[ -s "$TASKS_DIR/$i.details" ]] || continue
-        _log_info "${_TASK_LABELS[i]}"
-        cat -- "$TASKS_DIR/$i.details"
+        [[ "${_TASK_KIND[i]}" == fail ]] && TASKS_FAILED=$((TASKS_FAILED + 1))
     done
     _TASK_LABELS=() _TASK_FUNCS=() _TASK_PIDS=() _TASK_TEXT=() _TASK_KIND=()
     rm -f -- "$TASKS_DIR"/[0-9]*.{start,end,rc,out,status,details}
