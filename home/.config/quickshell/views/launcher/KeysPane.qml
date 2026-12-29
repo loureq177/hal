@@ -19,29 +19,24 @@ LauncherPane {
 	preferredHeight: showRail ? Theme.listHeight : Math.min(Theme.listHeight, list.preferredHeight + layout.footerHeight)
 
 	readonly property var categoryIcons: ({
-		"Essential": "zap",
-		"Launcher": "search",
+		"Apps & Launcher": "search",
 		"Windows": "app-window",
-		"Special workspaces": "sparkles",
-		"System & Tools": "sliders-horizontal",
-		"Terminal": "terminal",
-		"Session": "lock",
+		"Quick Apps": "sparkles",
+		"System": "sliders-horizontal",
 		"Capture": "camera",
-		"Notifications": "bell",
-		"Media": "volume-2",
-		"In the launcher": "keyboard",
-		"Mouse": "mouse",
-		"Gestures": "hand"
+		"Media": "volume-2"
 	})
 
 	readonly property var actionIcons: ({
-		"Essential: Browser": "globe", "Essential: Terminal": "terminal", "Essential: Launcher": "search",
+		"Apps & Launcher: Browser": "globe", "Apps & Launcher: Terminal": "terminal", "Apps & Launcher: Launcher": "search",
 		"Windows: Focus window": "app-window", "Windows: Move window": "move", "Windows: Resize window": "maximize-2",
 		"Windows: Focus previous window": "rotate-ccw", "Windows: Switch to workspace": "layout-grid",
 		"Windows: Move window to workspace": "move", "Windows: Close window": "x", "Windows: Kill window": "circle-x",
 		"Windows: Toggle fullscreen": "maximize", "Windows: Toggle window split": "columns-2", "Windows: Toggle floating": "copy",
-		"Terminal: Scroll": "terminal", "Capture: Screenshot of the screen": "monitor",
-		"Notifications: Open latest notification": "message-square", "Notifications: Close latest notification": "x",
+		"Windows: Previous workspace": "mouse", "Windows: Next workspace": "mouse",
+		"System: Open latest notification": "message-square", "System: Close latest notification": "x",
+		"System: Lock screen": "lock",
+		"Capture: Screenshot of the screen": "monitor",
 		"Media: Volume up": "volume-2", "Media: Volume down": "volume-1",
 		"Media: Volume up, fine": "volume-2", "Media: Volume down, fine": "volume-1",
 		"Media: Volume mute": "volume-x", "Media: Microphone mute": "mic-off",
@@ -72,13 +67,7 @@ LauncherPane {
 	function keyIcon(e: var): string {
 		if (e.icon)
 			return e.icon;
-		if (e.category === "Mouse")
-			return "mouse";
-		if (e.category === "Gestures")
-			return "hand";
-		if (e.category === "In the launcher")
-			return "search";
-		if (e.category === "Special workspaces")
+		if (e.category === "Quick Apps")
 			return e.action === "Agent sandbox" ? "bot" : (Prefs.specials.find(sp => sp.title === e.action)?.icon || "app-window");
 		return actionIcons[e.id] ?? Commands.all.find(c => c.bind === e.id)?.icon ?? "keyboard";
 	}
