@@ -1253,3 +1253,32 @@ EOF
     assert_status 0
     [[ "$output" == "2 34" ]] || fail "unexpected defaults on empty ui.json: $output"
 }
+
+@test "apply-apps swap closes only the windows of quick apps whose launch command changed" {
+    local fakebin="$BATS_TEST_TMPDIR/bin" calls="$BATS_TEST_TMPDIR/calls"
+    mkdir -p "$fakebin"
+    printf '[{"address":"0xa","workspace":{"name":"special:files"}},{"address":"0xb","workspace":{"name":"special:notes"}},{"address":"0xc","workspace":{"name":"special:mail"}}]' >"$BATS_TEST_TMPDIR/clients.json"
+    cat >"$fakebin/hyprctl" <<STUB
+#!/usr/bin/env bash
+if [[ "\$1" == clients ]]; then cat "$BATS_TEST_TMPDIR/clients.json"; exit 0; fi
+echo "\$*" >>"$calls"
+echo '[]' >"$BATS_TEST_TMPDIR/clients.json"
+STUB
+    chmod +x "$fakebin/hyprctl"
+    run env PATH="$fakebin:$PATH" python3 -c '
+import importlib.machinery, importlib.util, sys
+path = sys.argv[1] + "/home/.local/libexec/hal/apply-apps"
+loader = importlib.machinery.SourceFileLoader("apply_apps", path)
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("apply_apps", loader))
+loader.exec_module(mod)
+choices = {"special": [
+    {"name": "files", "key": "F", "title": "Files", "app": "Yazi", "exec": "yazi-new"},
+    {"name": "notes", "key": "N", "title": "Notes", "app": "Notes", "exec": "notes-same"},
+]}
+mod.swap(choices, {"files": "nautilus-old", "notes": "notes-same", "mail": "gmail"})
+' "$REPO"
+    assert_status 0
+    grep -q 0xa "$calls" || fail "window of the swapped app stayed open"
+    grep -q 0xc "$calls" || fail "window of the removed app stayed open"
+    ! grep -q 0xb "$calls" || fail "window of an unchanged app was closed"
+}
