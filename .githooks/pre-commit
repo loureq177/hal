@@ -11,6 +11,13 @@ export HAL_PRE_COMMIT_RUNNING=1
 real_git_dir="$(git rev-parse --absolute-git-dir)"
 real_common_dir="$(git rev-parse --path-format=absolute --git-common-dir)"
 real_index="$(realpath "${GIT_INDEX_FILE:-$real_git_dir/index}")"
+staged_tree="$(GIT_DIR="$real_git_dir" GIT_INDEX_FILE="$real_index" git write-tree)"
+stamp="$real_git_dir/hal-tested-tree"
+if [[ -z "${HAL_FORCE_PRE_COMMIT:-}" && -f "$stamp" && "$(cat "$stamp")" == "$staged_tree" ]]; then
+    echo "pre-commit: staged tree already passed tests/run (skipping duplicate run)" >&2
+    exit 0
+fi
+
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
@@ -36,3 +43,4 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY G
     exit 1
 }
 rm -f "$stage.log"
+printf '%s\n' "$staged_tree" >"$stamp"
