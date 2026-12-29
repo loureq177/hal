@@ -26,6 +26,7 @@ Singleton {
 		barAudio: true,
 		barBluetooth: true,
 		quickActions: "network,bluetooth,nightlight,focus",
+		shortcutHints: true,
 		screensaverEnabled: true,
 		screensaverOnBattery: false,
 		screensaverClock: true,
@@ -99,6 +100,7 @@ Singleton {
 			property bool barAudio: root.defaults.barAudio
 			property bool barBluetooth: root.defaults.barBluetooth
 			property string quickActions: root.defaults.quickActions
+			property bool shortcutHints: root.defaults.shortcutHints
 			property bool screensaverEnabled: root.defaults.screensaverEnabled
 			property bool screensaverOnBattery: root.defaults.screensaverOnBattery
 			property bool screensaverClock: root.defaults.screensaverClock

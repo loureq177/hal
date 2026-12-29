@@ -41,6 +41,10 @@ do
 	bind("SUPER + E", "Emoji", panel("launcher-emoji"))
 	bind("SUPER + V", "Clipboard", panel("launcher-clipboard"))
 	bind("SUPER + slash", "Shortcuts", panel("launcher-keys"))
+	-- Hold Super without another key: peeks live panel shortcuts or top-level Super chords.
+	for _, key in ipairs({ "Super_L", "Super_R" }) do
+		hl.bind(key, panel("whichkey-hold"), { long_press = true, non_consuming = true })
+	end
 end
 
 do

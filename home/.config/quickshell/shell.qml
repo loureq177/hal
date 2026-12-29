@@ -51,17 +51,30 @@ ShellRoot {
 		}
 	}
 
-	Launcher {}
+	Launcher { id: launcher }
 
-	LookView {}
+	LookView { id: look }
 
-	PowerView {}
+	PowerView { id: power }
 
-	RecordOverlay {}
+	RecordOverlay { id: record }
 
 	NotificationToasts {}
 
 	Osd {}
+
+	WhichKey {
+		readonly property var activeSource: record.active ? record
+			: Panels.active === "launcher" ? launcher
+			: Panels.active === "actions" ? actions
+			: Panels.active === "notifications" ? notifications
+			: Panels.active === "weather" ? weather
+			: Panels.active === "look" ? look
+			: Panels.active === "power" ? power
+			: null
+		panelHints: activeSource ? activeSource.hints : []
+		panelTitle: activeSource ? activeSource.hintsTitle : ""
+	}
 
 	Variants {
 		model: Quickshell.screens

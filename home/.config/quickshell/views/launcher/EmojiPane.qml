@@ -183,6 +183,9 @@ LauncherPane {
 	placeholder: "Search emoji…"
 	hint: ""
 	grid: true
+	hintsTitle: "Emoji"
+	hints: !pane.visible ? []
+		: [["↵", "Type & copy"], ["Arrows", "Move"]].concat(browsing ? [["Tab", "Next category"]] : [], [["Ctrl+Shift+HL", "Switch tab"]])
 	preferredHeight: browsing ? Theme.listHeight
 		: rows.length === 0 ? 120
 		: Math.min(Theme.listHeight, rowsHeight + footerHeight + 6)
