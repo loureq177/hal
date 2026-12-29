@@ -699,8 +699,71 @@ function M.create(env)
 		lid_watch:set_enabled(false)
 	end
 
-	local function apply_peers_layout(peers, layout, lkey, saved)
-		if lkey ~= applied_layout then
+	-- Packs live monitors into explicit gap-free, overlap-free coordinates when saved/default
+	-- positions are stale or currently overlap, preserving horizontal order or 2-screen stacking.
+	local function pack_layout(monitors, saved, hint)
+		local items = {}
+		for _, m in ipairs(monitors) do
+			if is_live_monitor(m, true) then
+				local out = monitor_output(m)
+				local w, h = planned_size(m, saved)
+				local hx, hy = parse_pos(hint and hint[out])
+				if hx == nil and m.x ~= nil and m.x > -10000 then
+					hx, hy = m.x, m.y or 0
+				end
+				table.insert(items, { out = out, w = w, h = h, hx = hx or 0, hy = hy or 0 })
+			end
+		end
+		if #items < 2 then
+			return {}
+		end
+		if #items == 2 and math.abs(items[1].hy - items[2].hy) > math.abs(items[1].hx - items[2].hx) then
+			table.sort(items, function(a, b)
+				if a.hy ~= b.hy then
+					return a.hy < b.hy
+				end
+				return a.out < b.out
+			end)
+			return { [items[1].out] = "0x0", [items[2].out] = math.floor((items[1].w - items[2].w) / 2) .. "x" .. items[1].h }
+		end
+		table.sort(items, function(a, b)
+			if a.hx ~= b.hx then
+				return a.hx < b.hx
+			end
+			if a.hy ~= b.hy then
+				return a.hy < b.hy
+			end
+			return a.out < b.out
+		end)
+		local min_hy, max_h = items[1].hy, 0
+		for _, it in ipairs(items) do
+			min_hy, max_h = math.min(min_hy, it.hy), math.max(max_h, it.h)
+		end
+		local pos, cx, py, ph = {}, 0, 0, 0
+		for i, it in ipairs(items) do
+			local y = math.max(0, math.min(it.hy - min_hy, max_h - it.h))
+			if i > 1 then
+				y = math.max(math.max(0, py - it.h + 1), math.min(y, math.min(max_h - it.h, py + ph - 1)))
+			end
+			pos[it.out] = cx .. "x" .. y
+			cx, py, ph = cx + it.w, y, it.h
+		end
+		return pos
+	end
+
+	local function apply_peers_layout(peers, layout, saved)
+		local parts, drifted = {}, false
+		for _, m in ipairs(peers) do
+			local out = monitor_output(m)
+			if layout[out] ~= nil then
+				table.insert(parts, out .. "=" .. layout[out])
+				local px, py = parse_pos(layout[out])
+				drifted = drifted or (px ~= nil and (m.x ~= px or m.y ~= py))
+			end
+		end
+		table.sort(parts)
+		local sig = table.concat(parts, "|")
+		if sig ~= applied_layout or drifted then
 			for _, m in ipairs(peers) do
 				local out = monitor_output(m)
 				if layout[out] ~= nil then
@@ -709,17 +772,20 @@ function M.create(env)
 				end
 			end
 		end
-		applied_layout = lkey
+		applied_layout = sig
 	end
 
-	-- Applies a saved multi-monitor layout over `peers` (desktops or clamshell with >=2 externals).
+	-- Applies a saved multi-monitor layout over `peers` (desktops or clamshell with >=2 externals),
+	-- or packs them deterministically when both saved and live positions overlap or have gaps.
 	local function sync_peers_layout(peers, saved)
 		local active_outputs = active_outputs_of(peers, true)
 		if #active_outputs >= 2 then
 			local layout = saved_positions_for(saved, active_outputs)
 			if validate_layout_rects(peers, layout, saved, { strict = true }) then
-				apply_peers_layout(peers, layout, layout_key(active_outputs), saved)
-				return
+				return apply_peers_layout(peers, layout, saved)
+			end
+			if not validate_layout_rects(peers, nil, saved) then
+				return apply_peers_layout(peers, pack_layout(peers, saved, layout), saved)
 			end
 		end
 		applied_layout = nil
@@ -860,15 +926,46 @@ function M.create(env)
 			local layout = saved_positions_for(saved, active_outputs)
 			local saved_pos = layout[b_out] or layout[b.output]
 			local default_pos = panel_position()
-			if saved_pos ~= nil and panel_fits(p, others, saved_pos, layout, saved) then
-				position = saved_pos
-				apply_peers_layout(others, layout, layout_key(active_outputs), saved)
-			else
+			local all_mons = p ~= nil and { p } or {}
+			for _, m in ipairs(others) do
+				table.insert(all_mons, m)
+			end
+			if #others == 0 then
 				applied_layout = nil
-				position = panel_fits(p, others, default_pos, nil, saved) and default_pos or "auto"
+				position = "auto"
+			elseif saved_pos ~= nil and panel_fits(p, others, saved_pos, layout, saved) then
+				position = saved_pos
+				apply_peers_layout(others, layout, saved)
+			elseif parse_pos(default_pos) ~= nil and panel_fits(p, others, default_pos, nil, saved) then
+				applied_layout = nil
+				position = default_pos
+			elseif
+				parse_pos(default_pos) == nil
+				and p ~= nil
+				and (p.x == nil or p.x > -10000)
+				and validate_layout_rects(all_mons, nil, saved)
+			then
+				applied_layout = nil
+				position = "auto"
+			elseif p ~= nil then
+				local hint = next(layout) ~= nil and layout or { [b_out] = default_pos }
+				if hint ~= layout then
+					for _, m in ipairs(others) do
+						local out = monitor_output(m)
+						hint[out] = machine_spec(out).position
+					end
+				end
+				local packed = pack_layout(all_mons, saved, hint)
+				position = packed[b_out] or "auto"
+				apply_peers_layout(others, packed, saved)
+			else
+				sync_peers_layout(others, saved)
+				position = "auto"
 			end
 		end
-		if position ~= applied then
+		local px, py = parse_pos(position)
+		local drifted = p ~= nil and px ~= nil and (p.x ~= px or p.y ~= py)
+		if position ~= applied or drifted then
 			applied = position
 			rule(b, position, saved, nil, others[1] == nil)
 		end
@@ -948,15 +1045,16 @@ function M.create(env)
 			return
 		end
 		local saved = load_displays()
-		local layout = saved_positions_for(saved, active_outputs_of(api.get_monitors()))
+		applied = nil
 		applied_layout = nil
 		if laptop and output == laptop.output then
-			local pos = parked ~= nil and PARKED or (layout[output] or panel_position())
-			applied = pos
-			return rule(laptop, pos, saved, nil)
+			local pos = parked ~= nil and PARKED or panel_position()
+			rule(laptop, pos, saved, nil)
+		else
+			local spec = machine_spec(output)
+			rule(spec, spec.position or "auto", saved, nil)
 		end
-		local spec = machine_spec(output)
-		rule(spec, spec.position or "auto", saved, layout[output])
+		S.place()
 	end
 
 	-- Screens with nothing on them take workspaces from those holding several, left to right
@@ -1401,6 +1499,7 @@ hl.on("monitor.added", function()
 	local mine = settling
 	hl.timer(function()
 		if mine == settling then
+			live.place()
 			live.spread()
 		end
 	end, { timeout = 1000, type = "oneshot" })
