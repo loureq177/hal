@@ -29,7 +29,6 @@ LauncherPane {
 
 	readonly property var actionIcons: ({
 		"Apps & Launcher: Browser": "globe", "Apps & Launcher: Terminal": "terminal", "Apps & Launcher: Launcher": "search",
-		"Apps & Launcher: Scroll terminal": "terminal",
 		"Windows: Focus window": "app-window", "Windows: Move window": "move", "Windows: Resize window": "maximize-2",
 		"Windows: Focus previous window": "rotate-ccw", "Windows: Switch to workspace": "layout-grid",
 		"Windows: Move window to workspace": "move", "Windows: Close window": "x", "Windows: Kill window": "circle-x",

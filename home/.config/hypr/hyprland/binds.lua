@@ -41,17 +41,6 @@ do
 	bind("SUPER + E", "Emoji", panel("launcher-emoji"))
 	bind("SUPER + V", "Clipboard", panel("launcher-clipboard"))
 	bind("SUPER + slash", "Shortcuts", panel("launcher-keys"))
-	-- AltGr + J / K scrolls Ghostty one-handed: Ghostty cannot see AltGr, so it
-	-- gets CTRL + SHIFT + J / K; other windows get the key as it was.
-	for _, key in ipairs({ "J", "K" }) do
-		bind("MOD5 + " .. key, "Scroll terminal", function()
-			local win = hl.get_active_window()
-			local ghostty = win ~= nil and win.class == "com.mitchellh.ghostty"
-			hl.dispatch(
-				hl.dsp.send_shortcut({ mods = ghostty and "CTRL SHIFT" or "MOD5", key = key })
-			)
-		end, { repeating = true })
-	end
 end
 
 do
