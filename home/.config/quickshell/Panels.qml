@@ -21,8 +21,8 @@ Singleton {
 	property var returnTo: null
 	// Panel windows on screen, closing ones too (StandbyWindow).
 	property int windowsShown: 0
-	// The screen the OSD is up on: it takes the middle of that bar.
-	property string osdScreen: ""
+	// True while an inline-bar OSD is up across displays, taking the middle of each bar.
+	property bool osdShown: false
 	// The screen whose bar is back over a fullscreen window (hyprland/binds.lua), until left.
 	property string peekScreen: ""
 	// Live contextual shortcuts state for WhichKey (bottom-left corner card).

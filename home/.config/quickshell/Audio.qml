@@ -278,6 +278,7 @@ Singleton {
 	// Active links (e.g. paused games) do not falsely pause MPRIS playback.
 	property var audibleExternalStreamIds: ({})
 	property var singletonState: AudioModel.createSingletonState()
+	property var playbackOsdState: AudioModel.createPlaybackOsdState()
 	property bool singletonReady: false
 
 	function setExternalStreamAudible(id: int, audible: bool): void {
@@ -295,7 +296,10 @@ Singleton {
 		}
 	}
 
-	onMprisPlayersChanged: reconcileSingletonPlayback()
+	onMprisPlayersChanged: {
+		reconcileSingletonPlayback();
+		reconcilePlaybackOsd();
+	}
 
 	function reconcileSingletonPlayback(): void {
 		var audibleExternal = (root.externalActiveStreams ?? []).filter(n => !!root.audibleExternalStreamIds[n.id]);
@@ -315,17 +319,36 @@ Singleton {
 		}
 	}
 
+	function reconcilePlaybackOsd(): void {
+		var result = AudioModel.detectPlaybackOsdStart(
+			root.playbackOsdState,
+			root.mprisPlayers,
+			Date.now(),
+			!root.singletonReady,
+			Panels.locked
+		);
+		root.playbackOsdState = result.nextState;
+		if (result.player) {
+			mediaStartOsdTimer.dbusName = result.player.dbusName;
+			mediaStartOsdTimer.restart();
+		}
+	}
+
 	Connections {
 		target: Panels
 		function onLockedChanged() {
 			if (Panels.locked) {
 				mediaOsdDelay.stop();
+				mediaStartOsdTimer.stop();
 				root.reconcileSingletonPlayback();
+				root.reconcilePlaybackOsd();
 			}
 		}
 		function onRelock() {
 			mediaOsdDelay.stop();
+			mediaStartOsdTimer.stop();
 			root.reconcileSingletonPlayback();
+			root.reconcilePlaybackOsd();
 		}
 	}
 
@@ -337,6 +360,7 @@ Singleton {
 		onTriggered: {
 			root.singletonReady = true;
 			root.reconcileSingletonPlayback();
+			root.reconcilePlaybackOsd();
 		}
 	}
 
@@ -583,11 +607,13 @@ Singleton {
 				if (modelData?.dbusName)
 					root.touchPlayer(modelData.dbusName);
 				root.reconcileSingletonPlayback();
+				root.reconcilePlaybackOsd();
 			}
 			Component.onCompleted: {
 				if (modelData?.isPlaying && modelData?.dbusName)
 					root.touchPlayer(modelData.dbusName);
 				root.reconcileSingletonPlayback();
+				root.reconcilePlaybackOsd();
 			}
 		}
 	}
@@ -797,6 +823,7 @@ Singleton {
 			return { error: "unknown media action: " + action };
 		if (!AudioModel.canRunMediaAction(norm, Panels.locked)) {
 			mediaOsdDelay.stop();
+			mediaStartOsdTimer.stop();
 			return { error: "media playback is blocked while shell is locked" };
 		}
 		var players = mprisPlayers;
@@ -818,6 +845,9 @@ Singleton {
 		var op = _mediaOps[norm];
 		if (p && op && op.ok(p)) {
 			var shownAction = op.label ? op.label(p) : norm;
+			if (shownAction !== "pause")
+				playbackOsdState = AudioModel.noteManualMediaControl(playbackOsdState, p.dbusName, Date.now());
+			mediaStartOsdTimer.stop();
 			op.run(p);
 			touchPlayer(p.dbusName);
 			if (op.delayed) {
@@ -843,6 +873,21 @@ Singleton {
 				return;
 			var p = root.mprisPlayers.find(x => x.dbusName === dbusName) ?? root.mprisPlayers[0] ?? null;
 			root.mediaTriggered(action, root.mediaLabelFor(p));
+		}
+	}
+
+	// Brief settle when playback starts outside media keys (e.g. browser/Spotify click) so
+	// trackTitle populates and sub-180 ms autoplay blips drop before showing Media OSD.
+	Timer {
+		id: mediaStartOsdTimer
+		property string dbusName: ""
+		interval: 180
+		onTriggered: {
+			if (Panels.locked || mediaOsdDelay.running)
+				return;
+			var p = root.mprisPlayers.find(x => x.dbusName === dbusName && x.isPlaying) ?? null;
+			if (p)
+				root.mediaTriggered("play", root.mediaLabelFor(p));
 		}
 	}
 

@@ -887,7 +887,7 @@ PanelWindow {
 		// The timer's time left, as the OSD draws a level; the OSD or dictation takes its place.
 		// Click twice (or right-click) to stop the timer.
 		BarCountdown {
-			wanted: Modes.timerLeft > 0 && Modes.dictation === "" && Panels.osdScreen !== bar.screenName
+			wanted: Modes.timerLeft > 0 && Modes.dictation === "" && !Panels.osdShown
 			barBottom: bar.bottom
 			secondsLeft: Modes.timerLeft
 			total: Modes.timerEnd - Modes.timerStart
@@ -907,7 +907,7 @@ PanelWindow {
 		readonly property bool nowInCenter: Modes.nowText !== "" && Modes.timerLeft === 0 && Modes.dictation === ""
 		readonly property bool focusInCenter: Modes.focusLeft > 0 && Modes.timerLeft === 0 && Modes.dictation === ""
 		BarCountdown {
-			wanted: strip.focusInCenter && !strip.nowInCenter && Panels.osdScreen !== bar.screenName
+			wanted: strip.focusInCenter && !strip.nowInCenter && !Panels.osdShown
 			barBottom: bar.bottom
 			secondsLeft: Modes.focusLeft
 			total: (Modes.focusUntil - Modes.focusFrom) / 1000
@@ -929,7 +929,7 @@ PanelWindow {
 			}
 
 			anchors.centerIn: parent
-			shown: strip.nowInCenter && Panels.osdScreen !== bar.screenName
+			shown: strip.nowInCenter && !Panels.osdShown
 			custom: true
 			inset: 10
 			isActive: Panels.active === "actions" && Panels.mode === "focus"
