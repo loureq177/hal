@@ -54,7 +54,7 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("cloud", (), "hal cloud [list|add|remove] [ARGS...]", "Manage rclone cloud drives"),
     CmdSpec("sys", (), "hal sys [info|battery|updates|reload] [TARGET]", "System info, updates & reloads"),
     CmdSpec("reload", ("r",), "hal reload [quickshell|hyprland|all]", "Reload Quickshell, Hyprland, or both"),
-    CmdSpec("power", (), "hal power [status|cancel|lock|screensaver|suspend|logout|reboot|poweroff] [--confirm] [--when-done] [--no-lock]", "Session, deferred power & sleep blockers"),
+    CmdSpec("power", (), "hal power [status|cancel|lock|suspend|logout|reboot|poweroff] [--confirm] [--when-done] [--no-lock]", "Session, deferred power & sleep blockers"),
     CmdSpec("run", (), "hal run [--who NAME] [--why REASON] -- <CMD...>", "Run a command while holding a sleep inhibitor"),
     CmdSpec("update", ("sysupdate",), "hal update [--self]", "Update hal, Arch, Flatpak, firmware, Neovim, uv & zsh"),
     CmdSpec("clean", ("sysclean",), "hal clean [--auto]", "Clean caches, orphans, logs, clipboard & trash"),

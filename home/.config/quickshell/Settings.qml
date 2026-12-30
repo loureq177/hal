@@ -44,7 +44,7 @@ Singleton {
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
 		{ key: "mouse", label: "Mouse & touchpad", icon: "mouse", desc: "Pointer speed, acceleration, scrolling and touchpad", subs: ["Mouse", "Touchpad", "Pointer"] },
-		{ key: "idle", label: "Idle & sleep", icon: "hourglass", keywords: "battery power profile suspend lock screensaver", desc: "Screensaver, lock, screen off, sleep timeouts, power profile and battery care", subs: ["Screensaver", "Timeouts", "Power", "Battery"] },
+		{ key: "idle", label: "Idle & sleep", icon: "hourglass", keywords: "battery power profile suspend lock screensaver", desc: "Lock screen, screen off, sleep timeouts, power profile and battery care", subs: ["Lock screen", "Timeouts", "Power", "Battery"] },
 		{ key: "advanced", label: "Advanced", icon: "code", keywords: "hyprland options", desc: "Theme colors and every Hyprland option" }
 	]
 
@@ -727,25 +727,13 @@ Singleton {
 	}]
 
 	readonly property var idleEntries: [
-		_prefEntry("screensaverEnabled", "idle", "Screensaver", "Enabled",
-			"Use the generative screensaver when idle and on the lock screen (plain dark lock screen when off)", "terminal",
-			{ name: "Screensaver", keywords: "screensaver idle lock topo animation" })
-	].concat(Battery.present ? [
-		_prefEntry("screensaverOnBattery", "idle", "Screensaver", "Run on battery",
-			"Also start the idle screensaver while on battery (locked screens turn off after 15 s on battery, 5 min on AC)", "battery-medium",
-			{ name: "Screensaver on battery", keywords: "screensaver battery unplugged idle power" })
-	] : [], [
-		_prefEntry("screensaverClock", "idle", "Screensaver", "Clock",
-			"Show a minimal clock in the bottom corner of the screensaver and lock screen", "clock",
-			{ name: "Screensaver clock", keywords: "screensaver clock lock time" }),
-		{
-			id: "screensaver:preview", source: "screensaver", name: "Preview screensaver",
-			section: "idle", sub: "Screensaver",
-			label: "Preview", desc: "Launch the screensaver now (press any key or move to wake)",
-			keywords: "screensaver preview test launch", kind: "enum", stepless: true, value: "", valueText: "Launch", icon: "eye"
-		}
-	]).concat([
-		["screensaver_after", "Start after", "terminal", "Screensaver"],
+		_prefEntry("screensaverEnabled", "idle", "Lock screen", "Animated backdrop",
+			"Use the generative topographic canvas on the lock screen (plain dark lock screen when off)", "terminal",
+			{ name: "Lock screen backdrop", keywords: "screensaver idle lock topo animation backdrop" }),
+		_prefEntry("screensaverClock", "idle", "Lock screen", "Clock",
+			"Show a minimal clock in the bottom corner of the lock screen", "clock",
+			{ name: "Lock screen clock", keywords: "screensaver clock lock time" })
+	].concat([
 		["lock_after", "Lock the screen after", "lock", "Timeouts"],
 		["screen_off_after", "Turn the screen off after", "monitor", "Timeouts"],
 		["sleep_battery_after", "Sleep on battery after", "battery-medium", "Timeouts"],

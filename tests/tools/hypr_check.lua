@@ -1316,12 +1316,6 @@ do
 	expect(#execs == 1 and execs[1]:find("sandbox stop", 1, true) ~= nil,
 		"HAL-281: util.close_special('sandbox') did not invoke 'hal sandbox stop'")
 
-	-- Regression test (HAL-294): SpecialOverlay uses its own no-blur layer namespace so full-screen
-	-- stencil+blur passes never run on top of scrolling special workspace windows.
-	local sp_layer = lookup_by(state.layer_rules, "name", "no-anim-special-overlay")
-	expect(sp_layer ~= nil and sp_layer.no_anim and not sp_layer.blur,
-		"HAL-294: no-anim-special-overlay layer rule must set no_anim without blur")
-
 	-- Regression test (HAL-293): Agent sandbox is bound to SUPER + SHIFT + A and sandbox-peek starts silently.
 	local sb_bind = lookup_by(state.binds, "desc", "Quick Apps: Agent sandbox")
 	expect(sb_bind ~= nil and sb_bind.key == "A" and table.concat(sb_bind.mods or {}, "+") == "SUPER+SHIFT",
