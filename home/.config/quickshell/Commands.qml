@@ -296,12 +296,15 @@ Singleton {
 		{ id: "ocr", group: "capture", name: "OCR", desc: "Copies text from the screen", icon: "scan-text", run: () => afterClose([libexec + "ocr"]) },
 
 		{ id: "dnd", group: "modes", name: "Focus", desc: Modes.focusUntil > 0 ? () => Modes.timerText(Modes.focusLeft) + " left" : "Silences notifications", icon: "bell-off", active: Modes.focus, tint: Theme.warning, keywords: "dnd do not disturb silence", query: Modes.focus ? "" : "/focus ", queryOptional: true, argument: Modes.focus ? "" : "duration", hint: "25, 1h 30, 90s", run: () => { Modes.focus = !Modes.focus; } },
+		{ id: "now", group: "modes", name: "Now", desc: Modes.nowText !== "" ? () => Modes.nowText : "Pin your current goal in the top bar", icon: "target", keywords: "goal intent task focus anchor", query: "/now ", argument: "goal", hint: "Pay bills", run: () => open("actions", "focus") },
 		{ id: "nightlight", group: "modes", name: "Warm light", desc: "Turns on at " + Modes.nightStart, icon: "moon", active: Modes.nightLight, tint: Theme.warning, keywords: "night light blue light warmth redshift", run: () => Modes.toggleNightLight() },
 		Modes.timerActive
 			? { id: "timer", group: "modes", name: "Stop timer", desc: () => Modes.timerText(Modes.timerLeft) + " left", icon: "timer", keywords: "countdown alarm", run: () => script("timer stop") }
 			: { id: "timer", group: "modes", name: "Timer", icon: "timer", keywords: "countdown alarm", query: "/timer ", argument: "duration", hint: "25, 1h 30, 90s", run: () => script("timer") },
 		{ id: "awake", group: "modes", name: "Keep awake", icon: "coffee", active: Modes.awake, keywords: "caffeine", run: () => script("awake-toggle") }
-	].concat(Modes.batteryCareSupported ? [
+	].concat(Modes.nowText !== "" ? [
+		{ id: "now-done", group: "modes", name: "Done", desc: () => Modes.nowText, icon: "check", tint: Theme.accentGreen, keywords: "complete finish goal now", run: () => { Modes.doneNow(false); return open("actions", "focus"); } }
+	] : [], Modes.batteryCareSupported ? [
 		{ id: "batterycare", group: "modes", name: "Battery care", desc: "Stops charging short of full to preserve battery health", icon: "battery-medium", active: Modes.batteryCare, tint: Theme.accentGreen, keywords: "battery charge limit threshold conservation care", run: () => script("battery-care") }
 	] : [], Settings.powerProfiles.length > 1 ? [
 		{ id: "power-profile", group: "modes", name: "Cycle power profile", desc: () => Settings.powerProfileLabel, icon: "gauge", keywords: "power profile performance balanced saver battery cpu tdp", run: () => Settings.cyclePowerProfile() }
