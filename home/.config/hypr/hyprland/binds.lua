@@ -42,8 +42,21 @@ do
 	bind("SUPER + V", "Clipboard", panel("launcher-clipboard"))
 	bind("SUPER + slash", "Shortcuts", panel("launcher-keys"))
 	-- Hold Super without another key: peeks live panel shortcuts or top-level Super chords.
+	-- Non-consuming modifier binds switch the live WhichKey card to Super+Shift / Ctrl / Alt.
 	for _, key in ipairs({ "Super_L", "Super_R" }) do
 		hl.bind(key, panel("whichkey-hold"), { long_press = true, non_consuming = true })
+	end
+	for _, m in ipairs({
+		{ mod = "SHIFT", keys = { "Shift_L", "Shift_R" }, mod_act = panel("whichkey-shift"), hold_act = panel("whichkey-hold-shift") },
+		{ mod = "CTRL", keys = { "Control_L", "Control_R" }, mod_act = panel("whichkey-ctrl"), hold_act = panel("whichkey-hold-ctrl") },
+		{ mod = "ALT", keys = { "Alt_L", "Alt_R" }, mod_act = panel("whichkey-alt"), hold_act = panel("whichkey-hold-alt") },
+	}) do
+		for _, key in ipairs(m.keys) do
+			hl.bind("SUPER + " .. key, m.mod_act, { non_consuming = true })
+		end
+		for _, key in ipairs({ "Super_L", "Super_R" }) do
+			hl.bind(m.mod .. " + " .. key, m.hold_act, { long_press = true, non_consuming = true })
+		end
 	end
 end
 
