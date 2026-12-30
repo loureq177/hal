@@ -1,0 +1,2 @@
+# Isolate interactive read/sync latency on NVMe under heavy background writes.
+ACTION=="add|change", KERNEL=="nvme[0-9]n[0-9]", ATTR{queue/scheduler}="kyber"
