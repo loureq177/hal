@@ -1,4 +1,5 @@
 import array
+import io
 import json
 import math
 import os
@@ -238,5 +239,16 @@ class TestAgentSandbox(unittest.TestCase):
         self.assertEqual(treble_bands.index(max(treble_bands)), 7)
         self.assertGreater(bass_bands[1], 0.5)
         self.assertGreater(treble_bands[7], 0.5)
+        # Regression (HAL-347): pw-cat accepts -P/--properties + --raw, never --stream-properties,
+        # and main() must surface non-zero pw-cat startup failures instead of exiting 0 silently.
+        self.assertIn("--raw", spec.PW_CAT_CMD)
+        self.assertIn("-P", spec.PW_CAT_CMD)
+        self.assertNotIn("--stream-properties", spec.PW_CAT_CMD)
+        fake_proc = mock.Mock()
+        fake_proc.stdout = io.BytesIO(b"")
+        fake_proc.poll.return_value = 1
+        fake_proc.returncode = 1
+        with mock.patch.object(spec.subprocess, "Popen", return_value=fake_proc):
+            self.assertEqual(spec.main(), 1)
 
 
