@@ -304,6 +304,119 @@ class TestApplyApps(unittest.TestCase):
         self.assertIn("--app=https://app.example.com/", fb["exec"])
         self.assertEqual(fb["class"], r"chrome-app\.example\.com__-Default")
 
+    def test_set_webapp_browser_and_dump_roundtrip(self):
+        self.apps.save({"browser": "ardia", "special": []})
+
+        dump = json.loads(self._apply_ok("--dump").stdout)
+        self.assertEqual(dump["webapp_browser"], "")
+        self.assertIn({"id": "chromium", "name": "Chromium"}, dump["webappBrowsers"])
+        self.assertNotIn("firefox", [b["id"] for b in dump["webappBrowsers"]])
+
+        self._apply_ok("--no-reload", "--set-webapp-browser", "chromium")
+        self.assertEqual(self._read_toml()["webapp_browser"], "chromium")
+        self.assertEqual(json.loads(self._apply_ok("--dump").stdout)["webapp_browser"], "chromium")
+
+        # Unknown and non-webapp browser IDs fail without modifying apps.toml.
+        orig = (self.cfg / "apps/apps.toml").read_text(encoding="utf-8")
+        self.assertNotEqual(self.run_apply_apps("--no-reload", "--set-webapp-browser", "no-such-browser").returncode, 0)
+        self.assertNotEqual(self.run_apply_apps("--no-reload", "--set-webapp-browser", "firefox").returncode, 0)
+        self.assertEqual((self.cfg / "apps/apps.toml").read_text(encoding="utf-8"), orig)
+
+        # Clearing with "none" or "" removes webapp_browser from apps.toml.
+        self._apply_ok("--no-reload", "--set-webapp-browser", "none")
+        self.assertNotIn("webapp_browser", self._read_toml())
+        self.assertEqual(json.loads(self._apply_ok("--dump").stdout)["webapp_browser"], "")
+
+        self._apply_ok("--no-reload", "--set-webapp-browser", "chromium")
+        self._apply_ok("--no-reload", "--set-webapp-browser", "")
+        self.assertNotIn("webapp_browser", self._read_toml())
+
+    def test_webapp_browser_rewrites_webapps_at_render_time_only(self):
+        data_dir = self.tmp / "data"
+        apps_dir = data_dir / "applications"
+        apps_dir.mkdir(parents=True)
+        prof_dir = self.tmp / "browser-prof"
+        ldb_dir = prof_dir / "Default/Sync Data/LevelDB"
+        ldb_dir.mkdir(parents=True)
+        app_id = "agimnkijcaahngcdmfeangaknmldooml"
+        (ldb_dir / "000001.log").write_bytes(
+            b"\x00\x01web_apps-dt-" + app_id.encode() + b"\x8c\x19\n%https://www.youtube.com/?feature=ytca\x12\x07YouTube"
+        )
+        desktop_id = f"chrome-{app_id}-Default"
+        (apps_dir / f"{desktop_id}.desktop").write_text(
+            f"[Desktop Entry]\nName=YouTube\n"
+            f"Exec=/usr/lib/some-browser/browser --user-data-dir={prof_dir} --profile-directory=Default --app-id={app_id}\n"
+            f"StartupWMClass={desktop_id}\n",
+            encoding="utf-8",
+        )
+        self.apps.save(
+            {
+                "browser": "ardia",
+                "special": [
+                    {"name": "files", "key": "F", "title": "Files", "app": "Nautilus", "exec": "nautilus --new-window", "class": "org.gnome.Nautilus"},
+                    {"name": "music", "key": "S", "title": "Music", "app": "Spotify", "exec": "spotify", "class": "spotify"},
+                    {"name": "linear", "key": "I", "title": "Linear", "app": "Linear", "exec": "other-browser --app=https://linear.app", "class": r"chrome-linear\.app__-Work"},
+                    {
+                        "name": "youtube",
+                        "key": "Y",
+                        "title": "YouTube",
+                        "app": "YouTube",
+                        "desktop": desktop_id,
+                        "exec": f"/usr/lib/some-browser/browser --user-data-dir={prof_dir} --profile-directory=Default --app-id={app_id}",
+                        "class": desktop_id,
+                    },
+                ],
+            }
+        )
+
+        self._apply_ok("--no-reload", "--set-webapp-browser", "chromium", data_dir=data_dir)
+
+        # Original special entries in apps.toml stay untouched.
+        toml_by_name = {s["name"]: s for s in self._read_toml()["special"]}
+        self.assertEqual(toml_by_name["linear"]["exec"], "other-browser --app=https://linear.app")
+        self.assertIn(f"--app-id={app_id}", toml_by_name["youtube"]["exec"])
+
+        # Rendered apps.json and apps.lua rewrite only browser webapps.
+        json_by_name = {s["name"]: s for s in self._read_json()["specials"]}
+        self.assertEqual(json_by_name["activity"]["exe"], "ghostty +new-window -e btop")
+        self.assertEqual(json_by_name["files"]["exe"], "nautilus --new-window")
+        self.assertEqual(json_by_name["music"]["exe"], "spotify")
+
+        for name, expected_url in (
+            ("linear", "--app=https://linear.app"),
+            ("youtube", "--app=https://www.youtube.com/?feature=ytca"),
+        ):
+            exe = json_by_name[name]["exe"]
+            self.assertTrue(exe.startswith("chromium "), exe)
+            self.assertIn("--ozone-platform=wayland", exe)
+            self.assertIn("--no-first-run", exe)
+            self.assertIn("--no-default-browser-check", exe)
+            self.assertIn(expected_url, exe)
+            self.assertNotIn("--app-id=", exe)
+
+        lua = (self.cfg / "apps/apps.lua").read_text(encoding="utf-8")
+        self.assertIn(r'class = "chrome-linear\\.app__-Default"', lua)
+        self.assertIn(r'class = "chrome-www\\.youtube\\.com__-Default"', lua)
+        self.assertIn('class = "org.gnome.Nautilus"', lua)
+        self.assertIn('class = "spotify"', lua)
+        if shutil.which("luac"):
+            self.assertEqual(subprocess.run(["luac", "-p", str(self.cfg / "apps/apps.lua")], capture_output=True).returncode, 0)
+
+        # Clearing webapp_browser restores the original special exec on render.
+        self._apply_ok("--no-reload", "--set-webapp-browser", "none", data_dir=data_dir)
+        restored = {s["name"]: s for s in self._read_json()["specials"]}
+        self.assertEqual(restored["linear"]["exe"], "other-browser --app=https://linear.app")
+
+    def test_packages_includes_and_deduplicates_webapp_browser(self):
+        self.apps.save({"browser": "ardia", "webapp_browser": "chromium", "special": []})
+        lines = self._apply_ok("--packages").stdout.splitlines()
+        self.assertIn("pkgbuild ardia-browser", lines)
+        self.assertIn("pacman chromium", lines)
+
+        self.apps.save({"browser": "chromium", "webapp_browser": "chromium", "special": []})
+        dedup = self._apply_ok("--packages").stdout.splitlines()
+        self.assertEqual(dedup.count("pacman chromium"), 1)
+
 
 def require_or_skip(test: unittest.TestCase, reason: str) -> None:
     if os.environ.get("HAL_REQUIRE_ALL_TOOLS") == "1":
