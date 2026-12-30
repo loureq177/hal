@@ -22,8 +22,8 @@ from hal import HalError, ipc, system
 
 DEFAULT_MONITORS = "1920x1080"
 DEFAULT_THEME = "catppuccin"
-DEFAULT_WALLPAPER = "dark-waters.jpg"
-FALLBACK_WALLPAPER = "hyprland.webp"
+DEFAULT_WALLPAPER = ""
+FALLBACK_WALLPAPER = "catppuccin.webp"
 READY_TIMEOUT_SEC = 15.0
 PEEK_MAP_TIMEOUT_SEC = 4.0
 MARKER_NAME = "hal_sandbox"
@@ -331,7 +331,6 @@ def _seed_configs(repo: Path, paths: SandboxPaths, wallpaper: str, theme: str | 
     _link_dir_entries(repo_cfg / "hypr", paths.config / "hypr", skip={"local.lua", "settings.lua", "displays.lua"})
     (paths.config / "hypr/settings.lua").write_text('return { ["misc:disable_watchdog_warning"] = true }\n', encoding="utf-8")
     _link_dir_entries(repo_cfg / "quickshell", paths.config / "quickshell", skip={"prefs.json", "ui.json"})
-    shutil.copy2(repo_cfg / "quickshell/ui.json", paths.config / "quickshell/ui.json")
     (paths.config / "quickshell/prefs.json").write_text('{"barPosition": "top"}\n', encoding="utf-8")
     shutil.copytree(repo_cfg / "ui", paths.config / "ui")
 
@@ -341,19 +340,47 @@ def _seed_configs(repo: Path, paths: SandboxPaths, wallpaper: str, theme: str | 
     base_env = _base_env(paths)
     if (apply_apps := repo_home / ".local/libexec/hal/apply-apps").is_file():
         subprocess.run([str(apply_apps)], env=base_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    if theme and (apply_ui := repo_home / ".local/libexec/hal/apply-ui").is_file():
-        res = subprocess.run([str(apply_ui), f"--set=theme.name={theme}", "--no-reload"], env=base_env, capture_output=True, text=True, check=False)
+    if (apply_ui := repo_home / ".local/libexec/hal/apply-ui").is_file():
+        argv = [str(apply_ui), "--no-reload"]
+        if theme:
+            argv.insert(1, f"--set=theme.name={theme}")
+        res = subprocess.run(argv, env=base_env, capture_output=True, text=True, check=False)
         if res.returncode != 0:
-            raise HalError(f"failed to apply sandbox theme '{theme}': {(res.stderr or res.stdout or '').strip() or f'exit {res.returncode}'}")
+            raise HalError(f"failed to apply sandbox theme '{theme or 'default'}': {(res.stderr or res.stdout or '').strip() or f'exit {res.returncode}'}")
 
-    _seed_wallpaper(paths, wallpaper)
+    _seed_wallpaper(paths, wallpaper, theme)
 
 
-def _seed_wallpaper(paths: SandboxPaths, wallpaper: str) -> None:
-    if not wallpaper or wallpaper.lower() == "none":
+def _theme_wallpaper_stem(config_dir: Path, theme: str | None) -> str:
+    if not theme:
+        return ""
+    try:
+        import tomllib
+
+        data = tomllib.loads((config_dir / "ui/themes" / f"{theme}.toml").read_text(encoding="utf-8"))
+        return str(data.get("wallpaper") or "")
+    except (OSError, ValueError):
+        return ""
+
+
+def _resolve_wallpaper(wp_dir: Path, name: str) -> Path:
+    if name:
+        direct = wp_dir / name
+        if direct.is_file():
+            return direct
+        for ext in (".webp", ".jpg", ".jpeg", ".png"):
+            cand = wp_dir / f"{name}{ext}"
+            if cand.is_file():
+                return cand
+    return wp_dir / FALLBACK_WALLPAPER
+
+
+def _seed_wallpaper(paths: SandboxPaths, wallpaper: str, theme: str | None = None) -> None:
+    if wallpaper and wallpaper.lower() == "none":
         return
     wp_dir = paths.config / "hypr/wallpapers"
-    wp_path = wp_dir / wallpaper if (wp_dir / wallpaper).is_file() else wp_dir / FALLBACK_WALLPAPER
+    wanted = wallpaper or _theme_wallpaper_stem(paths.config, theme)
+    wp_path = _resolve_wallpaper(wp_dir, wanted)
     if wp_path.is_file():
         wp_cache = paths.cache / "wallpaper"
         wp_cache.mkdir(parents=True, exist_ok=True)
@@ -692,7 +719,7 @@ def _parse_subargs(prog: str, specs: tuple[tuple[str, dict[str, Any]], ...], res
 _START_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("--monitors", {"default": DEFAULT_MONITORS, "help": "Comma-separated WxH[@Hz][@scale] virtual monitors"}),
     ("--repo", {"default": None, "help": "Path to hal checkout (defaults to current install)"}),
-    ("--wallpaper", {"default": DEFAULT_WALLPAPER, "help": "Bundled wallpaper filename or 'none'"}),
+    ("--wallpaper", {"default": DEFAULT_WALLPAPER, "help": "Bundled wallpaper filename/stem, 'none', or empty for theme default"}),
     ("--theme", {"default": DEFAULT_THEME, "help": f"Theme name to apply inside the sandbox (default: {DEFAULT_THEME})"}),
     ("--no-shell", {"action": "store_true", "help": "Start isolated Hyprland without Quickshell"}),
     ("--no-peek", {"action": "store_true", "help": "Skip pre-warming the hidden host peek viewer"}),

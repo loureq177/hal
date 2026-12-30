@@ -58,6 +58,14 @@ Singleton {
 	// Asked once per plug-in / battery-care-off cycle when charging past 80%.
 	property bool carePrompted: false
 
+	// Discovered sysfs online files for system Mains/USB* supplies; probed once on startup
+	// and on add/remove uevents so steady-state reads use FileView with zero shell forks.
+	property var chargerPaths: []
+	property var chargerStates: ({})
+	property bool suppliesDiscovered: false
+	property string rawKernelStatus: ""
+	signal reloadChargers()
+
 	// Safety-net fallback poll; udevadm monitor below handles kernel uevents immediately.
 	Timer {
 		interval: 30000
@@ -77,7 +85,10 @@ Singleton {
 				if (!line.includes("/power_supply/"))
 					return;
 				root.powerSupplyChanged();
-				root.probePower();
+				if (/\b(?:add|remove)\b/.test(line))
+					root.discoverSupplies();
+				else
+					root.probePower();
 			}
 		}
 		onExited: uRestart.start()
@@ -103,38 +114,117 @@ Singleton {
 		onTriggered: root.emitLowWarning()
 	}
 
+	function applyPowerSample(online: bool, statusText: string): void {
+		if (!root.present)
+			return;
+		var next = BatteryModel.stepUnplugSettle(
+			root.chargerOnline, online, statusText, root.unplugSettling
+		);
+		// Order updates so derived status/onBattery never flicker through an intermediate state.
+		if (online) {
+			root.chargerOnline = true;
+			root.unplugSettling = false;
+			root.kernelStatus = statusText;
+		} else {
+			root.unplugSettling = next.settling;
+			root.kernelStatus = statusText;
+			root.chargerOnline = false;
+		}
+		if (next.timer === "restart")
+			unplugSettle.restart();
+		else if (next.timer === "stop")
+			unplugSettle.stop();
+	}
+
+	function _commitFiles(): void {
+		var online = false;
+		for (var i = 0; i < root.chargerPaths.length; i++) {
+			var p = root.chargerPaths[i];
+			if (!(p in root.chargerStates))
+				return;
+			if (root.chargerStates[p])
+				online = true;
+		}
+		root.applyPowerSample(online, root.rawKernelStatus);
+	}
+
+	FileView {
+		id: statusFile
+		path: root.present && root.device?.nativePath ? "/sys/class/power_supply/" + root.device.nativePath + "/status" : ""
+		printErrors: false
+		onLoaded: {
+			root.rawKernelStatus = this.text().trim();
+			root._commitFiles();
+		}
+	}
+
+	Instantiator {
+		id: chargerFiles
+		model: root.present ? root.chargerPaths : []
+		delegate: QtObject {
+			required property string modelData
+			property FileView file: FileView {
+				path: modelData
+				printErrors: false
+				onLoaded: {
+					var states = Object.assign({}, root.chargerStates);
+					states[modelData] = this.text().trim() === "1";
+					root.chargerStates = states;
+					root._commitFiles();
+				}
+				onLoadFailed: {
+					var states = Object.assign({}, root.chargerStates);
+					states[modelData] = false;
+					root.chargerStates = states;
+					root._commitFiles();
+				}
+			}
+			property Connections conn: Connections {
+				target: root
+				function onReloadChargers() {
+					file.reload();
+				}
+			}
+		}
+	}
+
 	CommandRunner {
-		id: powerProbe
+		id: supplyDiscovery
 		mode: "latest"
 		onFinished: (code, out) => {
 			if (code !== 0 || !root.present)
 				return;
-			var sample = BatteryModel.parseProbe(out);
-			var next = BatteryModel.stepUnplugSettle(
-				root.chargerOnline, sample.chargerOnline, sample.kernelStatus, root.unplugSettling
-			);
-			// Order updates so derived status/onBattery never flicker through an intermediate state.
-			if (sample.chargerOnline) {
-				root.chargerOnline = true;
-				root.unplugSettling = false;
-				root.kernelStatus = sample.kernelStatus;
-			} else {
-				root.unplugSettling = next.settling;
-				root.kernelStatus = sample.kernelStatus;
-				root.chargerOnline = false;
+			root.suppliesDiscovered = true;
+			var paths = out.split("\n").map(s => s.trim()).filter(s => s !== "");
+			var same = paths.length === root.chargerPaths.length
+				&& paths.every((p, i) => p === root.chargerPaths[i]);
+			if (same) {
+				if (statusFile.path !== "")
+					statusFile.reload();
+				if (paths.length === 0)
+					root._commitFiles();
+				else
+					root.reloadChargers();
+				return;
 			}
-			if (next.timer === "restart")
-				unplugSettle.restart();
-			else if (next.timer === "stop")
-				unplugSettle.stop();
+			var nextStates = {};
+			for (var i = 0; i < paths.length; i++) {
+				if (paths[i] in root.chargerStates)
+					nextStates[paths[i]] = root.chargerStates[paths[i]];
+			}
+			root.chargerStates = nextStates;
+			root.chargerPaths = paths;
+			if (statusFile.path !== "")
+				statusFile.reload();
+			if (paths.length === 0)
+				root._commitFiles();
 		}
 	}
 
-	function probePower(): void {
+	function discoverSupplies(): void {
 		if (!root.present)
 			return;
 		var script =
-			'online=0\n' +
 			'for d in /sys/class/power_supply/*; do\n' +
 			'  [ -r "$d/type" ] && [ -r "$d/online" ] || continue\n' +
 			'  t=""; IFS= read -r t < "$d/type" 2>/dev/null\n' +
@@ -142,20 +232,29 @@ Singleton {
 			'    Mains|USB*)\n' +
 			'      s=""; [ -r "$d/scope" ] && IFS= read -r s < "$d/scope" 2>/dev/null\n' +
 			'      [ "$s" = "Device" ] && continue\n' +
-			'      o=""; IFS= read -r o < "$d/online" 2>/dev/null\n' +
-			'      [ "$o" = 1 ] && { online=1; break; }\n' +
+			'      printf "%s/online\\n" "$d"\n' +
 			'      ;;\n' +
 			'  esac\n' +
-			'done\n' +
-			'st=""\n' +
-			'[ -n "$1" ] && [ -r "/sys/class/power_supply/$1/status" ] && IFS= read -r st < "/sys/class/power_supply/$1/status" 2>/dev/null\n' +
-			'printf "%s\\n%s\\n" "$online" "$st"\n';
-		powerProbe.run(["sh", "-c", script, "sh", root.device ? root.device.nativePath : ""], { key: "probe" });
+			'done\n';
+		supplyDiscovery.run(["sh", "-c", script], { key: "discover" });
+	}
+
+	function probePower(): void {
+		if (!root.present)
+			return;
+		if (!root.suppliesDiscovered && !supplyDiscovery.busy) {
+			root.discoverSupplies();
+			return;
+		}
+		if (statusFile.path !== "")
+			statusFile.reload();
+		root.reloadChargers();
 	}
 
 	onDeviceChanged: {
+		root.suppliesDiscovered = false;
 		if (root.present)
-			root.probePower();
+			root.discoverSupplies();
 	}
 	onPresentChanged: root.syncLowWarning()
 	onPercentChanged: {
@@ -246,7 +345,7 @@ Singleton {
 		uRestart.stop();
 		unplugSettle.stop();
 		lowWarnTimer.stop();
-		powerProbe.cancel();
+		supplyDiscovery.cancel();
 		uevents.running = false;
 	}
 }

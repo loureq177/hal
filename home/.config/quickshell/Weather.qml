@@ -5,7 +5,7 @@ import "widgets"
 import "WeatherModel.js" as WeatherModel
 
 // Open-Meteo's forecast every 15 minutes, for the town set in the settings (Open-Meteo's
-// geocoding finds it), or automatically via nearby Wi-Fi AP geolocation (Positon / BeaconDB)
+// geocoding finds it), or automatically via nearby Wi-Fi AP geolocation (BeaconDB)
 // with IP geolocation (ipwho.is) as fallback when Wi-Fi is unavailable.
 Singleton {
 	id: root
@@ -17,7 +17,9 @@ Singleton {
 	property var forecastDays: []
 	// Where the forecast is for.
 	property string location: ""
-	// What went wrong, while there is no forecast to show instead.
+	// Timestamp (ms) of the shown forecast; used to detect stale cached weather.
+	property double updatedAt: 0
+	// What went wrong on the last fetch (cleared once fresh data arrives).
 	property string lastError: ""
 	// Failed tries in a row while there is no forecast.
 	property int retries: 0
@@ -30,13 +32,14 @@ Singleton {
 	// Open-Meteo answered curl's own User-Agent with 403 (2026-11-20); a name of its own passes.
 	readonly property var curl: ["curl", "-fsS", "-A", "weather-widget/1.0"]
 
-	function show(report, loc, keepError): void {
+	function show(report, loc, keepError, whenMs): void {
 		if (loc !== undefined)
 			location = loc;
 		current = WeatherModel.parseOpenMeteoCurrent(report);
 		hourlyForecast = WeatherModel.parseOpenMeteoHourly(report);
 		forecastDays = WeatherModel.parseOpenMeteoDaily(report, Qt.formatDate(new Date(), "yyyy-MM-dd"));
 		today = WeatherModel.parseTodayHighLow(report);
+		updatedAt = whenMs > 0 ? whenMs : Date.now();
 		if (!keepError)
 			lastError = "";
 		retries = 0;
@@ -143,7 +146,7 @@ Singleton {
 	function fetchByWifi(aps: var, keepError: bool): void {
 		var strongest = aps[0].macAddress;
 		_fetchFirst(
-			["https://api.positon.xyz/v1/geolocate?key=test", "https://api.beacondb.net/v1/geolocate"],
+			["https://api.beacondb.net/v1/geolocate"],
 			4,
 			found => {
 				var loc = found?.location;
@@ -196,8 +199,9 @@ Singleton {
 				try {
 					if (!report || !report.current || !report.hourly || !report.daily)
 						throw new Error("Unexpected forecast payload");
-					root.show(report, loc, keepError);
-					cacheStore.write({ time: Date.now(), location: root.location, report: report });
+					var now = Date.now();
+					root.show(report, loc, keepError, now);
+					cacheStore.write({ time: now, location: root.location, report: report });
 				} catch (e) {
 					root.fail("Forecast unavailable");
 				}
@@ -206,8 +210,9 @@ Singleton {
 	}
 
 	function fail(message: string): void {
-		if (!current) {
-			lastError = message;
+		lastError = message;
+		var stale = !current || (Date.now() - updatedAt > 30 * 60 * 1000);
+		if (stale) {
 			retryTimer.interval = Math.min(30000, 1000 * Math.pow(2, retries));
 			retries++;
 			retryTimer.restart();
@@ -217,7 +222,7 @@ Singleton {
 	Component.onCompleted: {
 		var kept = cacheStore.read(null);
 		if (kept && Date.now() - kept.time < 2 * 3600 * 1000)
-			show(kept.report, kept.location, false);
+			show(kept.report, kept.location, false, kept.time);
 		refresh();
 	}
 

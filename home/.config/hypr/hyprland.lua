@@ -1,6 +1,9 @@
 -- Hyprland configuration entry point: env, autostart, input, modules, and user overrides.
 -- Order matters: env & autostart before specials, binds after the rest, settings.lua last.
 
+local cfg_home = os.getenv("XDG_CONFIG_HOME") or ((os.getenv("HOME") or "") .. "/.config")
+package.path = cfg_home .. "/hypr/?.lua;" .. package.path
+
 local ui = require("ui")
 local util = require("hyprland.util")
 local apps = util.apps

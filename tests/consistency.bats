@@ -216,21 +216,25 @@ render_ui_to_tmp() {
     assert_status 0
 }
 
-@test "the files apply-ui renders from ui.toml are committed up to date" {
+@test "apply-ui renders all templates cleanly with no unexpanded tokens" {
     render_ui_to_tmp
-    local f found bad=0
-    while IFS= read -r f; do
-        found=""
-        [[ -f "$REPO/home/.config/$f" ]] && found="$REPO/home/.config/$f"
-        if [[ -z "$found" ]]; then
-            echo "apply-ui writes $f, which is not in the repo" >&2
-            bad=1
-        elif ! diff -u "$found" "$XDG_CONFIG_HOME/$f" >&2; then
-            echo "STALE: $f (run apply-ui and commit the result)" >&2
-            bad=1
-        fi
-    done < <(cd "$XDG_CONFIG_HOME" && find . -type f ! -path './ui/templates/*' ! -path './ui/ui.toml' | sed 's|^\./||')
-    [[ "$bad" -eq 0 ]]
+    python3 - "$REPO/home/.local/libexec/hal/apply-ui" "$XDG_CONFIG_HOME" <<'EOF'
+import ast, json, pathlib, re, sys
+apply_ui, cfg = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+tree = ast.parse(apply_ui.read_text(encoding="utf-8"))
+targets = ["quickshell/ui.json"]
+for node in tree.body:
+    if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "TEMPLATES" for t in node.targets):
+        targets.extend(ast.literal_eval(node.value).values())
+token_re = re.compile(r"@[a-z0-9_]+@")
+for rel in targets:
+    p = cfg / rel
+    assert p.is_file(), f"missing rendered output: {rel}"
+    txt = p.read_text(encoding="utf-8")
+    assert txt.strip(), f"empty rendered output: {rel}"
+    assert not token_re.search(txt), f"unexpanded token in {rel}"
+json.loads((cfg / "quickshell/ui.json").read_text(encoding="utf-8"))
+EOF
 }
 
 # --- stow --------------------------------------------------------------------
@@ -255,9 +259,9 @@ stow_ignored() {
 
 @test "stow links every tracked file except the ones meant to stay in the repo" {
     need stow
-    # Docs, machine-local files, and apply-ui's runtime theme files stay unlinked so
-    # switching themes or machine settings never dirties the repo.
-    local allowed='^((.*/)?README\.md|\.config/hypr/local\.lua|\.config/mimeapps\.list|\.config/ui/ui\.(toml|sh)|\.config/hypr/(ui\.lua|hyprtoolkit\.conf)|\.config/nvim/after/plugin/ui\.lua|\.config/gtk-[34]\.0/gtk\.css|\.config/qt6ct/(qt6ct\.conf|colors/ui\.conf)|\.config/ghostty/ui\.conf|\.config/quickshell/ui\.json|\.config/git/delta-ui\.conf|\.config/btop/themes/hal\.theme|\.config/vimium-c\.json)$'
+    # Docs, machine-local files, and the default ui.toml seed stay unlinked so
+    # runtime edits never dirty the repo.
+    local allowed='^((.*/)?README\.md|\.config/hypr/local\.lua|\.config/mimeapps\.list|\.config/ui/ui\.toml)$'
     local path bad=0
     while IFS= read -r path; do
         [[ -n "$path" ]] || continue
@@ -269,15 +273,12 @@ stow_ignored() {
     [[ "$bad" -eq 0 ]]
 }
 
-@test "every apply-ui rendered target is ignored by stow and cleaned in hal-update.sh" {
-    need stow
-    local ignored
-    ignored="$(stow_ignored home)"
+@test "every apply-ui rendered target is untracked in git and cleaned in hal-update.sh" {
     local target bad=0
     while IFS= read -r target; do
         [[ -n "$target" ]] || continue
-        if ! grep -qxF ".config/$target" <<<"$ignored"; then
-            echo "apply-ui target .config/$target is not ignored in .stowrc" >&2
+        if git -C "$REPO" ls-files --error-unmatch "home/.config/$target" >/dev/null 2>&1; then
+            echo "apply-ui rendered output home/.config/$target should not be tracked in git" >&2
             bad=1
         fi
         if ! grep -qF "$target" "$REPO/home/.local/lib/dotfiles/hal-update.sh"; then
@@ -412,7 +413,7 @@ listed_packages() {
 # --- misc --------------------------------------------------------------------
 
 @test "the default wallpaper that 'wallpaper init' falls back to is in the repo" {
-    [[ -s "$REPO/home/.config/hypr/wallpapers/hyprland.webp" ]]
+    [[ -s "$REPO/home/.config/hypr/wallpapers/github.webp" ]]
 }
 
 @test "example files keep their real counterparts out of git" {
