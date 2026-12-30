@@ -21,7 +21,7 @@ case "$cmd" in
 pre-dim)
     is_locked && exit 0
     if [[ "$(qs ipc call screensaver canIdle 2>/dev/null || echo no)" == "yes" ]]; then
-        brightnessctl -q -c backlight -s set 1% 2>/dev/null || true
+        brightnessctl -q -c backlight -s set 20% 2>/dev/null || true
     fi
     ;;
 start | idle-start)

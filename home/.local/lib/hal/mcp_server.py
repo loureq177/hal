@@ -11,7 +11,7 @@ from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from hal import VERSION, HalError, health, hypr, inbox, shell, system
+from hal import VERSION, HalError, health, hypr, inbox, now, shell, system
 from hal.fmt import format_alert_line
 
 MCP_INSTRUCTIONS = """\
@@ -164,6 +164,17 @@ async def hal_mode(
 ) -> Any:
     """Control desktop modes: focus/dnd, nightlight, awake, battery-care, timer, record, dictation, and debug."""
     return await _dispatch_tool(ctx, domain != "status" and action.lower() != "status", shell.op_mode, domain, action, value)
+
+
+@mcp.tool(annotations=_MUTATING)
+async def hal_now(
+    action: Literal["status", "set", "done", "clear", "add", "next", "drop", "pull"] = "status",
+    text: str = "",
+    promote_next: bool = False,
+    ctx: Context | None = None,
+) -> Any:
+    """Read or update the visible 'Now' goal anchor, Next queue, and pluggable tracker hooks."""
+    return await _dispatch_tool(ctx, action != "status", now.op_now, action, text, promote_next=promote_next)
 
 
 @mcp.tool(annotations=_MUTATING)

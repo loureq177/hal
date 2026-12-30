@@ -128,12 +128,31 @@ def serve() -> None:
         sock.close()
 
 
-def ask(path: str) -> int:
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        # Loading takes 2 s; a long recording's transcription a few more.
-        sock.settimeout(120)
+def _connect(timeout: float = 2.0) -> socket.socket | None:
+    deadline = time.monotonic() + timeout
+    while True:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
+            # Loading takes 2 s; a long recording's transcription a few more.
+            sock.settimeout(120)
             sock.connect(SOCKET)
+            return sock
+        except (FileNotFoundError, ConnectionRefusedError):
+            sock.close()
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(0.05)
+        except OSError:
+            sock.close()
+            return None
+
+
+def ask(path: str, connect_timeout: float = 2.0) -> int:
+    sock = _connect(connect_timeout)
+    if sock is None:
+        return 1
+    with sock:
+        try:
             sock.sendall((os.path.abspath(path) + "\n").encode())
             sock.shutdown(socket.SHUT_WR)
             reply = b""
