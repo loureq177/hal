@@ -52,8 +52,22 @@ local repo = arg[1]
 expect(repo and repo ~= "", "usage: hypr_check.lua REPO [--load-only | --dump-binds | --bench [budget_ms]]")
 local mode = arg[2] or ""
 
+local cfg_home = os.getenv("XDG_CONFIG_HOME") or ((os.getenv("HOME") or "") .. "/.config")
 local hypr_dir = repo .. "/home/.config/hypr"
-package.path = hypr_dir .. "/?.lua;" .. hypr_dir .. "/?/init.lua;" .. package.path
+local ui_path = cfg_home .. "/hypr/ui.lua"
+local probe = io.open(ui_path, "r")
+if probe then
+	probe:close()
+else
+	local tmp_cfg = os.tmpname()
+	os.remove(tmp_cfg)
+	os.execute(string.format(
+		"mkdir -p %q && cp -R %q %q && XDG_CONFIG_HOME=%q python3 %q --no-reload >/dev/null",
+		tmp_cfg, repo .. "/home/.config/ui", tmp_cfg .. "/ui", tmp_cfg, repo .. "/home/.local/libexec/hal/apply-ui"
+	))
+	cfg_home = tmp_cfg
+end
+package.path = cfg_home .. "/hypr/?.lua;" .. hypr_dir .. "/?.lua;" .. hypr_dir .. "/?/init.lua;" .. package.path
 
 -- Isolate XDG_RUNTIME_DIR so invoking hypr_check.lua directly never writes
 -- quickshell-lock-on-start into the live desktop session.
