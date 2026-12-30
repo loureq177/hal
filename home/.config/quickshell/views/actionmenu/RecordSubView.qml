@@ -143,7 +143,7 @@ SubViewPage {
 			event.isAutoRepeat || root.stepCamera(-1);
 		} else if (navRow === root.camDeviceRow && (key === Qt.Key_Right || key === Qt.Key_L)) {
 			event.isAutoRepeat || root.stepCamera(1);
-		} else if (key === Qt.Key_Space) {
+		} else if (key === Qt.Key_Space || key === Qt.Key_Return || key === Qt.Key_Enter) {
 			if (!event.isAutoRepeat) {
 				if (!Modes.recording && navRow === 0)
 					root.nextMode();
@@ -154,11 +154,7 @@ SubViewPage {
 				else
 					root.triggerAction();
 			}
-		} else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
-			event.isAutoRepeat || root.triggerAction();
-		} else if (ListNav.back(event)) {
-			root.backRequested();
-		} else {
+		} else if (!root.handleBackKey(event)) {
 			return;
 		}
 		event.accepted = true;
@@ -302,7 +298,6 @@ SubViewPage {
 			danger: Modes.recording
 			icon: Modes.recording ? "circle-stop" : "video"
 			text: Modes.recording ? "Stop recording" : "Start recording"
-			key: "Enter"
 			onClicked: root.triggerAction()
 
 			ListHighlight {

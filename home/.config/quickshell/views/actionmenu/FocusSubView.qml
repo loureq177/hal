@@ -97,9 +97,7 @@ SubViewPage {
 			event.isAutoRepeat || (Modes.focus = !Modes.focus);
 		} else if (event.key === Qt.Key_W || event.key === Qt.Key_D) {
 			event.isAutoRepeat || root.flip(event.key === Qt.Key_W ? "focusWallpaper" : "focusDim");
-		} else if (ListNav.back(event)) {
-			root.backRequested();
-		} else {
+		} else if (!root.handleBackKey(event)) {
 			return;
 		}
 		event.accepted = true;

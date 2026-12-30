@@ -24,6 +24,7 @@ Singleton {
 		barSpecials: true,
 		barTray: true,
 		barAudio: true,
+		autoPauseMedia: false,
 		barBluetooth: true,
 		quickActions: "network,bluetooth,nightlight,focus",
 		shortcutHints: true,
@@ -101,6 +102,7 @@ Singleton {
 			property bool barSpecials: root.defaults.barSpecials
 			property bool barTray: root.defaults.barTray
 			property bool barAudio: root.defaults.barAudio
+			property bool autoPauseMedia: root.defaults.autoPauseMedia
 			property bool barBluetooth: root.defaults.barBluetooth
 			property string quickActions: root.defaults.quickActions
 			property bool shortcutHints: root.defaults.shortcutHints

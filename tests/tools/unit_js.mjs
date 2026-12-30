@@ -1005,6 +1005,30 @@ test("AudioModel.visibleDevices hides raw mic wrapped behind echo-cancel while p
 	same(unpluggedDefault.map((d) => d.value), [ecSource.id, unpluggedMic.id]);
 });
 
+test("AudioModel.cleanDeviceLabel strips PCI/bus boilerplate and ALSA profile suffixes while preserving meaningful labels", () => {
+	for (const [raw, want] of [
+		["Built-in Audio Analog Stereo", "Built-in Audio"],
+		["Built-in Audio Digital Stereo (IEC958)", "Built-in Audio (IEC958)"],
+		["GA106 High Definition Audio Controller Digital Stereo (HDMI)", "GA106 (HDMI)"],
+		["Renoir Radeon High Definition Audio Controller Digital Stereo (HDMI 2)", "Renoir Radeon (HDMI 2)"],
+		["Navi 21/23 HDMI/DP Audio Controller Digital Stereo (HDMI)", "Navi 21/23 (HDMI)"],
+		["Family 17h/19h/1ah HD Audio Controller Analog Stereo", "HD Audio"],
+		["Family 17h (Models 10h-1fh) HD Audio Controller Analog Stereo", "HD Audio"],
+		["HD-Audio Generic Digital Stereo (HDMI)", "HDMI"],
+		["Alder Lake-P High Definition Audio Controller Speaker + Headphones", "Alder Lake-P Speaker + Headphones"],
+		["Tiger Lake-LP Smart Sound Technology Audio Controller Digital Microphone", "Tiger Lake-LP Digital Microphone"],
+		["USB Audio (0000:00:1f.3) (rev a1) Analog Mono", "USB Audio"],
+		["alsa_output.usb-Logitech_PRO_X-00.analog-stereo", "Logitech PRO X"],
+		["Built-in Mic (Noise Canceled)", "Built-in Mic (Noise Canceled)"],
+		["Sony WH-1000XM5", "Sony WH-1000XM5"],
+		["", ""],
+	]) assert.equal(AudioModel.cleanDeviceLabel(raw), want, raw);
+
+	// visibleDevices applies cleanDeviceLabel to PipeWire sink/source descriptions.
+	const hdmi = { id: 10, name: "alsa_output.pci-0000_01_00.1.hdmi-stereo", description: "GA106 High Definition Audio Controller Digital Stereo (HDMI)", audio: {}, isStream: false, isSink: true };
+	same(AudioModel.visibleDevices([hdmi], [], {}, true, 10).map((d) => d.label), ["GA106 (HDMI)"]);
+});
+
 test("SettingsModel gates performance profile on battery/degradation and cycles cleanly", () => {
 	// Laptop on battery: skips performance (matches hardware Fn+Q).
 	const onBat = SettingsModel.powerProfileOrder(true, true, false, false);
