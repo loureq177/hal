@@ -265,7 +265,7 @@ Singleton {
 	}
 
 	function open(panel: string, mode): bool {
-		Panels.open(panel, mode);
+		Panels.open(panel, mode, panel === "launcher" ? { clearQuery: true } : undefined);
 		return false;
 	}
 
