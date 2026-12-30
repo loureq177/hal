@@ -57,17 +57,17 @@ OverlayPanel {
 
 	panelName: "look"
 	autoDismiss: false
-	onBackdropPressed: closeOrBack()
+	onBackdropPressed: cancelAndClose()
 
 	readonly property string hintsTitle: ({ accent2: "Second accent", accent: "Accent", wallpaper: "Wallpaper" })[root.mode] ?? "Theme"
 	readonly property var hints: root.editingHex ? [["↵", "Apply hex"], ["Esc", "Cancel"]]
-		: [["←→ / HL", "Preview"]].concat(root.isAccent ? [["#", "Custom hex"]] : [], [["↵ / Esc", "Done"]])
+		: [["←→ / HL", "Preview"]].concat(root.isAccent ? [["#", "Custom hex"]] : [], [["↵", "Apply"], ["Esc", "Cancel"]])
 
 	Component.onDestruction: Theme.clearPreview()
 
 	onShownChanged: {
 		if (!shown) {
-			commitPending();
+			previewTimer.stop();
 			Theme.clearPreview();
 			editingHex = false;
 		}
@@ -92,9 +92,12 @@ OverlayPanel {
 		if (root.editingHex)
 			return;
 		var key = event.key;
-		if (key === Qt.Key_Escape || key === Qt.Key_Q || key === Qt.Key_Return || key === Qt.Key_Enter) {
+		if (key === Qt.Key_Escape || key === Qt.Key_Q) {
 			if (!event.isAutoRepeat)
-				root.closeOrBack();
+				root.cancelAndClose();
+		} else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
+			if (!event.isAutoRepeat)
+				root.confirmAndClose();
 		} else if (root.isAccent && key === Qt.Key_NumberSign) {
 			if (!event.isAutoRepeat)
 				root.openHexInput();
@@ -161,7 +164,6 @@ OverlayPanel {
 			commitCurrent(false);
 		} else {
 			previewTimer.restart();
-			commitTimer.restart();
 		}
 	}
 
@@ -203,7 +205,6 @@ OverlayPanel {
 		if (hex === "" || !entry)
 			return;
 		previewTimer.stop();
-		commitTimer.stop();
 		Theme.commitAccentPreview(root.accentKey, hex);
 		Settings.set(entry, hex);
 		editingHex = false;
@@ -238,7 +239,7 @@ OverlayPanel {
 	}
 
 	function commitCurrent(closeIfSame: bool): void {
-		commitTimer.stop();
+		previewTimer.stop();
 		var item = root.currentItem;
 		var entry = root.activeEntry;
 		if (!item || !entry)
@@ -246,7 +247,7 @@ OverlayPanel {
 		// Pressing Enter (or clicking) again on the already-committed item closes cleanly.
 		if (item.value === root.committedValue && Theme.previewColors === null && Theme.previewWallpaperPath === "") {
 			if (closeIfSame)
-				closeOrBack();
+				cancelAndClose();
 			return;
 		}
 		if (root.isAccent)
@@ -258,16 +259,13 @@ OverlayPanel {
 		Settings.set(entry, item.value);
 	}
 
-	function commitPending(): void {
-		var pending = commitTimer.running || previewTimer.running;
-		previewTimer.stop();
-		commitTimer.stop();
-		if (pending)
-			commitCurrent(false);
+	function confirmAndClose(): void {
+		commitCurrent(false);
+		cancelAndClose();
 	}
 
-	function closeOrBack(): void {
-		commitPending();
+	function cancelAndClose(): void {
+		previewTimer.stop();
 		Theme.clearPreview();
 		if (!Panels.goBack())
 			Panels.close("look");
@@ -277,12 +275,6 @@ OverlayPanel {
 		id: previewTimer
 		interval: 45
 		onTriggered: root.applyLivePreview()
-	}
-
-	Timer {
-		id: commitTimer
-		interval: 180
-		onTriggered: root.commitCurrent(false)
 	}
 
 	// Wheel anywhere on the open desktop flips cleanly through the ribbon or jewels.
@@ -524,8 +516,8 @@ OverlayPanel {
 						cursorShape: Qt.PointingHandCursor
 						onPressed: cardPress.restart()
 						onClicked: {
-							if (slot.isCurrent) {
-								root.closeOrBack();
+							if (slot.isCurrent && slot.isCommitted) {
+								root.cancelAndClose();
 							} else {
 								root.selectIndex(slot.index, true);
 							}
@@ -628,7 +620,7 @@ OverlayPanel {
 						anchors.bottomMargin: -6
 						hoverEnabled: true
 						cursorShape: Qt.PointingHandCursor
-						onClicked: root.closeOrBack()
+						onClicked: root.confirmAndClose()
 					}
 				}
 
@@ -641,7 +633,7 @@ OverlayPanel {
 				NavButton {
 					icon: Panels.returnTo ? "arrow-left" : "x"
 					iconSize: 13
-					onClicked: root.closeOrBack()
+					onClicked: root.cancelAndClose()
 				}
 			}
 		}
@@ -696,7 +688,7 @@ OverlayPanel {
 						anchors.fill: parent
 						hoverEnabled: true
 						cursorShape: Qt.PointingHandCursor
-						onClicked: root.editingHex ? root.commitHex() : root.closeOrBack()
+						onClicked: root.editingHex ? root.commitHex() : root.confirmAndClose()
 					}
 
 					ColumnLayout {
@@ -791,8 +783,8 @@ OverlayPanel {
 								hoverEnabled: true
 								cursorShape: Qt.PointingHandCursor
 								onClicked: {
-									if (jewelSlot.selected) {
-										root.closeOrBack();
+									if (jewelSlot.selected && jewelSlot.committed) {
+										root.cancelAndClose();
 									} else {
 										root.selectIndex(jewelSlot.index, true);
 									}
@@ -875,7 +867,7 @@ OverlayPanel {
 					buttonSize: 32
 					icon: Panels.returnTo ? "arrow-left" : "x"
 					iconSize: 15
-					onClicked: root.closeOrBack()
+					onClicked: root.cancelAndClose()
 				}
 			}
 		}

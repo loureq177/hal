@@ -1,7 +1,7 @@
 import ".."
 import QtQuick
 
-// Bottom-left monospace date & clock shared by LockScreen and Screensaver so both sit on the exact same pixel grid.
+// Bottom-left monospace date & clock rendered on LockScreen.
 Item {
 	id: root
 

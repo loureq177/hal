@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -147,16 +149,23 @@ def op_clipboard(action: str = "list", arg: str = "") -> Any:
 def op_cloud(action: str = "list", name: str = "", extra: str = "") -> Any:
     act = action.lower()
     if act == "list":
-        return {"output": _stdout_lines(ipc.run([ipc.libexec("cloud-drive")], check=True))}
-    if act == "add":
-        argv = [ipc.libexec("cloud-drive"), "add", *(a for a in (name, extra) if a)]
-        return {"action": "add", "output": ipc.run(argv, timeout=30.0, check=True).stdout.decode(errors="replace").strip()}
+        lines = _stdout_lines(ipc.run([ipc.libexec("cloud-drive")], check=True))
+        return {"mounts": lines, "output": "\n".join(lines)}
+    if act in ("add", "client"):
+        argv = [ipc.libexec("cloud-drive"), act, *(a for a in (name, extra) if a)]
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            res = subprocess.run(argv, check=False)
+            if res.returncode != 0:
+                raise HalError(f"cloud {act} failed (exit {res.returncode})", code=res.returncode)
+            return {"action": act, "ok": True}
+        out = ipc.run(argv, timeout=30.0, check=True).stdout.decode(errors="replace").strip()
+        return {"action": act, "output": out}
     if act == "remove":
         if not name:
             raise HalError("cloud remove requires mount name")
         out = ipc.run([ipc.libexec("cloud-drive"), "remove", name], check=True).stdout.decode(errors="replace").strip()
         return {"action": "remove", "name": name, "output": out}
-    raise HalError(f"unknown cloud action: {action} (expected list|add|remove)")
+    raise HalError(f"unknown cloud action: {action} (expected list|add|client|remove)")
 
 
 def op_sys(action: str = "info", target: str = "") -> Any:
@@ -264,11 +273,11 @@ def op_power(action: str, *, confirm: bool = False, when_done: bool = False, loc
         return {"pending": status.get("pending") or "", "label": status.get("label") or "", "blocked": bool(blockers), "blockers": blockers}
     if act == "cancel":
         return ipc.qs_hal("power", "cancel", "", "")
-    if act in {"lock", "screensaver"}:
+    if act == "lock":
         return ipc.qs_hal("panel", act, "", "")
     if act in DESTRUCTIVE_POWER:
         return _exec_destructive_power(act, confirm=confirm, when_done=when_done, lock=lock)
     raise HalError(
-        f"unknown power action: {action} (expected status|cancel|lock|screensaver|suspend|logout|reboot|poweroff)",
+        f"unknown power action: {action} (expected status|cancel|lock|suspend|logout|reboot|poweroff)",
         code=2,
     )

@@ -13,6 +13,14 @@ var MIC_IGNORED_RE = /^pw-record$|^quickshell|^echo[-_]cancel|^effect_input\.|lo
 var ECHO_CANCEL_NAME_RE = /^echo[-_]cancel/i;
 var ECHO_CANCEL_CAPTURE_RE = /^echo[-_]cancel[_-]?capture/i;
 
+var DEVICE_ALSA_PREFIX_RE = /^alsa_(?:output|input)\./i;
+var DEVICE_PCI_ADDR_RE = /\b(?:pci-)?[0-9a-f]{4}[_:][0-9a-f]{2}[_:][0-9a-f]{2}\.[0-9a-f]\b\.?/ig;
+var DEVICE_PCI_META_RE = /\s*\((?:rev\s+[0-9a-f]+|models?\s+[^)]+)\)/ig;
+var DEVICE_FAMILY_RE = /^Family\s+[0-9a-f]+h(?:\/[0-9a-f]+h)*\s+/i;
+var DEVICE_CONTROLLER_RE = /\b(?:(?:High Definition|HD|HDMI\/DP|Smart Sound Technology)\s+)?Audio\s+Controller\b|\bHD[- ]Audio\s+Generic\b/ig;
+var DEVICE_PROFILE_RE = /\b(?:Analog|Digital)\s+(?:Stereo|Mono|Surround(?:\s+\d+\.\d+)?)\b|\b(?:Pro Audio|(?:Mono|Stereo)\s+Fallback)\b/ig;
+var DEVICE_ALSA_SUFFIX_RE = /^(.+?)\.(?:analog|digital|mono|stereo|hdmi|iec958|surround|pro)[a-z0-9_-]*$/i;
+
 // Per-stream cube-root peak threshold (~-78 dB linear) to ignore silent WebAudio contexts and
 // faint chime decay tails, continuous audible hold before admitting unlabeled non-MPRIS streams,
 // and short silence grace bridging natural pauses between spoken words or musical beats.
@@ -385,6 +393,31 @@ function hiddenEchoCancelSourceIds(nodes, links, deviceMeta, currentId) {
 	return hidden;
 }
 
+// Strips PCI/bus addresses, controller boilerplate, and ALSA profile suffixes from PipeWire names.
+function cleanDeviceLabel(raw) {
+	var orig = String(raw || "").trim();
+	if (orig === "")
+		return "";
+	var isRawAlsa = DEVICE_ALSA_PREFIX_RE.test(orig);
+	var s = orig
+		.replace(/^alsa_(?:output|input)\.(?:usb-)?/i, "")
+		.replace(DEVICE_PCI_ADDR_RE, " ")
+		.replace(DEVICE_PCI_META_RE, "")
+		.replace(DEVICE_FAMILY_RE, "");
+	if (isRawAlsa)
+		s = s.replace(DEVICE_ALSA_SUFFIX_RE, "$1").replace(/-\d{2}$/, "").replace(/_+/g, " ");
+	var withoutProfile = s.replace(DEVICE_PROFILE_RE, " ").replace(/\s+/g, " ").trim();
+	if (withoutProfile !== "")
+		s = withoutProfile;
+	var withoutController = s.replace(DEVICE_CONTROLLER_RE, " ").replace(/\s+/g, " ").trim();
+	s = withoutController !== "" ? withoutController : s.replace(/\bController\b/ig, " ");
+	s = s.replace(/\(\s*\)/g, "").replace(/\s+/g, " ").replace(/^[\s·/.-]+|[\s·/.-]+$/g, "");
+	var unwrapped = s.match(/^\(([^()]+)\)$/);
+	if (unwrapped)
+		s = unwrapped[1].trim();
+	return s !== "" ? s : orig;
+}
+
 // Filters PipeWire nodes into selectable sinks or sources ({ label, value, icon }).
 // Hides unplugged ports unless currently selected, and hides raw sources wrapped behind an active
 // echo-cancel virtual source while keeping external inputs visible.
@@ -399,7 +432,7 @@ function visibleDevices(nodes, links, deviceMeta, sinks, currentId) {
 		var meta = metaMap[n.name];
 		return n.id === currentId || !meta || meta.available !== false;
 	}).map(n => ({
-		label: n.description || n.nickname || n.name,
+		label: cleanDeviceLabel(n.description || n.nickname || n.name),
 		value: n.id,
 		icon: (metaMap[n.name] && metaMap[n.name].icon) || (sinks ? "speaker" : "mic")
 	}));

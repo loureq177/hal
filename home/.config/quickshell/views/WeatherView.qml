@@ -57,6 +57,12 @@ Drawer {
 			width: weatherFlick.width
 			spacing: 16
 
+		ErrorBanner {
+			visible: !!Weather.current && Weather.lastError !== ""
+			width: parent.width
+			message: Weather.lastError
+		}
+
 		Item {
 			visible: !!Weather.current
 			width: parent.width

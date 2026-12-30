@@ -153,9 +153,27 @@ test("Search.calculate evaluates arithmetic, units, functions, and rejects inval
 	assert.equal(Search.calculate("(1+1)(3)"), "6");
 	assert.equal(Search.calculate("2 pi"), String(Math.round(2 * Math.PI * 1e10) / 1e10));
 	assert.equal(Search.calculate("2 * pi"), String(Math.round(2 * Math.PI * 1e10) / 1e10));
+	// Explicit '=' evaluates single values and constants; bare scientific notation evaluates directly.
+	assert.equal(Search.calculate("= 42"), "42");
+	assert.equal(Search.calculate("= -42"), "-42");
+	assert.equal(Search.calculate("= pi"), String(Math.round(Math.PI * 1e10) / 1e10));
+	assert.equal(Search.calculate("= e"), String(Math.round(Math.E * 1e10) / 1e10));
+	assert.equal(Search.calculate("1e5"), "100000");
+	assert.equal(Search.calculate("= 1e5"), "100000");
+	assert.equal(Search.calculate("1.5e-3"), "0.0015");
+	assert.equal(Search.calculate("2.5E+4"), "25000");
+	assert.equal(Search.calculate("1e5 + 500"), "100500");
+	assert.equal(Search.calculate("1e-12"), "1e-12");
+	assert.equal(Search.calculate("2e"), String(Math.round(2 * Math.E * 1e10) / 1e10));
+	assert.equal(Search.calculate("log2(8)"), "3");
 	// Rejects plain words, non-expressions, division by zero, and code injection.
 	assert.equal(Search.calculate("firefox"), null);
 	assert.equal(Search.calculate("42"), null);
+	assert.equal(Search.calculate("pi"), null);
+	assert.equal(Search.calculate("="), null);
+	assert.equal(Search.calculate("= foo"), null);
+	assert.equal(Search.calculate("= sqrt"), null);
+	assert.equal(Search.calculate("1e5e2"), null);
 	assert.equal(Search.calculate("1/0"), null);
 	assert.equal(Search.calculate("process.exit(1)"), null);
 	assert.equal(Search.calculate("1,2,3"), null);
@@ -177,6 +195,22 @@ test("Search.timerSeconds, focusSeconds, and spokenDuration parse durations cons
 
 	assert.equal(Search.spokenDuration(150), "2 min 30 s");
 	assert.equal(Search.spokenDuration(5400), "1 h 30 min");
+});
+
+test("Search.fdArgs respects .gitignore by default, enables --hidden only for dot tokens, and chains multi-word --and", () => {
+	same(Search.fdArgs([], "/home/u", [".git"]), []);
+	const plain = Search.fdArgs(["hal", "readme"], "/home/u", [".git", "node_modules"]);
+	assert.ok(plain.includes("--base-directory") && plain[plain.indexOf("--base-directory") + 1] === "/home/u");
+	assert.ok(!plain.includes("--hidden"), "default search must not pass --hidden");
+	assert.ok(!plain.includes("--no-ignore-vcs"), "file search must respect .gitignore");
+	assert.ok(plain.includes("--and=readme"), "multi-word query must chain extra words with --and=");
+	assert.equal(plain[plain.length - 2], "--");
+	assert.equal(plain[plain.length - 1], "hal");
+
+	const dotted = Search.fdArgs([".zshrc", "-local"], "/home/u", []);
+	assert.ok(dotted.includes("--hidden"), "dot-prefixed query should enable --hidden");
+	assert.ok(!dotted.includes("--no-ignore-vcs"), "dot-prefixed query must still respect .gitignore");
+	assert.ok(dotted.includes("--and=-local"), "leading-dash secondary word must stay safe with --and=");
 });
 
 // --- WeatherModel.js ---------------------------------------------------------
@@ -969,6 +1003,30 @@ test("AudioModel.visibleDevices hides raw mic wrapped behind echo-cancel while p
 	// Unplugged source stays visible if it is the current default.
 	const unpluggedDefault = AudioModel.visibleDevices([ecSource, unpluggedMic], [], meta, false, unpluggedMic.id);
 	same(unpluggedDefault.map((d) => d.value), [ecSource.id, unpluggedMic.id]);
+});
+
+test("AudioModel.cleanDeviceLabel strips PCI/bus boilerplate and ALSA profile suffixes while preserving meaningful labels", () => {
+	for (const [raw, want] of [
+		["Built-in Audio Analog Stereo", "Built-in Audio"],
+		["Built-in Audio Digital Stereo (IEC958)", "Built-in Audio (IEC958)"],
+		["GA106 High Definition Audio Controller Digital Stereo (HDMI)", "GA106 (HDMI)"],
+		["Renoir Radeon High Definition Audio Controller Digital Stereo (HDMI 2)", "Renoir Radeon (HDMI 2)"],
+		["Navi 21/23 HDMI/DP Audio Controller Digital Stereo (HDMI)", "Navi 21/23 (HDMI)"],
+		["Family 17h/19h/1ah HD Audio Controller Analog Stereo", "HD Audio"],
+		["Family 17h (Models 10h-1fh) HD Audio Controller Analog Stereo", "HD Audio"],
+		["HD-Audio Generic Digital Stereo (HDMI)", "HDMI"],
+		["Alder Lake-P High Definition Audio Controller Speaker + Headphones", "Alder Lake-P Speaker + Headphones"],
+		["Tiger Lake-LP Smart Sound Technology Audio Controller Digital Microphone", "Tiger Lake-LP Digital Microphone"],
+		["USB Audio (0000:00:1f.3) (rev a1) Analog Mono", "USB Audio"],
+		["alsa_output.usb-Logitech_PRO_X-00.analog-stereo", "Logitech PRO X"],
+		["Built-in Mic (Noise Canceled)", "Built-in Mic (Noise Canceled)"],
+		["Sony WH-1000XM5", "Sony WH-1000XM5"],
+		["", ""],
+	]) assert.equal(AudioModel.cleanDeviceLabel(raw), want, raw);
+
+	// visibleDevices applies cleanDeviceLabel to PipeWire sink/source descriptions.
+	const hdmi = { id: 10, name: "alsa_output.pci-0000_01_00.1.hdmi-stereo", description: "GA106 High Definition Audio Controller Digital Stereo (HDMI)", audio: {}, isStream: false, isSink: true };
+	same(AudioModel.visibleDevices([hdmi], [], {}, true, 10).map((d) => d.label), ["GA106 (HDMI)"]);
 });
 
 test("SettingsModel gates performance profile on battery/degradation and cycles cleanly", () => {

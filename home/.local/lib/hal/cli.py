@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from hal import VERSION, HalError, health, hooks, hypr, ipc, sandbox, shell, system
+from hal import VERSION, HalError, agents, health, hooks, hypr, inbox, ipc, now, sandbox, shell, system
 from hal.fmt import Style, print_alerts, print_result
 from hal.help import (
     COMMAND_BY_NAME,
@@ -24,7 +24,7 @@ from hal.help import (
     resolve_command,
 )
 
-_VALUE_FLAGS = {"--geom", "--monitor", "--output", "--lang", "--count", "--color"}
+_VALUE_FLAGS = {"--geom", "--monitor", "--output", "--lang", "--count", "--color", "--name", "--target"}
 _ALERT_SKIP_COMMANDS = {"health", "debug", "state", "reload", "hook"}
 
 # Declarative positional command dispatch: cmd -> (module, op_attr, arg_defaults).
@@ -80,7 +80,7 @@ def _consume_flag(argv: list[str], idx: int, parsed: ParsedArgs) -> int | None:
     if arg == "--confirm":
         parsed.confirm = True
         return 1
-    if arg in {"--clipboard", "--list", "--when-done", "--no-lock"}:
+    if arg in {"--clipboard", "--list", "--when-done", "--no-lock", "--next"}:
         parsed.options[arg[2:]] = "1"
         return 1
     if arg == "--window":
@@ -251,6 +251,18 @@ def _dispatch_eval(rest: list[str]) -> Any:
     return {"output": ipc.hypr_eval(" ".join(rest))}
 
 
+_NOW_ACTIONS = frozenset({"status", "set", "done", "clear", "add", "next", "drop", "pull"})
+
+
+def _dispatch_now(rest: list[str], options: dict[str, str]) -> Any:
+    if not rest:
+        return now.op_now("status")
+    head = rest[0].lower()
+    if head in _NOW_ACTIONS:
+        return now.op_now(head, " ".join(rest[1:]), promote_next="next" in options)
+    return now.op_now("set", " ".join(rest))
+
+
 def _dispatch(cmd: str, rest: list[str], *, confirm: bool, options: dict[str, str]) -> tuple[bool, Any]:
     if cmd in MODE_SHORTHANDS:
         return True, shell.op_mode(cmd, _arg(rest, 0, "status"), _arg(rest, 1))
@@ -261,7 +273,17 @@ def _dispatch(cmd: str, rest: list[str], *, confirm: bool, options: dict[str, st
         "audio": lambda: _dispatch_audio(rest),
         "capture": lambda: _dispatch_capture(rest, options),
         "clipboard": lambda: system.op_clipboard(_arg(rest, 0, "list"), " ".join(rest[1:]) if _arg(rest, 0) == "copy" else _arg(rest, 1)),
+        "agents": lambda: agents.op_agents(
+            _arg(rest, 0, "status"),
+            _arg(rest, 1),
+            _arg(rest, 2),
+            " ".join(rest[3:]) if _arg(rest, 0).lower() == "set" else "",
+            name=options.get("name", ""),
+            target=options.get("target", ""),
+        ),
+        "inbox": lambda: inbox.op_inbox(_arg(rest, 0, "status"), " ".join(rest[1:]) if _arg(rest, 0).lower() == "add" else _arg(rest, 1)),
         "keys": lambda: shell.op_keys(" ".join(rest)),
+        "now": lambda: _dispatch_now(rest, options),
         "power": lambda: system.op_power(_arg(rest, 0, "status"), confirm=confirm, when_done="when-done" in options, lock="no-lock" not in options),
         "lock": lambda: system.op_power("lock"),
         "eval": lambda: _dispatch_eval(rest),

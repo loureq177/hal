@@ -95,11 +95,21 @@ function M.apply_bar_gaps(ui)
 	end
 end
 
+-- Loads fresh ui.lua from XDG_CONFIG_HOME (falling back to cached require("ui") in unit tests).
+function M.load_ui()
+	local ui = M.load_table("hypr/ui.lua")
+	if type(ui.spacing) == "table" then
+		return ui
+	end
+	local ok, cached = pcall(require, "ui")
+	return ok and type(cached) == "table" and cached or nil
+end
+
 -- Live-updates bar edge cache and outer gaps when Settings flips top/bottom bar position.
 function M.set_bar_position(pos)
 	bar_is_bottom = pos == "bottom"
-	local ok, ui = pcall(require, "ui")
-	if ok and type(ui) == "table" then
+	local ui = M.load_ui()
+	if ui ~= nil then
 		M.apply_bar_gaps(ui)
 	end
 end
@@ -225,6 +235,87 @@ function M.focus_dim(on)
 			decoration = { dim_inactive = focus_dim_was[1], dim_strength = focus_dim_was[2] },
 		})
 		focus_dim_was = nil
+	end
+end
+
+-- Focus mode app/Quick-App hard distraction blocker: parks blocked windows in `special:focus-held`
+-- while Focus is active, shows an OSD notice on attempts, and restores windows when Focus ends.
+local focus_block = { active = false, apps = {} }
+local last_guard = { target = "", at = 0 }
+
+local function parse_csv(csv)
+	local out = {}
+	for tok in tostring(csv or ""):gmatch("[^,%s;]+") do
+		local low = tok:lower()
+		if low ~= "" then
+			table.insert(out, low)
+		end
+	end
+	return out
+end
+
+function M.focus_block_match(name, class_name, title)
+	if not focus_block.active or #focus_block.apps == 0 then
+		return nil
+	end
+	local lname = tostring(name or ""):lower()
+	local lclass = tostring(class_name or ""):lower()
+	local ltitle = tostring(title or ""):lower()
+	for _, tok in ipairs(focus_block.apps) do
+		local hit = (lname ~= "" and lname == tok)
+			or (lclass ~= "" and lclass:find(tok, 1, true) ~= nil)
+			or (ltitle ~= "" and ltitle:find(tok, 1, true) ~= nil)
+		if hit then
+			return lname ~= "" and lname or tok
+		end
+	end
+	return nil
+end
+
+function M.focus_block_notify(target)
+	local tok = tostring(target or "")
+	if tok == "" then
+		return
+	end
+	local now = os.time()
+	if last_guard.target == tok and now - last_guard.at < 1 then
+		return
+	end
+	last_guard.target = tok
+	last_guard.at = now
+	local home = os.getenv("HOME") or ""
+	hl.exec_cmd(string.format("%q focus blocked %q", home .. "/.local/bin/hal", tok))
+end
+
+local function restore_held_windows(force_all)
+	local active_ws = hl.get_active_workspace()
+	local target_id = active_ws and not active_ws.special and active_ws.id or 1
+	for _, w in ipairs(hl.get_windows({ workspace = "special:focus-held" }) or {}) do
+		if w.mapped and (force_all or M.focus_block_match("", w.class, w.title) == nil) then
+			hl.dispatch(hl.dsp.window.move({ workspace = target_id, window = w, follow = false }))
+		end
+	end
+end
+
+function M.focus_block_sync(active, apps_csv)
+	focus_block.active = active == true
+	focus_block.apps = parse_csv(apps_csv)
+	if not focus_block.active or #focus_block.apps == 0 then
+		restore_held_windows(true)
+		return
+	end
+	restore_held_windows(false)
+	local showing = hl.get_active_special_workspace()
+	if showing ~= nil and type(showing.name) == "string" then
+		local sp_name = (showing.name:gsub("^special:", ""))
+		if M.focus_block_match(sp_name, "", "") ~= nil then
+			hl.dispatch(hl.dsp.workspace.toggle_special(sp_name))
+		end
+	end
+	for _, w in ipairs(hl.get_windows({ mapped = true }) or {}) do
+		if w.workspace ~= nil and not w.workspace.special and M.focus_block_match("", w.class, w.title) ~= nil then
+			hl.dispatch(hl.dsp.window.move({ workspace = "special:focus-held", window = w, follow = false }))
+		end
 	end
 end
 

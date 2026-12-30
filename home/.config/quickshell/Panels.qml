@@ -10,8 +10,8 @@ Singleton {
 	id: root
 
 	// "launcher", "look", "power", "actions", "notifications", "weather", or "" with nothing open.
-	readonly property var validPanels: ["launcher", "look", "power", "actions", "notifications", "weather"]
-	readonly property var drawers: ["actions", "notifications", "weather"]
+	readonly property var validPanels: ["launcher", "look", "power", "actions", "notifications", "weather", "agents"]
+	readonly property var drawers: ["actions", "notifications", "weather", "agents"]
 	property string active: ""
 	// What it was opened on: the launcher's list, the page of Actions.
 	property string mode: ""
@@ -28,11 +28,11 @@ Singleton {
 	// Live contextual shortcuts state for WhichKey (bottom-left corner card).
 	property bool recordOverlayActive: false
 	property bool whichKeyHeld: false
+	// Active desktop modifier bits matching Keybinds.modifiers (1=SHIFT, 4=CTRL, 8=ALT).
+	property int whichKeyMods: 0
 	// Per-panel visibility override: 0 follows Prefs.values.shortcutHints, 1 pins on, -1 hides.
 	property int whichKeyOverride: 0
-	// Fullscreen terminal-style screensaver overlay across all monitors.
-	property bool screensaver: false
-	// Shared generative shader clock so multi-monitor surfaces and screensaver->lock handoff stay phase-locked.
+	// Shared generative shader clock so multi-monitor LockScreen surfaces stay phase-locked.
 	property real screensaverElapsed: 0
 	// Instant Wayland ext-session-lock-v1 screen (LockScreen.qml).
 	property bool locked: false
@@ -42,8 +42,13 @@ Singleton {
 	signal lockRefocus()
 	signal relock(bool instant)
 
-	function clearWhichKey(): void {
+	function clearWhichKeyHold(): void {
 		whichKeyHeld = false;
+		whichKeyMods = 0;
+	}
+
+	function clearWhichKey(): void {
+		clearWhichKeyHold();
 		whichKeyOverride = 0;
 	}
 
@@ -54,46 +59,22 @@ Singleton {
 	onActiveChanged: clearWhichKey()
 	onRecordOverlayActiveChanged: clearWhichKey()
 	onLockedChanged: { if (locked) clearWhichKey(); }
-	onScreensaverChanged: {
-		if (screensaver)
-			clearWhichKey();
-		if (!screensaver && !locked)
-			screensaverFadeTail.restart();
-		else
-			screensaverFadeTail.stop();
-	}
 
-	Timer {
-		id: screensaverFadeTail
-		interval: Theme.animFast + 50
-	}
-
-	// Single compositor vsync clock shared across screensaver overlays and the lock screen.
+	// Single compositor vsync clock shared across multi-monitor LockScreen surfaces.
+	readonly property bool screensaverAllowed: Prefs.values.screensaverEnabled
 	FrameAnimation {
-		running: root.screensaver
-			|| (root.locked && Prefs.values.screensaverEnabled && !root.lockDisplayOff)
-			|| screensaverFadeTail.running
+		running: root.locked && root.screensaverAllowed && !root.lockDisplayOff
 		onTriggered: root.screensaverElapsed += Math.min(frameTime, 0.05)
-	}
-
-	function startScreensaver(): void {
-		if (root.locked)
-			return;
-		root.close();
-		root.screensaver = true;
 	}
 
 	function lockScreen(instant): void {
 		if (root.locked) {
-			root.screensaver = false;
 			root.close();
 			root.relock(!!instant);
 			return;
 		}
-		var fromScreensaver = root.screensaver;
-		root.instantLock = !!instant || fromScreensaver;
+		root.instantLock = !!instant;
 		root.locked = true;
-		root.screensaver = false;
 		root.close();
 	}
 	// Adaptive shared wall clock: 1 Hz only while seconds or Focus countdown are active;
@@ -149,7 +130,6 @@ Singleton {
 	function open(name: string, newMode, opts): void {
 		if (!root.validPanels.includes(name))
 			return;
-		root.screensaver = false;
 		var p = opts ?? ({});
 		root.mode = newMode || "";
 		root.params = p;
@@ -177,10 +157,11 @@ Singleton {
 	}
 
 	function toggle(name: string, newMode): void {
-		if (root.active === name && (!newMode || newMode === root.mode))
+		var target = newMode || "";
+		if (root.active === name && (target === root.mode || (target === "" && name !== "actions")))
 			root.close();
 		else
-			root.open(name, newMode);
+			root.open(name, target);
 	}
 
 	// The window Hyprland last reported focused. A layer taking the keyboard
@@ -197,11 +178,11 @@ Singleton {
 				var moved = root.focusedWindow !== "" && addr !== root.focusedWindow;
 				root.focusedWindow = addr;
 				if (moved) {
-					root.whichKeyHeld = false;
+					root.clearWhichKeyHold();
 					root.close();
 				}
 			} else if (ev.name === "workspacev2" || ev.name === "activespecial" || ev.name === "focusedmon") {
-				root.whichKeyHeld = false;
+				root.clearWhichKeyHold();
 				root.close();
 			} else if (ev.name === "openwindow" && root.active !== "") {
 				// Hyprland withholds the focus from a window opened under a panel: the panel goes, the window gets it.
@@ -219,7 +200,7 @@ Singleton {
 
 	// What Hyprland's binds press (hl.dsp.global): `qs ipc` would start a process each time, 45 ms.
 	Variants {
-		model: ["launcher-apps", "launcher-emoji", "launcher-clipboard", "launcher-keys", "power", "lock", "actions", "actions-sound", "weather", "notifications", "bar-peek"]
+		model: ["launcher-apps", "launcher-capture", "launcher-emoji", "launcher-clipboard", "launcher-keys", "power", "lock", "actions", "actions-sound", "weather", "notifications", "bar-peek"]
 
 		GlobalShortcut {
 			required property string modelData
@@ -243,10 +224,43 @@ Singleton {
 		appid: "shell"
 		name: "whichkey-hold"
 		onPressed: {
-			if (!root.locked && !root.screensaver)
+			if (!root.locked) {
+				root.whichKeyMods = 0;
 				root.whichKeyHeld = true;
+			}
 		}
-		onReleased: root.whichKeyHeld = false
+		onReleased: root.clearWhichKeyHold()
+	}
+
+	Variants {
+		model: [
+			{ name: "whichkey-shift", bit: 1, hold: false },
+			{ name: "whichkey-ctrl", bit: 4, hold: false },
+			{ name: "whichkey-alt", bit: 8, hold: false },
+			{ name: "whichkey-hold-shift", bit: 1, hold: true },
+			{ name: "whichkey-hold-ctrl", bit: 4, hold: true },
+			{ name: "whichkey-hold-alt", bit: 8, hold: true }
+		]
+
+		GlobalShortcut {
+			required property var modelData
+			appid: "shell"
+			name: modelData.name
+			onPressed: {
+				if (!modelData.hold) {
+					root.whichKeyMods |= modelData.bit;
+				} else if (!root.locked) {
+					root.whichKeyMods = modelData.bit;
+					root.whichKeyHeld = true;
+				}
+			}
+			onReleased: {
+				if (modelData.hold)
+					root.clearWhichKeyHold();
+				else
+					root.whichKeyMods &= ~modelData.bit;
+			}
+		}
 	}
 
 	IpcHandler {
@@ -267,45 +281,6 @@ Singleton {
 
 		function status(): string {
 			return root.locked ? "locked" : "unlocked";
-		}
-	}
-
-	IpcHandler {
-		target: "screensaver"
-
-		function canIdle(): string {
-			if (root.locked || !Prefs.values.screensaverEnabled)
-				return "no";
-			if (Battery.present && Battery.onBattery && !Prefs.values.screensaverOnBattery)
-				return "no";
-			return "yes";
-		}
-
-		function start(): void {
-			root.startScreensaver();
-		}
-
-		function idleStart(): void {
-			if (canIdle() !== "yes")
-				return;
-			root.startScreensaver();
-		}
-
-		function stop(): void {
-			root.screensaver = false;
-		}
-
-		function toggle(): void {
-			if (root.locked)
-				return;
-			if (root.screensaver)
-				root.screensaver = false;
-			else
-				root.startScreensaver();
-		}
-
-		function status(): string {
-			return root.screensaver ? "active" : "inactive";
 		}
 	}
 }

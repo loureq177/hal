@@ -26,25 +26,25 @@ Singleton {
 	property var savedDisplays: ({})
 
 	// Left out: ui.toml-managed look.lua options, Xwayland (xwayland-satellite),
-	// workspaces.lua-managed swipe flag, debug:*, and per-monitor VRR in Displays.
+	// debug:*, and per-monitor VRR in Displays.
 	readonly property var notHere: [
 		"general:gaps_in", "general:gaps_out", "general:border_size",
 		"general:col.active_border", "general:col.inactive_border",
 		"decoration:rounding", "decoration:rounding_power",
 		"decoration:active_opacity", "decoration:inactive_opacity", "decoration:dim_special",
-		"decoration:shadow:color", "xwayland:enabled", "gestures:workspace_swipe_use_r", "misc:vrr"
+		"decoration:shadow:color", "xwayland:enabled", "misc:vrr"
 	]
 
 	readonly property var pages: [
 		{ key: "displays", label: "Displays", icon: "monitor", keywords: "monitors screens arrangement", desc: "Resolution, refresh rate, scale, rotation and brightness" },
 		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
-		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock focus record debug error watcher", desc: "Bar layout and position, quick actions, clock, weather, warm light, focus, recording and error watcher", subs: ["Bar", "Quick actions", "Clock", "Weather", "Warm light", "Focus", "Recording", "Error watcher"] },
-		{ key: "apps", label: "Apps", icon: "package", keywords: "default apps browser editor pdf files image video audio hidden", desc: "Default apps for links and files, and hidden launcher entries", subs: ["Default apps", "Launcher"] },
-		{ key: "quickapps", label: "Quick Apps", icon: "zap", keywords: "special workspaces scratchpad shortcuts hotkeys apps", desc: "Special workspace apps and SUPER+SHIFT shortcuts", subs: ["Configured", "Add"] },
+		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock sound audio media focus record debug error watcher", desc: "Bar layout and position, quick actions, clock, weather, sound, warm light, focus, recording and error watcher", subs: ["Bar", "Quick actions", "Clock", "Weather", "Sound", "Warm light", "Focus", "Recording", "Error watcher"] },
+		{ key: "apps", label: "Default Apps", icon: "package", keywords: "apps default handlers mime browser editor pdf files image video audio hidden", desc: "Default apps that open links and file types, plus hidden launcher entries", subs: ["Default apps", "Launcher"] },
+		{ key: "quickapps", label: "Quick Apps", icon: "zap", keywords: "special workspaces scratchpad shortcuts hotkeys apps pin", desc: "Scratchpad apps toggled anywhere with SUPER+SHIFT shortcuts", subs: ["Configured", "Add"] },
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
 		{ key: "mouse", label: "Mouse & touchpad", icon: "mouse", desc: "Pointer speed, acceleration, scrolling and touchpad", subs: ["Mouse", "Touchpad", "Pointer"] },
-		{ key: "idle", label: "Idle & sleep", icon: "hourglass", keywords: "battery power profile suspend lock screensaver", desc: "Screensaver, lock, screen off, sleep timeouts, power profile and battery care", subs: ["Screensaver", "Timeouts", "Power", "Battery"] },
+		{ key: "idle", label: "Idle & sleep", icon: "hourglass", keywords: "battery power profile suspend lock screensaver", desc: "Lock screen, screen off, sleep timeouts, power profile and battery care", subs: ["Lock screen", "Timeouts", "Power", "Battery"] },
 		{ key: "advanced", label: "Advanced", icon: "code", keywords: "hyprland options", desc: "Theme colors and every Hyprland option" }
 	]
 
@@ -94,7 +94,9 @@ Singleton {
 		"input:touchpad:clickfinger_behavior": { section: "mouse", sub: "Touchpad", label: "Two fingers to right-click", icon: "hand", desc: "A press with two fingers right-clicks, with three middle-clicks, instead of the pad's corners" },
 		"input:touchpad:scroll_factor": { section: "mouse", sub: "Touchpad", label: "Scroll speed", icon: "gauge", unit: "×", min: 0.2, max: 5, step: 0.1 },
 		"cursor:hide_on_key_press": { section: "mouse", sub: "Pointer", label: "Hide while typing", icon: "mouse-pointer-2", desc: "Back as the mouse moves" },
-		"cursor:inactive_timeout": { section: "mouse", sub: "Pointer", label: "Hide when still", icon: "clock", unit: "s", min: 0, max: 60, step: 1, desc: "Time without a move before it hides; 0 never" }
+		"cursor:inactive_timeout": { section: "mouse", sub: "Pointer", label: "Hide when still", icon: "clock", unit: "s", min: 0, max: 60, step: 1, desc: "Time without a move before it hides; 0 never" },
+		"cursor:warp_on_change_workspace": { section: "mouse", sub: "Pointer", label: "Warp on workspace change", icon: "mouse-pointer-2", desc: "Move the pointer to the last focused window when switching workspaces",
+			choices: [[0, "Off"], [1, "On"], [2, "Force"]] }
 	})
 
 	readonly property var hyprIcons: ({
@@ -450,10 +452,16 @@ Singleton {
 			}),
 			entry("weatherCity", "Weather", "Location", "A town or a city; empty finds it from the network", "map-pin",
 				{ kind: "text", emptyLabel: "Automatic", keywords: "city place forecast" }),
+			entry("autoPauseMedia", "Sound", "Auto-pause other media", "Pause playing media automatically when another app starts playback", "pause",
+				{ keywords: "sound audio media singleton pause music background" }),
 			entry("focusWallpaper", "Focus", "Plain wallpaper", "Switch to a solid dark backdrop while Focus mode is on", "bell-off",
 				{ keywords: "focus dnd background wallpaper" }),
 			entry("focusDim", "Focus", "Dim inactive windows", "Darken unfocused windows further while Focus mode is on", "contrast",
 				{ keywords: "focus dnd dim inactive" }),
+			entry("focusBlockedApps", "Focus", "Blocked apps", "Quick Apps or window names blocked during Focus (e.g. messages,discord,steam)", "shield",
+				{ kind: "text", emptyLabel: "None", keywords: "focus block distraction quick apps" }),
+			entry("focusBlockedSites", "Focus", "Blocked websites", "Domains blocked system-wide during Focus (e.g. youtube.com,reddit.com,x.com)", "shield",
+				{ kind: "text", emptyLabel: "None", keywords: "focus block websites domains hosts distraction" }),
 			entry("recordAudio", "Recording", "System audio", "Capture desktop sound by default when recording", "volume-2",
 				{ keywords: "record screen audio sound" }),
 			entry("recordMic", "Recording", "Microphone", "Capture microphone input by default when recording", "mic",
@@ -611,9 +619,11 @@ Singleton {
 		var configured = specials.map(s => {
 			var desktopIcon = s.desktop ? (DesktopEntries.byId(s.desktop)?.icon ?? "") : "";
 			var multiApp = !s.fixed && Array.isArray(s.apps) && s.apps.length > 1;
+			var rowDesc = (s.fixed ? [s.app, "fixed"]
+				: [multiApp || s.app !== s.title ? s.app : "", "Enter rebind", multiApp ? "Ctrl+E switch app" : "", "Del×2 remove"]).filter(Boolean).join(" · ");
 			return row("Configured", {
 				id: "quickapp:" + s.name, name: s.name, label: s.title,
-				desc: s.fixed ? s.app + " · fixed" : multiApp ? s.app + " · ←→ switch app" : (s.app !== s.title ? s.app : undefined),
+				desc: rowDesc,
 				keywords: "quick app special workspace shortcut " + s.name + " " + s.app.toLowerCase() + " " + s.key.toLowerCase()
 					+ (multiApp ? " " + s.apps.join(" ").toLowerCase() : ""),
 				icon: s.icon || "app-window", appIcon: desktopIcon || s.appIcon || "",
@@ -652,7 +662,7 @@ Singleton {
 			id: "quickapp:add",
 			name: "add quick app",
 			label: "Add quick app",
-			desc: "Pick an app to open in its own special workspace",
+			desc: "Pin an app to a toggleable SUPER+SHIFT scratchpad",
 			keywords: "add new quick app special workspace preset installed pwa",
 			icon: "plus",
 			value: "",
@@ -727,25 +737,13 @@ Singleton {
 	}]
 
 	readonly property var idleEntries: [
-		_prefEntry("screensaverEnabled", "idle", "Screensaver", "Enabled",
-			"Use the generative screensaver when idle and on the lock screen (plain dark lock screen when off)", "terminal",
-			{ name: "Screensaver", keywords: "screensaver idle lock topo animation" })
-	].concat(Battery.present ? [
-		_prefEntry("screensaverOnBattery", "idle", "Screensaver", "Run on battery",
-			"Also start the idle screensaver while on battery (locked screens turn off after 15 s on battery, 5 min on AC)", "battery-medium",
-			{ name: "Screensaver on battery", keywords: "screensaver battery unplugged idle power" })
-	] : [], [
-		_prefEntry("screensaverClock", "idle", "Screensaver", "Clock",
-			"Show a minimal clock in the bottom corner of the screensaver and lock screen", "clock",
-			{ name: "Screensaver clock", keywords: "screensaver clock lock time" }),
-		{
-			id: "screensaver:preview", source: "screensaver", name: "Preview screensaver",
-			section: "idle", sub: "Screensaver",
-			label: "Preview", desc: "Launch the screensaver now (press any key or move to wake)",
-			keywords: "screensaver preview test launch", kind: "enum", stepless: true, value: "", valueText: "Launch", icon: "eye"
-		}
-	]).concat([
-		["screensaver_after", "Start after", "terminal", "Screensaver"],
+		_prefEntry("screensaverEnabled", "idle", "Lock screen", "Animated backdrop",
+			"Use the generative topographic canvas on the lock screen (plain dark lock screen when off)", "terminal",
+			{ name: "Lock screen backdrop", keywords: "screensaver idle lock topo animation backdrop" }),
+		_prefEntry("screensaverClock", "idle", "Lock screen", "Clock",
+			"Show a minimal clock in the bottom corner of the lock screen", "clock",
+			{ name: "Lock screen clock", keywords: "screensaver clock lock time" })
+	].concat([
 		["lock_after", "Lock the screen after", "lock", "Timeouts"],
 		["screen_off_after", "Turn the screen off after", "monitor", "Timeouts"],
 		["sleep_battery_after", "Sleep on battery after", "battery-medium", "Timeouts"],

@@ -120,20 +120,39 @@ else
     _log_warn "Could not install FastMCP - 'hal mcp' stays unavailable until installed."
 fi
 
-# Dictation: Parakeet through onnx-asr on uv's own Python, so a system Python update leaves it
-# alone; it and the model are pinned, an update changes nothing until this file does.
-parakeet_root="${XDG_DATA_HOME:-$HOME/.local/share}/parakeet"
-_log_info "Installing dictation (onnx-asr and the speech model)..."
-uv tool install --managed-python --python 3.14 'onnx-asr[cpu]==0.12.0' --with 'onnxruntime==1.31.1' ||
-    _log_warn "Could not install onnx-asr - dictation stays off."
-hf_fetch istupakov/parakeet-tdt-0.6b-v3-onnx 8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce \
-    "$parakeet_root/parakeet-tdt-0.6b-v3-onnx" "dictation stays off until it is there." \
-    config.json vocab.txt nemo128.onnx decoder_joint-model.int8.onnx encoder-model.int8.onnx || true
-# Silero VAD trims silence before Parakeet decodes, cutting hallucinations and splitting long pauses.
-hf_fetch istupakov/silero-vad-onnx 3f6fc3744b9720716e2db68232fedb082c5d03dc \
-    "$parakeet_root/silero-vad" "dictation will run without VAD." silero_vad.onnx || true
-# The whisper.cpp model this replaced.
-rm -f "$parakeet_root/ggml-parakeet-tdt-0.6b-v3-q8_0.bin"
+# Dictation: Cohere Transcribe 2 through transcribe-cpp on uv's own Python, so a system Python
+# update leaves it alone; set DICTATION_MODEL=2b|nano to override hardware auto-selection.
+dictation_venv="${XDG_DATA_HOME:-$HOME/.local/share}/hal/dictation-venv"
+dictation_dir="${XDG_DATA_HOME:-$HOME/.local/share}/hal/dictation"
+_log_info "Installing dictation (transcribe-cpp and Cohere Transcribe 2)..."
+if uv venv --allow-existing --managed-python --python 3.14 "$dictation_venv" &&
+    uv pip install --python "$dictation_venv/bin/python" \
+        'transcribe-cpp==0.6.0' 'numpy==2.4.4' 'onnxruntime==1.31.1'; then
+    tier="$("$dictation_venv/bin/python" -I home/.local/lib/dotfiles/dictation-model.py recommend-model 2>/dev/null || echo nano)"
+    if [[ "$tier" == "2b" ]]; then
+        model_repo="handy-computer/cohere-transcribe-2.0-gguf"
+        model_rev="c5ee570b152bafdede71a08da15a10526d889209"
+        model_file="cohere-transcribe-2.0-Q4_K_M.gguf"
+    else
+        model_repo="handy-computer/cohere-transcribe-2.0-nano-gguf"
+        model_rev="e964315c3683c5c767418452ccce0819f455ac11"
+        model_file="cohere-transcribe-2.0-nano-Q8_0.gguf"
+    fi
+    _log_info "Downloading Cohere Transcribe 2 ($tier; override with DICTATION_MODEL=2b|nano)..."
+    if hf_fetch "$model_repo" "$model_rev" "$dictation_dir" "dictation stays off until it is there." "$model_file"; then
+        # Warm up Vulkan SPIR-V shader cache once so first dictation has no compile stall.
+        "$dictation_venv/bin/python" -I home/.local/lib/dotfiles/dictation-model.py warmup >/dev/null 2>&1 || true
+        # Remove the legacy Parakeet + onnx-asr setup only once the new model is in place.
+        rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/parakeet"
+        uv tool uninstall onnx-asr >/dev/null 2>&1 || true
+        _log_ok "Dictation ready ($tier)."
+    fi
+    # Silero VAD powers silence auto-stop while recording (voice-band fallback if missing).
+    hf_fetch istupakov/silero-vad-onnx 3f6fc3744b9720716e2db68232fedb082c5d03dc \
+        "$dictation_dir/silero-vad" "dictation will use fallback silence detection." silero_vad.onnx || true
+else
+    _log_warn "Could not install transcribe-cpp - dictation stays off."
+fi
 
 systemctl --user daemon-reload 2>/dev/null || true
 # Every unit of this repo that can be enabled, and only those: other

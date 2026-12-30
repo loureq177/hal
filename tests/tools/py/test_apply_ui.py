@@ -91,10 +91,14 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         valid_accents = {"blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "slate"}
         wall_stems = {p.stem for p in (REPO / "home/.config/hypr/wallpapers").iterdir() if p.is_file()}
         required = set(self._read_toml()["colors"])
+        seen_walls: set[str] = set()
         for path in sorted((self.cfg / "ui/themes").glob("*.toml")):
             parsed = _read_toml(path)
             self.assertTrue(parsed.get("name"), f"{path.name} missing name")
-            self.assertIn(parsed.get("wallpaper"), wall_stems, f"{path.name} wallpaper missing from repo")
+            wall = parsed.get("wallpaper")
+            self.assertIn(wall, wall_stems, f"{path.name} wallpaper missing from repo")
+            self.assertNotIn(wall, seen_walls, f"{path.name} shares wallpaper {wall!r} with another theme")
+            seen_walls.add(wall)
             self.assertIn(parsed.get("accent"), valid_accents, f"{path.name} invalid GTK accent")
             missing = required - set(parsed.get("colors", {}))
             self.assertFalse(missing, f"{path.name} missing colors: {sorted(missing)}")
@@ -292,5 +296,44 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         # ui.json and ui.toml remain valid and uncorrupted under parallel preview + commit.
         self.assertEqual(self._read_json(self.cfg / "quickshell/ui.json")["theme"]["name"], "nord")
         self.assertEqual(self._read_toml()["theme"]["name"], "nord")
+
+    def test_minor_tweaks_use_live_hypr_eval_and_structural_changes_reload(self):
+        fakebin, _ = self._make_stub_bin(with_ardia=False)
+        hypr_log = self.tmp / "hyprctl.log"
+        (fakebin / "pgrep").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (fakebin / "hyprctl").write_text(
+            f"""#!/bin/sh
+printf '%s\\n' "$*" >> {str(hypr_log)!r}
+if [ "$1" = "eval" ] && [ "${{FAKE_EVAL_FAIL:-0}}" = "1" ]; then
+    echo "error: failed"
+fi
+exit 0
+""",
+            encoding="utf-8",
+        )
+        (fakebin / "hyprctl").chmod(0o755)
+        env = {**self.env, "PATH": str(fakebin)}
+
+        # Minor look/spacing tweaks update live via hyprctl eval without wiping Focus dim via reload.
+        self._apply_ok("--set=spacing.gaps_in=10", env=env)
+        calls = hypr_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(calls, ['eval require("hyprland.look").apply_ui()'])
+
+        # Structural workspace-rule toggle (fill_single) and bare apply-ui use full hyprctl reload.
+        hypr_log.write_text("", encoding="utf-8")
+        self._apply_ok("--set=spacing.fill_single=false", env=env)
+        calls = hypr_log.read_text(encoding="utf-8").splitlines()
+        self.assertIn("reload", calls)
+
+        hypr_log.write_text("", encoding="utf-8")
+        self._apply_ok(env=env)
+        self.assertIn("reload", hypr_log.read_text(encoding="utf-8").splitlines())
+
+        # Failed eval falls back cleanly to hyprctl reload.
+        hypr_log.write_text("", encoding="utf-8")
+        self._apply_ok("--set=rounding.window=8", env={**env, "FAKE_EVAL_FAIL": "1"})
+        calls = hypr_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(calls[0], 'eval require("hyprland.look").apply_ui()')
+        self.assertIn("reload", calls)
 
 
