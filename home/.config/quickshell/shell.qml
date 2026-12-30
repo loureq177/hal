@@ -28,7 +28,7 @@ ShellRoot {
 		id: drawerWindow
 
 		readonly property bool shown: Panels.drawers.includes(Panels.active)
-		readonly property real level: Math.max(actions.progress, notifications.progress, weather.progress)
+		readonly property real level: Math.max(actions.progress, notifications.progress, weather.progress, agents.progress)
 
 		open: !Panels.locked && (shown || level > 0)
 		backdropOpacity: level
@@ -55,6 +55,7 @@ ShellRoot {
 			ActionsDrawer { id: actions }
 			NotificationCenter { id: notifications }
 			WeatherView { id: weather }
+			AgentsView { id: agents }
 		}
 	}
 

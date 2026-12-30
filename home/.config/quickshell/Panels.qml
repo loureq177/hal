@@ -10,8 +10,8 @@ Singleton {
 	id: root
 
 	// "launcher", "look", "power", "actions", "notifications", "weather", or "" with nothing open.
-	readonly property var validPanels: ["launcher", "look", "power", "actions", "notifications", "weather"]
-	readonly property var drawers: ["actions", "notifications", "weather"]
+	readonly property var validPanels: ["launcher", "look", "power", "actions", "notifications", "weather", "agents"]
+	readonly property var drawers: ["actions", "notifications", "weather", "agents"]
 	property string active: ""
 	// What it was opened on: the launcher's list, the page of Actions.
 	property string mode: ""
