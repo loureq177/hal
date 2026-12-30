@@ -135,18 +135,22 @@ PanelWindow {
 	}
 
 	// Pushed past 0 or 100: the line nudges that way and springs back.
+	property double _lastBounceMs: 0
 	function bounce(newKind, newValue, newMuted, direction): void {
 		show(newKind, newValue, newMuted);
-		if (!shown || nudge.running)
+		const now = Date.now();
+		if (!shown || now - _lastBounceMs < 90)
 			return;
+		_lastBounceMs = now;
+		nudge.stop();
 		nudgeOut.to = 8 * direction;
 		nudge.start();
 	}
 
 	SequentialAnimation {
 		id: nudge
-		NumberAnimation { id: nudgeOut; target: shift; property: "x"; duration: 70; easing.type: Easing.OutQuad }
-		NumberAnimation { target: shift; property: "x"; to: 0; duration: 320; easing.type: Easing.OutBack; easing.overshoot: 3 }
+		NumberAnimation { id: nudgeOut; target: shift; property: "x"; duration: 55; easing.type: Easing.OutQuad }
+		NumberAnimation { target: shift; property: "x"; to: 0; duration: 220; easing.type: Easing.OutBack; easing.overshoot: 3 }
 	}
 
 	Item {
