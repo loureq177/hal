@@ -1107,50 +1107,6 @@ class Hal286RegressionTests(unittest.TestCase):
                 self.assertTrue(cleared["ok"])
                 self.assertEqual(hosts.read_text(encoding="utf-8"), original)
 
-    def test_inbox_file_fallback_hook_forwarding_and_failure_backup(self):
-        from hal import cli, inbox
-
-        with tempfile.TemporaryDirectory(prefix="test-inbox-") as td:
-            root = Path(td)
-            cfg, state, md = root / "cfg", root / "state", root / "Inbox.md"
-            env = {"XDG_CONFIG_HOME": str(cfg), "XDG_STATE_HOME": str(state), "HAL_INBOX_FILE": str(md), "HAL_CAPTURE_HOOK": ""}
-            with mock.patch.dict(os.environ, env):
-                st = inbox.op_inbox("status")
-                self.assertEqual(st["mode"], "file")
-                res = inbox.op_inbox("add", "buy DisplayPort\ncable")
-                self.assertEqual(res["mode"], "file")
-                self.assertIn("- [ ] ", md.read_text(encoding="utf-8"))
-                self.assertIn("buy DisplayPort cable", md.read_text(encoding="utf-8"))
-                self.assertEqual(len(inbox.op_inbox("list")["items"]), 1)
-
-                with self.assertRaises(inbox.HalError):
-                    inbox.op_inbox("add", "   ")
-
-                hook = cfg / "hal/capture-hook"
-                hook.parent.mkdir(parents=True, exist_ok=True)
-                captured = root / "hook.out"
-                hook.write_text(f"#!/usr/bin/env sh\ncat > '{captured}'\necho ok-id-42\n", encoding="utf-8")
-                hook.chmod(0o755)
-
-                st_hook = inbox.op_inbox("status")
-                self.assertEqual(st_hook["mode"], "hook")
-                res_hook = inbox.op_inbox("add", "pay internet bill")
-                self.assertEqual((res_hook["mode"], res_hook["output"]), ("hook", "ok-id-42"))
-                self.assertEqual(captured.read_text(encoding="utf-8").strip(), "pay internet bill")
-
-                # Failing hook preserves the thought in inbox-failed.md and raises loudly.
-                hook.write_text("#!/usr/bin/env sh\necho 'api timeout' >&2\nexit 1\n", encoding="utf-8")
-                with self.assertRaises(inbox.HalError) as ctx:
-                    inbox.op_inbox("add", "never lose this thought")
-                self.assertIn("api timeout", str(ctx.exception))
-                self.assertIn("never lose this thought", (state / "hal/inbox-failed.md").read_text(encoding="utf-8"))
-
-                buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    rc = cli.main(["inbox", "status", "--json"])
-                self.assertEqual(rc, 0)
-                self.assertEqual(json.loads(buf.getvalue())["mode"], "hook")
-
     def test_op_cloud_list_string_and_client_passthrough(self):
         from hal import ipc, system
 

@@ -37,7 +37,6 @@ _hal() {
     'capture:Non-blocking screenshot (screen, window, region) & OCR'
     'clipboard:Inspect, decode, copy, or wipe clipboard history'
     'agents:Report or inspect AI-Agent Attention Queue status'
-    'inbox:Quick Capture brain dump (hook or ~/Inbox.md)'
     'keys:Search Hyprland and shell keyboard shortcuts'
     'cmd:List or execute Quickshell launcher commands'
     'app:List/launch desktop applications and default app roles'
