@@ -57,7 +57,7 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("power", (), "hal power [status|cancel|lock|screensaver|suspend|logout|reboot|poweroff] [--confirm] [--when-done] [--no-lock]", "Session, deferred power & sleep blockers"),
     CmdSpec("run", (), "hal run [--who NAME] [--why REASON] -- <CMD...>", "Run a command while holding a sleep inhibitor"),
     CmdSpec("update", ("sysupdate",), "hal update [--self]", "Update hal, Arch, Flatpak, firmware, Neovim, uv & zsh"),
-    CmdSpec("clean", ("sysclean",), "hal clean [--auto]", "Clean caches, orphans, logs, clipboard & trash"),
+    CmdSpec("clean", ("sysclean",), "hal clean [--auto] [--all]", "Clean caches, orphans, logs, clipboard & trash"),
     CmdSpec("events", (), "hal events [--count N]", "Stream Hyprland socket2 events as NDJSON"),
     CmdSpec("eval", (), "hal eval <LUA>", "Evaluate Lua inside running Hyprland"),
     CmdSpec("sandbox", ("sb",), "hal sandbox <start|stop|status|exec|capture|peek|smoke> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
