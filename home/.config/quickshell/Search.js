@@ -337,3 +337,19 @@ function spokenDuration(secs) {
 	var h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60, s = secs % 60;
 	return [h ? h + " h" : "", m ? m + " min" : "", s ? s + " s" : ""].filter(x => x).join(" ");
 }
+
+// Builds `fd` argv for home file search: respects .gitignore, stays off hidden paths
+// unless a token starts with ".", and chains multi-word queries with --and=.
+function fdArgs(words, home, skipped) {
+	if (!words || words.length === 0)
+		return [];
+	var cmd = ["fd", "--base-directory", home, "--one-file-system", "--full-path", "--fixed-strings", "--ignore-case", "--max-results", "1000"];
+	if (words.some(w => w.startsWith(".")))
+		cmd.push("--hidden");
+	for (var i = 0; i < (skipped || []).length; i++)
+		cmd.push("--exclude", skipped[i]);
+	for (var j = 1; j < words.length; j++)
+		cmd.push("--and=" + words[j]);
+	cmd.push("--", words[0]);
+	return cmd;
+}

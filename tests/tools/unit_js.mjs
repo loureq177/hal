@@ -179,6 +179,22 @@ test("Search.timerSeconds, focusSeconds, and spokenDuration parse durations cons
 	assert.equal(Search.spokenDuration(5400), "1 h 30 min");
 });
 
+test("Search.fdArgs respects .gitignore by default, enables --hidden only for dot tokens, and chains multi-word --and", () => {
+	same(Search.fdArgs([], "/home/u", [".git"]), []);
+	const plain = Search.fdArgs(["hal", "readme"], "/home/u", [".git", "node_modules"]);
+	assert.ok(plain.includes("--base-directory") && plain[plain.indexOf("--base-directory") + 1] === "/home/u");
+	assert.ok(!plain.includes("--hidden"), "default search must not pass --hidden");
+	assert.ok(!plain.includes("--no-ignore-vcs"), "file search must respect .gitignore");
+	assert.ok(plain.includes("--and=readme"), "multi-word query must chain extra words with --and=");
+	assert.equal(plain[plain.length - 2], "--");
+	assert.equal(plain[plain.length - 1], "hal");
+
+	const dotted = Search.fdArgs([".zshrc", "-local"], "/home/u", []);
+	assert.ok(dotted.includes("--hidden"), "dot-prefixed query should enable --hidden");
+	assert.ok(!dotted.includes("--no-ignore-vcs"), "dot-prefixed query must still respect .gitignore");
+	assert.ok(dotted.includes("--and=-local"), "leading-dash secondary word must stay safe with --and=");
+});
+
 // --- WeatherModel.js ---------------------------------------------------------
 const Weather = loadQmlJs("WeatherModel.js");
 
