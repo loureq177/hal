@@ -290,7 +290,6 @@ Singleton {
 	] : [
 		{ id: "record", group: "capture", name: "Record screen", desc: "Computer audio, microphone, webcam", icon: "video", keywords: "video audio mic microphone webcam camera", run: () => open("actions", "record") }
 	]).concat([
-		{ id: "capture", group: "capture", bind: "Apps & Launcher: Quick Capture", name: "Quick Capture", desc: "Dump a thought to your inbox hook or ~/Inbox.md", icon: "pencil", keywords: "brain dump inbox note task todo", run: () => open("launcher", "capture") },
 		{ id: "screenshot", group: "capture", bind: "Capture: Screenshot", name: "Screenshot", desc: "An area, a window or a click for the screen", icon: "camera", run: () => afterClose([libexec + "screenshot", "region"]) },
 		{ id: "dictation", group: "capture", bind: "Capture: Dictation", name: "Dictation", desc: "Types what you say", icon: "audio-lines", active: Modes.dictation !== "", keywords: "speech voice", run: () => script("dictation") },
 		{ id: "picker", group: "capture", name: "Color picker", desc: "Copies the hex value", icon: "pipette", run: () => afterClose(["hyprpicker", "-a", "--notify"]) },
