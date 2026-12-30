@@ -1294,3 +1294,41 @@ mod.swap(choices, {"files": "nautilus-old", "notes": "notes-same", "mail": "gmai
     grep -q 0xc "$calls" || fail "window of the removed app stayed open"
     ! grep -q 0xb "$calls" || fail "window of an unchanged app was closed"
 }
+
+@test "notify_action drops stale actions and prunes waiters when notification owner changes" {
+    local fakebin="$BATS_TEST_TMPDIR/bin" run_dir="$BATS_TEST_TMPDIR/run" owner_file="$BATS_TEST_TMPDIR/owner"
+    mkdir -p "$fakebin" "$run_dir"
+    printf ':1.10\n' >"$owner_file"
+    make_stub "$fakebin" gdbus "printf \"('%s',)\n\" \"\$(cat \"$owner_file\")\""
+    cat >"$fakebin/notify-send" <<STUB
+#!/usr/bin/env bash
+if [[ -n "\${SWAP_OWNER_TO:-}" ]]; then
+    printf '%s\n' "\$SWAP_OWNER_TO" >"$owner_file"
+fi
+printf 'default\n'
+STUB
+    chmod +x "$fakebin/notify-send"
+
+    # 1. Same owner before and after: returns the clicked action normally.
+    run env PATH="$fakebin:/usr/bin:/bin" XDG_RUNTIME_DIR="$run_dir" \
+        bash -c 'source "$1"; notify_action --app-name Screenshot Captured' _ "$REPO/home/.local/lib/dotfiles/capture.sh"
+    assert_status 0
+    [[ "$output" == "default" ]] || fail "expected default action on same owner, got: $output"
+
+    # 2. Owner changes while notify-send is waiting (Quickshell restart): stale action is suppressed.
+    run env PATH="$fakebin:/usr/bin:/bin" XDG_RUNTIME_DIR="$run_dir" SWAP_OWNER_TO=":1.20" \
+        bash -c 'source "$1"; notify_action --app-name Screenshot Captured' _ "$REPO/home/.local/lib/dotfiles/capture.sh"
+    assert_status 0
+    [[ -z "$output" ]] || fail "expected stale action after restart to be suppressed, got: $output"
+
+    # 3. A new waiter under :1.20 prunes a lingering waiter recorded under :1.10.
+    sleep 30 &
+    local stale_pid=$!
+    mkdir -p "$run_dir/hal-notify-waiters"
+    printf ':1.10\n' >"$run_dir/hal-notify-waiters/$stale_pid"
+    run env PATH="$fakebin:/usr/bin:/bin" XDG_RUNTIME_DIR="$run_dir" \
+        bash -c 'source "$1"; notify_action --app-name Screenshot Captured' _ "$REPO/home/.local/lib/dotfiles/capture.sh"
+    assert_status 0
+    [[ "$output" == "default" ]] || fail "expected default action after pruning, got: $output"
+    ! kill -0 "$stale_pid" 2>/dev/null || { kill "$stale_pid" 2>/dev/null || true; fail "stale waiter PID was not pruned"; }
+}
