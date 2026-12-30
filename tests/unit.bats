@@ -271,9 +271,7 @@ EOF
     [[ "$output" == *"tool-b"* && "$output" == *"failed: Distribution not found"* ]] || fail "missing uv error detail row:" "$output"
     [[ "$output" == *"⚠"* && "$output" == *"1 updated, 1 failed"* ]] || fail "missing uv warning summary:" "$output"
     [[ "$output" == *"zsh-users/zsh-autosuggestions"* && "$output" == *"1234567 → abcdef0"* ]] || fail "missing zsh detail row:" "$output"
-    [[ "$output" == *"Containers"* && "$output" == *"kaneo_kaneo_1"* && "$output" == *"aaaaaaaaaaaa → bbbbbbbbbbbb"* ]] || fail "missing containers update row:" "$output"
-    [[ "$output" == *"kaneo_worker_1"* && "$output" == *"(new) → cccccccccccc"* ]] || fail "missing new container row:" "$output"
-    [[ "$output" == *"broken"* && "$output" == *"2 updated, 1 failed"* ]] || fail "missing failed container summary:" "$output"
+    [[ "$output" != *"Containers"* && ! -f "$podman_state" ]] || fail "sysupdate unexpectedly restarted podman-compose stack:" "$output"
     [[ "$output" == *"personal-tools"* && "$output" == *"2 updated"* ]] || fail "missing sysupdate.d hook row:" "$output"
     [[ "$output" == *"Ignored non-executable hook"* && "$output" == *"not-executable.sh"* ]] || fail "missing non-executable hook warning:" "$output"
     [[ "$(grep -c '^● Updating$' <<<"$output")" == "1" ]] || fail "expected single Updating header:" "$output"
@@ -1328,6 +1326,57 @@ mod.swap(choices, {"files": "nautilus-old", "notes": "notes-same", "mail": "gmai
     grep -q 0xa "$calls" || fail "window of the swapped app stayed open"
     grep -q 0xc "$calls" || fail "window of the removed app stayed open"
     ! grep -q 0xb "$calls" || fail "window of an unchanged app was closed"
+}
+
+@test "lock-screen sleep retries after starting quickshell.service and fails if unreachable" {
+    local fakebin="$BATS_TEST_TMPDIR/bin" tries="$BATS_TEST_TMPDIR/tries" started="$BATS_TEST_TMPDIR/started"
+    mkdir -p "$fakebin"
+    printf '0\n' >"$tries"
+    make_stub "$fakebin" systemctl "printf '%s\n' \"\$*\" >>\"$started\""
+    cat >"$fakebin/qs" <<STUB
+#!/usr/bin/env bash
+n=\$(cat "$tries")
+n=\$((n + 1))
+printf '%s\n' "\$n" >"$tries"
+[[ "\$n" -ge 3 ]] && exit 0
+exit 1
+STUB
+    chmod +x "$fakebin/qs"
+
+    run env PATH="$fakebin:/usr/bin:/bin" "$REPO/home/.local/libexec/hal/lock-screen" sleep
+    assert_status 0
+    grep -q "start quickshell.service" "$started" || fail "did not attempt to start quickshell.service"
+
+    # Unreachable quickshell fails loudly instead of returning 0.
+    make_stub "$fakebin" qs 'exit 1'
+    run env PATH="$fakebin:/usr/bin:/bin" "$REPO/home/.local/libexec/hal/lock-screen" sleep
+    [[ "$status" -ne 0 ]] || fail "expected non-zero exit when lock IPC never responds"
+}
+
+@test "sysclean gates container prune and unused flatpak data behind --all" {
+    local fakebin="$BATS_TEST_TMPDIR/bin" fakehome="$BATS_TEST_TMPDIR/home" log="$BATS_TEST_TMPDIR/calls.log"
+    mkdir -p "$fakebin" "$fakehome/.var/app/org.old.App" "$fakehome/.local/state" "$fakehome/.cache"
+    make_stub "$fakebin" sudo 'exit 1'
+    make_stub "$fakebin" pacman 'exit 0'
+    make_stub "$fakebin" gio 'exit 0'
+    make_stub "$fakebin" flatpak '[[ "$1" == list ]] && exit 0; exit 0'
+    make_stub "$fakebin" podman "printf 'podman %s\n' \"\$*\" >>\"$log\""
+    make_stub "$fakebin" docker "printf 'docker %s\n' \"\$*\" >>\"$log\""
+    make_stub "$fakebin" systemctl 'exit 0'
+
+    # Default run preserves ~/.var/app leftover and skips container prune.
+    run env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_STATE_HOME="$fakehome/.local/state" \
+        XDG_CACHE_HOME="$fakehome/.cache" "$REPO/home/.local/libexec/hal/sysclean"
+    assert_status 0
+    [[ -d "$fakehome/.var/app/org.old.App" ]] || fail "default sysclean deleted ~/.var/app data without --all"
+    [[ ! -s "$log" ]] || fail "default sysclean pruned containers without --all: $(cat "$log")"
+
+    # With --all, removes leftover flatpak data and runs container prune.
+    run env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_STATE_HOME="$fakehome/.local/state" \
+        XDG_CACHE_HOME="$fakehome/.cache" "$REPO/home/.local/libexec/hal/sysclean" --all
+    assert_status 0
+    [[ ! -d "$fakehome/.var/app/org.old.App" ]] || fail "sysclean --all did not remove unused ~/.var/app data"
+    grep -q "podman system prune -a" "$log" || fail "sysclean --all did not prune podman"
 }
 
 @test "notify_action drops stale actions and prunes waiters when notification owner changes" {
