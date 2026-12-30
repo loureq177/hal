@@ -245,11 +245,12 @@ var functions = {
 	ln: "Math.log", log: "Math.log10", log2: "Math.log2", exp: "Math.exp", pi: "Math.PI", e: "Math.E"
 };
 
-// "2+2", "15% * 80", "1,5 x 4", "sqrt(2)", "2 pi": arithmetic and the functions above, at
-// once, or null.
+// "2+2", "15% * 80", "1,5 x 4", "sqrt(2)", "2 pi", "1e5", "= 42", "= pi": arithmetic
+// and the functions above, at once, or null.
 function calculate(raw) {
 	var s = (raw || "").trim();
-	if (s.startsWith("="))
+	var explicit = s.startsWith("=");
+	if (explicit)
 		s = s.substring(1).trim();
 	if (s === "")
 		return null;
@@ -259,22 +260,32 @@ function calculate(raw) {
 	if (s.indexOf(",") !== -1)
 		return null;
 	s = s.replace(/÷/g, "/").replace(/(\d)\s*[xX]\s*(?=[\d(])/g, "$1*");
-	// Words only of the list: "sqrt", not a name of an app.
-	var words = s.match(/[a-z]+/gi) ?? [];
+	// Protect scientific-notation literals (1e5, 1.5e-3) before identifier lookup and implicit multiply.
+	var sci = [];
+	s = s.replace(/(^|[^a-z0-9_.])((?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?\d+)(?![a-z0-9_.])/g, (_, pre, num) => {
+		sci.push(num);
+		return pre + "@" + (sci.length - 1) + ";";
+	});
+	// Words only of the list: "sqrt", "log2", not a name of an app.
+	var words = s.match(/[a-z][a-z0-9]*/gi) ?? [];
 	if (words.some(w => !(w.toLowerCase() in functions)))
 		return null;
-	// "2pi", "2 sqrt(2)", "(1+1)(2)": side by side is times.
-	s = s.replace(/(\d|\))\s*(?=[a-z(])/gi, "$1*");
-	if (!/[+\-*/^%(]/.test(s))
+	// "2pi", "2 sqrt(2)", "(1+1)(2)": side by side is times (keep identifiers like log2 intact).
+	s = s.replace(/([a-z][a-z0-9]*)|(\d|\)|@\d+;)\s*(?=[a-z(@])/gi, (m, id, lhs) => id ? id : lhs + "*");
+	if (!explicit && sci.length === 0 && !/[+\-*/^%(]/.test(s))
 		return null;
-	s = s.replace(/[a-z]+/gi, w => functions[w.toLowerCase()]);
+	s = s.replace(/[a-z][a-z0-9]*/gi, w => functions[w.toLowerCase()]);
+	s = s.replace(/@(\d+);/g, (_, i) => sci[Number(i)]);
 	s = s.replace(/\^/g, "**");
-	s = s.replace(/(\d+(?:\.\d+)?)%/g, "($1/100)");
+	s = s.replace(/(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)%/g, "($1/100)");
 
 	try {
 		var res = new Function("return (" + s + ")")();
-		if (typeof res === "number" && isFinite(res))
+		if (typeof res === "number" && isFinite(res)) {
+			if (res !== 0 && (Math.abs(res) < 1e-6 || Math.abs(res) >= 1e12))
+				return String(Number(res.toPrecision(10)));
 			return String(Math.round(res * 1e10) / 1e10);
+		}
 	} catch (e) {
 		return null;
 	}

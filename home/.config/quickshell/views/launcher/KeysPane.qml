@@ -11,6 +11,7 @@ LauncherPane {
 
 	readonly property string q: query.trim()
 	readonly property bool showRail: q === "" && railItems.length > 0
+	readonly property var currentRow: !layout.railFocused ? (list.items[list.currentIndex] ?? null) : null
 
 	icon: "keyboard"
 	placeholder: "Search shortcuts…"
@@ -20,8 +21,9 @@ LauncherPane {
 	hintsTitle: "Shortcuts"
 	hints: !pane.visible ? []
 		: layout.railFocused ? [["→ / ↵", "View shortcuts"], ["↑↓", "Categories"], ["Ctrl+Shift+HL", "Switch tab"]]
-		: pane.showRail ? [["← / Esc", "Categories"], ["↑↓", "Scroll"]]
-		: [["↑↓", "Browse matches"], ["Esc", "Clear search"]]
+		: (currentRow?.runnable ? [["↵", "Run"]] : []).concat(
+			pane.showRail ? [["← / Esc", "Categories"], ["↑↓", "Scroll"]]
+			: [["↑↓", "Browse matches"], ["Esc", "Clear search"]])
 
 	readonly property var categoryIcons: ({
 		"Apps & Launcher": "search",
@@ -77,12 +79,28 @@ LauncherPane {
 		return actionIcons[e.id] ?? Commands.all.find(c => c.bind === e.id)?.icon ?? "keyboard";
 	}
 
+	function actionFor(e: var): var {
+		if (!e?.id || e.id === "Apps & Launcher: Shortcuts" || e.id === "Apps & Launcher: Launcher")
+			return null;
+		var cmd = Commands.all.find(c => c.bind === e.id);
+		if (cmd)
+			return { run: cmd.run, confirm: cmd.confirm };
+		if (e.category === "Quick Apps") {
+			var sp = Prefs.specials.find(s => s.title === e.action);
+			if (sp)
+				return { run: () => Hypr.toggleSpecial(sp.name) };
+		}
+		return null;
+	}
+
 	function step(delta: int, repeat: bool): void { layout.step(delta, repeat); }
 	function stepColumn(delta: int, repeat: bool): void { layout.stepColumn(delta, repeat); }
 	function tab(delta: int, repeat: bool): void { layout.tab(delta, repeat); }
 	function activate(): void {
 		if (layout.railFocused)
 			layout.focusList();
+		else
+			list.activate();
 	}
 
 	function back(): bool {
@@ -137,14 +155,19 @@ LauncherPane {
 				var source = pane.showRail
 					? Keybinds.entries.filter(e => e.category === pane.activeCategory)
 					: Search.rank(Keybinds.entries, e => Search.matchScore([[e.action, 0], [e.chord, 4], [e.category, 7]], pane.q));
-				return source.map(e => ({
-					label: e.action,
-					subtitle: pane.showRail ? "" : e.category,
-					heading: "",
-					lineIcon: pane.keyIcon(e),
-					chord: e.chord,
-					run: () => false
-				}));
+				return source.map(e => {
+					var mapped = pane.actionFor(e);
+					return {
+						label: e.action,
+						subtitle: pane.showRail ? "" : e.category,
+						heading: "",
+						lineIcon: pane.keyIcon(e),
+						chord: e.chord,
+						confirm: mapped?.confirm,
+						runnable: mapped !== null,
+						run: mapped ? mapped.run : () => false
+					};
+				});
 			}
 			emptyText: Keybinds.loaded ? "Nothing matches" : "Loading shortcuts…"
 			emptyIcon: Keybinds.loaded ? "search" : ""
