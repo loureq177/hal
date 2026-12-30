@@ -18,11 +18,6 @@ ShellRoot {
 		Bar {}
 	}
 
-	Variants {
-		model: Quickshell.screens
-		SpecialOverlay {}
-	}
-
 	// The drawers under the bar (Actions, Notifications, Weather) in one standby window.
 	StandbyWindow {
 		id: drawerWindow
@@ -74,11 +69,6 @@ ShellRoot {
 			: null
 		panelHints: activeSource ? activeSource.hints : []
 		panelTitle: activeSource ? activeSource.hintsTitle : ""
-	}
-
-	Variants {
-		model: Quickshell.screens
-		Screensaver {}
 	}
 
 	LockScreen {}

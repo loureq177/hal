@@ -334,7 +334,6 @@ Singleton {
 	] : [], [
 
 		{ id: "power", group: "session", bind: "System: Power menu", name: "Power menu", icon: "power", keywords: "shutdown session", run: () => open("power", "") },
-		{ id: "screensaver", group: "session", name: "Screensaver", desc: "Topographic animated screensaver", icon: "terminal", keywords: "idle screen saver topo", run: () => Panels.startScreensaver() },
 		{ id: "lock", group: "session", name: "Lock", icon: "lock", run: () => Panels.lockScreen() },
 		{ id: "suspend", group: "session", name: "Suspend", icon: "bed", run: () => root.suspend() },
 		{ id: "logout", group: "session", name: "Log out", icon: "log-out", confirm: "log out", keywords: "logout exit", run: () => shutdown("", "Logging out…") },

@@ -38,7 +38,7 @@ PanelWindow {
 	}
 
 	readonly property var liveItems: inPanel ? panelHints : desktopHints
-	readonly property bool shown: !Panels.locked && !Panels.screensaver && liveItems.length > 0 && (inPanel
+	readonly property bool shown: !Panels.locked && liveItems.length > 0 && (inPanel
 		? (Panels.whichKeyHeld || Panels.whichKeyOverride === 1 || (Panels.whichKeyOverride === 0 && Prefs.values.shortcutHints))
 		: Panels.whichKeyHeld)
 

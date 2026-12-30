@@ -300,7 +300,7 @@ _hal() {
       if [[ "${words[CURRENT]}" == -* ]]; then
         compadd -- --confirm --when-done --no-lock -j --json -h --help
       elif (( ${#pos} == 1 )); then
-        _hal_acts 'status:Show pending power action & sleep blockers' 'cancel:Cancel scheduled deferred power action' 'lock:Lock session' 'screensaver:Start screensaver' 'suspend:Suspend (needs --confirm)' 'logout:Log out (needs --confirm)' 'reboot:Reboot (needs --confirm)' 'poweroff:Power off (needs --confirm)'
+        _hal_acts 'status:Show pending power action & sleep blockers' 'cancel:Cancel scheduled deferred power action' 'lock:Lock session' 'suspend:Suspend (needs --confirm)' 'logout:Log out (needs --confirm)' 'reboot:Reboot (needs --confirm)' 'poweroff:Power off (needs --confirm)'
       fi
       ;;
     run)
