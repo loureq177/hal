@@ -137,6 +137,7 @@ assert d["dismissNoToastKeptHistory"] is True and d["dismissPanelOpenKeptToast"]
 assert d["screensaverDisabledOk"] is True, d
 assert d["focusedNativeSuppressed"] is True and d["focusedBrowserAllowed"] is True, d
 assert d["whichKeyDefault"] is True and d["whichKeyHidden"] is True and d["whichKeyPinned"] is True and d["whichKeyReset"] is True, d
+assert d["autoPauseDefaultOff"] is True and d["actionsToggleSwitchOk"] is True, d
 assert d["launcherShellEntries"] == 0, d
 assert d["notifActionsModel"] == 1 and d["notifActionsArray"] == 1, d
 assert d["themeBgMain"].startswith("#") and len(d["themeBgMain"]) >= 7, d

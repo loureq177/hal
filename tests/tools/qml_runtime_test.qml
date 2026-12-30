@@ -280,6 +280,14 @@ ShellRoot {
 			Panels.whichKeyMods = 5;
 			Panels.close();
 			var whichKeyReset = Panels.whichKeyOverride === 0 && !Panels.whichKeyHeld && Panels.whichKeyMods === 0;
+			// Regression check (HAL-335): autoPauseMedia defaults off; SUPER+S -> SUPER+A switches to Actions main before closing.
+			var autoPauseDefaultOff = Prefs.values.autoPauseMedia === false;
+			Panels.toggle("actions", "sound");
+			var soundOpened = Panels.active === "actions" && Panels.mode === "sound";
+			Panels.toggle("actions");
+			var switchedToMain = Panels.active === "actions" && Panels.mode === "";
+			Panels.toggle("actions");
+			var closedFromMain = Panels.active === "";
 			var launcherShellEntries = Keybinds.shellEntries.filter(e => e.category === "Apps & Launcher").length;
 			return JSON.stringify({
 				ok: true,
@@ -304,6 +312,8 @@ ShellRoot {
 				whichKeyHidden: whichKeyHidden,
 				whichKeyPinned: whichKeyPinned,
 				whichKeyReset: whichKeyReset,
+				autoPauseDefaultOff: autoPauseDefaultOff,
+				actionsToggleSwitchOk: soundOpened && switchedToMain && closedFromMain,
 				launcherShellEntries: launcherShellEntries,
 				notifActionsModel: sampleNotifCard.actionList.length,
 				notifActionsArray: sampleArrayNotifCard.actionList.length,

@@ -38,7 +38,7 @@ Singleton {
 	readonly property var pages: [
 		{ key: "displays", label: "Displays", icon: "monitor", keywords: "monitors screens arrangement", desc: "Resolution, refresh rate, scale, rotation and brightness" },
 		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
-		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock focus record debug error watcher", desc: "Bar layout and position, quick actions, clock, weather, warm light, focus, recording and error watcher", subs: ["Bar", "Quick actions", "Clock", "Weather", "Warm light", "Focus", "Recording", "Error watcher"] },
+		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock sound audio media focus record debug error watcher", desc: "Bar layout and position, quick actions, clock, weather, sound, warm light, focus, recording and error watcher", subs: ["Bar", "Quick actions", "Clock", "Weather", "Sound", "Warm light", "Focus", "Recording", "Error watcher"] },
 		{ key: "apps", label: "Default Apps", icon: "package", keywords: "apps default handlers mime browser editor pdf files image video audio hidden", desc: "Default apps that open links and file types, plus hidden launcher entries", subs: ["Default apps", "Launcher"] },
 		{ key: "quickapps", label: "Quick Apps", icon: "zap", keywords: "special workspaces scratchpad shortcuts hotkeys apps pin", desc: "Scratchpad apps toggled anywhere with SUPER+SHIFT shortcuts", subs: ["Configured", "Add"] },
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
@@ -450,6 +450,8 @@ Singleton {
 			}),
 			entry("weatherCity", "Weather", "Location", "A town or a city; empty finds it from the network", "map-pin",
 				{ kind: "text", emptyLabel: "Automatic", keywords: "city place forecast" }),
+			entry("autoPauseMedia", "Sound", "Auto-pause other media", "Pause playing media automatically when another app starts playback", "pause",
+				{ keywords: "sound audio media singleton pause music background" }),
 			entry("focusWallpaper", "Focus", "Plain wallpaper", "Switch to a solid dark backdrop while Focus mode is on", "bell-off",
 				{ keywords: "focus dnd background wallpaper" }),
 			entry("focusDim", "Focus", "Dim inactive windows", "Darken unfocused windows further while Focus mode is on", "contrast",
