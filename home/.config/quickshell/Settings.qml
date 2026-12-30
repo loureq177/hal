@@ -39,8 +39,8 @@ Singleton {
 		{ key: "displays", label: "Displays", icon: "monitor", keywords: "monitors screens arrangement", desc: "Resolution, refresh rate, scale, rotation and brightness" },
 		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
 		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock focus record debug error watcher", desc: "Bar layout and position, quick actions, clock, weather, warm light, focus, recording and error watcher", subs: ["Bar", "Quick actions", "Clock", "Weather", "Warm light", "Focus", "Recording", "Error watcher"] },
-		{ key: "apps", label: "Apps", icon: "package", keywords: "default apps browser editor pdf files image video audio hidden", desc: "Default apps for links and files, and hidden launcher entries", subs: ["Default apps", "Launcher"] },
-		{ key: "quickapps", label: "Quick Apps", icon: "zap", keywords: "special workspaces scratchpad shortcuts hotkeys apps", desc: "Special workspace apps and SUPER+SHIFT shortcuts", subs: ["Configured", "Add"] },
+		{ key: "apps", label: "Default Apps", icon: "package", keywords: "apps default handlers mime browser editor pdf files image video audio hidden", desc: "Default apps that open links and file types, plus hidden launcher entries", subs: ["Default apps", "Launcher"] },
+		{ key: "quickapps", label: "Quick Apps", icon: "zap", keywords: "special workspaces scratchpad shortcuts hotkeys apps pin", desc: "Scratchpad apps toggled anywhere with SUPER+SHIFT shortcuts", subs: ["Configured", "Add"] },
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
 		{ key: "mouse", label: "Mouse & touchpad", icon: "mouse", desc: "Pointer speed, acceleration, scrolling and touchpad", subs: ["Mouse", "Touchpad", "Pointer"] },
@@ -611,9 +611,11 @@ Singleton {
 		var configured = specials.map(s => {
 			var desktopIcon = s.desktop ? (DesktopEntries.byId(s.desktop)?.icon ?? "") : "";
 			var multiApp = !s.fixed && Array.isArray(s.apps) && s.apps.length > 1;
+			var rowDesc = (s.fixed ? [s.app, "fixed"]
+				: [multiApp || s.app !== s.title ? s.app : "", "Enter rebind", multiApp ? "Ctrl+E switch app" : "", "Del×2 remove"]).filter(Boolean).join(" · ");
 			return row("Configured", {
 				id: "quickapp:" + s.name, name: s.name, label: s.title,
-				desc: s.fixed ? s.app + " · fixed" : multiApp ? s.app + " · ←→ switch app" : (s.app !== s.title ? s.app : undefined),
+				desc: rowDesc,
 				keywords: "quick app special workspace shortcut " + s.name + " " + s.app.toLowerCase() + " " + s.key.toLowerCase()
 					+ (multiApp ? " " + s.apps.join(" ").toLowerCase() : ""),
 				icon: s.icon || "app-window", appIcon: desktopIcon || s.appIcon || "",
@@ -652,7 +654,7 @@ Singleton {
 			id: "quickapp:add",
 			name: "add quick app",
 			label: "Add quick app",
-			desc: "Pick an app to open in its own special workspace",
+			desc: "Pin an app to a toggleable SUPER+SHIFT scratchpad",
 			keywords: "add new quick app special workspace preset installed pwa",
 			icon: "plus",
 			value: "",
@@ -732,7 +734,7 @@ Singleton {
 			{ name: "Screensaver", keywords: "screensaver idle lock topo animation" })
 	].concat(Battery.present ? [
 		_prefEntry("screensaverOnBattery", "idle", "Screensaver", "Run on battery",
-			"Also start the idle screensaver while on battery (locked screens turn off after 15 s on battery, 5 min on AC)", "battery-medium",
+			"Also run the screensaver while idle and on the lock screen on battery (locked screens turn off after 15 s on battery, 5 min on AC)", "battery-medium",
 			{ name: "Screensaver on battery", keywords: "screensaver battery unplugged idle power" })
 	] : [], [
 		_prefEntry("screensaverClock", "idle", "Screensaver", "Clock",

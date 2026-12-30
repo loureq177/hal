@@ -15,7 +15,7 @@ SubViewPage {
 	readonly property var wifiDevice: System.wifi
 	readonly property bool radioOn: Networking.wifiEnabled
 	property bool scanning: false
-	readonly property bool looking: panelOpen && radioOn
+	readonly property bool looking: visible && radioOn
 	// The network the password form is open for.
 	property var promptItem: null
 	// Signed in to with a username (WPA-Enterprise): `wifi join`, with a certificate from the home.
@@ -293,10 +293,6 @@ SubViewPage {
 		fields[next].focusInput();
 	}
 
-	onPanelOpenChanged: {
-		if (panelOpen)
-			refreshNetStatus();
-	}
 	onLookingChanged: {
 		if (wifiDevice)
 			wifiDevice.scannerEnabled = looking;

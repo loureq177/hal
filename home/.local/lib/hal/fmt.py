@@ -132,21 +132,97 @@ def _fmt_health(data: dict[str, Any], style: Style) -> str:
     return "\n".join([f"{style.error}✗ {len(issues)} issue(s):{style.reset}", *(f"  • {issue}" for issue in issues)])
 
 
-def _fmt_val(value: Any, style: Style) -> str:
+_NOISY_TABLE_KEYS = frozenset({"dbusName", "canSeek", "canControl", "ready", "sinkId", "sourceId"})
+_MAX_CELL = 52
+
+
+def _truncate(text: str, limit: int = _MAX_CELL) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _fmt_scalar(value: Any, style: Style) -> str:
     if isinstance(value, bool):
         return f"{style.green}on{style.reset}" if value else f"{style.dim}off{style.reset}"
-    return json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value)
+    if value is None:
+        return f"{style.dim}—{style.reset}"
+    if isinstance(value, list):
+        return ", ".join(_truncate(str(v), 32) for v in value) if value else f"{style.dim}(none){style.reset}"
+    if isinstance(value, dict):
+        parts = [f"{k}={v}" for k, v in value.items() if v not in ("", None, [], {})]
+        return _truncate(", ".join(parts)) if parts else f"{style.dim}(none){style.reset}"
+    return _truncate(str(value))
 
 
-def _fmt_rows(rows: list[Any], style: Style) -> str:
+def _visible_len(text: str, style: Style) -> int:
+    if not style.enabled:
+        return len(text)
+    out, i = 0, 0
+    while i < len(text):
+        if text[i] == "\033" and i + 1 < len(text) and text[i + 1] == "[":
+            end = text.find("m", i + 2)
+            i = (end + 1) if end != -1 else i + 1
+            continue
+        out += 1
+        i += 1
+    return out
+
+
+def _pad(text: str, width: int, style: Style) -> str:
+    return text + " " * max(0, width - _visible_len(text, style))
+
+
+def _table_columns(rows: list[dict[str, Any]]) -> list[str]:
+    cols: list[str] = []
+    for row in rows:
+        for k, v in row.items():
+            if k in _NOISY_TABLE_KEYS or k in cols:
+                continue
+            if v not in ("", None, [], {}, False):
+                cols.append(k)
+    if not cols:
+        cols = [k for k in rows[0] if k not in _NOISY_TABLE_KEYS]
+    return cols[:6]
+
+
+def _fmt_rows(rows: list[Any], style: Style, indent: str = "") -> str:
     if not rows:
-        return f"{style.dim}(none){style.reset}"
+        return f"{indent}{style.dim}(none){style.reset}"
     if not all(isinstance(row, dict) for row in rows):
-        return "\n".join(str(row) for row in rows)
-    return "\n".join(
-        "  " + "  ".join(f"{style.literal}{k}{style.reset}={_fmt_val(v, style)}" for k, v in row.items() if v not in ("", None, [], {}))
-        for row in rows
-    )
+        return "\n".join(f"{indent}{row}" for row in rows)
+    cols = _table_columns(rows)
+    if not cols:
+        return f"{indent}{style.dim}(none){style.reset}"
+    header = [f"{style.dim}{c}{style.reset}" for c in cols]
+    body = [[_fmt_scalar(row.get(c), style) for c in cols] for row in rows]
+    widths = [max(_visible_len(cell, style) for cell in [header[i], *(r[i] for r in body)]) for i in range(len(cols))]
+    lines = [indent + "  ".join(_pad(header[i], widths[i], style) for i in range(len(cols))).rstrip()]
+    for r in body:
+        lines.append(indent + "  ".join(_pad(r[i], widths[i], style) for i in range(len(cols))).rstrip())
+    return "\n".join(lines)
+
+
+def _fmt_kv_block(data: dict[str, Any], style: Style, indent: str = "") -> str:
+    scalars: list[tuple[str, Any]] = []
+    sections: list[tuple[str, Any]] = []
+    for key, val in data.items():
+        if (isinstance(val, dict) and val) or (isinstance(val, list) and val and (isinstance(val[0], dict) or len(val) > 4)):
+            sections.append((key, val))
+        else:
+            scalars.append((key, val))
+
+    blocks: list[str] = []
+    if scalars:
+        width = max(len(str(k)) for k, _ in scalars) + 2
+        blocks.append("\n".join(f"{indent}{style.literal}{k:<{width}}{style.reset}{_fmt_scalar(v, style)}" for k, v in scalars))
+    for key, val in sections:
+        if isinstance(val, dict):
+            blocks.append(f"{indent}{style.header}{key}{style.reset}\n{_fmt_kv_block(val, style, indent + '  ')}")
+        elif isinstance(val, list) and val and isinstance(val[0], dict):
+            blocks.append(f"{indent}{style.header}{key} ({len(val)}){style.reset}\n{_fmt_rows(val, style, indent + '  ')}")
+        else:
+            items = "\n".join(f"{indent}  • {item}" for item in val)
+            blocks.append(f"{indent}{style.header}{key} ({len(val)}){style.reset}\n{items}")
+    return "\n\n".join(blocks) if blocks else f"{indent}{style.dim}(empty){style.reset}"
 
 
 def _fmt_generic(data: Any, style: Style) -> str:
@@ -160,14 +236,7 @@ def _fmt_generic(data: Any, style: Style) -> str:
         return str(data["text"])
     if "path" in data and "bytes" in data:
         return f"{style.ok}✓{style.reset} saved {style.literal}{data['path']}{style.reset} {style.dim}({data['bytes'] / 1024:.1f} KiB){style.reset}"
-    width = max((len(str(key)) for key in data), default=8) + 2
-    lines: list[str] = []
-    for key, val in data.items():
-        if isinstance(val, list) and val and isinstance(val[0], dict):
-            lines.extend((f"{style.header}{key} ({len(val)}){style.reset}", _fmt_rows(val, style)))
-        else:
-            lines.append(f"{style.literal}{key:<{width}}{style.reset}{_fmt_val(val, style)}")
-    return "\n".join(lines)
+    return _fmt_kv_block(data, style)
 
 
 def format_alert_line(alert: dict[str, Any]) -> str:

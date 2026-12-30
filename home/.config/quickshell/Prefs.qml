@@ -41,6 +41,7 @@ Singleton {
 		recordAudio: true,
 		recordMic: false,
 		recordCam: false,
+		recordCamDevice: "auto",
 		recordMode: "screen",
 		recordCamX: 1000,
 		recordCamY: 1000,
@@ -115,6 +116,7 @@ Singleton {
 			property bool recordAudio: root.defaults.recordAudio
 			property bool recordMic: root.defaults.recordMic
 			property bool recordCam: root.defaults.recordCam
+			property string recordCamDevice: root.defaults.recordCamDevice
 			property string recordMode: root.defaults.recordMode
 			property int recordCamX: root.defaults.recordCamX
 			property int recordCamY: root.defaults.recordCamY
