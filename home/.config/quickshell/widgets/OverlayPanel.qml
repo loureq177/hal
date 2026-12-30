@@ -49,18 +49,31 @@ StandbyWindow {
 			System.boostGpu(boostKey, false);
 	}
 
+	function startFade(): void {
+		fadeAnim.stop();
+		fadeAnim.to = shown ? 1 : 0;
+		fadeAnim.duration = shown ? openDuration : closeDuration;
+		fadeAnim.easing.type = shown ? Easing.BezierSpline : Easing.InCubic;
+		fadeAnim.start();
+	}
+
+	onSurfaceReadyChanged: {
+		if (surfaceReady && shown)
+			startFade();
+	}
+
 	onShownChanged: {
 		if (shown) {
 			if (syncScreen)
 				screen = Panels.screen;
 			if (holdPointer)
 				Pointer.hold(openDuration);
+			if (!surfaceReady) {
+				fadeAnim.stop();
+				return;
+			}
 		}
-		fadeAnim.stop();
-		fadeAnim.to = shown ? 1 : 0;
-		fadeAnim.duration = shown ? openDuration : closeDuration;
-		fadeAnim.easing.type = shown ? Easing.BezierSpline : Easing.InCubic;
-		fadeAnim.start();
+		startFade();
 	}
 
 	NumberAnimation {

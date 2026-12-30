@@ -13,6 +13,7 @@ PanelWindow {
 	readonly property bool barBottom: Prefs.values.barPosition === "bottom"
 	readonly property int offscreen: Theme.toastWidth + Theme.panelMargin + 32
 	property int slide: offscreen
+	property bool drawn: false
 	// Above the screen's bottom as far as the cards are below the windows' top.
 	readonly property int room: height - Theme.panelTop - Theme.panelMargin
 
@@ -42,6 +43,12 @@ PanelWindow {
 	onRoomChanged: Qt.callLater(fit)
 
 	visible: shown || slideOut.running
+	onVisibleChanged: {
+		if (!visible) {
+			drawn = false;
+			readyFallback.stop();
+		}
+	}
 	color: "transparent"
 	exclusionMode: ExclusionMode.Ignore
 	exclusiveZone: 0
@@ -70,6 +77,11 @@ PanelWindow {
 		item: win.shown ? stack : null
 	}
 
+	onDrawnChanged: {
+		if (drawn && shown)
+			slideIn.start();
+	}
+
 	// Taken when they come in, kept while they leave.
 	onShownChanged: {
 		if (shown)
@@ -78,13 +90,35 @@ PanelWindow {
 			overflowIds = ({});
 		slideIn.stop();
 		slideOut.stop();
-		if (shown)
-			slideIn.start();
-		else if (Panels.active !== "")
+		if (shown) {
+			if (drawn)
+				slideIn.start();
+			else
+				readyFallback.restart();
+		} else if (Panels.active !== "") {
 			// A panel opens, maybe a drawer into the same spot: leave at once.
 			win.slide = win.offscreen;
-		else
+		} else {
 			slideOut.start();
+		}
+	}
+
+	Timer {
+		id: readyFallback
+		interval: 60
+		onTriggered: {
+			if (win.visible)
+				win.drawn = true;
+		}
+	}
+
+	Connections {
+		target: stack.Window.window
+		enabled: win.visible && !win.drawn
+		function onFrameSwapped() {
+			readyFallback.stop();
+			win.drawn = true;
+		}
 	}
 
 	readonly property bool animating: slideIn.running || slideOut.running
