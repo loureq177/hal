@@ -539,7 +539,7 @@ do
 	expect(fake.moved_win["0xf1"] and fake.moved_win["0xf1"].workspace == ws2.id, "send_nth(1) did not move active window to first workspace")
 	eng.focus_nth(9)
 	local last_focus = fake.focus_calls[#fake.focus_calls]
-	expect(last_focus and last_focus.workspace == 3, "focus_nth(9) past end of row did not allocate next workspace id 3")
+	expect(ws2.id == 1 and ws3.id == 2 and last_focus and last_focus.workspace == 3, "focus_nth(9) past end of compacted row did not allocate next workspace id 3")
 end
 
 -- 2. workspace.active event handlers accept Hyprland event payloads without crashing.
@@ -904,13 +904,31 @@ do
 	expect(pp["desc:Desk Left"] == "0x0" and pp["desc:Desk Right"] == "2133x0", "HAL-305: peer pack failed")
 end
 
--- 4. compact() breaks renumbering cycles cleanly to 1..N in row order.
+-- 4. compact() breaks renumbering cycles, never leaves WS 1 empty, and orders by physical monitor position.
 do
-	local left, right = mk_mon(), mk_mon({ id = 1, name = "DP-1", x = 1920, width = 2560, height = 1440 })
-	local a, b, c = mk_ws(5, left), mk_ws(2, right), mk_ws(3, right)
-	local fake = make_fake_hl({ monitors = { left, right }, workspaces = { a, b, c }, active_ws = a })
+	local left = mk_mon({ id = 1, name = "DP-1", x = 0, width = 2560, height = 1440 })
+	local right = mk_mon({ id = 0, name = "eDP-1", x = 2560, width = 1920, height = 1080 })
+	local a, b, c = mk_ws(5, left), mk_ws(2, left), mk_ws(3, right)
+	local fake = make_fake_hl({ monitors = { right, left }, workspaces = { c, a, b }, active_ws = b })
 	ws_mod.create({ hl = fake.hl, machine = { laptop = { output = "eDP-1" }, monitors = {} } }).compact()
-	expect(a.id == 1 and b.id == 2 and c.id == 3, string.format("compact() produced unexpected ids: a=%d b=%d c=%d (expected 1,2,3)", a.id, b.id, c.id))
+	-- Physical left-to-right order (DP-1 at x=0 before laptop eDP-1 at x=2560) compacted to 1..3.
+	expect(b.id == 1 and a.id == 2 and c.id == 3, string.format("compact() produced unexpected ids: b=%d a=%d c=%d (expected 1,2,3)", b.id, a.id, c.id))
+	expect(#fake.applied_configs == 0, "compact() unexpectedly mutated Hyprland gesture config")
+end
+
+-- 5. look.apply_ui() updates look/spacing live without clobbering Focus Mode's dim_inactive/dim_strength.
+do
+	local look_mod = require("hyprland.look")
+	local before = #state.configs
+	util.focus_dim(true)
+	local after_focus = #state.configs
+	look_mod.apply_ui()
+	for i = after_focus + 1, #state.configs do
+		local dec = state.configs[i].decoration
+		expect(dec == nil or (dec.dim_inactive == nil and dec.dim_strength == nil), "look.apply_ui() clobbered Focus Mode dim settings")
+	end
+	expect(#state.configs > before, "look.apply_ui() did not apply config")
+	util.focus_dim(false)
 end
 
 -- 6. step() stays on the requested monitor and allocates a new workspace on it (never jumps monitors).

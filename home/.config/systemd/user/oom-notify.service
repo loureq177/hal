@@ -2,6 +2,9 @@
 Description=Notify when the kernel kills a process for lack of memory
 PartOf=hyprland-session.target
 After=hyprland-session.target
+ConditionGroup=|systemd-journal
+ConditionGroup=|wheel
+ConditionGroup=|adm
 
 [Service]
 ExecStart=%h/.local/libexec/hal/oom-notify
