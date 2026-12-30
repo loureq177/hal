@@ -87,7 +87,7 @@ LauncherPane {
 			return liveEditing ? "Press A–Z for SUPER+SHIFT+<key> on " + liveEditing.label : "";
 		if (railFocused) {
 			if (section === "changed")
-				return changedEntries.length + " customized " + (changedEntries.length === 1 ? "setting" : "settings") + " — Ctrl+R resets one";
+				return changedEntries.length + " customized " + (changedEntries.length === 1 ? "setting" : "settings");
 			return Settings.page(section)?.desc ?? "";
 		}
 		if (!current)
@@ -97,42 +97,47 @@ LauncherPane {
 		return current.desc ?? "";
 	}
 
-	readonly property string footerHint: {
-		var canReset = current !== null && Settings.changed(current);
-		var resetSuffix = canReset ? " · Ctrl+R reset" : "";
-		if (mode === "choose")
-			return "Enter pick · Esc back" + resetSuffix;
-		if (mode === "type")
-			return (Settings.canStep(liveEditing) ? "↑↓ / Ctrl+HL step · " : "") + "Enter apply · Esc cancel" + resetSuffix;
+	hintsTitle: ({ arrange: "Settings · Arrange", bind: "Settings · Bind", choose: "Settings · Pick", type: "Settings · Edit" })[mode] ?? "Settings"
+
+	hints: {
+		if (!pane.visible)
+			return [];
+		var reset = current !== null && Settings.changed(current) && mode !== "arrange" && mode !== "bind" && !railFocused ? [["Ctrl+R", "Reset"]] : [];
+		if (mode === "arrange")
+			return [["Arrows", "Move screen"], ["Tab", "Next screen"], ["↵", "Apply"], ["Esc", "Cancel"]];
 		if (mode === "bind")
-			return "A–Z bind · Esc cancel";
+			return [["A–Z", "Assign shortcut"], ["Esc", "Cancel"]];
+		if (mode === "choose")
+			return [["↑↓", "Select"], ["↵", "Pick"], ["Esc", "Back"]].concat(reset);
+		if (mode === "type")
+			return (Settings.canStep(liveEditing) ? [["↑↓", "Step value"]] : []).concat([["↵", "Apply"], ["Esc", "Cancel"]], reset);
 		if (railFocused)
-			return "→ / Enter open · ↑↓ browse";
+			return [["→ / ↵", "Open section"], ["↑↓", "Browse"], ["Tab", "Switch column"]];
+		var out = showRail ? [["←", "Categories"]] : [];
 		if (!current)
-			return currentRow ? (showRail ? "← categories · Enter open" : "Enter open") : "";
-		var backPrefix = showRail ? "← categories · " : "";
-		if (Settings.hasSlider(current))
-			return backPrefix + "Enter " + (current.kind === "enum" ? "pick" : "adjust") + resetSuffix;
-		if (current.kind === "bool")
-			return backPrefix + "Enter toggle" + resetSuffix;
+			return currentRow ? out.concat([["↵", "Open"]]) : out;
 		if (current.kind === "shortcut")
-			return backPrefix + "Enter rebind" + (current.stepCustom ? " · Ctrl+E switch app" : "") + (current.remove ? " · Del×2 remove" : "");
-		if (Settings.canStep(current))
-			return backPrefix + "Enter " + (current.kind === "enum" ? "list" : "edit") + resetSuffix;
-		if (current.kind === "arrange")
-			return backPrefix + "Enter arrange" + resetSuffix;
-		if (current.kind === "text" || current.kind === "color")
-			return backPrefix + "Enter edit" + resetSuffix;
-		return backPrefix + "Enter open" + resetSuffix;
+			return out.concat(current.readOnly ? [] : [["↵", "Rebind"]], current.stepCustom ? [["Ctrl+E", "Switch app"]] : [], current.remove ? [["Del×2", "Remove"]] : []);
+		var verb = current.kind === "bool" ? "Toggle"
+			: Settings.hasSlider(current) ? (current.kind === "enum" ? "Pick" : "Adjust")
+			: current.kind === "arrange" ? "Arrange"
+			: Settings.canStep(current) ? (current.kind === "enum" ? "List" : "Edit")
+			: "Edit";
+		var stepHint = !showRail && Settings.canStep(current)
+			? (rowFocused ? [["←→", "Adjust"]] : [["↓", "Focus to adjust"]])
+			: [];
+		return out.concat([["↵", verb]], stepHint, reset);
 	}
 
 	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : mode === "bind" ? "keyboard" : "pencil"
 	grid: mode === "arrange" ? true
 		: mode === "bind" || mode === "type" ? false
-		: q === ""
+		: q === "" ? true
+		: mode === "browse" && rowFocused && Settings.canStep(current)
 	editable: mode !== "arrange" && mode !== "bind"
-	placeholder: mode === "arrange" ? (arrangement.dirty ? "Enter: apply the arrangement · Esc: cancel" : "Arrange the screens")
-		: mode === "bind" ? "Press A–Z for " + (editing?.label ?? "shortcut") + " · Esc: cancel"
+	searchable: mode === "browse"
+	placeholder: mode === "arrange" ? "Arrange the screens"
+		: mode === "bind" ? "Press A–Z for " + (editing?.label ?? "shortcut")
 		: mode === "choose" ? "Filter " + (editing?.label ?? "").toLowerCase() + (editing?.customHint ? ", " + editing.customHint : "") + "…"
 		: mode === "type" ? "Value for " + (editing?.label ?? "").toLowerCase() + (editing ? Settings.range(editing) : "")
 		: !Settings.loaded ? "Loading settings…"
@@ -149,6 +154,7 @@ LauncherPane {
 
 	function selectSection(key: string): void {
 		var wasSub = mode !== "browse";
+		rowFocused = false;
 		removal.reset();
 		Settings.clearError();
 		mode = "browse";
@@ -181,20 +187,30 @@ LauncherPane {
 	function step(delta: int, repeat: bool): void {
 		if (mode === "arrange")
 			arrangement.move(0, delta);
-		else if (mode !== "type")
+		else if (mode !== "type") {
+			if (mode === "browse" && q !== "")
+				rowFocused = true;
 			layout.step(delta, repeat);
+		}
 	}
 
 	function tab(delta: int, repeat: bool): void {
 		if (mode === "arrange")
 			arrangement.choose(delta);
-		else if (mode !== "type")
+		else if (mode !== "type") {
+			if (mode === "browse" && q !== "")
+				rowFocused = true;
 			layout.tab(delta, repeat);
+		}
 	}
 
 	function stepColumn(delta: int, repeat: bool): void {
 		if (mode === "arrange") {
 			arrangement.move(delta, 0);
+			return;
+		}
+		if (mode === "browse" && q !== "" && rowFocused && Settings.canStep(current)) {
+			list.keepIndex(() => Settings.step(current, delta));
 			return;
 		}
 		if (railFocused) {
@@ -323,6 +339,7 @@ LauncherPane {
 
 	function opened(params): void {
 		active = true;
+		rowFocused = false;
 		mode = "browse";
 		editing = null;
 		browseQuery = "";
@@ -348,6 +365,7 @@ LauncherPane {
 
 	function closed(): void {
 		active = false;
+		rowFocused = false;
 		mode = "browse";
 		editing = null;
 		browseQuery = "";
@@ -460,6 +478,7 @@ LauncherPane {
 	function leave(): void {
 		var restoreQuery = browseQuery;
 		var index = browseIndex;
+		rowFocused = false;
 		mode = "browse";
 		editing = null;
 		browseQuery = "";
@@ -507,6 +526,7 @@ LauncherPane {
 	}
 
 	onQueryChanged: {
+		rowFocused = false;
 		removal.reset();
 		if (mode === "arrange" && query !== "")
 			pane.queryRequested("");
@@ -524,7 +544,6 @@ LauncherPane {
 		railDimmed: pane.mode !== "browse"
 		footerVisible: pane.mode !== "arrange"
 		footerDetail: pane.footerDetail
-		footerHint: pane.footerHint
 		onPicked: key => pane.selectSection(key)
 
 		// Compact sub-header shown inside the right pane when picking an enum choice.

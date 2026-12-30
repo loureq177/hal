@@ -162,7 +162,7 @@ stop() {
     TEXT="$(printf '%s' "$TEXT" | tr '\n\r' ' ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
     if [[ -n "$TEXT" && ! -f "$CANCELLED" ]]; then
-        printf "%s " "$TEXT" | "$(dirname "$0")/clipboard" insert - || true
+        printf "%s " "$TEXT" | "$(dirname "$0")/clipboard" type --stdin || true
     fi
 }
 
@@ -186,11 +186,11 @@ start() {
         dict_warn "Recording failed" "pw-record exited immediately (check microphone / PipeWire)"
         exit 1
     fi
+    # Start the model server before watcher/hyprctl so its socket binds first on short utterances.
+    setsid -f "$DICTATION_PYTHON" -I "$SERVER" serve 200>&- </dev/null >/dev/null 2>&1 || true
     esc_cancels true
     setsid -f "$DICTATION_PYTHON" -I "$SERVER" watch "$AUDIO_RAW" "$PID_FILE" "$pid" "$SILENCE" "$(realpath "$0")" \
         200>&- </dev/null >/dev/null 2>&1 || true
-    # The model loads while you speak; one loaded already stays.
-    setsid -f "$DICTATION_PYTHON" -I "$SERVER" serve 200>&- </dev/null >/dev/null 2>&1 || true
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
