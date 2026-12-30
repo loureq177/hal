@@ -223,12 +223,6 @@ OverlayPanel {
 								var key = vim < 0 ? event.key : [Qt.Key_Left, Qt.Key_Down, Qt.Key_Up, Qt.Key_Right][vim];
 								var held = event.isAutoRepeat;
 								var plainOrVim = vim >= 0 || !(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier));
-								if (ctrl && event.modifiers & Qt.ShiftModifier && (vim === 0 || vim === 3)) {
-									var order = root.lists;
-									Panels.open("launcher", order[(order.indexOf(root.scope) + (vim === 0 ? -1 : 1) + order.length) % order.length]);
-									event.accepted = true;
-									return;
-								}
 								if (key === Qt.Key_Down)
 									root.pane.step(1, held);
 								else if (key === Qt.Key_Up)
