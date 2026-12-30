@@ -958,6 +958,56 @@ class TestApplyApps(unittest.TestCase):
         self.assertIn("--app=https://app.example.com/", fb["exec"])
         self.assertEqual(fb["class"], r"chrome-app\.example\.com__-Default")
 
+    def test_render_isolates_ardia_webapps_into_shared_webui_profile(self):
+        data_dir = self.tmp / "data"
+        prof_dir = self.tmp / "ardia-gpui/Chromium"
+        ldb_dir = prof_dir / "Default/Sync Data/LevelDB"
+        ldb_dir.mkdir(parents=True)
+        app_id = "agimnkijcaahngcdmfeangaknmldooml"
+        (ldb_dir / "000001.log").write_bytes(
+            b"\x00\x01web_apps-dt-" + app_id.encode() + b"\x8c\x19\n%https://www.youtube.com/\x12\x07YouTube"
+        )
+        choices = {
+            "browser": "ardia",
+            "special": [
+                {"name": "kaneo", "key": "T", "title": "Kaneo", "app": "Kaneo", "exec": "ardia --app=https://kaneo.example"},
+                {
+                    "name": "youtube",
+                    "key": "Y",
+                    "title": "YouTube",
+                    "app": "YouTube",
+                    "exec": f"/usr/lib/ardia/ardia --user-data-dir={prof_dir} --profile-directory=Default --app-id={app_id}",
+                },
+                {"name": "music", "key": "S", "title": "Music", "app": "Spotify", "exec": "spotify"},
+            ],
+        }
+        old_data = os.environ.get("XDG_DATA_HOME")
+        os.environ["XDG_DATA_HOME"] = str(data_dir)
+        try:
+            with (self.cfg / "apps/catalog.toml").open("rb") as f:
+                catalog = tomllib.load(f)
+            self.apps.render(catalog, choices)
+        finally:
+            if old_data is None:
+                os.environ.pop("XDG_DATA_HOME", None)
+            else:
+                os.environ["XDG_DATA_HOME"] = old_data
+
+        rendered = json.loads((self.cfg / "apps/apps.json").read_text(encoding="utf-8"))
+        by_name = {s["name"]: s["exe"] for s in rendered["specials"]}
+        expected_dir = f"--user-data-dir={data_dir / 'hal/webapps'}"
+        for name in ("kaneo", "youtube"):
+            self.assertIn("--ardia-shell=webui", by_name[name])
+            self.assertIn(expected_dir, by_name[name])
+            self.assertIn("--ozone-platform=wayland", by_name[name])
+        self.assertNotIn(str(prof_dir), by_name["youtube"])
+        self.assertIn("--app=https://www.youtube.com/", by_name["youtube"])
+        self.assertEqual(by_name["music"], "spotify")
+        apps_lua = (self.cfg / "apps/apps.lua").read_text(encoding="utf-8")
+        browser_section = apps_lua.split("specials")[0]
+        self.assertNotIn("--ardia-shell=webui", browser_section)
+        self.assertNotIn("--user-data-dir=", browser_section)
+
 
 def require_or_skip(test: unittest.TestCase, reason: str) -> None:
     if os.environ.get("HAL_REQUIRE_ALL_TOOLS") == "1":

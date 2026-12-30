@@ -541,7 +541,54 @@ def user_has_pdf_default():
 
 
 _CHROMIUM_BINS = {"ardia", "chromium", "google-chrome", "google-chrome-stable", "brave", "brave-browser"}
+_ARDIA_BINS = {"ardia", "ardia-launch"}
+_WEBAPP_FLAGS = {"--app", "--app-id"}
 _LCD_COMPOSITE_FLAG = "--enable-prefer-compositing-to-lcd-text"
+
+
+def _ardia_webapp_dir():
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    return str(data / "hal/webapps")
+
+
+# Cold-starting an Ardia webapp on the main GPUI profile unconditionally opens
+# the main browser window (and restores tabs/audio), while `--ardia-shell=webui`
+# on that same profile holds SingletonLock and blocks launching GPUI Ardia later.
+# Run Ardia webapps in one shared webui profile so all quick apps share a single
+# lightweight Chromium engine without touching the main browser session.
+def isolate_ardia_webapp(exe):
+    try:
+        tokens = shlex.split(exe)
+    except ValueError:
+        return exe
+    if not tokens or Path(tokens[0]).name not in _ARDIA_BINS:
+        return exe
+    if not any(tok.partition("=")[0] in _WEBAPP_FLAGS for tok in tokens[1:]):
+        return exe
+    cleaned = [tokens[0]]
+    has_shell = False
+    has_ozone = False
+    i = 1
+    while i < len(tokens):
+        tok = tokens[i]
+        flag, has_eq, _ = tok.partition("=")
+        if flag in ("--user-data-dir", "-user-data-dir"):
+            i += 1 if has_eq else 2
+            continue
+        if flag in ("--ardia-shell", "-ardia-shell"):
+            has_shell = True
+        elif flag == "--ozone-platform":
+            has_ozone = True
+        cleaned.append(tok)
+        i += 1
+    extra = []
+    if not has_shell:
+        extra.append("--ardia-shell=webui")
+    extra.append(f"--user-data-dir={_ardia_webapp_dir()}")
+    if not has_ozone:
+        extra.append("--ozone-platform=wayland")
+    cleaned[1:1] = extra
+    return " ".join(shlex.quote(t) for t in cleaned)
 
 
 def ensure_chromium_compositing(exe):
@@ -564,7 +611,7 @@ def resolve_specials(choices):
             merged = {**desktop_entry(s["exec"], desktop_index), **s}
             if pwa := normalize_chromium_pwa(merged["exec"], find_desktop_path(merged.get("desktop"))):
                 merged = {**merged, "exec": pwa[0], "class": regex_literal(pwa[1])}
-            merged["exec"] = ensure_chromium_compositing(merged["exec"])
+            merged["exec"] = ensure_chromium_compositing(isolate_ardia_webapp(merged["exec"]))
             specials.append(merged)
         else:
             specials.append(s)
