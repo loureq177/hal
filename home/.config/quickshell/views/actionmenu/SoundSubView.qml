@@ -5,6 +5,7 @@ import "."
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
+import Quickshell.Widgets
 
 // Unified Sound & Media view with full keyboard reachability across inline player switcher,
 // time scrubber, transport buttons, per-app sliders, output volume & devices, and input volume & devices.
@@ -560,15 +561,22 @@ SubViewPage {
 					visible: false
 				}
 
-				MultiEffect {
+				ClippingRectangle {
 					anchors.fill: parent
-					source: artWash
-					visible: heroCard.hasArt && artWash.status === Image.Ready
-					opacity: 0.17
-					blurEnabled: true
-					blur: 1.0
-					blurMax: 48
-					autoPaddingEnabled: false
+					anchors.margins: Theme.hairline
+					radius: Math.max(0, heroCard.radius - Theme.hairline)
+					color: "transparent"
+
+					MultiEffect {
+						anchors.fill: parent
+						source: artWash
+						visible: heroCard.hasArt && artWash.status === Image.Ready
+						opacity: 0.17
+						blurEnabled: true
+						blur: 1.0
+						blurMax: 48
+						autoPaddingEnabled: false
+					}
 				}
 
 				MouseArea {
@@ -597,19 +605,26 @@ SubViewPage {
 						Rectangle {
 							Layout.preferredWidth: 84
 							Layout.preferredHeight: 84
-							radius: Theme.roundingElement
+							radius: Theme.roundingSubtle
 							color: Theme.raisedBg
 							border.color: Theme.tileBorder
 							border.width: Theme.hairline
-							clip: true
 
-							Image {
-								id: artImg
+							ClippingRectangle {
 								anchors.fill: parent
-								source: heroCard.p?.trackArtUrl ?? ""
-								fillMode: Image.PreserveAspectCrop
-								asynchronous: true
-								visible: status === Image.Ready
+								anchors.margins: Theme.hairline
+								radius: Math.max(0, Theme.roundingSubtle - Theme.hairline)
+								color: "transparent"
+
+								Image {
+									id: artImg
+									anchors.fill: parent
+									source: heroCard.p?.trackArtUrl ?? ""
+									fillMode: Image.PreserveAspectCrop
+									asynchronous: true
+									mipmap: true
+									visible: status === Image.Ready
+								}
 							}
 
 							LineIcon {
