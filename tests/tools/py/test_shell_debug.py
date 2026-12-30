@@ -421,4 +421,30 @@ class TestShellDebug(unittest.TestCase):
             self.assertEqual(self.sd._notify_waiters, [])
             self.assertTrue(all(w.terminated for w in spawned[2:-1]))
 
+    def test_clear_if_new_boot_prunes_pre_reboot_errors_but_keeps_same_boot(self):
+        ev_old = self.sd._make_event("systemd", "error", "systemd-coredump", "Process (t3code) dumped core", raw="old")
+        ev_new = self.sd._make_event("quickshell", "warn", "Bar.qml:10", "TypeError: test", raw="new")
+        with tempfile.TemporaryDirectory(prefix="test-shell-debug-boot-") as td:
+            d = Path(td)
+            store_a = self.sd.EventStore(d)
+            store_a.clear_if_new_boot("boot-aaa")
+            store_a.record(ev_old)
+
+            # Same-boot daemon restart keeps recorded errors intact.
+            store_a2 = self.sd.EventStore(d)
+            self.assertFalse(store_a2.clear_if_new_boot("boot-aaa"))
+            self.assertEqual(store_a2.snapshot()["errors"], 1)
+
+            # New kernel boot clears stale pre-boot errors and updates summary.json.
+            store_b = self.sd.EventStore(d)
+            self.assertTrue(store_b.clear_if_new_boot("boot-bbb"))
+            summary = _read_json(d / "summary.json")
+            self.assertEqual((summary["total"], summary["errors"], summary["warnings"]), (0, 0, 0))
+
+            # New errors recorded after reboot survive same-boot restarts.
+            store_b.record(ev_new)
+            store_b2 = self.sd.EventStore(d)
+            self.assertFalse(store_b2.clear_if_new_boot("boot-bbb"))
+            self.assertEqual(store_b2.snapshot()["warnings"], 1)
+
 
