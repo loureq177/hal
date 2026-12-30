@@ -236,7 +236,7 @@ EOF
     local st=""
     for _ in $(seq 1 40); do
         st="$(qs_call test settingsStatus)"
-        if jq -e '.uiChoicesKeys > 0 and .uiValuesKeys > 0' >/dev/null <<<"$st"; then
+        if jq -e '.uiChoicesKeys > 0 and .uiValuesKeys > 0 and .quickRowCount > 0' >/dev/null <<<"$st"; then
             break
         fi
         sleep 0.1
@@ -247,6 +247,9 @@ d = json.loads(sys.argv[1])
 assert d["uiChoicesKeys"] > 0, f"Settings.refresh did not populate uiChoices: {d}"
 assert d["uiValuesKeys"] > 0, f"Settings.refresh did not populate uiValues: {d}"
 assert d["lastError"] == "", f"Settings.refresh recorded lastError: {d}"
+assert d["appsPageLabel"] == "Default Apps", d
+assert d["quickAppsPageLabel"] == "Quick Apps", d
+assert d["quickRowCount"] > 0 and d["quickRowHintsOk"] is True, d
 EOF
 
     # 4. Run real apply-ui theme switch and verify Theme.qml updates live without warnings.
