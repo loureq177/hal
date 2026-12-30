@@ -111,8 +111,9 @@ OverlayPanel {
 
 		anchors.horizontalCenter: parent.horizontalCenter
 		// The top stays put as the list grows, clamped clear of the bar and screen edges;
-		// glides subtly upward into place on open instead of top-pin zooming.
-		y: Math.max(topMin, Math.min(idealY, parent.height - bottomReserve - height)) + Math.round((1 - root.progress) * 20)
+		// glides subtly upward via Translate to avoid integer stepping and shadow re-layout.
+		y: Math.max(topMin, Math.min(idealY, parent.height - bottomReserve - height))
+		transform: Translate { y: (1 - root.progress) * 20 }
 		transformOrigin: Item.Center
 		scale: 0.97 + 0.03 * root.progress
 		width: Math.min(Theme.windowWidth, parent.width - Theme.panelMargin * 2)
