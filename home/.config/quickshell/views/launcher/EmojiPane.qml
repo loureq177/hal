@@ -9,7 +9,7 @@ import QtQuick.Layouts
 
 // Sectioned emoji picker with pill category tabs, live scroll-spy, ranked search,
 // and a quiet footer naming the picked emoji. Tab / Shift+Tab jumps categories,
-// arrows / Ctrl+HJKL move cells, Enter or click types and copies.
+// arrows / Ctrl+HJKL move cells, Enter or click inserts, Ctrl+C copies only.
 LauncherPane {
 	id: pane
 
@@ -185,7 +185,7 @@ LauncherPane {
 	grid: true
 	hintsTitle: "Emoji"
 	hints: !pane.visible ? []
-		: [["↵", "Type & copy"], ["Arrows", "Move"]].concat(browsing ? [["Tab", "Next category"]] : [], [["Ctrl+Shift+HL", "Switch tab"]])
+		: [["↵", "Insert"], ["Ctrl+C", "Copy"], ["Arrows", "Move"]].concat(browsing ? [["Tab", "Next category"]] : [], [["Ctrl+Shift+HL", "Switch tab"]])
 	preferredHeight: browsing ? Theme.listHeight
 		: rows.length === 0 ? 120
 		: Math.min(Theme.listHeight, rowsHeight + footerHeight + 6)
@@ -265,6 +265,23 @@ LauncherPane {
 		Panels.close("launcher");
 		Prefs.noteUsage("emoji:" + emoji);
 		Quickshell.execDetached([Commands.libexec + "clipboard", "type", emoji]);
+	}
+
+	function copyOnly(emoji: string): void {
+		if (!emoji)
+			return;
+		Panels.close("launcher");
+		Prefs.noteUsage("emoji:" + emoji);
+		Quickshell.execDetached(["wl-copy", "--", emoji]);
+	}
+
+	function captureKey(event): bool {
+		if (event.key === Qt.Key_C && (event.modifiers & Qt.ControlModifier) && !(event.modifiers & (Qt.ShiftModifier | Qt.AltModifier | Qt.MetaModifier))) {
+			if (!event.isAutoRepeat && current?.e)
+				copyOnly(current.e);
+			return true;
+		}
+		return false;
 	}
 
 	function activate(): void {

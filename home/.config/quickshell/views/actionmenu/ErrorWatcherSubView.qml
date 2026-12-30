@@ -47,19 +47,19 @@ SubViewPage {
 	Component.onDestruction: Modes.setDebugLogWatching(false)
 
 	Keys.onPressed: event => {
-		var row = ListNav.step(event, root.items.length, errorList.currentIndex);
-		if (row >= 0) {
-			errorList.currentIndex = row;
-		} else if (event.key === Qt.Key_G || event.key === Qt.Key_Space) {
+		if (event.key === Qt.Key_G || event.key === Qt.Key_Space) {
 			event.isAutoRepeat || Modes.toggleDebug();
-		} else if (event.key === Qt.Key_C) {
-			event.isAutoRepeat || root.clearLog();
-		} else if (event.key === Qt.Key_O || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-			event.isAutoRepeat || root.openLog();
-		} else if (ListNav.back(event)) {
-			root.backRequested();
 		} else {
-			return;
+			var row = ListNav.step(event, root.items.length, errorList.currentIndex);
+			if (row >= 0) {
+				errorList.currentIndex = row;
+			} else if (event.key === Qt.Key_C) {
+				event.isAutoRepeat || root.clearLog();
+			} else if (event.key === Qt.Key_O || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+				event.isAutoRepeat || root.openLog();
+			} else if (!root.handleBackKey(event)) {
+				return;
+			}
 		}
 		event.accepted = true;
 	}

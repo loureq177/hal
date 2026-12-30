@@ -1,5 +1,6 @@
 import array
 import contextlib
+import io
 import json
 import math
 import os
@@ -134,6 +135,152 @@ class TestDictationModel(unittest.TestCase):
         self.assertGreater(l_lvl, n_lvl)
         self.assertLessEqual(l_lvl, 1.0)
 
+    def test_on_ac_power_handles_mains_usb_pd_device_scope_and_desktop(self):
+        with tempfile.TemporaryDirectory(prefix="test-power-") as td:
+            root = Path(td)
+            # Desktop (no battery entries): treated as plugged in.
+            self.assertTrue(self.dm.on_ac_power(str(root)))
+
+            bat = root / "BAT0"
+            bat.mkdir()
+            (bat / "type").write_text("Battery\n", encoding="utf-8")
+            self.assertFalse(self.dm.on_ac_power(str(root)))
+
+            # Peripheral USB device (scope=Device) must not count as AC power.
+            mouse = root / "hid-mouse"
+            mouse.mkdir()
+            (mouse / "type").write_text("USB\n", encoding="utf-8")
+            (mouse / "scope").write_text("Device\n", encoding="utf-8")
+            (mouse / "online").write_text("1\n", encoding="utf-8")
+            self.assertFalse(self.dm.on_ac_power(str(root)))
+
+            # USB-C PD charger online -> AC power.
+            usbc = root / "ucsi-usb"
+            usbc.mkdir()
+            (usbc / "type").write_text("USB_PD\n", encoding="utf-8")
+            (usbc / "online").write_text("1\n", encoding="utf-8")
+            self.assertTrue(self.dm.on_ac_power(str(root)))
+
+            # USB-C offline, Mains online -> AC power.
+            (usbc / "online").write_text("0\n", encoding="utf-8")
+            ac = root / "ADP1"
+            ac.mkdir()
+            (ac / "type").write_text("Mains\n", encoding="utf-8")
+            (ac / "online").write_text("1\n", encoding="utf-8")
+            self.assertTrue(self.dm.on_ac_power(str(root)))
+
+    def test_select_device_respects_power_vram_and_override(self):
+        from types import SimpleNamespace
+
+        gb = 1024**3
+        igpu = SimpleNamespace(name="Vulkan0", kind="vulkan", device_type="igpu", memory_free=6 * gb)
+        dgpu = SimpleNamespace(name="Vulkan1", kind="vulkan", device_type="gpu", memory_free=4 * gb)
+        small_dgpu = SimpleNamespace(name="Vulkan1", kind="vulkan", device_type="gpu", memory_free=1 * gb)
+        cpu = SimpleNamespace(name="CPU", kind="cpu", device_type="cpu", memory_free=16 * gb)
+        model_size = int(1.4 * gb)
+
+        self.assertIs(self.dm.select_device([igpu, dgpu, cpu], ac_power=True, model_bytes=model_size), dgpu)
+        self.assertIs(self.dm.select_device([igpu, dgpu, cpu], ac_power=False, model_bytes=model_size), igpu)
+        self.assertIs(self.dm.select_device([igpu, small_dgpu, cpu], ac_power=True, model_bytes=model_size), igpu)
+        self.assertIsNone(self.dm.select_device([igpu, dgpu, cpu], ac_power=True, model_bytes=model_size, override="cpu"))
+        self.assertIs(self.dm.select_device([igpu, dgpu, cpu], ac_power=False, model_bytes=model_size, override="gpu"), dgpu)
+        self.assertIsNone(self.dm.select_device([cpu], ac_power=True, model_bytes=model_size))
+
+    def test_recommend_model_8gb_threshold_and_override(self):
+        # 8 GB nominal laptop (~7 GiB visible after UMA carveout) with Vulkan or 4 cores -> 2b.
+        self.assertEqual(self.dm.recommend_model(override="", mem_mib=7000, cpu_cores=2, has_vulkan_gpu=True), "2b")
+        self.assertEqual(self.dm.recommend_model(override="", mem_mib=7000, cpu_cores=4, has_vulkan_gpu=False), "2b")
+        # 4 GB machine or weak 2-core CPU-only laptop -> nano.
+        self.assertEqual(self.dm.recommend_model(override="", mem_mib=3800, cpu_cores=4, has_vulkan_gpu=True), "nano")
+        self.assertEqual(self.dm.recommend_model(override="", mem_mib=7500, cpu_cores=2, has_vulkan_gpu=False), "nano")
+        # Explicit user override always wins.
+        self.assertEqual(self.dm.recommend_model(override="2b", mem_mib=3800, cpu_cores=2, has_vulkan_gpu=False), "2b")
+        self.assertEqual(self.dm.recommend_model(override="nano", mem_mib=32000, cpu_cores=16, has_vulkan_gpu=True), "nano")
+
+    def test_find_model_prefers_2b_then_nano_and_honors_override(self):
+        with tempfile.TemporaryDirectory(prefix="test-models-") as td:
+            root = Path(td)
+            self.assertIsNone(self.dm.find_model(str(root), override=""))
+            nano = root / self.dm.MODEL_FILES["nano"]
+            nano.write_bytes(b"gguf")
+            self.assertEqual(self.dm.find_model(str(root), override=""), str(nano))
+            two_b = root / self.dm.MODEL_FILES["2b"]
+            two_b.write_bytes(b"gguf")
+            self.assertEqual(self.dm.find_model(str(root), override=""), str(two_b))
+            self.assertEqual(self.dm.find_model(str(root), override="nano"), str(nano))
+
+    def test_engine_falls_back_to_cpu_when_gpu_run_fails(self):
+        from types import SimpleNamespace
+
+        calls: list[str] = []
+
+        class FakeSession:
+            def __init__(self, label: str):
+                self.label = label
+
+            def run(self, _pcm, *, transcript_style="default"):
+                calls.append(f"{self.label}:{transcript_style}")
+                if self.label == "gpu":
+                    raise RuntimeError("vulkan shader failed")
+                return SimpleNamespace(text="  clean transcript  ")
+
+            def close(self):
+                pass
+
+        class FakeModel:
+            def __init__(self, _path, *, backend="auto", device=None):
+                self.label = "cpu" if backend == "cpu" else device.device_type
+
+            def session(self, *, n_threads=0):
+                return FakeSession(self.label)
+
+            def close(self):
+                pass
+
+        dgpu = SimpleNamespace(name="Vulkan1", kind="vulkan", device_type="gpu", memory_free=8 * 1024**3)
+        fake_tc = SimpleNamespace(backends=lambda: [dgpu], Model=FakeModel)
+
+        with tempfile.TemporaryDirectory(prefix="test-engine-") as td:
+            model = Path(td) / "m.gguf"
+            model.write_bytes(b"x" * 16)
+            with mock.patch.object(self.dm, "_import_transcribe", return_value=fake_tc) as imp:
+                eng = self.dm._Engine(str(model), ac_power=False, device_override="gpu")
+                imp.assert_called_once_with(allow_dgpu=True)
+                self.assertEqual(eng.device_type, "gpu")
+                out = eng.run_pcm([0.1, 0.2])
+                self.assertEqual(out, "clean transcript")
+                self.assertEqual(eng.device_type, "cpu")
+                self.assertEqual(calls, ["gpu:clean", "cpu:clean"])
+                eng.close()
+
+    def test_ask_waits_for_server_socket_and_fails_cleanly_on_timeout(self):
+        import socket
+        import threading
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="test-dict-ask-") as td:
+            sock_path = os.path.join(td, "dictation.sock")
+
+            def delayed_server():
+                time.sleep(0.08)
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
+                    srv.bind(sock_path)
+                    srv.listen(1)
+                    conn, _ = srv.accept()
+                    with conn:
+                        conn.makefile("r", encoding="utf-8").readline()
+                        conn.sendall(b"ok\nhello short")
+
+            with mock.patch.object(self.dm, "SOCKET", sock_path):
+                self.assertEqual(self.dm.ask("/tmp/a.wav", connect_timeout=0.05), 1)
+                t = threading.Thread(target=delayed_server, daemon=True)
+                t.start()
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = self.dm.ask("/tmp/a.wav", connect_timeout=1.0)
+                t.join(timeout=2.0)
+                self.assertEqual((rc, buf.getvalue().strip()), (0, "hello short"))
+
 
 
 class TestClipboard(unittest.TestCase):
@@ -216,6 +363,37 @@ class TestClipboard(unittest.TestCase):
                 calls,
             )
             self.assertFalse(any(cmd[0] == "wtype" for cmd, _ in calls))
+
+    def test_type_text_saves_and_restores_text_binary_empty_and_timeout_clipboard(self):
+        cases = (
+            ("text/plain;charset=utf-8\n", 0, b"keep me", (["wl-copy", "--type", "text/plain;charset=utf-8"], b"keep me")),
+            ("image/png\ntext/html\n", 0, b"\x89PNG\r\n\x1a\n", (["wl-copy", "--type", "image/png"], b"\x89PNG\r\n\x1a\n")),
+            ("", 1, b"", (["wl-copy", "--clear"], None)),
+            (None, 0, b"", None),
+        )
+        for types_out, list_rc, payload, expected_restore in cases:
+            calls: list[tuple[list[str], object]] = []
+
+            def fake_run(cmd, *, _calls=calls, _t=types_out, _rc=list_rc, _p=payload, **kwargs):
+                _calls.append((cmd, kwargs.get("input")))
+                if cmd[0] == "wl-paste" and _t is None:
+                    raise subprocess.TimeoutExpired(cmd, 1.0)
+                if cmd == ["wl-paste", "--list-types"]:
+                    return subprocess.CompletedProcess(cmd, _rc, stdout=_t.encode(), stderr=b"")
+                if cmd[:3] == ["wl-paste", "--no-newline", "--type"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=_p, stderr=b"")
+                if cmd[:2] == ["hyprctl", "activewindow"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout='{"class": "firefox"}', stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+            with mock.patch.object(self.ch.subprocess, "run", side_effect=fake_run), mock.patch.object(
+                self.ch.time, "sleep"
+            ):
+                self.assertEqual(self.ch.type_text("hi"), 0)
+            if expected_restore is None:
+                self.assertNotIn((["wl-copy", "--clear"], None), calls)
+            else:
+                self.assertEqual(calls[-1], expected_restore)
 
     def test_prune_stamps_new_preserves_recent_deletes_old_and_drops_stale(self):
         day, t0 = 86400, 1_700_000_000
@@ -413,6 +591,71 @@ class TestWebcamOverlay(unittest.TestCase):
         self.assertEqual(cam.edge_at(4, 100, 300, 200), (Gdk.SurfaceEdge.WEST, "ew-resize"))
         self.assertEqual(cam.edge_at(150, 196, 300, 200), (Gdk.SurfaceEdge.SOUTH, "ns-resize"))
         self.assertEqual(cam.edge_at(150, 100, 300, 200), (None, "grab"))
+
+    def test_v4l2_discovery_filters_metadata_and_resolves_auto_and_phone_cameras(self):
+        cam = load_gi_module(
+            self, "webcam_overlay", LIB_DIR / "webcam-overlay.py", "GTK4/GStreamer bindings not available"
+        )
+        import struct
+
+        def cap_bytes(driver: str, card: str, caps: int, dev_caps: int) -> bytes:
+            return struct.pack(
+                "16s32s32sIII12s",
+                driver.encode()[:15],
+                card.encode()[:31],
+                b"usb-0",
+                1,
+                caps,
+                dev_caps,
+                b"",
+            )
+
+        with tempfile.TemporaryDirectory(prefix="test-v4l2-") as td:
+            dev_root = Path(td)
+            for name in ("video0", "video1", "video2", "video10"):
+                (dev_root / name).touch()
+            caps_map = {
+                str(dev_root / "video0"): cap_bytes("uvcvideo", "Integrated Camera: Integrated C", 0x84A00001, 0x04200001),
+                str(dev_root / "video1"): cap_bytes("uvcvideo", "Integrated Camera: Integrated C", 0x84A00001, 0x04200000),
+                str(dev_root / "video2"): cap_bytes("uvcvideo", "USB Webcam", 0x84A00001, 0x04200001),
+                str(dev_root / "video10"): cap_bytes("v4l2 loopback", "Phone Camera", 0x85200002, 0x05200002),
+            }
+            fd_to_path: dict[int, str] = {}
+
+            def fake_open(path: str, _flags: int) -> int:
+                fd = 100 + len(fd_to_path)
+                fd_to_path[fd] = path
+                return fd
+
+            def fake_ioctl(fd: int, _req: int, buf: bytearray) -> int:
+                buf[:104] = caps_map[fd_to_path[fd]]
+                return 0
+
+            with mock.patch.object(cam.os, "open", side_effect=fake_open), \
+                 mock.patch.object(cam.os, "close"), \
+                 mock.patch.object(cam.fcntl, "ioctl", side_effect=fake_ioctl):
+                found = cam.list_cameras(dev_root)
+
+            self.assertEqual(
+                found,
+                [
+                    {"device": str(dev_root / "video0"), "name": "Integrated Camera", "ready": True, "virtual": False},
+                    {"device": str(dev_root / "video2"), "name": "USB Webcam", "ready": True, "virtual": False},
+                    {"device": str(dev_root / "video10"), "name": "Phone Camera", "ready": False, "virtual": True},
+                ],
+            )
+            self.assertEqual(cam.resolve_camera("auto", found), (str(dev_root / "video0"), ""))
+            self.assertEqual(cam.resolve_camera(str(dev_root / "video2"), found), (str(dev_root / "video2"), ""))
+            dev, err = cam.resolve_camera(str(dev_root / "video10"), found)
+            self.assertIsNone(dev)
+            self.assertIn("not streaming", err)
+            dev, err = cam.resolve_camera("/dev/video99", found)
+            self.assertIsNone(dev)
+            self.assertIn("not available", err)
+            # Active phone loopback is selectable directly and via auto when no other camera is ready.
+            active_phone = [{"device": "/dev/video10", "name": "Phone Camera", "ready": True, "virtual": True}]
+            self.assertEqual(cam.resolve_camera("/dev/video10", active_phone), ("/dev/video10", ""))
+            self.assertEqual(cam.resolve_camera("auto", active_phone), ("/dev/video10", ""))
 
 
 

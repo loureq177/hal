@@ -34,6 +34,7 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("health", ("h",), "hal health", "Check Hyprland, Lua, Quickshell IPC, runtime logs, monitors & systemd"),
     CmdSpec("panel", ("p",), "hal panel [status|open|close|toggle|back] [NAME] [MODE]", "Control Quickshell panels"),
     CmdSpec("mode", (), "hal mode <status|focus|dnd|nightlight|awake|battery-care|timer|record|dictation|debug> [ACT] [VAL]", "Control desktop modes"),
+    CmdSpec("now", (), "hal now [status|set|done|clear|add|next|drop|pull] [TEXT|INDEX] [--next]", "Visible current goal anchor, Next queue & tracker hooks"),
     CmdSpec("audio", ("a",), "hal audio [status|vol|mute|mic|mic-mute|call-mute|stream|sink|source] [ARGS...]", "Master/mic volume, streams & devices"),
     CmdSpec("media", (), "hal media [status|play|pause|toggle|next|prev|seek] [SEC]", "MPRIS playback controls"),
     CmdSpec("brightness", ("bri", "b"), "hal brightness [status|set|step|<PCT>|±N]", "Display backlight level"),
@@ -45,19 +46,21 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("net", (), "hal net [status|wifi|bt|dns|tailscale|vpn] [ACT] [TARGET]", "Wi-Fi, Bluetooth, DNS, Tailscale & VPN"),
     CmdSpec("capture", ("c",), "hal capture [screen|window|region|ocr] [--monitor M|--geom G|--window W|--output P|--lang L|--clipboard]", "Non-blocking screenshot & OCR"),
     CmdSpec("clipboard", ("cb",), "hal clipboard [list [N]|get [ID]|copy <TEXT>|wipe]", "Clipboard history"),
+    CmdSpec("agents", ("ag",), "hal agents [status|list|set <ID> <working|needs-you|done> [SUMMARY] [--name N] [--target T]|remove <ID>|clear [done|all]]", "AI-Agent Attention Queue status"),
+    CmdSpec("inbox", (), "hal inbox [status|list|add <TEXT>]", "Quick Capture brain dump (hook or ~/Inbox.md)"),
     CmdSpec("keys", ("k",), "hal keys [FILTER]", "Search Hyprland & shell keybinds"),
     CmdSpec("cmd", (), "hal cmd [list|run <ID>]", "List or run Quickshell launcher commands"),
     CmdSpec("app", (), "hal app [list|launch|defaults|default] [ARGS...]", "Desktop apps & default app roles"),
     CmdSpec("debug", (), "hal debug [status|on|off|toggle|log|scan|clear]", "Track or scan shell/system runtime errors"),
     CmdSpec("prefs", ("cfg",), "hal prefs [list|get|set|reset|hidden-apps|hide-app|unhide-app] [ARGS...]", "Quickshell preferences"),
     CmdSpec("weather", (), "hal weather [status|refresh]", "Local weather forecast"),
-    CmdSpec("cloud", (), "hal cloud [list|add|remove] [ARGS...]", "Manage rclone cloud drives"),
+    CmdSpec("cloud", (), "hal cloud [list|add|client|remove] [ARGS...]", "Manage rclone cloud drives"),
     CmdSpec("sys", (), "hal sys [info|battery|updates|reload] [TARGET]", "System info, updates & reloads"),
     CmdSpec("reload", ("r",), "hal reload [quickshell|hyprland|all]", "Reload Quickshell, Hyprland, or both"),
-    CmdSpec("power", (), "hal power [status|cancel|lock|screensaver|suspend|logout|reboot|poweroff] [--confirm] [--when-done] [--no-lock]", "Session, deferred power & sleep blockers"),
+    CmdSpec("power", (), "hal power [status|cancel|lock|suspend|logout|reboot|poweroff] [--confirm] [--when-done] [--no-lock]", "Session, deferred power & sleep blockers"),
     CmdSpec("run", (), "hal run [--who NAME] [--why REASON] -- <CMD...>", "Run a command while holding a sleep inhibitor"),
     CmdSpec("update", ("sysupdate",), "hal update [--self]", "Update hal, Arch, Flatpak, firmware, Neovim, uv & zsh"),
-    CmdSpec("clean", ("sysclean",), "hal clean [--auto]", "Clean caches, orphans, logs, clipboard & trash"),
+    CmdSpec("clean", ("sysclean",), "hal clean [--auto] [--all]", "Clean caches, orphans, logs, clipboard & trash"),
     CmdSpec("events", (), "hal events [--count N]", "Stream Hyprland socket2 events as NDJSON"),
     CmdSpec("eval", (), "hal eval <LUA>", "Evaluate Lua inside running Hyprland"),
     CmdSpec("sandbox", ("sb",), "hal sandbox <start|stop|status|exec|capture|peek|smoke> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
@@ -205,7 +208,7 @@ def _complete_apply_ui(kind: str) -> list[str]:
 
 
 _STATIC_TOPICS: dict[str, list[str]] = {
-    "panels": ["launcher:Launcher", "actions:Quick settings", "notifications:Notifications", "weather:Weather", "look:Theme & wallpaper", "power:Power menu"],
+    "panels": ["launcher:Launcher", "actions:Quick settings", "notifications:Notifications", "weather:Weather", "agents:AI-Agent queue", "look:Theme & wallpaper", "power:Power menu"],
     "modes": ["status:All modes", "focus:Focus / DND", "dnd:Focus alias", "nightlight:Warm light", "awake:Keep awake", "battery-care:Charge limit", "timer:Timer", "record:Recording", "dictation:Dictation", "debug:Error watcher"],
 }
 

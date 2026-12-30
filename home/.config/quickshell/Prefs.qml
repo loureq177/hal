@@ -24,11 +24,11 @@ Singleton {
 		barSpecials: true,
 		barTray: true,
 		barAudio: true,
+		autoPauseMedia: false,
 		barBluetooth: true,
 		quickActions: "network,bluetooth,nightlight,focus",
 		shortcutHints: true,
 		screensaverEnabled: true,
-		screensaverOnBattery: false,
 		screensaverClock: true,
 		batteryIcon: true,
 		batteryPercent: false,
@@ -38,9 +38,12 @@ Singleton {
 		weatherCity: "",
 		focusWallpaper: true,
 		focusDim: true,
+		focusBlockedApps: "",
+		focusBlockedSites: "",
 		recordAudio: true,
 		recordMic: false,
 		recordCam: false,
+		recordCamDevice: "auto",
 		recordMode: "screen",
 		recordCamX: 1000,
 		recordCamY: 1000,
@@ -98,11 +101,11 @@ Singleton {
 			property bool barSpecials: root.defaults.barSpecials
 			property bool barTray: root.defaults.barTray
 			property bool barAudio: root.defaults.barAudio
+			property bool autoPauseMedia: root.defaults.autoPauseMedia
 			property bool barBluetooth: root.defaults.barBluetooth
 			property string quickActions: root.defaults.quickActions
 			property bool shortcutHints: root.defaults.shortcutHints
 			property bool screensaverEnabled: root.defaults.screensaverEnabled
-			property bool screensaverOnBattery: root.defaults.screensaverOnBattery
 			property bool screensaverClock: root.defaults.screensaverClock
 			property bool batteryIcon: root.defaults.batteryIcon
 			property bool batteryPercent: root.defaults.batteryPercent
@@ -112,9 +115,12 @@ Singleton {
 			property string weatherCity: root.defaults.weatherCity
 			property bool focusWallpaper: root.defaults.focusWallpaper
 			property bool focusDim: root.defaults.focusDim
+			property string focusBlockedApps: root.defaults.focusBlockedApps
+			property string focusBlockedSites: root.defaults.focusBlockedSites
 			property bool recordAudio: root.defaults.recordAudio
 			property bool recordMic: root.defaults.recordMic
 			property bool recordCam: root.defaults.recordCam
+			property string recordCamDevice: root.defaults.recordCamDevice
 			property string recordMode: root.defaults.recordMode
 			property int recordCamX: root.defaults.recordCamX
 			property int recordCamY: root.defaults.recordCamY

@@ -1,10 +1,124 @@
 #!/usr/bin/env python3
-"""Borderless, freely resizable webcam overlay with live center-crop (GTK4 + GStreamer)."""
+"""Borderless, freely resizable webcam overlay with live center-crop (GTK4 + GStreamer)
+and V4L2 camera discovery (`--list`, `--resolve [DEVICE]`)."""
 
+from __future__ import annotations
+
+import fcntl
+import json
+import os
 import signal
+import struct
 import sys
+from pathlib import Path
 
-import gi
+VIDIOC_QUERYCAP = 0x80685600
+V4L2_CAP_VIDEO_CAPTURE = 0x00000001
+V4L2_CAP_VIDEO_CAPTURE_MPLANE = 0x00001000
+V4L2_CAP_DEVICE_CAPS = 0x80000000
+V4L2_CAPTURE_MASK = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_VIDEO_CAPTURE_MPLANE
+
+
+def _clean_camera_name(raw: str, fallback: str) -> str:
+    name = raw.strip()
+    if ": " in name:
+        head, tail = name.split(": ", 1)
+        if head and (head.startswith(tail) or tail.startswith(head)):
+            name = head
+    return name or fallback
+
+
+def _video_sort_key(path: Path) -> tuple[int, str]:
+    suffix = path.name.removeprefix("video")
+    return (int(suffix), path.name) if suffix.isdigit() else (10**9, path.name)
+
+
+def query_camera(dev_path: Path) -> dict[str, object] | None:
+    """Inspect a /dev/video* node via VIDIOC_QUERYCAP; skip non-capture metadata nodes."""
+    try:
+        fd = os.open(str(dev_path), os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        buf = bytearray(104)
+        fcntl.ioctl(fd, VIDIOC_QUERYCAP, buf)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+    driver_b, card_b, _bus_b, _ver, caps, dev_caps = struct.unpack("16s32s32sIII", buf[:92])
+    eff_caps = dev_caps if (caps & V4L2_CAP_DEVICE_CAPS) else caps
+    driver = driver_b.split(b"\0", 1)[0].decode("utf-8", "replace").strip()
+    card = card_b.split(b"\0", 1)[0].decode("utf-8", "replace").strip()
+    is_capture = bool(eff_caps & V4L2_CAPTURE_MASK)
+    is_virtual = driver == "v4l2 loopback"
+    if not is_capture and not is_virtual:
+        return None
+    return {
+        "device": str(dev_path),
+        "name": _clean_camera_name(card, dev_path.name),
+        "ready": is_capture,
+        "virtual": is_virtual,
+    }
+
+
+def list_cameras(dev_root: Path = Path("/dev")) -> list[dict[str, object]]:
+    """Return usable V4L2 capture cameras and v4l2loopback virtual/phone cameras."""
+    found: list[dict[str, object]] = []
+    for path in sorted(dev_root.glob("video*"), key=_video_sort_key):
+        if info := query_camera(path):
+            found.append(info)
+    counts: dict[str, int] = {}
+    for cam in found:
+        name = str(cam["name"])
+        counts[name] = counts.get(name, 0) + 1
+    for cam in found:
+        name = str(cam["name"])
+        if counts[name] > 1:
+            cam["name"] = f"{name} ({Path(str(cam['device'])).name})"
+    return found
+
+
+def resolve_camera(pref: str = "auto", cameras: list[dict[str, object]] | None = None) -> tuple[str | None, str]:
+    """Resolve 'auto' or an explicit /dev/videoN path into (device_path, error_message)."""
+    cams = list_cameras() if cameras is None else cameras
+    want = (pref or "auto").strip()
+    if not want or want == "auto":
+        for cam in cams:
+            if cam.get("ready"):
+                return str(cam["device"]), ""
+        if cams:
+            first = cams[0]
+            return None, f"{first['name']} ({first['device']}) is not streaming yet"
+        return None, "No camera found"
+
+    by_dev = {str(c["device"]): c for c in cams}
+    cam = by_dev.get(want)
+    if cam is None:
+        return None, f"Camera {want} is not available"
+    if not cam.get("ready"):
+        return None, f"{cam['name']} ({want}) is not streaming yet"
+    return want, ""
+
+
+def _cli_query(args: list[str]) -> int:
+    if args[0] == "--list":
+        print(json.dumps(list_cameras()))
+        return 0
+    pref = args[1] if len(args) > 1 else "auto"
+    dev, err = resolve_camera(pref)
+    if dev is None:
+        print(err, file=sys.stderr)
+        return 1
+    print(dev)
+    return 0
+
+
+if __name__ == "__main__" and len(sys.argv) >= 2 and sys.argv[1] in ("--list", "--resolve"):
+    raise SystemExit(_cli_query(sys.argv[1:]))
+
+import gi  # noqa: E402
 
 for _mod, _ver in (("Gdk", "4.0"), ("Gio", "2.0"), ("GLib", "2.0"), ("GLibUnix", "2.0"), ("Gst", "1.0"), ("Gtk", "4.0")):
     gi.require_version(_mod, _ver)
@@ -46,7 +160,7 @@ def build_pipeline(device: str, mjpeg: bool) -> tuple[Gst.Pipeline, Gst.Element]
 
 
 class WebcamApp(Gtk.Application):
-    def __init__(self, device: str, width: int, height: int, title: str) -> None:
+    def __init__(self, device: str, width: int, height: int, title: str, prefer_raw: bool = False) -> None:
         super().__init__(application_id=None, flags=Gio.ApplicationFlags.NON_UNIQUE)
         self.device = device
         self.init_w = max(MIN_SIDE, width)
@@ -54,7 +168,7 @@ class WebcamApp(Gtk.Application):
         self.title = title
         self.pipeline: Gst.Pipeline | None = None
         self.picture: Gtk.Picture | None = None
-        self.tried_raw = False
+        self.tried_raw = prefer_raw
 
     def _start_pipeline(self, mjpeg: bool) -> None:
         self._stop_pipeline()
@@ -103,7 +217,7 @@ class WebcamApp(Gtk.Application):
 
         win.set_child(pic)
         win.connect("close-request", lambda _w: self._stop_pipeline() or False)
-        self._start_pipeline(mjpeg=True)
+        self._start_pipeline(mjpeg=not self.tried_raw)
         win.present()
 
     @staticmethod
@@ -123,11 +237,19 @@ class WebcamApp(Gtk.Application):
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) >= 2 and argv[1] in ("--list", "--resolve"):
+        return _cli_query(argv[1:])
     if len(argv) < 4:
-        print(f"usage: {argv[0]} DEVICE WIDTH HEIGHT [TITLE]", file=sys.stderr)
+        print(f"usage: {argv[0]} [--list | --resolve [DEVICE] | DEVICE WIDTH HEIGHT [TITLE]]", file=sys.stderr)
         return 2
+    dev, err = resolve_camera(argv[1]) if argv[1] in ("", "auto") else (argv[1], "")
+    if dev is None:
+        print(err, file=sys.stderr)
+        return 1
+    info = query_camera(Path(dev))
+    prefer_raw = bool(info and info.get("virtual"))
     Gst.init(None)
-    app = WebcamApp(argv[1], int(argv[2]), int(argv[3]), argv[4] if len(argv) > 4 else "WebcamOverlay")
+    app = WebcamApp(dev, int(argv[2]), int(argv[3]), argv[4] if len(argv) > 4 else "WebcamOverlay", prefer_raw=prefer_raw)
     for sig in (signal.SIGINT, signal.SIGTERM):
         GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, sig, lambda: app.quit() or False)
     return app.run([])

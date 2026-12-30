@@ -1,9 +1,8 @@
 import ".."
 import QtQuick
 
-// Shared GPU-accelerated topographic isolines screensaver surface.
-// Driven by Panels.screensaverElapsed so multi-monitor surfaces and the
-// screensaver->lockscreen handoff stay phase-locked.
+// GPU-accelerated topographic isolines surface for LockScreen.
+// Driven by Panels.screensaverElapsed so multi-monitor surfaces stay phase-locked.
 ShaderEffect {
 	id: canvas
 

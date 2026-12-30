@@ -3,6 +3,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -456,7 +457,7 @@ assert srv.instructions and "hal_health" in srv.instructions and "confirm=true" 
 async def run():
     tools = await srv.list_tools()
     by_name = {t.name: t for t in tools}
-    expected = {"hal_state", "hal_health", "hal_window", "hal_workspace", "hal_panel", "hal_mode", "hal_audio", "hal_notifications", "hal_system", "hal_power", "hal_capture"}
+    expected = {"hal_state", "hal_health", "hal_window", "hal_workspace", "hal_panel", "hal_mode", "hal_now", "hal_audio", "hal_notifications", "hal_system", "hal_power", "hal_capture"}
     assert set(by_name) == expected, sorted(by_name)
     assert by_name["hal_health"].annotations.readOnlyHint is True
     assert by_name["hal_system"].annotations.destructiveHint is False
@@ -1041,5 +1042,217 @@ class Hal286RegressionTests(unittest.TestCase):
             p.write_text("[Default Applications]\ntext/plain=a.desktop\ntext/plain=b.desktop\n", encoding="utf-8")
             da.update_mimeapps_file(p, ["text/plain"], "nvim.desktop")
             self.assertIn("text/plain=nvim.desktop", p.read_text(encoding="utf-8"))
+
+    def test_agents_attention_queue_lifecycle_sorting_and_cli(self):
+        from hal import agents, cli
+
+        with tempfile.TemporaryDirectory(prefix="test-agents-") as td, mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": td}):
+            empty = agents.op_agents("status")
+            self.assertEqual((empty["total"], empty["label"]), (0, ""))
+
+            agents.op_agents("set", "claude-1", "working", "Refactoring auth", name="Claude · api", target="ghostty")
+            agents.op_agents("set", "codex-2", "needs-you", "Approve migration?", name="Codex · db", target="0xdeadbeef")
+            snap = agents.op_agents("set", "t3-3", "done", "Opened PR #180", name="T3 · hal")
+            self.assertEqual((snap["working"], snap["needsYou"], snap["done"]), (1, 1, 1))
+            self.assertEqual(snap["label"], "1 working · 1 needs you")
+            # Needs-you must sort first, then working, then done.
+            self.assertEqual([i["id"] for i in snap["items"]], ["codex-2", "claude-1", "t3-3"])
+
+            # Clearing done keeps active agents.
+            after_clear = agents.op_agents("clear", "done")
+            self.assertEqual([i["id"] for i in after_clear["items"]], ["codex-2", "claude-1"])
+
+            # CLI set with --name and --target works end-to-end.
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli.main(["agents", "set", "opencode-4", "working", "Running", "tests", "--name", "OpenCode", "--target", "kitty", "--json"])
+            self.assertEqual(rc, 0)
+            cli_res = json.loads(buf.getvalue())
+            self.assertEqual(cli_res["working"], 2)
+            self.assertEqual(cli_res["label"], "2 working · 1 needs you")
+
+            with self.assertRaises(agents.HalError):
+                agents.op_agents("set", "bad-1", "bogus")
+
+            agents.op_agents("remove", "codex-2")
+            self.assertEqual(agents.op_agents("status")["needsYou"], 0)
+            self.assertEqual(agents.op_agents("clear", "all")["total"], 0)
+
+    def test_focus_block_domain_normalization_apply_and_clean_restore(self):
+        fb = load_module("focus_block_309", LIBEXEC_DIR / "focus-block")
+        self.assertEqual(
+            fb.normalize_domains("https://www.youtube.com/watch?v=1, reddit.com, bad domain, x.com, youtube.com"),
+            ["youtube.com", "reddit.com", "x.com"],
+        )
+        with tempfile.TemporaryDirectory(prefix="test-focus-block-") as td:
+            hosts = Path(td) / "hosts"
+            original = "127.0.0.1 localhost\n::1 localhost\n"
+            hosts.write_text(original, encoding="utf-8")
+            with mock.patch.dict(os.environ, {"HAL_HOSTS_FILE": str(hosts)}):
+                applied = fb.apply_domains("youtube.com, reddit.com")
+                self.assertTrue(applied["ok"])
+                self.assertEqual(applied["domains"], ["youtube.com", "reddit.com"])
+                body = hosts.read_text(encoding="utf-8")
+                self.assertIn("0.0.0.0 youtube.com www.youtube.com", body)
+                self.assertIn("127.0.0.1 localhost", body)
+                self.assertEqual(fb.status()["domains"], ["youtube.com", "reddit.com"])
+
+                # Partial unblock (5-min escape hatch for youtube.com) keeps reddit.com blocked.
+                partial = fb.apply_domains("reddit.com")
+                self.assertEqual(partial["domains"], ["reddit.com"])
+                self.assertNotIn("youtube.com", hosts.read_text(encoding="utf-8"))
+
+                # Clear restores original hosts content verbatim.
+                cleared = fb.apply_domains("")
+                self.assertTrue(cleared["ok"])
+                self.assertEqual(hosts.read_text(encoding="utf-8"), original)
+
+    def test_inbox_file_fallback_hook_forwarding_and_failure_backup(self):
+        from hal import cli, inbox
+
+        with tempfile.TemporaryDirectory(prefix="test-inbox-") as td:
+            root = Path(td)
+            cfg, state, md = root / "cfg", root / "state", root / "Inbox.md"
+            env = {"XDG_CONFIG_HOME": str(cfg), "XDG_STATE_HOME": str(state), "HAL_INBOX_FILE": str(md), "HAL_CAPTURE_HOOK": ""}
+            with mock.patch.dict(os.environ, env):
+                st = inbox.op_inbox("status")
+                self.assertEqual(st["mode"], "file")
+                res = inbox.op_inbox("add", "buy DisplayPort\ncable")
+                self.assertEqual(res["mode"], "file")
+                self.assertIn("- [ ] ", md.read_text(encoding="utf-8"))
+                self.assertIn("buy DisplayPort cable", md.read_text(encoding="utf-8"))
+                self.assertEqual(len(inbox.op_inbox("list")["items"]), 1)
+
+                with self.assertRaises(inbox.HalError):
+                    inbox.op_inbox("add", "   ")
+
+                hook = cfg / "hal/capture-hook"
+                hook.parent.mkdir(parents=True, exist_ok=True)
+                captured = root / "hook.out"
+                hook.write_text(f"#!/usr/bin/env sh\ncat > '{captured}'\necho ok-id-42\n", encoding="utf-8")
+                hook.chmod(0o755)
+
+                st_hook = inbox.op_inbox("status")
+                self.assertEqual(st_hook["mode"], "hook")
+                res_hook = inbox.op_inbox("add", "pay internet bill")
+                self.assertEqual((res_hook["mode"], res_hook["output"]), ("hook", "ok-id-42"))
+                self.assertEqual(captured.read_text(encoding="utf-8").strip(), "pay internet bill")
+
+                # Failing hook preserves the thought in inbox-failed.md and raises loudly.
+                hook.write_text("#!/usr/bin/env sh\necho 'api timeout' >&2\nexit 1\n", encoding="utf-8")
+                with self.assertRaises(inbox.HalError) as ctx:
+                    inbox.op_inbox("add", "never lose this thought")
+                self.assertIn("api timeout", str(ctx.exception))
+                self.assertIn("never lose this thought", (state / "hal/inbox-failed.md").read_text(encoding="utf-8"))
+
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = cli.main(["inbox", "status", "--json"])
+                self.assertEqual(rc, 0)
+                self.assertEqual(json.loads(buf.getvalue())["mode"], "hook")
+
+    def test_op_cloud_list_string_and_client_passthrough(self):
+        from hal import ipc, system
+
+        with mock.patch.object(ipc, "run", return_value=subprocess.CompletedProcess([], 0, b"gdrive\nonedrive\n", b"")):
+            res = system.op_cloud("list")
+        self.assertEqual(res["mounts"], ["gdrive", "onedrive"])
+        self.assertEqual(res["output"], "gdrive\nonedrive")
+        with (
+            mock.patch.object(sys.stdin, "isatty", return_value=True),
+            mock.patch.object(sys.stdout, "isatty", return_value=True),
+            mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sp_run,
+        ):
+            res = system.op_cloud("add", "gdrive")
+        self.assertTrue(res["ok"])
+        self.assertEqual(sp_run.call_args.args[0][-2:], ["add", "gdrive"])
+        with (
+            mock.patch.object(sys.stdin, "isatty", return_value=True),
+            mock.patch.object(sys.stdout, "isatty", return_value=True),
+            mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sp_run,
+        ):
+            res = system.op_cloud("client", "gdrive")
+        self.assertEqual(res["action"], "client")
+        self.assertEqual(sp_run.call_args.args[0][-2:], ["client", "gdrive"])
+
+    def test_default_apps_launch_prefers_xdg_default(self):
+        da = load_module("default_apps_launch", LIBEXEC_DIR / "default-apps")
+        with (
+            mock.patch.object(da.shutil, "which", return_value="/usr/bin/gtk-launch"),
+            mock.patch.object(da.os, "execvp") as execvp,
+        ):
+            da.launch_role("browser", "ardia", query_fn=lambda _m: "brave-browser.desktop")
+        execvp.assert_called_once_with("gtk-launch", ["gtk-launch", "brave-browser.desktop"])
+
+
+class HalNowTests(unittest.TestCase):
+    def setUp(self):
+        from hal import cli, now
+
+        self.cli = cli
+        self.now = now
+        self.td = tempfile.TemporaryDirectory(prefix="test-hal-now-")
+        self.addCleanup(self.td.cleanup)
+        self.env = {
+            "XDG_STATE_HOME": str(Path(self.td.name) / "state"),
+            "XDG_CONFIG_HOME": str(Path(self.td.name) / "cfg"),
+            "HAL_NOW_NO_SYNC": "1",
+        }
+
+    def test_now_queue_done_rollover_and_cli_shorthand(self):
+        with mock.patch.dict(os.environ, self.env):
+            s = self.now.op_now("set", "Fix login bug")
+            self.assertEqual(s["now"], "Fix login bug")
+            self.assertEqual(s["doneToday"], 0)
+            self.now.op_now("add", "Pay bills")
+            self.now.op_now("add", "Review PR")
+            s = self.now.op_now("next", "2")
+            self.assertEqual(s["now"], "Review PR")
+            self.assertEqual(s["next"], ["Fix login bug", "Pay bills"])
+            s = self.now.op_now("done", promote_next=True)
+            self.assertEqual(s["completed"], "Review PR")
+            self.assertEqual(s["doneToday"], 1)
+            self.assertEqual(s["now"], "Fix login bug")
+            self.assertEqual(s["next"], ["Pay bills"])
+            s = self.now.op_now("drop", "1")
+            self.assertEqual(s["dropped"], "Pay bills")
+            self.assertEqual(s["next"], [])
+            # Daily rollover resets doneToday when doneDate is from a previous day.
+            raw = json.loads(self.now.state_path().read_text(encoding="utf-8"))
+            raw["doneDate"] = "2000-01-01"
+            self.now.state_path().write_text(json.dumps(raw), encoding="utf-8")
+            self.assertEqual(self.now.op_now("status")["doneToday"], 0)
+            # CLI shorthand `hal now <free text>` sets current goal.
+            rc = self.cli.main(["now", "Ship", "HAL-307"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(self.now.op_now("status")["now"], "Ship HAL-307")
+
+    def test_now_pluggable_hooks_set_done_and_pull(self):
+        import time
+
+        hdir = Path(self.env["XDG_CONFIG_HOME"]) / "hal/now-hooks"
+        hdir.mkdir(parents=True, exist_ok=True)
+        log_file = Path(self.td.name) / "events.log"
+        for name in ("on-set", "on-done"):
+            p = hdir / name
+            p.write_text(f'#!/usr/bin/env sh\nprintf "%s:%s\\n" "$HAL_NOW_EVENT" "$HAL_NOW_TEXT" >> "{log_file}"\n', encoding="utf-8")
+            p.chmod(0o755)
+        pull = hdir / "pull"
+        pull.write_text('#!/usr/bin/env sh\nprintf \'{"now":"Pulled task","next":["Chore A","Chore B"]}\\n\'\n', encoding="utf-8")
+        pull.chmod(0o755)
+
+        with mock.patch.dict(os.environ, self.env):
+            res = self.now.op_now("pull")
+            self.assertEqual(res["now"], "Pulled task")
+            self.assertEqual(res["next"], ["Chore A", "Chore B"])
+            self.assertEqual(res["hooks"], ["on-set", "on-done", "pull"])
+            self.now.op_now("done", promote_next=True)
+            for _ in range(40):
+                if log_file.is_file() and len(log_file.read_text(encoding="utf-8").splitlines()) >= 2:
+                    break
+                time.sleep(0.05)
+            lines = log_file.read_text(encoding="utf-8").splitlines()
+            self.assertIn("done:Pulled task", lines)
+            self.assertIn("set:Chore A", lines)
 
 

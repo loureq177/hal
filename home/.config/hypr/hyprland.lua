@@ -184,7 +184,7 @@ hl.config({
 		sensitivity = 0.2,
 		touchpad = { natural_scroll = true },
 	},
-	cursor = { warp_on_change_workspace = true },
+	cursor = { warp_on_change_workspace = 1 },
 	binds = {
 		window_direction_monitor_fallback = false,
 		hide_special_on_workspace_change = true,

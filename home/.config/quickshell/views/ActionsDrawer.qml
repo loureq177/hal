@@ -1,6 +1,5 @@
 import ".."
 import "../widgets"
-import "../widgets/Input.js" as ListNav
 import "./actionmenu"
 import QtQuick
 import QtQuick.Layouts
@@ -15,6 +14,7 @@ Drawer {
 	// "main", or a subview ("sound", "network", "bluetooth", "nightlight", "focus", "record", "debug").
 	property string subView: "main"
 	property string prevSubView: "main"
+	property bool directSubView: false
 	// Inline live edit mode on the Quick Actions tile grid (mouse drag + keyboard reorder).
 	property bool editing: false
 	property bool editInAvailable: false
@@ -36,13 +36,13 @@ Drawer {
 
 	readonly property var subViewTitles: ({ sound: "Sound", network: "Network", wifi: "Network", bluetooth: "Bluetooth", nightlight: "Warm light", focus: "Focus", record: "Record", debug: "Error watcher" })
 	readonly property var subViewHints: ({
-		sound: [["HJKL", "Navigate / level"], ["Space / ↵", "Play or pick"], ["S / M", "Mute out / mic"], ["P / N", "Prev / next track"], ["O", "Focus app"], ["Esc", "Back"]],
-		network: [["JK", "Navigate"], ["↵", "Connect / toggle"], ["Space", "Wi-Fi on/off"], ["X", "Forget network"], ["Esc", "Back"]],
-		wifi: [["JK", "Navigate"], ["↵", "Connect / toggle"], ["Space", "Wi-Fi on/off"], ["X", "Forget network"], ["Esc", "Back"]],
-		bluetooth: [["JK", "Navigate"], ["↵", "Connect / pair"], ["Space", "Bluetooth on/off"], ["R", "Rename device"], ["X", "Forget device"], ["Esc", "Back"]],
-		nightlight: [["←→", "Warmth strength"], ["Space", "Toggle warm light"], ["Esc", "Back"]],
-		focus: [["JK", "Navigate"], ["↵", "Select"], ["Space", "Toggle"], ["Esc", "Back"]],
-		debug: [["JK", "Navigate"], ["↵ / O", "Open log"], ["Space", "Toggle watcher"], ["C", "Clear log"], ["Esc", "Back"]]
+		sound: [["HJKL", "Navigate / level"], ["Space / ↵", "Pick or play"], ["S / M", "Mute out / mic"], ["P / N", "Prev / next track"], ["O", "Focus app"]],
+		network: [["JK", "Navigate"], ["↵ / Space", "Connect / toggle"], ["W", "Wi-Fi on/off"], ["X", "Forget network"]],
+		wifi: [["JK", "Navigate"], ["↵ / Space", "Connect / toggle"], ["W", "Wi-Fi on/off"], ["X", "Forget network"]],
+		bluetooth: [["JK", "Navigate"], ["↵ / Space", "Connect / disconnect"], ["B", "Bluetooth on/off"], ["R", "Rename device"], ["X", "Forget device"]],
+		nightlight: [["←→", "Warmth strength"], ["Space", "Toggle warm light"]],
+		focus: [["JK", "Navigate"], ["↵", "Select"], ["Space", "Toggle"]],
+		debug: [["JK", "Navigate"], ["↵ / O", "Open log"], ["Space", "Toggle watcher"], ["C", "Clear log"]]
 	})
 	readonly property string hintsTitle: editing ? "Actions · Edit" : (subViewTitles[subView] ?? "Actions")
 	readonly property var hints: {
@@ -56,10 +56,11 @@ Drawer {
 				? [["←→", "Adjust level"]].concat(navRow === 0 ? [["Space", "Mute"]] : [])
 				: [["HJKL", "Navigate"], ["Space", "Toggle switch"]]
 			).concat([["↵ / O", "Open page"], ["Shift+key", "Quick flip tile"], ["E", "Edit tiles"]]);
+		var backHint = [["Esc", win.directSubView ? "Close" : "Back"]];
 		if (subView === "record")
 			return [["JK", "Navigate"]].concat(Modes.recording ? [] : [["Tab", "Switch target"]],
-				[["Space", "Toggle option"], ["↵", Modes.recording ? "Stop recording" : "Start recording"], ["Esc", "Back"]]);
-		return subViewHints[subView] ?? [];
+				[["↵ / Space", "Toggle / confirm"]], backHint);
+		return (subViewHints[subView] ?? []).concat(backHint);
 	}
 
 	// Available Quick Actions tiles; active subset & order come from Prefs.quickActionIds.
@@ -368,12 +369,14 @@ Drawer {
 		if (!shown) {
 			editing = false;
 			dragId = "";
+			directSubView = false;
 		}
 	}
 
 	onOpened: mode => {
 		var wantEdit = mode === "customize" || mode === "edit";
 		var next = wantEdit ? "main" : (pages[mode] ? mode : "main");
+		directSubView = next !== "main";
 		prevSubView = next;
 		subView = next;
 		editing = wantEdit;
@@ -390,6 +393,8 @@ Drawer {
 		(pages[subView] ?? mainPage).forceActiveFocus();
 	}
 	onSubViewChanged: {
+		if (subView === "main")
+			directSubView = false;
 		if (Panels.active === "actions")
 			Panels.mode = subView === "main" ? (editing ? "customize" : "") : subView;
 		if (shown && subView !== prevSubView) {
@@ -1241,6 +1246,7 @@ Drawer {
 		id: soundPage
 		anchors.fill: parent
 		visible: win.subView === "sound"
+		direct: win.directSubView
 		onBackRequested: win.subView = "main"
 	}
 
@@ -1248,6 +1254,7 @@ Drawer {
 		id: nightPage
 		anchors.fill: parent
 		visible: win.subView === "nightlight"
+		direct: win.directSubView
 		title: "Warm light"
 		subtitle: "From " + Modes.nightStart + " to " + Modes.dayStart
 		enabledState: Modes.nightLight
@@ -1266,9 +1273,7 @@ Drawer {
 				event.isAutoRepeat || Modes.toggleNightLight();
 			} else if (key === Qt.Key_O) {
 				event.isAutoRepeat || Panels.open("launcher", "settings", { section: "desktop", back: { panel: "actions", mode: "nightlight" } });
-			} else if (ListNav.back(event)) {
-				nightPage.backRequested();
-			} else {
+			} else if (!nightPage.handleBackKey(event)) {
 				return;
 			}
 			event.accepted = true;
@@ -1294,6 +1299,7 @@ Drawer {
 		id: focusPage
 		anchors.fill: parent
 		visible: win.subView === "focus"
+		direct: win.directSubView
 		onBackRequested: win.subView = "main"
 	}
 
@@ -1302,6 +1308,7 @@ Drawer {
 		panelOpen: win.settled
 		anchors.fill: parent
 		visible: win.subView === "network" || win.subView === "wifi"
+		direct: win.directSubView
 		onBackRequested: win.subView = "main"
 	}
 
@@ -1310,6 +1317,7 @@ Drawer {
 		panelOpen: win.settled
 		anchors.fill: parent
 		visible: win.subView === "bluetooth"
+		direct: win.directSubView
 		onBackRequested: win.subView = "main"
 	}
 
@@ -1317,6 +1325,7 @@ Drawer {
 		id: recordPage
 		anchors.fill: parent
 		visible: win.subView === "record"
+		direct: win.directSubView
 		onBackRequested: win.subView = "main"
 	}
 
@@ -1324,6 +1333,7 @@ Drawer {
 		id: debugPage
 		anchors.fill: parent
 		visible: win.subView === "debug"
+		direct: win.directSubView
 		onBackRequested: win.subView = "main"
 	}
 	}

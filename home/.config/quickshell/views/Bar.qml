@@ -144,13 +144,48 @@ PanelWindow {
 		values: bar.specialsKey !== "" ? bar.specialsKey.split("\n") : []
 	}
 
+	Confirm {
+		id: specialCloseConfirm
+	}
+
+	function specialTitle(name: string): string {
+		if (name === "sandbox")
+			return "Agent sandbox";
+		return Prefs.findSpecial(name)?.title ?? (name === "activity" ? "Activity Monitor" : name);
+	}
+
+	function requestCloseSpecial(name: string): void {
+		if (specialCloseConfirm.ask(name, true))
+			Hypr.closeSpecial(name);
+	}
+
+	Connections {
+		target: Hypr
+		function onSpecialsChanged() {
+			if (specialCloseConfirm.armed !== "" && specialCloseConfirm.armed !== "sandbox" && !Hypr.specials.includes(specialCloseConfirm.armed))
+				specialCloseConfirm.reset();
+		}
+	}
+
+	Connections {
+		target: Modes
+		function onSandboxChanged() {
+			if (specialCloseConfirm.armed === "sandbox" && !Modes.sandbox)
+				specialCloseConfirm.reset();
+		}
+	}
+
 	// The name of the special under the pointer, beside the row: said in the row, it would
 	// push the next icon from under the pointer.
+	readonly property bool specialCloseArmed: specialCloseConfirm.armed !== ""
+	readonly property string shownSpecialHint: specialCloseArmed
+		? ("Right-click again to close " + specialTitle(specialCloseConfirm.armed))
+		: specialHint
 	property string specialHint: ""
 	property string lastSpecialHint: ""
-	onSpecialHintChanged: {
-		if (specialHint !== "")
-			lastSpecialHint = specialHint;
+	onShownSpecialHintChanged: {
+		if (shownSpecialHint !== "")
+			lastSpecialHint = shownSpecialHint;
 	}
 
 	// Colours: blue is on screen or wants attention, green running, dim off; readouts
@@ -740,14 +775,19 @@ PanelWindow {
 				Layout.alignment: Qt.AlignVCenter
 
 				Pill {
+					readonly property bool armed: specialCloseConfirm.armed === "activity"
 					shown: Prefs.values.barSpecials && Hypr.specials.includes("activity")
 					edgeLeft: !Prefs.values.barLauncher && !Prefs.values.barWorkspaces
 					interactive: Prefs.findSpecial("activity") !== null
 					icon: "activity"
-					isActive: bar.visibleSpecial === "activity"
-					textColor: isActive ? Theme.accentBlue : Theme.textDim
-					onReleased: Hypr.toggleSpecial("activity", bar.screenName)
-					onRightClicked: Hypr.closeSpecial("activity")
+					tone: armed ? Theme.critical : Theme.accentBlue
+					isActive: armed || bar.visibleSpecial === "activity"
+					textColor: armed ? Theme.critical : isActive ? Theme.accentBlue : Theme.textDim
+					onReleased: {
+						specialCloseConfirm.reset();
+						Hypr.toggleSpecial("activity", bar.screenName);
+					}
+					onRightClicked: bar.requestCloseSpecial("activity")
 					hoverHint: Prefs.findSpecial("activity")?.title ?? "Activity Monitor"
 				}
 
@@ -762,6 +802,7 @@ PanelWindow {
 						required property string modelData
 						readonly property var special: Prefs.findSpecial(modelData)
 						readonly property var player: special?.player ? bar.playerFor(special.player) : null
+						readonly property bool armed: specialCloseConfirm.armed === modelData
 
 						readonly property string themeIcon: icon === "" && special?.appIcon !== "" ? Quickshell.iconPath(special?.appIcon ?? "", true) : ""
 
@@ -769,31 +810,40 @@ PanelWindow {
 						custom: themeIcon !== ""
 						shown: specialIcons.values.includes(modelData)
 						value: icon === "" && themeIcon === "" ? modelData.charAt(0).toUpperCase() : ""
-						isActive: modelData === bar.visibleSpecial
-						textColor: isActive ? Theme.accentBlue : (player?.isPlaying ? Theme.accentGreen : Theme.textDim)
+						tone: armed ? Theme.critical : Theme.accentBlue
+						isActive: armed || modelData === bar.visibleSpecial
+						textColor: armed ? Theme.critical : isActive ? Theme.accentBlue : (player?.isPlaying ? Theme.accentGreen : Theme.textDim)
 						hoverHint: player?.trackTitle ? [player.trackArtist, player.trackTitle].filter(t => t).join(" – ") : special?.title ?? modelData
-						onReleased: Hypr.toggleSpecial(modelData, bar.screenName)
-						onRightClicked: Hypr.closeSpecial(modelData)
+						onReleased: {
+							specialCloseConfirm.reset();
+							Hypr.toggleSpecial(modelData, bar.screenName);
+						}
+						onRightClicked: bar.requestCloseSpecial(modelData)
 
 						MonoIcon {
 							visible: specialPill.themeIcon !== ""
 							source: specialPill.themeIcon
 							tint: specialPill.textColor
-							colored: specialPill.hovered || specialPill.isActive
+							colored: !specialPill.armed && (specialPill.hovered || specialPill.isActive)
 						}
 					}
 				}
 
 				Pill {
 					id: sandboxPill
+					readonly property bool armed: specialCloseConfirm.armed === "sandbox"
 					shown: Modes.sandbox
 					edgeLeft: !Prefs.values.barLauncher && !Prefs.values.barWorkspaces && (!Prefs.values.barSpecials || (!Hypr.specials.includes("activity") && specialIcons.shown.length === 0))
 					icon: "bot"
-					isActive: bar.visibleSpecial === "sandbox"
-					textColor: isActive ? Theme.accentBlue : Theme.accentPurple
+					tone: armed ? Theme.critical : Theme.accentBlue
+					isActive: armed || bar.visibleSpecial === "sandbox"
+					textColor: armed ? Theme.critical : isActive ? Theme.accentBlue : Theme.accentPurple
 					hoverHint: "Agent sandbox"
-					onReleased: Hypr.toggleSpecial("sandbox", bar.screenName)
-					onRightClicked: Hypr.closeSpecial("sandbox")
+					onReleased: {
+						specialCloseConfirm.reset();
+						Hypr.toggleSpecial("sandbox", bar.screenName);
+					}
+					onRightClicked: bar.requestCloseSpecial("sandbox")
 				}
 			}
 
@@ -804,7 +854,7 @@ PanelWindow {
 				Layout.preferredWidth: Math.min(hintText.implicitWidth, 360)
 				Layout.preferredHeight: hintText.implicitHeight
 				visible: opacity > 0
-				opacity: bar.specialHint !== "" ? 1 : 0
+				opacity: bar.shownSpecialHint !== "" ? 1 : 0
 				transform: Translate {
 					x: (hintWrap.opacity - 1) * 6
 				}
@@ -824,7 +874,7 @@ PanelWindow {
 					text: bar.lastSpecialHint
 					font.pixelSize: Theme.fontSizeBar
 					font.bold: true
-					color: Theme.textMain
+					color: bar.specialCloseArmed ? Theme.critical : Theme.textMain
 					elide: Text.ElideRight
 				}
 			}
@@ -853,10 +903,11 @@ PanelWindow {
 		}
 
 		// Focus that ends on its own counts down there too, while the timer & dictation are off.
-		// Click opens Focus controls; right-click turns Focus off.
+		// When a "Now" goal is active, nowPill integrates the remaining Focus time cleanly.
+		readonly property bool nowInCenter: Modes.nowText !== "" && Modes.timerLeft === 0 && Modes.dictation === ""
 		readonly property bool focusInCenter: Modes.focusLeft > 0 && Modes.timerLeft === 0 && Modes.dictation === ""
 		BarCountdown {
-			wanted: strip.focusInCenter && Panels.osdScreen !== bar.screenName
+			wanted: strip.focusInCenter && !strip.nowInCenter && Panels.osdScreen !== bar.screenName
 			barBottom: bar.bottom
 			secondsLeft: Modes.focusLeft
 			total: (Modes.focusUntil - Modes.focusFrom) / 1000
@@ -866,6 +917,62 @@ PanelWindow {
 			onRightClicked: Modes.focus = false
 		}
 
+		// Calm visible "Now" goal anchor in the center of the bar.
+		Pill {
+			id: nowPill
+			readonly property bool focusTimed: Modes.focusLeft > 0
+			readonly property string focusShort: {
+				if (Modes.focusLeft <= 60)
+					return Modes.timerText(Modes.focusLeft);
+				var min = Math.ceil(Modes.focusLeft / 60), h = Math.floor(min / 60);
+				return h > 0 ? h + "h" + (min % 60 ? " " + min % 60 + "m" : "") : min + "m";
+			}
+
+			anchors.centerIn: parent
+			shown: strip.nowInCenter && Panels.osdScreen !== bar.screenName
+			custom: true
+			inset: 10
+			isActive: Panels.active === "actions" && Panels.mode === "focus"
+			tone: Modes.focus ? Theme.warning : Theme.accentBlue
+			panel: "actions"
+			tipEnabled: shown && !isActive
+			tipText: [
+				Modes.nowText,
+				Modes.nowNext.length > 0 ? "Next: " + Modes.nowNext[0] : "",
+				Modes.nowDoneToday > 0 ? Modes.nowDoneToday + " done today" : "",
+				"Click: focus & queue · Right-click: mark done"
+			].filter(t => t !== "").join("\n")
+			onActivated: Panels.toggle("actions", "focus")
+			onRightClicked: Modes.doneNow(false)
+
+			LineIcon {
+				anchors.verticalCenter: parent.verticalCenter
+				name: "target"
+				size: 15
+				color: Modes.focus ? Theme.warning : Theme.accentBlue
+			}
+
+			StyledText {
+				anchors.verticalCenter: parent.verticalCenter
+				width: Math.min(implicitWidth, 320)
+				text: Modes.nowText
+				font.pixelSize: Theme.fontSizeBar
+				font.bold: true
+				color: Theme.textMain
+				elide: Text.ElideRight
+			}
+
+			StyledText {
+				visible: nowPill.focusTimed
+				anchors.verticalCenter: parent.verticalCenter
+				text: "· " + nowPill.focusShort
+				tabular: true
+				font.pixelSize: Theme.fontSizeBar
+				font.bold: Modes.focusLeft <= 60
+				color: Modes.focusLeft <= 60 ? Theme.warning : Theme.textDim
+			}
+		}
+
 		// Centered dictation recording timeline: live voice waves enter from the right and
 		// glide continuously leftward while recording; orbiting dots while transcribing.
 		Pill {
@@ -873,14 +980,19 @@ PanelWindow {
 			readonly property bool listening: Modes.dictation === "recording"
 
 			anchors.centerIn: parent
-			shown: Modes.dictation !== "" && Panels.osdScreen !== bar.screenName
+			shown: Modes.dictation !== ""
 			custom: true
 			inset: 14
 			textColor: listening ? Theme.critical : Theme.textMain
 			tone: listening ? Theme.critical : Theme.accentBlue
 			isActive: true
-			interactive: listening
-			onActivated: Commands.script("dictation stop")
+			interactive: true
+			tipEnabled: shown
+			tipText: listening ? "Dictation · click to stop · right-click to cancel" : "Transcribing · right-click to cancel"
+			onActivated: {
+				if (listening)
+					Commands.script("dictation stop");
+			}
 			onRightClicked: Commands.script("dictation cancel")
 
 			Item {
@@ -1261,6 +1373,30 @@ PanelWindow {
 				tipEnabled: shown && !isActive
 				tipText: [Weather.location, Weather.current?.feelsLike ? "Feels like " + Weather.current.feelsLike : ""].filter(t => t !== "").join(" · ") || "Weather"
 				onActivated: Panels.toggle("weather")
+			}
+
+			Pill {
+				id: agentsPill
+				shown: Modes.agentsCount > 0
+				icon: "bot"
+				value: Modes.agentsLabel
+				isActive: Panels.active === "agents" || Modes.agentsNeedsYou > 0
+				tone: Modes.agentsNeedsYou > 0 ? Theme.warning : Theme.accentBlue
+				textColor: Modes.agentsNeedsYou > 0 ? Theme.warning : Modes.agentsWorking > 0 ? Theme.accentBlue : Theme.accentGreen
+				panel: "agents"
+				tipEnabled: shown && Panels.active !== "agents"
+				tipText: Modes.agentItems.slice(0, 4).map(a => (a.name || a.id) + " · " + a.state + (a.summary ? " — " + a.summary : "")).join("\n")
+				onActivated: {
+					if (Panels.active !== "agents" && Modes.agentsNeedsYou === 1) {
+						var waiting = Modes.agentItems.find(a => a.state === "needs-you");
+						if (waiting && waiting.target) {
+							Modes.jumpToAgent(waiting);
+							return;
+						}
+					}
+					Panels.toggle("agents");
+				}
+				onRightClicked: Panels.toggle("agents")
 			}
 
 			Pill {
