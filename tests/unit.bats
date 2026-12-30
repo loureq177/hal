@@ -122,11 +122,11 @@ stub_slurp() {
     (cd "$REPO" && stow --target "$HOME" home)
     run "$HOME/.local/libexec/hal/wallpaper" list
     assert_status 0
-    [[ "$output" == *"hyprland.webp"* ]] || fail "wallpaper list missed stowed default wallpaper:" "$output"
+    [[ "$output" == *"github.webp"* ]] || fail "wallpaper list missed stowed default wallpaper:" "$output"
 
-    run "$HOME/.local/libexec/hal/wallpaper" set hyprland
+    run "$HOME/.local/libexec/hal/wallpaper" set github
     assert_status 0
-    [[ "$(cat "$XDG_CACHE_HOME/wallpaper/current")" == *"hyprland.webp" ]] || fail "wallpaper set stem did not resolve hyprland.webp"
+    [[ "$(cat "$XDG_CACHE_HOME/wallpaper/current")" == *"github.webp" ]] || fail "wallpaper set stem did not resolve github.webp"
 
     run "$HOME/.local/libexec/hal/wallpaper" thumbs
     assert_status 0

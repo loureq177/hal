@@ -462,10 +462,14 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         valid_accents = {"blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "slate"}
         wall_stems = {p.stem for p in (REPO / "home/.config/hypr/wallpapers").iterdir() if p.is_file()}
         required = set(self._read_toml()["colors"])
+        seen_walls: set[str] = set()
         for path in sorted((self.cfg / "ui/themes").glob("*.toml")):
             parsed = _read_toml(path)
             self.assertTrue(parsed.get("name"), f"{path.name} missing name")
-            self.assertIn(parsed.get("wallpaper"), wall_stems, f"{path.name} wallpaper missing from repo")
+            wall = parsed.get("wallpaper")
+            self.assertIn(wall, wall_stems, f"{path.name} wallpaper missing from repo")
+            self.assertNotIn(wall, seen_walls, f"{path.name} shares wallpaper {wall!r} with another theme")
+            seen_walls.add(wall)
             self.assertIn(parsed.get("accent"), valid_accents, f"{path.name} invalid GTK accent")
             missing = required - set(parsed.get("colors", {}))
             self.assertFalse(missing, f"{path.name} missing colors: {sorted(missing)}")
@@ -2687,7 +2691,7 @@ class TestAgentSandbox(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
         with mock.patch.object(self.sb.subprocess, "run", side_effect=fake_run):
-            self.sb._seed_configs(REPO, paths, "none", theme)
+            self.sb._seed_configs(REPO, paths, self.sb.DEFAULT_WALLPAPER, theme)
         return paths, calls
 
     def test_parse_monitors_accepts_valid_specs_and_rejects_invalid(self):
@@ -2758,6 +2762,7 @@ class TestAgentSandbox(unittest.TestCase):
         # Config subdirs must be real dirs (not symlinks to repo) so apply-ui never mutates the repo.
         self.assertFalse((paths.config / "btop").is_symlink())
         self.assertFalse((paths.config / "ghostty").is_symlink())
+        self.assertEqual((paths.cache / "wallpaper/current").read_text(encoding="utf-8").strip().split("/")[-1], "dracula.webp")
 
         with self.assertRaises(self.sb.HalError) as ctx:
             self._seed_sandbox("bogus", ui_rc=1, ui_err="unknown theme: bogus")
