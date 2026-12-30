@@ -106,7 +106,9 @@ PanelWindow {
 	}
 
 	readonly property bool overFullscreen: Hypr.fullscreenOn(win.screen)
-	implicitHeight: Theme.barHeight + Theme.barMarginY + (overFullscreen ? 24 : 0)
+	readonly property bool belowBar: !overFullscreen && Modes.dictation !== ""
+	readonly property bool floatingCard: overFullscreen || belowBar
+	implicitHeight: (belowBar ? Theme.panelTop : Theme.barMarginY) + Theme.barHeight + (floatingCard ? 24 : 0)
 
 	readonly property bool animating: reveal.running || nudge.running
 	onAnimatingChanged: System.boostGpu("osd", animating)
@@ -152,15 +154,17 @@ PanelWindow {
 	Item {
 		id: face
 		anchors.horizontalCenter: parent.horizontalCenter
-		y: win.barBottom ? parent.height - height - Theme.barMarginY : Theme.barMarginY
+		y: win.barBottom
+			? parent.height - height - (win.belowBar ? Theme.panelTop : Theme.barMarginY)
+			: (win.belowBar ? Theme.panelTop : Theme.barMarginY)
 		transform: Translate { id: shift }
 		width: (line.width + 2 * Theme.paddingCard) * win.revealed
 		height: Theme.barHeight
-		scale: win.overFullscreen ? 0.94 + 0.06 * win.revealed : 1
+		scale: win.floatingCard ? 0.94 + 0.06 * win.revealed : 1
 		opacity: win.revealed
 
 		Squircle {
-			visible: win.overFullscreen
+			visible: win.floatingCard
 			anchors.fill: parent
 			radius: Theme.roundingElement
 			shadow: true

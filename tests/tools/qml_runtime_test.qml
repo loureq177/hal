@@ -243,6 +243,21 @@ ShellRoot {
 			Notifications.clearNonCriticalToasts();
 			var criticalKept = Notifications.toasts.count === 1 && Notifications.toasts.get(0).nid === 952;
 			Notifications.toasts.clear();
+			// Regression check (HAL-336): dismissLatest only dismisses visible toasts, never unread history.
+			Notifications.history.insert(0, flushRow(961, "Mail"));
+			Notifications.dismissLatest();
+			var dismissNoToastKeptHistory = Notifications.indexIn(Notifications.history, 961) >= 0;
+			Notifications.toasts.insert(0, toastRow(961, 2));
+			Panels.open("notifications");
+			Notifications.dismissLatest();
+			var dismissPanelOpenKeptToast = Notifications.toasts.count === 1 && Notifications.indexIn(Notifications.history, 961) >= 0;
+			Panels.close();
+			Notifications.dismissLatest();
+			var dismissVisibleToastRemoved = Notifications.toasts.count === 0 && Notifications.indexIn(Notifications.history, 961) < 0;
+			// Regression check (HAL-336): Panels.screensaverAllowed honors screensaverEnabled.
+			Prefs.set("screensaverEnabled", false);
+			var screensaverDisabledOk = !Panels.screensaverAllowed;
+			Prefs.reset("screensaverEnabled");
 			// Regression check (HAL-313): focused native app is suppressed while multi-tab browser alerts stay allowed.
 			var focusedNativeSuppressed = Notifications.isSenderFocused(
 				{ appName: "Ghostty", desktopEntry: "com.mitchellh.ghostty", body: "" },
@@ -277,6 +292,10 @@ ShellRoot {
 				focusSummaryOk: focusSummaryOk,
 				focusSummaryDismissOk: focusSummaryDismissOk,
 				criticalKept: criticalKept,
+				dismissNoToastKeptHistory: dismissNoToastKeptHistory,
+				dismissPanelOpenKeptToast: dismissPanelOpenKeptToast,
+				dismissVisibleToastRemoved: dismissVisibleToastRemoved,
+				screensaverDisabledOk: screensaverDisabledOk,
 				focusedNativeSuppressed: focusedNativeSuppressed,
 				focusedBrowserAllowed: focusedBrowserAllowed,
 				whichKeyDefault: whichKeyDefault,
