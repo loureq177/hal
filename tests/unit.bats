@@ -999,15 +999,15 @@ EOF
     git -C "$work" config user.name "Test"
     git -C "$work" config core.hooksPath /dev/null
     mkdir -p "$work/home/.local/bin" "$work/home/.local/lib/dotfiles" "$work/home/.local/libexec/hal" \
-        "$work/home/.config/hypr" "$work/home/.config/quickshell" "$work/install"
+        "$work/home/.config/hypr" "$work/home/.config/quickshell"
     printf '0.3.0\n' >"$work/VERSION"
     printf 'pkg-a\n' >"$work/packages.txt"
     cp "$REPO/.stowrc" "$work/.stowrc"
     cp "$REPO/home/.local/bin/hal" "$work/home/.local/bin/hal"
     cp "$REPO/home/.local/lib/dotfiles/"{common,tasks,hal-update}.sh "$work/home/.local/lib/dotfiles/"
     cp "$REPO/home/.local/libexec/hal/sysupdate" "$work/home/.local/libexec/hal/sysupdate"
-    printf '#!/usr/bin/env bash\nprintf "system.sh %%s\\n" "$*" >>"%s"\n' "$calls" >"$work/install/system.sh"
-    chmod +x "$work/install/system.sh" "$work/home/.local/bin/hal" "$work/home/.local/libexec/hal/sysupdate"
+    printf '#!/usr/bin/env bash\nprintf "install.sh %%s\\n" "$*" >>"%s"\n' "$calls" >"$work/install.sh"
+    chmod +x "$work/install.sh" "$work/home/.local/bin/hal" "$work/home/.local/libexec/hal/sysupdate"
     git -C "$work" add -A && git -C "$work" commit -q -m "hal: initial" && git -C "$work" push -q -u origin main
 
     git clone -q "$origin" "$live"
@@ -1038,9 +1038,17 @@ EOF
     [[ "$output" == *"v0.3.0 → v0.3.1 (1 commit)"* ]] || fail "missing version summary:" "$output"
     [[ -L "$fakehome/.config/hypr/extra.conf" ]] || fail "new file not restowed"
     [[ ! -e "$fakehome/README.md" ]] || fail ".stowrc ignored"
-    grep -q "system.sh --user .* --no-upgrade --no-autologin" "$calls" || fail "system.sh skipped"
+    grep -q "install.sh --system --account .* --no-upgrade --no-autologin" "$calls" || fail "install.sh --system skipped"
     grep -q "hyprctl reload" "$calls" || fail "hyprctl reload skipped"
     grep -q "restart quickshell" "$calls" || fail "quickshell restart skipped"
+
+    # 2b. Dictation update and legacy parakeet migration trigger install.sh --only dictation.
+    make_stub "$fakebin" uv 'exit 0'
+    mkdir -p "$fakehome/.local/share/parakeet"
+    run run_self
+    assert_status 0
+    grep -q "install.sh --only dictation" "$calls" || fail "legacy parakeet migration skipped"
+    rm -rf "$fakehome/.local/share/parakeet"
 
     # 3. Stow conflict fails loudly AND rolls back HEAD so retry succeeds once conflict is cleared.
     local before_conflict
@@ -1334,7 +1342,7 @@ mod.swap(choices, {"files": "nautilus-old", "notes": "notes-same", "mail": "gmai
     ! grep -q 0xb "$calls" || fail "window of an unchanged app was closed"
 }
 
-@test "install/system.sh gates NVIDIA and AMD /etc configs on detected PCI GPU vendor" {
+@test "install.sh gates NVIDIA and AMD /etc configs on detected PCI GPU vendor" {
     local pci="$BATS_TEST_TMPDIR/pci"
     mkdir -p "$pci/0000:00:02.0" "$pci/0000:01:00.1"
     printf '0x030000\n' >"$pci/0000:00:02.0/class"
@@ -1345,8 +1353,8 @@ mod.swap(choices, {"files": "nautilus-old", "notes": "notes-same", "mail": "gmai
 
     run env PCI_DEVICES_DIR="$pci" bash -c '
         set -euo pipefail
-        eval "$(sed -n "/^has_gpu_vendor()/,/^}/p" "$1/install/system.sh")"
-        eval "$(sed -n "/^should_install_etc()/,/^}/p" "$1/install/system.sh")"
+        eval "$(sed -n "/^has_gpu_vendor()/,/^}/p" "$1/install.sh")"
+        eval "$(sed -n "/^should_install_etc()/,/^}/p" "$1/install.sh")"
         ! has_gpu_vendor 0x10de && ! has_gpu_vendor 0x1002 && has_gpu_vendor 0x8086
         ! should_install_etc etc/modprobe.d/nvidia-display-sync.conf 0 0
         ! should_install_etc etc/nvidia-clock-floor.sh 0 0
@@ -1364,6 +1372,45 @@ mod.swap(choices, {"files": "nautilus-old", "notes": "notes-same", "mail": "gmai
     ' _ "$REPO"
     assert_status 0
     [[ "$output" == "ok" ]] || fail "unexpected output: $output"
+}
+
+@test "uninstall.sh unlinks stowed files, cleans runtimes, and keeps user configs unless --purge" {
+    need stow
+    local fakehome="$BATS_TEST_TMPDIR/home" fakebin="$BATS_TEST_TMPDIR/bin"
+    mkdir -p "$fakehome/.config/ui" "$fakehome/.config/apps" "$fakehome/.config/hypr" \
+        "$fakehome/.local/bin" "$fakehome/.local/share/hal/dictation" "$fakehome/.local/share/hal/mcp-venv" "$fakebin"
+    make_stub "$fakebin" systemctl 'exit 0'
+    (cd "$REPO" && stow --target "$fakehome" home)
+    # Simulate machine-local (non-symlink) user configs as created by install.sh / hal_restow_home.
+    rm -f "$fakehome/.config/ui/ui.toml" "$fakehome/.config/apps/apps.toml" "$fakehome/.config/hypr/ui.lua"
+    printf '[theme]\nname = "github"\n' >"$fakehome/.config/ui/ui.toml"
+    printf 'browser = "ardia"\n' >"$fakehome/.config/apps/apps.toml"
+    printf '# generated\n' >"$fakehome/.config/hypr/ui.lua"
+    touch "$fakehome/.local/share/hal/dictation/model.gguf"
+
+    # --dry-run leaves everything untouched.
+    run env HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" XDG_DATA_HOME="$fakehome/.local/share" \
+        PATH="$fakebin:$PATH" "$REPO/uninstall.sh" --user-only --dry-run
+    assert_status 0
+    [[ -L "$fakehome/.local/bin/hal" ]] || fail "--dry-run removed hal symlink"
+    [[ -f "$fakehome/.local/share/hal/dictation/model.gguf" ]] || fail "--dry-run removed dictation model"
+
+    # --user-only --yes removes links, runtimes, and generated files, preserving user-owned configs.
+    run env HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" XDG_DATA_HOME="$fakehome/.local/share" \
+        PATH="$fakebin:$PATH" "$REPO/uninstall.sh" --user-only --yes
+    assert_status 0
+    [[ ! -e "$fakehome/.local/bin/hal" ]] || fail "hal symlink was not unstowed"
+    [[ ! -e "$fakehome/.local/share/hal/dictation" ]] || fail "dictation dir was not removed"
+    [[ ! -e "$fakehome/.config/hypr/ui.lua" ]] || fail "generated ui.lua was not removed"
+    [[ -f "$fakehome/.config/ui/ui.toml" ]] || fail "user ui.toml was deleted without --purge"
+    [[ -f "$fakehome/.config/apps/apps.toml" ]] || fail "user apps.toml was deleted without --purge"
+
+    # --purge deletes user-owned configs too.
+    run env HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" XDG_DATA_HOME="$fakehome/.local/share" \
+        PATH="$fakebin:$PATH" "$REPO/uninstall.sh" --user-only --purge --yes
+    assert_status 0
+    [[ ! -e "$fakehome/.config/ui/ui.toml" ]] || fail "--purge did not remove ui.toml"
+    [[ ! -e "$fakehome/.config/apps/apps.toml" ]] || fail "--purge did not remove apps.toml"
 }
 
 @test "lock-screen sleep retries after starting quickshell.service and fails if unreachable" {

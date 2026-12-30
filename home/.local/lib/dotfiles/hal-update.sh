@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Self-update and restow helpers (sourced by libexec/hal/sysupdate and install/user.sh).
+# Self-update and restow helpers (sourced by libexec/hal/sysupdate and install.sh).
 # Tracks origin/main via fast-forward merge, applies only changed targets, and reloads live components.
 
 hal_find_repo() {
@@ -95,7 +95,7 @@ _hal_apply_stow_plan() {
     done
 }
 
-# Shared by install/user.sh and hal_self_update so machine-local migration and stow stay in sync.
+# Shared by install.sh and hal_self_update so machine-local migration and stow stay in sync.
 hal_restow_home() {
     local repo=$1 verbose=${2:-0} cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}" rendered moved name plan
 
@@ -120,7 +120,13 @@ hal_restow_home() {
     # symlinks atomically in place so live configs never vanish mid-session.
     if ! plan=$(cd "$repo" && stow --simulate --verbose=2 --restow --target "$HOME" home 2>&1); then
         printf '%s\n' "$plan" >&2
-        echo "stow conflict (move conflicting files aside)"
+        local live=""
+        live=$(hal_find_repo 2>/dev/null || true)
+        if [[ -n "$live" && "$(realpath "$live" 2>/dev/null)" != "$(realpath "$repo" 2>/dev/null)" ]]; then
+            echo "stow conflict (~ is stowed from $live; run $live/install.sh or swap with hal_swap_home)"
+        else
+            echo "stow conflict (move conflicting files aside)"
+        fi
         return 1
     fi
     _hal_apply_stow_plan "$HOME" "$plan" "$verbose"
@@ -183,19 +189,38 @@ _hal_sync_units() {
     done < <(grep -l '^\[Install\]' "$repo"/home/.config/systemd/user/*.{timer,service,socket,path} 2>/dev/null | sort)
 }
 
+_hal_sync_runtimes() {
+    local repo=$1 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+    [[ -x "$repo/install.sh" ]] && command -v uv >/dev/null 2>&1 || return 0
+
+    if _hal_any_changed '^(install\.sh|home/[.]local/lib/hal/mcp_server[.]py|home/[.]local/bin/hal)$'; then
+        task_status "Syncing MCP runtime"
+        "$repo/install.sh" --only mcp ||
+            _HAL_WARNS+=("MCP runtime sync failed — run: $repo/install.sh --only mcp")
+    fi
+
+    local legacy_parakeet=0
+    [[ -d "$data_home/parakeet" && ! -x "$data_home/hal/dictation-venv/bin/python" ]] && legacy_parakeet=1
+    if ((legacy_parakeet)) || _hal_any_changed '^(install\.sh|home/[.]local/libexec/hal/dictation|home/[.]local/lib/dotfiles/dictation-model[.]py)$'; then
+        task_status "Syncing dictation runtime"
+        "$repo/install.sh" --only dictation ||
+            _HAL_WARNS+=("dictation runtime sync failed — run: $repo/install.sh --only dictation")
+    fi
+}
+
 _hal_apply_changes() {
     local repo=$1 cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}" did_apps=0 did_ui=0
-    if _hal_any_changed '^(home/|install/user\.sh|\.stowrc)'; then
+    if _hal_any_changed '^(home/|install\.sh|\.stowrc)'; then
         task_status "Linking home/"
         hal_restow_home "$repo" || return 1
     fi
-    if _hal_any_changed '^(packages(-laptop)?\.txt|etc/|install/system\.sh)'; then
+    if _hal_any_changed '^(packages(-laptop)?\.txt|etc/|install\.sh)'; then
         task_status "Syncing system config"
         if sudo -n true 2>/dev/null; then
-            sudo -n env XDG_CONFIG_HOME="$cfg_dir" "$repo/install/system.sh" --user "$USER" --no-upgrade --no-autologin ||
-                _HAL_WARNS+=("system config sync failed — run: sudo $repo/install/system.sh --user $USER --no-upgrade --no-autologin")
+            sudo -n env XDG_CONFIG_HOME="$cfg_dir" "$repo/install.sh" --system --account "$USER" --no-upgrade --no-autologin ||
+                _HAL_WARNS+=("system config sync failed — run: sudo $repo/install.sh --system --account $USER --no-upgrade --no-autologin")
         else
-            _HAL_WARNS+=("system files changed — run: sudo $repo/install/system.sh --user $USER --no-upgrade --no-autologin")
+            _HAL_WARNS+=("system files changed — run: sudo $repo/install.sh --system --account $USER --no-upgrade --no-autologin")
         fi
     fi
     if _hal_any_changed '^flatpak\.txt$' && command -v flatpak >/dev/null 2>&1; then
@@ -211,6 +236,7 @@ _hal_apply_changes() {
         task_status "Rendering UI"
         if "$HOME/.local/libexec/hal/apply-ui" --no-reload; then did_ui=1; else _HAL_WARNS+=("apply-ui failed"); fi
     fi
+    _hal_sync_runtimes "$repo"
     if _hal_any_changed '^home/\.config/systemd/user/'; then
         task_status "Syncing user units"
         _hal_sync_units "$repo"
@@ -255,7 +281,15 @@ hal_self_update() {
     old_ver=$([[ -r "$repo/VERSION" ]] && tr -d '[:space:]' <"$repo/VERSION" || true)
 
     if [[ "$old_rev" == "$target_rev" ]]; then
-        echo "Up to date${old_ver:+ (v$old_ver)}"
+        local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+        if [[ -d "$data_home/parakeet" && ! -x "$data_home/hal/dictation-venv/bin/python" ]]; then
+            _hal_sync_runtimes "$repo"
+            for warn in "${_HAL_WARNS[@]}"; do
+                task_detail "$(printf '%s⚠ %s%s' "$_C_YELLOW" "$warn" "$_C_NC")"
+                [[ -n "${TASKS_DIR:-}" ]] && printf '%s\n' "$warn" >>"$TASKS_DIR/hal.attention"
+            done
+        fi
+        ((${#_HAL_WARNS[@]} > 0)) && echo "⚠ Up to date${old_ver:+ (v$old_ver)}" || echo "Up to date${old_ver:+ (v$old_ver)}"
         return 0
     fi
     if ! git -C "$repo" merge-base --is-ancestor "$old_rev" "$target_rev"; then
