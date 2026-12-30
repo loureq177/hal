@@ -26,11 +26,11 @@ SelectList {
 	property int tilesPerRow: 6
 	// An app's tile: the icon, its name on up to tileLines lines under it, both in the middle.
 	property int tileLines: 1
-	readonly property int tileIcon: 56
-	readonly property int tileGap: tileLines > 1 ? 6 : 8
-	readonly property real tileLineHeight: tileLines > 1 ? 0.9 : 1
+	readonly property int tileIcon: 48
+	readonly property int tileGap: 8
+	readonly property real tileLineHeight: tileLines > 1 ? 1.12 : 1
 	readonly property int tileContent: tileIcon + tileGap + tileLines * Math.ceil(tileFont.height * tileLineHeight)
-	property int tileHeight: tileContent + 32
+	property int tileHeight: tileContent + 28
 	FontMetrics {
 		id: tileFont
 		font.family: Theme.fontFamily
@@ -327,11 +327,11 @@ SelectList {
 		// Where the picked tile is, for the highlight to light.
 		Item {
 			id: tileSpot
-			x: Math.min(list.tileIndex, (row.tiles?.length ?? 1) - 1) * row.tileWidth
-			y: row.topInset
-			width: row.tileWidth
-			// Clear of the heading below.
-			height: list.tileHeight - 6
+			x: Math.min(list.tileIndex, (row.tiles?.length ?? 1) - 1) * row.tileWidth + 3
+			y: row.topInset + 2
+			width: Math.max(0, row.tileWidth - 6)
+			// Clear of the row below.
+			height: list.tileHeight - 8
 		}
 
 		Row {

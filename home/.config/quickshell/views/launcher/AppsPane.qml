@@ -29,6 +29,7 @@ LauncherPane {
 	hints: !pane.visible ? []
 		: pane.q === "" ? [["↵", "Launch"], ["/", "Commands"], ["=", "Calculate"], ["Del×2", "Hide app"], ["Ctrl+Shift+HL", "Switch tab"]]
 		: [["↵", currentSetting?.kind === "bool" ? "Toggle" : "Open"]].concat(
+			currentRow?.path ? [["Ctrl+P", "Copy path"], ["Ctrl+↵", "Open in terminal"]] : [],
 			Settings.canStep(currentSetting) ? (rowFocused ? [["←→", "Adjust"]] : [["↓", "Focus to adjust"]]) : [],
 			currentSetting && Settings.changed(currentSetting) ? [["Ctrl+R", "Reset"]] : [],
 			currentRow?.entry ? [["Del×2", "Hide app"]] : [],
@@ -80,6 +81,34 @@ LauncherPane {
 		var e = list.items[list.currentIndex]?.settingEntry ?? null;
 		if (e)
 			list.keepIndex(() => Settings.reset(e));
+	}
+
+	function copyPath(): void {
+		applyRows();
+		var path = currentRow?.path ?? "";
+		if (path === "")
+			return;
+		Quickshell.execDetached(["wl-copy", "--", path]);
+		Panels.close("launcher");
+	}
+
+	function openInTerminal(): void {
+		applyRows();
+		var row = currentRow;
+		if (!row?.path)
+			return;
+		var dir = row.folder ? row.path : row.path.replace(/\/[^/]+$/, "") || "/";
+		Hypr.exec(["ghostty", "+new-window", "--working-directory=" + dir]);
+		Panels.close("launcher");
+	}
+
+	function captureKey(event: var): bool {
+		if ((event.modifiers & Qt.ControlModifier) && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && currentRow?.path) {
+			if (!event.isAutoRepeat)
+				openInTerminal();
+			return true;
+		}
+		return false;
 	}
 
 	// Delete twice: the app picked leaves the launcher (Settings › Desktop brings it back).
@@ -312,6 +341,7 @@ LauncherPane {
 			icon: files.iconFor(f.name, f.folder),
 			heading: "files",
 			path: f.full,
+			folder: f.folder,
 			run: () => Hypr.exec(["xdg-open", f.full])
 		}))
 	}
@@ -353,6 +383,7 @@ LauncherPane {
 		emptyIcon: files.searching ? "" : "search"
 		armedId: removal.armed
 		armedText: "Delete again to hide"
+		tilesPerRow: 7
 		tileHeight: Math.floor(Theme.listHeight / tileRoom.rows)
 		tileLines: 2
 	}
