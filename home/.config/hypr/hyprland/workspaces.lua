@@ -9,7 +9,7 @@ local PARKED = "-20000x-20000"
 local PARKED_WS = 999
 local GAP = 1500
 local nowhere = { x = math.huge, y = math.huge }
-local entry_side = { left = "right", right = "left", up = "bottom", down = "top" }
+local valid_dir = { left = true, right = true, up = true, down = true }
 
 -- Resolve the lid ACPI path once; subsequent reads use io.open with zero shell forks.
 local lid_checked, lid_path = false, nil
@@ -428,7 +428,7 @@ function M.create(env)
 	-- Nearest active monitor in 2D direction `dir` from `from`, matching the display arrangement.
 	-- `rx, ry` (window center or cursor) picks between side-by-side monitors above/below.
 	local function neighbor_monitor(from, dir, rx, ry)
-		if from == nil or entry_side[dir] == nil then
+		if from == nil or not valid_dir[dir] then
 			return nil
 		end
 		local fw, fh = util.logical_size(from)
@@ -484,23 +484,22 @@ function M.create(env)
 		return nil
 	end
 
-	-- A new id before the row's start, or before id `from`: the workspaces from there
-	-- move one id up, highest first, as an id in use cannot be taken.
+	-- A new id before the row's start, or before id `from`: shifts only the contiguous
+	-- occupied run starting at `free` one id up (highest first) so existing gaps are reused.
 	local function new_first(workspaces, from)
 		local free = from or (workspaces[1] and workspaces[1].id)
 		if free == nil then
 			return 1
 		end
-		local ids = {}
-		for _, ws in ipairs(api.get_workspaces()) do
-			if not ws.special and ws.id >= free and ws.id < PARKED_WS then
-				table.insert(ids, ws.id)
-			end
+		local used = taken_ids()
+		local top = free
+		while used[top] and top < PARKED_WS do
+			top = top + 1
 		end
-		table.sort(ids, function(a, b)
-			return a > b
-		end)
-		for _, id in ipairs(ids) do
+		if top >= PARKED_WS then
+			return free
+		end
+		for id = top - 1, free, -1 do
 			api.dispatch(api.dsp.workspace.change_id({ workspace = id, id = id + 1 }))
 		end
 		return free
@@ -517,7 +516,7 @@ function M.create(env)
 		return next_free_id(workspaces)
 	end
 
-	-- Compacts visible workspaces to 1..N in physical monitor row order.
+	-- Compacts visible workspaces to 1..N in physical monitor row order, skipping ids locked by excluded monitors.
 	function S.compact()
 		if syncing then
 			return
@@ -527,8 +526,14 @@ function M.create(env)
 			return
 		end
 		syncing = true
-		local next_id, moves, used = 1, {}, taken_ids()
+		local next_id, moves, used, in_row = 1, {}, taken_ids(), {}
 		for _, ws in ipairs(workspaces) do
+			in_row[ws.id] = true
+		end
+		for _, ws in ipairs(workspaces) do
+			while used[next_id] and not in_row[next_id] do
+				next_id = next_id + 1
+			end
 			if ws.id ~= next_id then
 				table.insert(moves, { from = ws.id, want = next_id })
 			end
@@ -900,7 +905,8 @@ function M.create(env)
 			end
 		end
 		local px, py = parse_pos(position)
-		local drifted = p ~= nil and px ~= nil and (p.x ~= px or p.y ~= py)
+		local drifted = p ~= nil
+			and ((px ~= nil and (p.x ~= px or p.y ~= py)) or (position ~= PARKED and p.x ~= nil and p.x <= -10000))
 		if position ~= applied or drifted then
 			applied = position
 			rule(b, position, saved, nil, others[1] == nil)
@@ -997,7 +1003,7 @@ function M.create(env)
 	-- edge and level with it. Not from a floating or fullscreen `win`; floating ones never count.
 	local function anything_beyond(win, dir)
 		if
-			entry_side[dir] == nil
+			not valid_dir[dir]
 			or win == nil
 			or win.workspace == nil
 			or win.floating
@@ -1044,29 +1050,6 @@ function M.create(env)
 		return best
 	end
 
-	-- The tiled window of `ws` nearest its `side` ("left", "right", "top", "bottom").
-	local function window_at_side(ws, side)
-		local best, best_key, best_tie
-		for _, w in ipairs(api.get_windows({ workspace = ws, mapped = true, floating = false })) do
-			if type(w.at) == "table" and type(w.size) == "table" then
-				local key, tie
-				if side == "left" then
-					key, tie = w.at.x, w.at.y
-				elseif side == "right" then
-					key, tie = -(w.at.x + w.size.x), w.at.y
-				elseif side == "top" then
-					key, tie = w.at.y, w.at.x
-				else
-					key, tie = -(w.at.y + w.size.y), w.at.x
-				end
-				if not w.hidden and (best == nil or key < best_key or (key == best_key and tie < best_tie)) then
-					best, best_key, best_tie = w, key, tie
-				end
-			end
-		end
-		return best
-	end
-
 	local function reference_point(win)
 		if win ~= nil and type(win.at) == "table" and type(win.size) == "table" then
 			return win.at.x + win.size.x / 2, win.at.y + win.size.y / 2
@@ -1080,17 +1063,14 @@ function M.create(env)
 
 	local function move(win, id)
 		local target = api.get_workspace(id)
-		local slides = target == nil or not target.visible
-		if slides then
-			api.dispatch(api.dsp.window.set_prop({ prop = "no_anim", value = "1", window = win }))
-		end
+		local src_mon = win.monitor or (win.workspace and win.workspace.monitor)
+		local dst_mon = target and target.monitor
 		api.dispatch(api.dsp.window.move({ workspace = id, window = win }))
-		if slides then
-			api.timer(function()
-				if win.address ~= nil then
-					api.dispatch(api.dsp.window.set_prop({ prop = "no_anim", value = "unset", window = win }))
-				end
-			end, { timeout = 100, type = "oneshot" })
+		if win.floating then
+			local clamp_mon = dst_mon or win.monitor or (win.workspace and win.workspace.monitor)
+			if clamp_mon ~= nil and (src_mon == nil or clamp_mon.name ~= src_mon.name) then
+				S.clamp_floating(win, clamp_mon)
+			end
 		end
 	end
 
@@ -1159,26 +1139,6 @@ function M.create(env)
 		end
 	end
 
-	local function aim_cursor_at_entry(ws, dir)
-		local edge = ws and window_at_side(ws, entry_side[dir])
-		local m = edge and ws.monitor
-		if m == nil then
-			return
-		end
-		local mw, mh = util.logical_size(m)
-		local x, y
-		if dir == "left" or dir == "right" then
-			local from_right = dir == "left"
-			x = from_right and m.x + mw - 1 or m.x
-			y = edge.at.y + edge.size.y / 2 + (from_right and 1 or -1)
-		else
-			local from_bottom = dir == "up"
-			x = edge.at.x + edge.size.x / 2 + (from_bottom and 1 or -1)
-			y = from_bottom and m.y + mh - 1 or m.y
-		end
-		api.dispatch(api.dsp.cursor.move({ x = x, y = y }))
-	end
-
 	-- Move window in 2D: swaps within workspace first; horizontally walks the monitor's own workspaces
 	-- before crossing to an adjacent monitor; vertically throws to the monitor above/below;
 	-- on an outer left/right edge creates a new workspace on the same monitor (if not alone).
@@ -1196,7 +1156,6 @@ function M.create(env)
 			return
 		end
 		if r.target ~= nil then
-			aim_cursor_at_entry(r.target, dir)
 			move(win, r.target.id)
 		elseif r.neighbor ~= nil then
 			move(win, new_on_monitor(r.workspaces, {}, r.neighbor, "right"))
@@ -1273,11 +1232,11 @@ function M.create(env)
 
 	-- Keeps a floating window within its monitor's usable window space (screen minus bar,
 	-- outer gaps, and borders), shrinking and nudging it back in if needed.
-	function S.clamp_floating(w, fallback_monitor)
+	function S.clamp_floating(w, target_monitor)
 		if w == nil or not w.floating or w.pinned or (w.fullscreen or 0) > 0 then
 			return
 		end
-		local m = w.monitor or fallback_monitor
+		local m = target_monitor or w.monitor
 		if m == nil or type(w.size) ~= "table" or type(w.at) ~= "table" then
 			return
 		end
@@ -1366,7 +1325,6 @@ hl.on("monitor.added", function()
 	hl.timer(function()
 		if mine == settling then
 			live.place()
-			live.compact()
 		end
 	end, { timeout = 1000, type = "oneshot" })
 end)
@@ -1395,13 +1353,24 @@ hl.bind("switch:off:Lid Switch", function()
 	live.wake(false, false)
 end, { locked = true })
 
+-- Defer compaction by one tick so Hyprland finishes window/workspace transitions
+-- before any workspace.change_id runs.
+local compact_pending = false
+local function schedule_compact()
+	if compact_pending then
+		return
+	end
+	compact_pending = true
+	hl.timer(function()
+		compact_pending = false
+		live.compact()
+	end, { timeout = 1, type = "oneshot" })
+end
 for _, event in ipairs({
 	"workspace.removed",
 	"workspace.move_to_monitor",
 }) do
-	hl.on(event, function()
-		live.compact()
-	end)
+	hl.on(event, schedule_compact)
 end
 
 hl.on("window.update_state", function(w, changes)

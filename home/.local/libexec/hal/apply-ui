@@ -38,7 +38,6 @@ TEMPLATES = {
     "gtk4.css": "gtk-4.0/gtk.css",
     "delta.conf": "git/delta-ui.conf",
     "btop.theme": "btop/themes/hal.theme",
-    "vimium-c.json": "vimium-c.json",
 }
 
 # Fast live-preview subset: terminal, editor, and btop pick up colours on signal;

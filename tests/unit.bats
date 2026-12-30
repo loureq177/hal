@@ -26,9 +26,10 @@ setup_capture_env() {
     setup_bin_env
     fakehome="$BATS_TEST_TMPDIR/home"
     cfg="$BATS_TEST_TMPDIR/cfg"
-    mkdir -p "$fakehome/.local/lib/dotfiles" "$cfg/ui"
+    mkdir -p "$fakehome/.local/lib/dotfiles" "$cfg"
     cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
-    cp "$REPO/home/.config/ui/ui.sh" "$cfg/ui/ui.sh"
+    cp -r "$REPO/home/.config/ui" "$cfg/ui"
+    XDG_CONFIG_HOME="$cfg" python3 "$REPO/home/.local/libexec/hal/apply-ui" --no-reload >/dev/null
 }
 
 run_env() {
@@ -121,11 +122,11 @@ stub_slurp() {
     (cd "$REPO" && stow --target "$HOME" home)
     run "$HOME/.local/libexec/hal/wallpaper" list
     assert_status 0
-    [[ "$output" == *"hyprland.webp"* ]] || fail "wallpaper list missed stowed default wallpaper:" "$output"
+    [[ "$output" == *"github.webp"* ]] || fail "wallpaper list missed stowed default wallpaper:" "$output"
 
-    run "$HOME/.local/libexec/hal/wallpaper" set hyprland
+    run "$HOME/.local/libexec/hal/wallpaper" set github
     assert_status 0
-    [[ "$(cat "$XDG_CACHE_HOME/wallpaper/current")" == *"hyprland.webp" ]] || fail "wallpaper set stem did not resolve hyprland.webp"
+    [[ "$(cat "$XDG_CACHE_HOME/wallpaper/current")" == *"github.webp" ]] || fail "wallpaper set stem did not resolve github.webp"
 
     run "$HOME/.local/libexec/hal/wallpaper" thumbs
     assert_status 0
@@ -174,7 +175,6 @@ stub_slurp() {
     need jq
     setup_capture_env
     mkdir -p "$cfg/quickshell"
-    cp "$REPO/home/.config/quickshell/ui.json" "$cfg/quickshell/ui.json"
     printf '{"recordCamX":250,"recordCamY":750,"recordCamW":240,"recordCamH":240}\n' >"$cfg/quickshell/prefs.json"
 
     make_stub "$fakebin" hyprctl <<'EOF'
@@ -271,9 +271,7 @@ EOF
     [[ "$output" == *"tool-b"* && "$output" == *"failed: Distribution not found"* ]] || fail "missing uv error detail row:" "$output"
     [[ "$output" == *"⚠"* && "$output" == *"1 updated, 1 failed"* ]] || fail "missing uv warning summary:" "$output"
     [[ "$output" == *"zsh-users/zsh-autosuggestions"* && "$output" == *"1234567 → abcdef0"* ]] || fail "missing zsh detail row:" "$output"
-    [[ "$output" == *"Containers"* && "$output" == *"kaneo_kaneo_1"* && "$output" == *"aaaaaaaaaaaa → bbbbbbbbbbbb"* ]] || fail "missing containers update row:" "$output"
-    [[ "$output" == *"kaneo_worker_1"* && "$output" == *"(new) → cccccccccccc"* ]] || fail "missing new container row:" "$output"
-    [[ "$output" == *"broken"* && "$output" == *"2 updated, 1 failed"* ]] || fail "missing failed container summary:" "$output"
+    [[ "$output" != *"Containers"* && ! -f "$podman_state" ]] || fail "sysupdate unexpectedly restarted podman-compose stack:" "$output"
     [[ "$output" == *"personal-tools"* && "$output" == *"2 updated"* ]] || fail "missing sysupdate.d hook row:" "$output"
     [[ "$output" == *"Ignored non-executable hook"* && "$output" == *"not-executable.sh"* ]] || fail "missing non-executable hook warning:" "$output"
     [[ "$(grep -c '^● Updating$' <<<"$output")" == "1" ]] || fail "expected single Updating header:" "$output"
@@ -362,35 +360,50 @@ EOF
     [[ ! -f "$log" ]] || fail "Close should not invoke systemd-run:" "$(cat "$log")"
 }
 
-@test "record-screen ask_overlay sends unique tokens, ignores stale answers, and matches replies" {
+@test "record-screen ask_overlay uses IPC, ignores stale answers, and fails fast when Quickshell is unreachable" {
     setup_capture_env
 
-    # Simulate RecordOverlay answering two identical countdowns plus a placement request,
-    # injecting a stale-token answer before the matching one on the first request.
+    # 1. Fast-fail when Quickshell is unreachable (must not hang for 60s).
+    make_stub "$fakebin" qs 'exit 1'
+    local t0=$SECONDS
+    run_env bash -c '
+            set -euo pipefail
+            source "$1/home/.local/libexec/hal/record-screen"
+            ask_overlay "countdown 0,0 1920x1080 3" 30
+        ' _ "$REPO"
+    assert_status 1
+    (((SECONDS - t0) < 5)) || fail "ask_overlay hung when Quickshell was unreachable ($((SECONDS - t0))s)"
+    [[ "$output" == *"overlay unavailable"* ]] || fail "expected clear unavailable error:" "$output"
+
+    # 2. IPC open + unique tokens + ignoring stale token answer before matching reply.
+    make_stub "$fakebin" qs <<'EOF'
+[[ "$1" == ipc && "$2" == call && "$3" == recordOverlay ]] || exit 1
+case "$4" in
+open)
+    tok=$5 req=$6
+    printf '%s\n' "$tok" >>"$XDG_RUNTIME_DIR/tokens.log"
+    count=$(wc -l <"$XDG_RUNTIME_DIR/tokens.log")
     (
-        for n in 1 2 3; do
-            for _ in $(seq 1 100); do
-                [[ -s "$rundir/record_overlay_req" ]] && break
-                sleep 0.01
-            done
-            read -r tok rest <"$rundir/record_overlay_req"
-            printf '%s\n' "$tok" >>"$rundir/tokens.log"
-            if [[ "$n" == 1 ]]; then
-                printf 'stale_tok cancel\n' >"$rundir/record_overlay_ans"
-                sleep 0.05
-            fi
-            if [[ "$rest" == place* ]]; then
-                printf '%s ok 100 200 360 202\n' "$tok" >"$rundir/record_overlay_ans"
-            else
-                printf '%s go\n' "$tok" >"$rundir/record_overlay_ans"
-            fi
-            for _ in $(seq 1 100); do
-                [[ ! -e "$rundir/record_overlay_req" ]] && break
-                sleep 0.01
-            done
-        done
+        if [[ "$count" == 1 ]]; then
+            printf 'stale_tok cancel\n' >"$XDG_RUNTIME_DIR/record_overlay_ans"
+            sleep 0.06
+        fi
+        if [[ "$req" == place* ]]; then
+            printf '%s ok 100 200 360 202\n' "$tok" >"$XDG_RUNTIME_DIR/record_overlay_ans"
+        else
+            printf '%s go\n' "$tok" >"$XDG_RUNTIME_DIR/record_overlay_ans"
+        fi
     ) &
-    local responder=$!
+    echo "ok"
+    ;;
+status)
+    echo "active"
+    ;;
+close)
+    exit 0
+    ;;
+esac
+EOF
 
     run_env bash -c '
             set -euo pipefail
@@ -400,7 +413,6 @@ EOF
             a3=$(ask_overlay "place 0,0 1920x1080 34")
             printf "a1=%s\na2=%s\na3=%s\n" "$a1" "$a2" "$a3"
         ' _ "$REPO"
-    wait "$responder"
     assert_status 0
     [[ "$output" == *"a1=go"* ]] || fail "first countdown did not ignore stale token or return go:" "$output"
     [[ "$output" == *"a2=go"* ]] || fail "second identical countdown failed:" "$output"
@@ -409,6 +421,27 @@ EOF
     local unique_tokens
     unique_tokens=$(sort -u "$rundir/tokens.log" | wc -l)
     [[ "$unique_tokens" -eq 3 ]] || fail "expected 3 distinct overlay tokens, got $unique_tokens"
+}
+
+@test "record-screen resolves camera device preference from prefs.json, env, and CLI" {
+    need jq
+    setup_capture_env
+    mkdir -p "$cfg/quickshell"
+    printf '{"recordCamDevice":"/dev/video10"}\n' >"$cfg/quickshell/prefs.json"
+
+    run_env bash -c '
+            set -euo pipefail
+            source "$1/home/.local/libexec/hal/record-screen"
+            CAM_X="" CAM_Y="" CAM_W="" CAM_H="" CAM_DEVICE=""
+            read_cam_prefs
+            echo "from_prefs=$CAM_DEVICE"
+            CAM_DEVICE="/dev/video2"
+            read_cam_prefs
+            echo "cli_preserved=$CAM_DEVICE"
+        ' _ "$REPO"
+    assert_status 0
+    [[ "$output" == *"from_prefs=/dev/video10"* ]] || fail "read_cam_prefs did not load recordCamDevice:" "$output"
+    [[ "$output" == *"cli_preserved=/dev/video2"* ]] || fail "read_cam_prefs clobbered explicit CAM_DEVICE:" "$output"
 }
 
 @test "dictation pauses only playing MPRIS players on start and resumes them on stop" {
@@ -1123,18 +1156,23 @@ EOF
     setup_capture_env
     local hypr_log="$BATS_TEST_TMPDIR/hypr.log"
     local clip_log="$BATS_TEST_TMPDIR/clip.log"
-    mkdir -p "$fakehome/.local/libexec/hal"
+    local venv_bin="$fakehome/.local/share/hal/dictation-venv/bin"
+    mkdir -p "$fakehome/.local/libexec/hal" "$venv_bin"
     cp "$REPO/home/.local/libexec/hal/dictation" "$fakehome/.local/libexec/hal/dictation"
     chmod +x "$fakehome/.local/libexec/hal/dictation"
 
-    make_stub "$fakebin" onnx-asr 'echo "hello world"'
+    # Fake dictation venv python: fail `ask` (daemon absent) and succeed on `transcribe` fallback.
+    make_stub "$venv_bin" python '
+        if [[ "${3:-}" == "transcribe" ]]; then
+            echo "hello world"
+            exit 0
+        fi
+        exit 1
+    '
     make_stub "$fakebin" sox 'cp "$1" "$6"'
     make_stub "$fakebin" hyprctl "printf '%s\n' \"\$*\" >>\"$hypr_log\""
     make_stub "$fakehome/.local/libexec/hal" clipboard "cat >\"$clip_log\""
-    cat >"$fakehome/.local/lib/dotfiles/dictation-model.py" <<'EOF'
-import sys
-sys.exit(1)
-EOF
+    : >"$fakehome/.local/lib/dotfiles/dictation-model.py"
 
     # Seed a recording state + >=8KB audio file, then run `dictation stop` (second Super+D press).
     printf 'recording\n' >"$rundir/dictation"
@@ -1142,6 +1180,7 @@ EOF
     dd if=/dev/zero of="$rundir/dictation_raw.wav" bs=1024 count=10 2>/dev/null
 
     run env HOME="$fakehome" PATH="$fakebin:/usr/bin:/bin" XDG_RUNTIME_DIR="$rundir" \
+        XDG_DATA_HOME="$fakehome/.local/share" \
         "$fakehome/.local/libexec/hal/dictation" stop
     assert_status 0
     [[ ! -e "$rundir/dictation" ]] || fail "transcribing state marker was left behind"
@@ -1325,4 +1364,93 @@ mod.swap(choices, {"files": "nautilus-old", "notes": "notes-same", "mail": "gmai
     ' _ "$REPO"
     assert_status 0
     [[ "$output" == "ok" ]] || fail "unexpected output: $output"
+}
+
+@test "lock-screen sleep retries after starting quickshell.service and fails if unreachable" {
+    local fakebin="$BATS_TEST_TMPDIR/bin" tries="$BATS_TEST_TMPDIR/tries" started="$BATS_TEST_TMPDIR/started"
+    mkdir -p "$fakebin"
+    printf '0\n' >"$tries"
+    make_stub "$fakebin" systemctl "printf '%s\n' \"\$*\" >>\"$started\""
+    cat >"$fakebin/qs" <<STUB
+#!/usr/bin/env bash
+n=\$(cat "$tries")
+n=\$((n + 1))
+printf '%s\n' "\$n" >"$tries"
+[[ "\$n" -ge 3 ]] && exit 0
+exit 1
+STUB
+    chmod +x "$fakebin/qs"
+
+    run env PATH="$fakebin:/usr/bin:/bin" "$REPO/home/.local/libexec/hal/lock-screen" sleep
+    assert_status 0
+    grep -q "start quickshell.service" "$started" || fail "did not attempt to start quickshell.service"
+
+    # Unreachable quickshell fails loudly instead of returning 0.
+    make_stub "$fakebin" qs 'exit 1'
+    run env PATH="$fakebin:/usr/bin:/bin" "$REPO/home/.local/libexec/hal/lock-screen" sleep
+    [[ "$status" -ne 0 ]] || fail "expected non-zero exit when lock IPC never responds"
+}
+
+@test "sysclean gates container prune and unused flatpak data behind --all" {
+    local fakebin="$BATS_TEST_TMPDIR/bin" fakehome="$BATS_TEST_TMPDIR/home" log="$BATS_TEST_TMPDIR/calls.log"
+    mkdir -p "$fakebin" "$fakehome/.var/app/org.old.App" "$fakehome/.local/state" "$fakehome/.cache"
+    make_stub "$fakebin" sudo 'exit 1'
+    make_stub "$fakebin" pacman 'exit 0'
+    make_stub "$fakebin" gio 'exit 0'
+    make_stub "$fakebin" flatpak '[[ "$1" == list ]] && exit 0; exit 0'
+    make_stub "$fakebin" podman "printf 'podman %s\n' \"\$*\" >>\"$log\""
+    make_stub "$fakebin" docker "printf 'docker %s\n' \"\$*\" >>\"$log\""
+    make_stub "$fakebin" systemctl 'exit 0'
+
+    # Default run preserves ~/.var/app leftover and skips container prune.
+    run env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_STATE_HOME="$fakehome/.local/state" \
+        XDG_CACHE_HOME="$fakehome/.cache" "$REPO/home/.local/libexec/hal/sysclean"
+    assert_status 0
+    [[ -d "$fakehome/.var/app/org.old.App" ]] || fail "default sysclean deleted ~/.var/app data without --all"
+    [[ ! -s "$log" ]] || fail "default sysclean pruned containers without --all: $(cat "$log")"
+
+    # With --all, removes leftover flatpak data and runs container prune.
+    run env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_STATE_HOME="$fakehome/.local/state" \
+        XDG_CACHE_HOME="$fakehome/.cache" "$REPO/home/.local/libexec/hal/sysclean" --all
+    assert_status 0
+    [[ ! -d "$fakehome/.var/app/org.old.App" ]] || fail "sysclean --all did not remove unused ~/.var/app data"
+    grep -q "podman system prune -a" "$log" || fail "sysclean --all did not prune podman"
+}
+
+@test "notify_action drops stale actions and prunes waiters when notification owner changes" {
+    local fakebin="$BATS_TEST_TMPDIR/bin" run_dir="$BATS_TEST_TMPDIR/run" owner_file="$BATS_TEST_TMPDIR/owner"
+    mkdir -p "$fakebin" "$run_dir"
+    printf ':1.10\n' >"$owner_file"
+    make_stub "$fakebin" gdbus "printf \"('%s',)\n\" \"\$(cat \"$owner_file\")\""
+    cat >"$fakebin/notify-send" <<STUB
+#!/usr/bin/env bash
+if [[ -n "\${SWAP_OWNER_TO:-}" ]]; then
+    printf '%s\n' "\$SWAP_OWNER_TO" >"$owner_file"
+fi
+printf 'default\n'
+STUB
+    chmod +x "$fakebin/notify-send"
+
+    # 1. Same owner before and after: returns the clicked action normally.
+    run env PATH="$fakebin:/usr/bin:/bin" XDG_RUNTIME_DIR="$run_dir" \
+        bash -c 'source "$1"; notify_action --app-name Screenshot Captured' _ "$REPO/home/.local/lib/dotfiles/capture.sh"
+    assert_status 0
+    [[ "$output" == "default" ]] || fail "expected default action on same owner, got: $output"
+
+    # 2. Owner changes while notify-send is waiting (Quickshell restart): stale action is suppressed.
+    run env PATH="$fakebin:/usr/bin:/bin" XDG_RUNTIME_DIR="$run_dir" SWAP_OWNER_TO=":1.20" \
+        bash -c 'source "$1"; notify_action --app-name Screenshot Captured' _ "$REPO/home/.local/lib/dotfiles/capture.sh"
+    assert_status 0
+    [[ -z "$output" ]] || fail "expected stale action after restart to be suppressed, got: $output"
+
+    # 3. A new waiter under :1.20 prunes a lingering waiter recorded under :1.10.
+    sleep 30 &
+    local stale_pid=$!
+    mkdir -p "$run_dir/hal-notify-waiters"
+    printf ':1.10\n' >"$run_dir/hal-notify-waiters/$stale_pid"
+    run env PATH="$fakebin:/usr/bin:/bin" XDG_RUNTIME_DIR="$run_dir" \
+        bash -c 'source "$1"; notify_action --app-name Screenshot Captured' _ "$REPO/home/.local/lib/dotfiles/capture.sh"
+    assert_status 0
+    [[ "$output" == "default" ]] || fail "expected default action after pruning, got: $output"
+    ! kill -0 "$stale_pid" 2>/dev/null || { kill "$stale_pid" 2>/dev/null || true; fail "stale waiter PID was not pruned"; }
 }
