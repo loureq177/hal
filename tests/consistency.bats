@@ -413,7 +413,7 @@ listed_packages() {
 # --- misc --------------------------------------------------------------------
 
 @test "the default wallpaper that 'wallpaper init' falls back to is in the repo" {
-    [[ -s "$REPO/home/.config/hypr/wallpapers/hyprland.webp" ]]
+    [[ -s "$REPO/home/.config/hypr/wallpapers/github.webp" ]]
 }
 
 @test "example files keep their real counterparts out of git" {
