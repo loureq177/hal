@@ -115,6 +115,8 @@ hypr_lua_verify() {
     export HOME="$BATS_TEST_TMPDIR/hypr-lua-home"
     export XDG_CONFIG_HOME="$HOME/.config"
     mkdir -p "$HOME/.config/hypr" "$HOME/.config/apps"
+    cp -r "$REPO/home/.config/ui" "$HOME/.config/ui"
+    python3 "$REPO/home/.local/libexec/hal/apply-ui" --no-reload >/dev/null
     cp "$REPO/home/.config/apps/catalog.toml" "$HOME/.config/apps/catalog.toml"
     # Render apps.lua from catalog.toml so binds.lua also checks special-workspace key collisions.
     python3 -c '
@@ -154,9 +156,12 @@ mod.render(cat, {"browser": cat["browsers"][0]["id"], "special": specials})
 hyprland_verify() {
     need Hyprland
     export HOME="$BATS_TEST_TMPDIR/hypr-home"
+    export XDG_CONFIG_HOME="$HOME/.config"
     export XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run"
     mkdir -p "$HOME/.config" "$HOME/.local" "$XDG_RUNTIME_DIR"
     cp -r "$REPO/home/.config/hypr" "$HOME/.config/hypr"
+    cp -r "$REPO/home/.config/ui" "$HOME/.config/ui"
+    python3 "$REPO/home/.local/libexec/hal/apply-ui" --no-reload >/dev/null
     cp -r "$REPO/home/.local/bin" "$HOME/.local/bin"
     cp -r "$REPO/home/.local/libexec" "$HOME/.local/libexec"
     rm -f "$HOME/.config/hypr/local.lua"
