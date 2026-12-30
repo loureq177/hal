@@ -175,6 +175,34 @@ class TestDictationModel(unittest.TestCase):
         self.assertGreater(l_lvl, n_lvl)
         self.assertLessEqual(l_lvl, 1.0)
 
+    def test_ask_waits_for_server_socket_and_fails_cleanly_on_timeout(self):
+        import socket
+        import threading
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="test-dict-ask-") as td:
+            sock_path = os.path.join(td, "dictation.sock")
+
+            def delayed_server():
+                time.sleep(0.08)
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
+                    srv.bind(sock_path)
+                    srv.listen(1)
+                    conn, _ = srv.accept()
+                    with conn:
+                        conn.makefile("r", encoding="utf-8").readline()
+                        conn.sendall(b"ok\nhello short")
+
+            with mock.patch.object(self.dm, "SOCKET", sock_path):
+                self.assertEqual(self.dm.ask("/tmp/a.wav", connect_timeout=0.05), 1)
+                t = threading.Thread(target=delayed_server, daemon=True)
+                t.start()
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = self.dm.ask("/tmp/a.wav", connect_timeout=1.0)
+                t.join(timeout=2.0)
+                self.assertEqual((rc, buf.getvalue().strip()), (0, "hello short"))
+
 
 class TestClipboard(unittest.TestCase):
     @classmethod
@@ -256,6 +284,37 @@ class TestClipboard(unittest.TestCase):
                 calls,
             )
             self.assertFalse(any(cmd[0] == "wtype" for cmd, _ in calls))
+
+    def test_type_text_saves_and_restores_text_binary_empty_and_timeout_clipboard(self):
+        cases = (
+            ("text/plain;charset=utf-8\n", 0, b"keep me", (["wl-copy", "--type", "text/plain;charset=utf-8"], b"keep me")),
+            ("image/png\ntext/html\n", 0, b"\x89PNG\r\n\x1a\n", (["wl-copy", "--type", "image/png"], b"\x89PNG\r\n\x1a\n")),
+            ("", 1, b"", (["wl-copy", "--clear"], None)),
+            (None, 0, b"", None),
+        )
+        for types_out, list_rc, payload, expected_restore in cases:
+            calls: list[tuple[list[str], object]] = []
+
+            def fake_run(cmd, *, _calls=calls, _t=types_out, _rc=list_rc, _p=payload, **kwargs):
+                _calls.append((cmd, kwargs.get("input")))
+                if cmd[0] == "wl-paste" and _t is None:
+                    raise subprocess.TimeoutExpired(cmd, 1.0)
+                if cmd == ["wl-paste", "--list-types"]:
+                    return subprocess.CompletedProcess(cmd, _rc, stdout=_t.encode(), stderr=b"")
+                if cmd[:3] == ["wl-paste", "--no-newline", "--type"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=_p, stderr=b"")
+                if cmd[:2] == ["hyprctl", "activewindow"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout='{"class": "firefox"}', stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+            with mock.patch.object(self.ch.subprocess, "run", side_effect=fake_run), mock.patch.object(
+                self.ch.time, "sleep"
+            ):
+                self.assertEqual(self.ch.type_text("hi"), 0)
+            if expected_restore is None:
+                self.assertNotIn((["wl-copy", "--clear"], None), calls)
+            else:
+                self.assertEqual(calls[-1], expected_restore)
 
     def test_prune_stamps_new_preserves_recent_deletes_old_and_drops_stale(self):
         day, t0 = 86400, 1_700_000_000

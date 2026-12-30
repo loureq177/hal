@@ -153,9 +153,27 @@ test("Search.calculate evaluates arithmetic, units, functions, and rejects inval
 	assert.equal(Search.calculate("(1+1)(3)"), "6");
 	assert.equal(Search.calculate("2 pi"), String(Math.round(2 * Math.PI * 1e10) / 1e10));
 	assert.equal(Search.calculate("2 * pi"), String(Math.round(2 * Math.PI * 1e10) / 1e10));
+	// Explicit '=' evaluates single values and constants; bare scientific notation evaluates directly.
+	assert.equal(Search.calculate("= 42"), "42");
+	assert.equal(Search.calculate("= -42"), "-42");
+	assert.equal(Search.calculate("= pi"), String(Math.round(Math.PI * 1e10) / 1e10));
+	assert.equal(Search.calculate("= e"), String(Math.round(Math.E * 1e10) / 1e10));
+	assert.equal(Search.calculate("1e5"), "100000");
+	assert.equal(Search.calculate("= 1e5"), "100000");
+	assert.equal(Search.calculate("1.5e-3"), "0.0015");
+	assert.equal(Search.calculate("2.5E+4"), "25000");
+	assert.equal(Search.calculate("1e5 + 500"), "100500");
+	assert.equal(Search.calculate("1e-12"), "1e-12");
+	assert.equal(Search.calculate("2e"), String(Math.round(2 * Math.E * 1e10) / 1e10));
+	assert.equal(Search.calculate("log2(8)"), "3");
 	// Rejects plain words, non-expressions, division by zero, and code injection.
 	assert.equal(Search.calculate("firefox"), null);
 	assert.equal(Search.calculate("42"), null);
+	assert.equal(Search.calculate("pi"), null);
+	assert.equal(Search.calculate("="), null);
+	assert.equal(Search.calculate("= foo"), null);
+	assert.equal(Search.calculate("= sqrt"), null);
+	assert.equal(Search.calculate("1e5e2"), null);
 	assert.equal(Search.calculate("1/0"), null);
 	assert.equal(Search.calculate("process.exit(1)"), null);
 	assert.equal(Search.calculate("1,2,3"), null);

@@ -147,6 +147,10 @@ LauncherPane {
 		confirm: c.confirm,
 		chord: c.bind ? Keybinds.chordFor(c.bind) : "",
 		run: c.query ? () => {
+			if (c.queryOptional && pane.q.toLowerCase() === c.query.trim().toLowerCase()) {
+				c.run();
+				return true;
+			}
 			pane.queryRequested(c.query);
 			return false;
 		} : c.run

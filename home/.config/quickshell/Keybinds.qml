@@ -28,6 +28,7 @@ Singleton {
 	})
 
 	readonly property var shellEntries: [
+		{ category: "System", chord: "HOLD SUPER", action: "Peek shortcut hints", icon: "keyboard" },
 		{ category: "Quick Apps", chord: "RIGHT-CLICK BAR ICON", action: "Close a quick app", icon: "mouse", special: true },
 		{ category: "Windows", chord: "3 FINGERS ↔", action: "Switch workspace", icon: "hand" },
 		{ category: "Quick Apps", chord: "3 FINGERS ↑", action: "Open the last quick app", icon: "hand", special: true },
