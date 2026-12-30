@@ -1342,7 +1342,7 @@ PanelWindow {
 								readonly property real breath: 0.5 + 0.5 * Math.sin(audioPill.idlePhase + index * 0.85)
 								readonly property real level: Audio.spectrumActive
 									? bandVal
-									: Math.max(breath * 0.28, audioPill.smoothLevel * (0.65 + 0.35 * breath))
+									: Math.max(0.18 + breath * 0.36, audioPill.smoothLevel * (0.65 + 0.35 * breath))
 
 								anchors.verticalCenter: parent.verticalCenter
 								width: 2.6
@@ -1351,6 +1351,7 @@ PanelWindow {
 								color: audioPill.textColor
 
 								Behavior on height {
+									enabled: Audio.spectrumActive
 									NumberAnimation { duration: 60; easing.type: Easing.OutCubic }
 								}
 
