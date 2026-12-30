@@ -26,9 +26,9 @@ dim_special = 0.55
 duration = 360
 
 [font]
-family = "JetBrainsMono Nerd Font Propo"
+family = "BlexMono Nerd Font Propo"
 size = 16
-mono = "JetBrainsMono Nerd Font Mono"
+mono = "BlexMono Nerd Font Mono"
 ui = "Adwaita Sans 12"
 size_cursor = 24
 

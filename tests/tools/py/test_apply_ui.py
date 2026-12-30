@@ -336,4 +336,20 @@ exit 0
         self.assertEqual(calls[0], 'eval require("hyprland.look").apply_ui()')
         self.assertIn("reload", calls)
 
+    def test_font_mono_renders_into_ghostty_and_reloads_live(self):
+        self._apply_ok("--no-reload")
+        ghostty = (self.cfg / "ghostty/ui.conf").read_text(encoding="utf-8")
+        self.assertIn("font-family =\nfont-family = BlexMono Nerd Font Mono\nfont-family = Noto Sans CJK JP\n", ghostty)
+        self.assertIn('fixed="BlexMono Nerd Font Mono,12"', (self.cfg / "qt6ct/qt6ct.conf").read_text(encoding="utf-8"))
+        self.assertIn("font_family_monospace = BlexMono Nerd Font Mono", (self.cfg / "hypr/hyprtoolkit.conf").read_text(encoding="utf-8"))
+        self.assertEqual(self._read_json(self.cfg / "quickshell/ui.json")["font"]["family"], "BlexMono Nerd Font Propo")
 
+        fakebin, _ = self._make_stub_bin(with_ardia=False)
+        pkill_log = self.tmp / "pkill.log"
+        (fakebin / "pkill").write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> {str(pkill_log)!r}\nexit 0\n", encoding="utf-8")
+        (fakebin / "pkill").chmod(0o755)
+        self._apply_ok("--set=font.mono=Custom Mono", env={**self.env, "PATH": str(fakebin)})
+
+        ghostty = (self.cfg / "ghostty/ui.conf").read_text(encoding="utf-8")
+        self.assertIn("font-family =\nfont-family = Custom Mono\nfont-family = Noto Sans CJK JP\n", ghostty)
+        self.assertIn("-USR2 -x ghostty", pkill_log.read_text(encoding="utf-8").splitlines())
