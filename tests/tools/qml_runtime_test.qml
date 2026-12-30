@@ -254,15 +254,17 @@ ShellRoot {
 				{ class: "chromium", title: "GitHub" },
 				""
 			);
-			// Regression check (HAL-322): WhichKey toggle state machine and deduplicated shellEntries.
+			// Regression check (HAL-322 / HAL-323): WhichKey toggle + modifier reset and deduplicated shellEntries.
 			var whichKeyDefault = Prefs.values.shortcutHints === true;
 			Panels.open("launcher", "settings");
 			Panels.toggleWhichKey();
 			var whichKeyHidden = Panels.whichKeyOverride === -1;
 			Panels.toggleWhichKey();
 			var whichKeyPinned = Panels.whichKeyOverride === 1;
+			Panels.whichKeyHeld = true;
+			Panels.whichKeyMods = 5;
 			Panels.close();
-			var whichKeyReset = Panels.whichKeyOverride === 0 && !Panels.whichKeyHeld;
+			var whichKeyReset = Panels.whichKeyOverride === 0 && !Panels.whichKeyHeld && Panels.whichKeyMods === 0;
 			var launcherShellEntries = Keybinds.shellEntries.filter(e => e.category === "Apps & Launcher").length;
 			return JSON.stringify({
 				ok: true,
