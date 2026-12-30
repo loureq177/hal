@@ -20,7 +20,7 @@ LauncherPane {
 	preferredHeight: showRail ? Theme.listHeight : Math.min(Theme.listHeight, list.preferredHeight + layout.footerHeight)
 	hintsTitle: "Shortcuts"
 	hints: !pane.visible ? []
-		: layout.railFocused ? [["→ / ↵", "View shortcuts"], ["↑↓", "Categories"], ["Ctrl+Shift+HL", "Switch tab"]]
+		: layout.railFocused ? [["→ / ↵", "View shortcuts"], ["↑↓", "Categories"]]
 		: (currentRow?.runnable ? [["↵", "Run"]] : []).concat(
 			pane.showRail ? [["← / Esc", "Categories"], ["↑↓", "Scroll"]]
 			: [["↑↓", "Browse matches"], ["Esc", "Clear search"]])

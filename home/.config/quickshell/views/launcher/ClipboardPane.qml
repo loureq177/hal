@@ -30,7 +30,7 @@ LauncherPane {
 	hints: !pane.visible ? []
 		: editing ? [["Ctrl+↵", "Paste"], ["Ctrl+S", "Save"], ["Esc", "Save & back"]]
 		: expanded ? [["↵", "Paste"], whole.isImage ? ["Ctrl+P", "Copy path"] : ["Ctrl+E", "Edit"], ["Del×2", "Delete"], ["Tab / Esc", "Back"]]
-		: !current ? [["Ctrl+Shift+HL", "Switch tab"]]
+		: !current ? [["Esc", "Close"]]
 		: [["↵", "Paste"], ["Tab", "Preview"], imageInfo(current.preview) ? ["Ctrl+P", "Copy path"] : ["Ctrl+E", "Edit"], ["Del×2", "Delete"]]
 
 	readonly property var items: {
