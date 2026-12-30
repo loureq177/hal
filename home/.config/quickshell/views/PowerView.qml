@@ -23,7 +23,7 @@ OverlayPanel {
 	})
 
 	readonly property var actions: Commands.all
-		.filter(c => c.group === "session" && c.id !== "power")
+		.filter(c => c.group === "session" && root.keyMap[c.id])
 		.map(c => ({
 			id: c.id,
 			name: c.name,
