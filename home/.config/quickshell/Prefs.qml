@@ -39,9 +39,12 @@ Singleton {
 		weatherCity: "",
 		focusWallpaper: true,
 		focusDim: true,
+		focusBlockedApps: "",
+		focusBlockedSites: "",
 		recordAudio: true,
 		recordMic: false,
 		recordCam: false,
+		recordCamDevice: "auto",
 		recordMode: "screen",
 		recordCamX: 1000,
 		recordCamY: 1000,
@@ -114,9 +117,12 @@ Singleton {
 			property string weatherCity: root.defaults.weatherCity
 			property bool focusWallpaper: root.defaults.focusWallpaper
 			property bool focusDim: root.defaults.focusDim
+			property string focusBlockedApps: root.defaults.focusBlockedApps
+			property string focusBlockedSites: root.defaults.focusBlockedSites
 			property bool recordAudio: root.defaults.recordAudio
 			property bool recordMic: root.defaults.recordMic
 			property bool recordCam: root.defaults.recordCam
+			property string recordCamDevice: root.defaults.recordCamDevice
 			property string recordMode: root.defaults.recordMode
 			property int recordCamX: root.defaults.recordCamX
 			property int recordCamY: root.defaults.recordCamY
