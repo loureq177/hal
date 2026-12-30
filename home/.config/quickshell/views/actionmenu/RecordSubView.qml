@@ -2,6 +2,7 @@ import "../.."
 import "../../widgets"
 import "../../widgets/Input.js" as ListNav
 import "."
+import Quickshell
 import QtQuick
 import QtQuick.Layouts
 
@@ -11,6 +12,7 @@ SubViewPage {
 
 	readonly property bool customMode: Prefs.values.recordMode === "custom"
 	readonly property bool portalCapture: Modes.recording ? Modes.recordingPortal : customMode
+	readonly property bool showCamDevice: !portalCapture && Modes.recordingCam
 
 	title: "Record screen"
 	subtitle: Modes.recording ? "Recording in progress"
@@ -27,10 +29,54 @@ SubViewPage {
 		{ kind: "mic", text: "Microphone", icon: "mic", hotkey: "M" },
 		{ kind: "cam", text: "Webcam", icon: "webcam", hotkey: "W" }
 	]
+	property var cameras: []
+	readonly property var camChoices: {
+		var autoCam = cameras.find(c => c.ready) ?? cameras[0] ?? null;
+		var list = [{
+			device: "auto",
+			label: autoCam ? "Auto (" + autoCam.name + ")" : "Auto",
+			virtual: false,
+			ready: !!(autoCam && autoCam.ready)
+		}];
+		for (var i = 0; i < cameras.length; i++) {
+			var c = cameras[i];
+			list.push({
+				device: c.device,
+				label: c.name + (c.virtual && !c.ready ? " · standby" : ""),
+				virtual: !!c.virtual,
+				ready: !!c.ready
+			});
+		}
+		var cur = Prefs.values.recordCamDevice || "auto";
+		if (cur !== "auto" && !list.some(x => x.device === cur))
+			list.push({ device: cur, label: cur.replace(/^\/dev\//, "") + " · offline", virtual: false, ready: false });
+		return list;
+	}
+	readonly property var activeCam: camChoices.find(c => c.device === (Prefs.values.recordCamDevice || "auto")) ?? camChoices[0]
+
 	property int navRow: 0
 	readonly property int modeOffset: Modes.recording ? 0 : 1
-	readonly property int actionRow: modeOffset + sources.length
+	readonly property int camDeviceRow: showCamDevice ? modeOffset + sources.length : -1
+	readonly property int actionRow: modeOffset + sources.length + (showCamDevice ? 1 : 0)
 	readonly property int rowCount: actionRow + 1
+
+	function refreshCameras(): void {
+		camLister.runJson(["python3", Quickshell.env("HOME") + "/.local/lib/dotfiles/webcam-overlay.py", "--list"], {
+			onOk: list => { if (Array.isArray(list)) root.cameras = list; },
+			onErr: () => { root.cameras = []; }
+		});
+	}
+
+	function stepCamera(delta: int): void {
+		if (camChoices.length <= 1) {
+			refreshCameras();
+			return;
+		}
+		var cur = Prefs.values.recordCamDevice || "auto";
+		var idx = camChoices.findIndex(c => c.device === cur);
+		var next = (((idx < 0 ? 0 : idx) + delta) % camChoices.length + camChoices.length) % camChoices.length;
+		Modes.setRecordCamDevice(camChoices[next].device);
+	}
 
 	function setMode(mode: string): void {
 		if (!Modes.recording)
@@ -56,12 +102,22 @@ SubViewPage {
 	}
 
 	onVisibleChanged: {
-		if (visible)
+		if (visible) {
 			navRow = 0;
+			refreshCameras();
+		}
+	}
+	onShowCamDeviceChanged: {
+		if (visible && showCamDevice)
+			refreshCameras();
 	}
 	onRowCountChanged: {
 		if (navRow >= rowCount)
 			navRow = Math.max(0, rowCount - 1);
+	}
+
+	CommandRunner {
+		id: camLister
 	}
 
 	Keys.onPressed: event => {
@@ -81,11 +137,19 @@ SubViewPage {
 			event.isAutoRepeat || root.flip("mic");
 		} else if (key === Qt.Key_W) {
 			event.isAutoRepeat || root.flip("cam");
+		} else if (key === Qt.Key_D && root.showCamDevice) {
+			event.isAutoRepeat || root.stepCamera(1);
+		} else if (navRow === root.camDeviceRow && (key === Qt.Key_Left || key === Qt.Key_H)) {
+			event.isAutoRepeat || root.stepCamera(-1);
+		} else if (navRow === root.camDeviceRow && (key === Qt.Key_Right || key === Qt.Key_L)) {
+			event.isAutoRepeat || root.stepCamera(1);
 		} else if (key === Qt.Key_Space || key === Qt.Key_Return || key === Qt.Key_Enter) {
 			if (!event.isAutoRepeat) {
 				if (!Modes.recording && navRow === 0)
 					root.nextMode();
-				else if (navRow < actionRow)
+				else if (navRow === root.camDeviceRow)
+					root.stepCamera(1);
+				else if (navRow < modeOffset + sources.length)
 					root.flip(sources[navRow - modeOffset].kind);
 				else
 					root.triggerAction();
@@ -178,6 +242,48 @@ SubViewPage {
 					root.flip(opt.modelData.kind);
 				}
 			}
+		}
+	}
+
+	ActionRow {
+		id: camRow
+
+		visible: root.showCamDevice
+		selected: root.navRow === root.camDeviceRow
+		leftMargin: 24
+		rightMargin: 8
+
+		onSelectRequested: root.navRow = root.camDeviceRow
+		onClicked: {
+			root.navRow = root.camDeviceRow;
+			root.stepCamera(1);
+		}
+
+		LineIcon {
+			name: root.activeCam.virtual ? "smartphone" : "camera"
+			size: 16
+			color: root.activeCam.ready ? (Modes.recording ? Theme.critical : Theme.accentBlue) : Theme.textDim
+		}
+
+		StyledText {
+			text: "Device"
+			font.pixelSize: Theme.fontSizeSmall
+			color: Theme.textDim
+		}
+
+		StyledText {
+			Layout.fillWidth: true
+			horizontalAlignment: Text.AlignRight
+			text: root.activeCam.label
+			font.pixelSize: Theme.fontSizeSmall
+			color: root.activeCam.ready ? Theme.textMain : Theme.textDim
+			elide: Text.ElideRight
+		}
+
+		HotkeyHint {
+			visible: root.camChoices.length > 1
+			key: "D"
+			lit: camRow.selected
 		}
 	}
 

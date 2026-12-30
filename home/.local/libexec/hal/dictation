@@ -4,7 +4,7 @@ set -euo pipefail
 case "${1:-}" in
 -h | --help)
     echo "usage: dictation [toggle|stop|cancel]"
-    echo "Toggle local speech-to-text dictation (onnx-asr) and insert transcribed text."
+    echo "Toggle local speech-to-text dictation (Cohere Transcribe 2) and insert transcribed text."
     exit 0
     ;;
 esac
@@ -22,15 +22,27 @@ JOB_RAW=""
 JOB_CLEAN=""
 # Quiet this long ends a recording: typed after speech, dropped if nothing was said.
 SILENCE="${DICTATION_SILENCE:-4}"
-MODEL="${XDG_DATA_HOME:-$HOME/.local/share}/parakeet/parakeet-tdt-0.6b-v3-onnx"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+MODEL_DIR="$DATA_HOME/hal/dictation"
+DICTATION_PYTHON="${DICTATION_PYTHON:-$DATA_HOME/hal/dictation-venv/bin/python}"
 # The model stays loaded in it between recordings; next to the script, through stow's links.
 SERVER="$(cd "$(dirname "$0")" && pwd)/../../lib/dotfiles/dictation-model.py"
 
 source "$HOME/.local/lib/dotfiles/capture.sh"
 
-# onnx-asr's own Python (uv's tool environment), from its shebang.
-asr_python() {
-    sed -n '1s/^#!//p' "$(command -v onnx-asr)"
+has_model() {
+    case "${DICTATION_MODEL:-}" in
+    2b) [[ -s "$MODEL_DIR/cohere-transcribe-2.0-Q4_K_M.gguf" ]] ;;
+    nano) [[ -s "$MODEL_DIR/cohere-transcribe-2.0-nano-Q8_0.gguf" ]] ;;
+    "")
+        local f
+        for f in "$MODEL_DIR"/*.gguf; do
+            [[ -s "$f" ]] && return 0
+        done
+        return 1
+        ;;
+    *) [[ -s "$DICTATION_MODEL" ]] ;;
+    esac
 }
 
 # Esc cancels while dictation runs: binds.lua's bind, on only then.
@@ -138,25 +150,25 @@ stop() {
 
     sox "$JOB_RAW" -b 16 -e signed-integer "$JOB_CLEAN" highpass 80 norm -3.0 2>/dev/null || cp "$JOB_RAW" "$JOB_CLEAN"
 
-    # The loaded model; the CLI loads its own (2 s more) when that one does not answer.
+    # Ask the warm daemon first; fall back to one-shot transcription if it does not answer.
     # Nothing of a failed run is typed: it may have printed something else than the text.
     local rc=0
-    TEXT=$("$(asr_python)" -I "$SERVER" ask "$JOB_CLEAN" 2>/dev/null) ||
-        TEXT=$(onnx-asr nemo-parakeet-tdt-0.6b-v3 -p "$MODEL" -q int8 "$JOB_CLEAN" 2>/dev/null) || rc=$?
+    TEXT=$("$DICTATION_PYTHON" -I "$SERVER" ask "$JOB_CLEAN" 2>/dev/null) ||
+        TEXT=$("$DICTATION_PYTHON" -I "$SERVER" transcribe "$JOB_CLEAN" 2>/dev/null) || rc=$?
     if ((rc != 0)); then
         TEXT=""
-        dict_warn "Transcription failed" "onnx-asr exited with $rc"
+        dict_warn "Transcription failed" "dictation-model exited with $rc"
     fi
     TEXT="$(printf '%s' "$TEXT" | tr '\n\r' ' ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
     if [[ -n "$TEXT" && ! -f "$CANCELLED" ]]; then
-        printf "%s " "$TEXT" | "$(dirname "$0")/clipboard" insert - || true
+        printf "%s " "$TEXT" | "$(dirname "$0")/clipboard" type --stdin || true
     fi
 }
 
 start() {
-    if [[ ! -s "$MODEL/encoder-model.int8.onnx" ]] || ! command -v onnx-asr >/dev/null; then
-        dict_warn "Dictation is not installed" "onnx-asr or the speech model is missing: install.sh installs them"
+    if [[ ! -x "$DICTATION_PYTHON" ]] || ! has_model; then
+        dict_warn "Dictation is not installed" "transcribe-cpp or the speech model is missing: install/user.sh installs them"
         exit 1
     fi
     pause_media
@@ -174,11 +186,11 @@ start() {
         dict_warn "Recording failed" "pw-record exited immediately (check microphone / PipeWire)"
         exit 1
     fi
+    # Start the model server before watcher/hyprctl so its socket binds first on short utterances.
+    setsid -f "$DICTATION_PYTHON" -I "$SERVER" serve 200>&- </dev/null >/dev/null 2>&1 || true
     esc_cancels true
-    setsid -f "$(asr_python)" -I "$SERVER" watch "$AUDIO_RAW" "$PID_FILE" "$pid" "$SILENCE" "$(realpath "$0")" \
+    setsid -f "$DICTATION_PYTHON" -I "$SERVER" watch "$AUDIO_RAW" "$PID_FILE" "$pid" "$SILENCE" "$(realpath "$0")" \
         200>&- </dev/null >/dev/null 2>&1 || true
-    # The model loads while you speak; one loaded already stays.
-    setsid -f "$(asr_python)" -I "$SERVER" serve 200>&- </dev/null >/dev/null 2>&1 || true
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

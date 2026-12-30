@@ -1,0 +1,23 @@
+# `hal` Design Decisions
+
+Intentional UX and architectural choices in `hal`. Read this file before auditing, refactoring, or proposing changes so settled trade-offs are not re-litigated.
+
+## Workspaces & Navigation
+
+- **Dynamic compacting workspaces**: Closing the last window on a workspace compacts the monitor's row. Keep physical monitor ordering and avoid auto-spreading windows across screens on monitor hotplug, while preserving dynamic compaction.
+- **`SUPER+H/L` workspace stepping and edge overshoot**: Horizontal navigation steps across workspaces on the current monitor and spawns a fresh empty workspace when overshooting past a non-empty outer edge.
+- **Fast touchpad workspace swipe (`workspace_swipe_cancel_ratio = 0.02`)**: Keep the low swipe cancel threshold for instant trackpad switching.
+
+## Shell UI & Controls
+
+- **Clean alphabetical Apps launcher on empty query**: Keep the empty-query Apps grid strictly alphabetical without inserting a frequent/recent row that shifts positions on open.
+- **Headerless `SoundSubView`**: Keep `SoundSubView` without a dedicated top back-button row for visual cleanliness; direct-opened subviews close on a single `Escape`.
+- **Lively animated bar sound pill**: Keep the live audio visualization on the top bar animated while keeping GPU overhead reasonable.
+- **Inline drag-and-drop quick-action editor**: Keep inline drag-and-drop reordering in `ActionsDrawer.qml` rather than moving quick-action customization out of the drawer.
+- **Webcam overlay in screen recording**: Keep `webcam-overlay.py` and simplify its UX (fix overlay wait hangs and add external/phone `/dev/video*` camera selection).
+
+## Session, Tooling & Agent Surfaces
+
+- **Single lock screen (no secondary fallback locker)**: Rely on Quickshell's `WlSessionLock` without installing `hyprlock`; harden `lock-screen` to ensure `quickshell.service` is running and retry IPC briefly before suspending.
+- **Keep `hal sandbox` and `sandbox-peek`**: Keep both the headless Hyprland/Quickshell sandbox and its live `special:sandbox` peek viewer for agent UI verification.
+- **Keep `mcp_server.py`**: Keep the FastMCP server active alongside the `hal` CLI while keeping the human-facing CLI surface slim and readable.
