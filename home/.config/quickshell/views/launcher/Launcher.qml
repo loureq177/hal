@@ -110,10 +110,11 @@ OverlayPanel {
 		readonly property int idealY: Math.round((parent.height - maxListHeight - chromeHeight) / 2)
 
 		anchors.horizontalCenter: parent.horizontalCenter
-		// The top stays put as the list grows, clamped clear of the bar and screen edges.
-		y: Math.max(topMin, Math.min(idealY, parent.height - bottomReserve - height))
-		transformOrigin: Item.Top
-		scale: 0.82 + 0.18 * root.progress
+		// The top stays put as the list grows, clamped clear of the bar and screen edges;
+		// glides subtly upward into place on open instead of top-pin zooming.
+		y: Math.max(topMin, Math.min(idealY, parent.height - bottomReserve - height)) + Math.round((1 - root.progress) * 20)
+		transformOrigin: Item.Center
+		scale: 0.97 + 0.03 * root.progress
 		width: Math.min(Theme.windowWidth, parent.width - Theme.panelMargin * 2)
 		height: column.implicitHeight + Theme.paddingCard * 2
 
