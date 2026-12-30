@@ -19,7 +19,7 @@ class CmdSpec(NamedTuple):
 # Direct bash-dispatched libexec tools (kept in sync with home/.local/bin/hal).
 LIBEXEC_PASSTHROUGH: dict[str, tuple[str, str, list[str]]] = {
     "update": ("sysupdate", "Update hal, Arch, Flatpak, firmware, Neovim, uv, and zsh", ["sysupdate"]),
-    "clean": ("sysclean", "Clean package caches, orphans, logs, clipboard, and trash", ["sysclean"]),
+    "cleanup": ("sysclean", "Clean package caches, orphans, logs, clipboard, and trash", ["clean", "sysclean"]),
     "screenshot": ("screenshot", "Interactive screenshot capture (region, fullscreen)", []),
     "record-screen": ("record-screen", "Screen recording capture and controls", []),
     "ocr": ("ocr", "Interactive screen OCR to clipboard", []),
@@ -59,7 +59,7 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("power", (), "hal power [status|cancel|lock|suspend|logout|reboot|poweroff] [--confirm] [--when-done] [--no-lock]", "Session, deferred power & sleep blockers"),
     CmdSpec("run", (), "hal run [--who NAME] [--why REASON] -- <CMD...>", "Run a command while holding a sleep inhibitor"),
     CmdSpec("update", ("sysupdate",), "hal update [--self]", "Update hal, Arch, Flatpak, firmware, Neovim, uv & zsh"),
-    CmdSpec("clean", ("sysclean",), "hal clean [--auto] [--all]", "Clean caches, orphans, logs, clipboard & trash"),
+    CmdSpec("cleanup", ("clean", "sysclean"), "hal cleanup [--auto] [--all]", "Clean caches, orphans, logs, clipboard & trash"),
     CmdSpec("events", (), "hal events [--count N]", "Stream Hyprland socket2 events as NDJSON"),
     CmdSpec("eval", (), "hal eval <LUA>", "Evaluate Lua inside running Hyprland"),
     CmdSpec("sandbox", ("sb",), "hal sandbox <start|stop|status|exec|capture|peek|smoke> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
@@ -95,7 +95,7 @@ def _command_entries() -> list[tuple[str, str]]:
 
 _COMMON_ORDER: tuple[str, ...] = (
     "update",
-    "clean",
+    "cleanup",
     "health",
     "state",
     "reload",

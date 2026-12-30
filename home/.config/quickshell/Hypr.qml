@@ -88,11 +88,11 @@ Singleton {
 
 	function toggleSpecial(name: string, monitor): void {
 		var arg = monitor ? ", " + quote(monitor) : "";
-		dispatch("function() require(\"hyprland.specials\").toggle(" + quote(name) + arg + ") end");
+		dispatch("function() require(\"hyprland.quickapps\").toggle(" + quote(name) + arg + ") end");
 	}
 
 	function showSpecial(name: string): void {
-		dispatch("function() require(\"hyprland.specials\").show(" + quote(name) + ") end");
+		dispatch("function() require(\"hyprland.quickapps\").show(" + quote(name) + ") end");
 	}
 
 	function focusWorkspace(id: int): void {

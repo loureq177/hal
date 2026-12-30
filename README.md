@@ -67,7 +67,7 @@ compromise on functionality.
   `rclone` remote as `~/Folder` via `cloud-drive@.service`, with a guided
   personal OAuth walkthrough for Google Drive
 - **Keys** under `SUPER + /`: searchable cheatsheet of every bind and shell key
-- `hal update`, `hal clean`, and `hal debug` for maintenance and diagnostics
+- `hal update`, `hal cleanup`, and `hal debug` for maintenance and diagnostics
 - A notification when the system runs out of RAM and kills an app
 - Wallpaper switcher with live preview (a picker in Settings)
 

@@ -217,7 +217,7 @@ class SandboxPeekApp(Gtk.Application):
             self.visible_event.clear()
 
     def _hide_special(self) -> None:
-        lua = 'function() require("hyprland.specials").toggle("sandbox") end'
+        lua = 'function() require("hyprland.quickapps").toggle("sandbox") end'
         with contextlib.suppress(OSError):
             subprocess.Popen(["hyprctl", "dispatch", lua], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
