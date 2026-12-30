@@ -171,13 +171,18 @@ Drawer {
 	}
 	readonly property var activeTileSpecs: activeTileIds.map(id => tileMap[id]).filter(Boolean)
 	readonly property var inactiveTileSpecs: inactiveTileIds.map(id => tileMap[id]).filter(Boolean)
-	readonly property int tileHeight: Math.max(70, Theme.fontSize * 3 + 28)
+	// Connectivity cards sit above the sliders in normal view; modes & tools sit below as split bars.
+	readonly property var topTileIds: activeTileIds.filter(id => id === "network" || id === "bluetooth")
+	readonly property var lowerTileIds: activeTileIds.filter(id => id !== "network" && id !== "bluetooth")
+	readonly property int topRows: Math.ceil(topTileIds.length / 2)
+	readonly property int tileHeight: Math.max(62, Theme.fontSize * 3 + 20)
 
-	// The keyboard's place: a slider's row, or a row and column of the tiles.
+	// Keyboard row order matches the visual layout: connectivity -> sliders -> lower split bars.
 	property int navRow: 0
 	property int navCol: 0
 	readonly property var sliders: Brightness.percent >= 0 ? [volRow, briRow] : [volRow]
-	readonly property int rowCount: sliders.length + Math.ceil(activeTileSpecs.length / 2)
+	readonly property int lowerStart: topRows + sliders.length
+	readonly property int rowCount: lowerStart + Math.ceil(lowerTileIds.length / 2)
 
 	function updateQuickActions(mutator): var {
 		var ids = activeTileSpecs.map(t => t.id);
@@ -188,10 +193,12 @@ Drawer {
 	}
 
 	function enterEdit(): void {
+		var cur = tileAt(navRow, navCol);
+		var curIdx = cur ? activeTileIds.indexOf(cur.tileId) : 0;
 		subView = "main";
 		editing = true;
 		editInAvailable = false;
-		editIndex = Math.max(0, Math.min(activeTileSpecs.length - 1, navRow >= sliders.length ? (navRow - sliders.length) * 2 + navCol : 0));
+		editIndex = Math.max(0, Math.min(activeTileSpecs.length - 1, curIdx));
 		dragId = "";
 		mainPage.forceActiveFocus();
 	}
@@ -333,36 +340,49 @@ Drawer {
 		}
 	}
 
-	function tileAt(r: int, c: int): Item {
-		if (r < sliders.length)
-			return null;
-		var i = (r - sliders.length) * 2 + c;
-		if (i < 0 || i >= tileRepeater.count)
-			return null;
-		return tileRepeater.itemAt(i);
+	function isSliderRow(r: int): bool {
+		return r >= topRows && r < lowerStart;
 	}
 
-	function selectTileIndex(i: int): void {
+	function tileAt(r: int, c: int): Item {
+		if (r >= 0 && r < topRows) {
+			var ti = r * 2 + c;
+			return ti >= 0 && ti < topRepeater.count ? topRepeater.itemAt(ti) : null;
+		}
+		if (r >= lowerStart) {
+			var li = (r - lowerStart) * 2 + c;
+			return li >= 0 && li < lowerRepeater.count ? lowerRepeater.itemAt(li) : null;
+		}
+		return null;
+	}
+
+	function selectTopTile(i: int): void {
 		if (i < 0)
 			return;
-		navRow = sliders.length + Math.floor(i / 2);
+		navRow = Math.floor(i / 2);
 		navCol = i % 2;
 	}
 
-	// Sideways the volume moves by 2%, brightness by 5%, a row of tiles to its other tile.
+	function selectLowerTile(i: int): void {
+		if (i < 0)
+			return;
+		navRow = lowerStart + Math.floor(i / 2);
+		navCol = i % 2;
+	}
+
+	// Sideways: volume moves by 2%, brightness by 5%, tile rows switch column.
 	function moveSide(delta: int): void {
-		if (navRow === 0)
-			Audio.step(2 * delta);
-		else if (navRow < sliders.length)
-			Brightness.setPercent(Brightness.percent + 5 * delta);
-		else {
-			var rowStart = (navRow - sliders.length) * 2;
-			var rowCols = Math.min(2, activeTileSpecs.length - rowStart);
-			if (rowCols > 1)
-				navCol = delta > 0 ? 1 : 0;
+		if (isSliderRow(navRow)) {
+			if (navRow === topRows)
+				Audio.step(2 * delta);
 			else
-				navCol = 0;
+				Brightness.setPercent(Brightness.percent + 5 * delta);
+			return;
 		}
+		var len = navRow < topRows ? topTileIds.length : lowerTileIds.length;
+		var rowStart = (navRow < topRows ? navRow : navRow - lowerStart) * 2;
+		var rowCols = Math.min(2, len - rowStart);
+		navCol = rowCols > 1 ? (delta > 0 ? 1 : 0) : 0;
 	}
 
 	onShownChanged: {
@@ -413,7 +433,7 @@ Drawer {
 	}
 
 	// Brightness changed here lifts the dim behind until the row loses focus.
-	readonly property bool onBrightness: shown && subView === "main" && !editing && sliders[navRow] === briRow
+	readonly property bool onBrightness: shown && subView === "main" && !editing && isSliderRow(navRow) && sliders[navRow - topRows] === briRow
 	onOnBrightnessChanged: Brightness.track("actions", onBrightness)
 	Component.onDestruction: {
 		Brightness.track("actions", false);
@@ -524,7 +544,6 @@ Drawer {
 		property bool compact: false
 		property bool highlighted: false
 		property bool badgeInteractive: false
-		property bool badgeBorder: false
 		property bool hasSubmenu: false
 		property string trailing: ""
 		property color trailingColor: Theme.textDim
@@ -548,11 +567,8 @@ Drawer {
 			radius: Theme.roundingSubtle
 			color: face.active ? (face.badgeHovered ? Theme.hoverOn(face.tint) : face.tint)
 				: face.badgeHovered ? Theme.track : Theme.raisedBg
-			border.color: face.badgeBorder && !face.active ? Theme.tileBorderHover : "transparent"
-			border.width: face.badgeBorder ? Theme.hairline : 0
 
 			Behavior on color { ColorAnimation { duration: Theme.animFast } }
-			Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
 			LineIcon {
 				id: faceIcon
@@ -575,13 +591,7 @@ Drawer {
 			}
 		}
 
-		// Hairline divider distinguishing split toggle+submenu tiles from unified action tiles.
-		Rectangle {
-			visible: face.badgeInteractive && face.hasSubmenu
-			Layout.preferredWidth: 1
-			Layout.preferredHeight: 26
-			color: face.active ? Theme.tintBorder(face.tint) : Theme.tileBorder
-		}
+		// Clean surface separation without noisy hairline dividers inside connectivity cards.
 
 		ColumnLayout {
 			Layout.fillWidth: true
@@ -638,6 +648,7 @@ Drawer {
 		id: tile
 
 		property int tileIndex: -1
+		property bool inTopRow: false
 		property string tileId: ""
 		property string key: ""
 		property string title: ""
@@ -685,8 +696,8 @@ Drawer {
 		radius: Theme.roundingElement
 		clip: true
 		color: beingDragged ? Theme.alpha(Theme.accentBlue, 0.08) : active ? Theme.tint(tint) : Theme.raised
-		border.color: beingDragged ? Theme.accentBlue : win.editing ? (selected ? Theme.accentBlue : Theme.tileBorderHover) : (active ? Theme.tintBorder(tint) : Theme.tileBorder)
-		border.width: beingDragged || (win.editing && selected) ? Theme.borderSize : Theme.hairline
+		border.color: beingDragged ? Theme.accentBlue : win.editing ? (selected ? Theme.accentBlue : Theme.tileBorderHover) : (active ? Theme.tintBorder(tint) : "transparent")
+		border.width: beingDragged || (win.editing && selected) ? Theme.borderSize : (active || win.editing ? Theme.hairline : 0)
 		opacity: beingDragged ? 0.35 : 1
 
 		Behavior on color { ColorAnimation { duration: Theme.animFast } }
@@ -728,7 +739,7 @@ Drawer {
 
 		HoverSelect {
 			enabled: !win.editing
-			onSelected: win.selectTileIndex(tile.tileIndex)
+			onSelected: if (tile.inTopRow) win.selectTopTile(tile.tileIndex)
 		}
 
 		Press {
@@ -743,7 +754,8 @@ Drawer {
 			cursorShape: Qt.PointingHandCursor
 			onPressed: tilePress.restart()
 			onClicked: {
-				win.selectTileIndex(tile.tileIndex);
+				if (tile.inTopRow)
+					win.selectTopTile(tile.tileIndex);
 				tile.open();
 			}
 		}
@@ -757,14 +769,14 @@ Drawer {
 			tint: tile.tint
 			highlighted: tile.selected
 			badgeInteractive: !win.editing && tile.switchable
-			badgeBorder: !win.editing && tile.switchable
 			hasSubmenu: !win.editing && tile.page !== ""
 			trailing: ""
 			trailingColor: tile.selected ? Theme.textMain : Theme.textDim
 			trailingShift: tile.selected && !win.editing ? 2 : 0
 			onBadgePressed: tilePress.restart()
 			onBadgeClicked: {
-				win.selectTileIndex(tile.tileIndex);
+				if (tile.inTopRow)
+					win.selectTopTile(tile.tileIndex);
 				tile.flip();
 			}
 		}
@@ -799,6 +811,161 @@ Drawer {
 			anchors.bottomMargin: 6
 			key: tile.key
 			lit: tile.selected
+		}
+	}
+
+	// Compact split bar below the sliders: left body toggles directly, right › cap opens the subview.
+	component SplitTile: Rectangle {
+		id: split
+
+		property int tileIndex: -1
+		property string tileId: ""
+		property string key: ""
+		property string title: ""
+		property string subtitle: ""
+		property string icon: ""
+		property bool active: false
+		property color tint: Theme.accentBlue
+		property string page: ""
+		property var toggle: null
+		readonly property bool selected: !win.editing && win.tileAt(win.navRow, win.navCol) === split
+
+		function open(): void {
+			if (!splitPress.running)
+				splitPress.restart();
+			if (page !== "")
+				win.subView = page;
+			else if (toggle)
+				toggle();
+		}
+
+		function flip(): void {
+			if (!splitPress.running)
+				splitPress.restart();
+			if (toggle)
+				toggle();
+			else
+				open();
+		}
+
+		Layout.fillWidth: true
+		Layout.preferredWidth: 1
+		Layout.preferredHeight: 40
+		radius: Theme.roundingElement
+		clip: true
+		color: active ? Theme.tint(tint) : Theme.raised
+		border.color: active ? Theme.tintBorder(tint) : "transparent"
+		border.width: active ? Theme.hairline : 0
+
+		Behavior on color { ColorAnimation { duration: Theme.animFast } }
+		Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+
+		ListHighlight { selected: split.selected }
+		HoverSelect { onSelected: win.selectLowerTile(split.tileIndex) }
+		Press { id: splitPress; target: split; depth: 0.97 }
+
+		RowLayout {
+			anchors.fill: parent
+			spacing: 0
+
+			Item {
+				Layout.fillWidth: true
+				Layout.fillHeight: true
+
+				Rectangle {
+					anchors.fill: parent
+					color: mainArea.containsMouse ? Theme.alpha(Theme.textMain, 0.05) : "transparent"
+				}
+
+				RowLayout {
+					anchors.fill: parent
+					anchors.leftMargin: 10
+					anchors.rightMargin: split.page !== "" ? 6 : 10
+					spacing: 7
+
+					LineIcon {
+						name: split.icon
+						size: 16
+						color: split.active ? split.tint : (split.selected ? Theme.textMain : Theme.textDim)
+					}
+
+					StyledText {
+						Layout.fillWidth: true
+						text: split.title
+						font.pixelSize: Theme.fontSizeSmall
+						font.bold: true
+						color: split.active ? split.tint : Theme.textMain
+						elide: Text.ElideRight
+					}
+
+					StyledText {
+						visible: split.subtitle !== ""
+						text: split.subtitle
+						tabular: true
+						font.pixelSize: Math.max(11, Theme.fontSizeSmall - 1)
+						color: Theme.textDim
+						elide: Text.ElideRight
+						Layout.maximumWidth: 64
+					}
+
+					HotkeyHint {
+						visible: split.key !== ""
+						key: split.key
+						lit: split.selected
+					}
+				}
+
+				MouseArea {
+					id: mainArea
+					anchors.fill: parent
+					hoverEnabled: true
+					cursorShape: Qt.PointingHandCursor
+					onPressed: splitPress.restart()
+					onClicked: {
+						win.selectLowerTile(split.tileIndex);
+						split.flip();
+					}
+				}
+			}
+
+			Rectangle {
+				visible: split.page !== ""
+				Layout.preferredWidth: 1
+				Layout.fillHeight: true
+				Layout.topMargin: 7
+				Layout.bottomMargin: 7
+				color: split.active ? Theme.tintBorder(split.tint) : Theme.tileBorder
+			}
+
+			Item {
+				visible: split.page !== ""
+				Layout.preferredWidth: 32
+				Layout.fillHeight: true
+
+				Rectangle {
+					anchors.fill: parent
+					color: subArea.containsMouse ? Theme.alpha(Theme.textMain, 0.07) : "transparent"
+				}
+
+				LineIcon {
+					anchors.centerIn: parent
+					name: "chevron-right"
+					size: 15
+					color: subArea.containsMouse || split.selected ? Theme.textMain : Theme.textDim
+				}
+
+				MouseArea {
+					id: subArea
+					anchors.fill: parent
+					hoverEnabled: true
+					cursorShape: Qt.PointingHandCursor
+					onPressed: splitPress.restart()
+					onClicked: {
+						win.selectLowerTile(split.tileIndex);
+						split.open();
+					}
+				}
+			}
 		}
 	}
 
@@ -841,37 +1008,45 @@ Drawer {
 			} else if (dx !== 0) {
 				win.moveSide(dx);
 			} else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) {
-				if (win.navRow === 0)
-					key === Qt.Key_Space ? Audio.toggleMute() : volRow.pageRequested();
-				else if (win.navRow < win.sliders.length) {
-					if (key !== Qt.Key_Space)
+				if (win.isSliderRow(win.navRow)) {
+					if (win.navRow === win.topRows)
+						key === Qt.Key_Space ? Audio.toggleMute() : volRow.pageRequested();
+					else if (key !== Qt.Key_Space)
 						briRow.pageRequested();
 				} else if (tile) {
 					key === Qt.Key_Space ? tile.flip() : tile.open();
 				}
 			} else if (key === Qt.Key_O) {
-				if (win.navRow < win.sliders.length)
-					win.sliders[win.navRow].pageRequested();
+				if (win.isSliderRow(win.navRow))
+					win.sliders[win.navRow - win.topRows].pageRequested();
 				else if (tile?.page)
 					tile.open();
 			} else if (key === Qt.Key_E) {
 				win.enterEdit();
 			} else {
 				var shortcuts = [
-					{ ok: true, key: volRow.key, run: () => { win.navRow = 0; shifted ? Audio.toggleMute() : volRow.pageRequested(); } },
-					{ ok: briRow.visible, key: briRow.key, run: () => { win.navRow = 1; briRow.pageRequested(); } }
+					{ ok: true, key: volRow.key, run: () => { win.navRow = win.topRows; shifted ? Audio.toggleMute() : volRow.pageRequested(); } },
+					{ ok: briRow.visible, key: briRow.key, run: () => { win.navRow = win.topRows + 1; briRow.pageRequested(); } }
 				];
 				var hit = shortcuts.find(s => s.ok && key === s.key.charCodeAt(0));
 				if (hit) {
 					hit.run();
 				} else {
-					var matchIdx = win.activeTileSpecs.findIndex(s => s.key !== "" && key === s.key.charCodeAt(0));
-					if (matchIdx < 0)
-						return;
-					win.selectTileIndex(matchIdx);
-					var matchedTile = tileRepeater.itemAt(matchIdx);
-					if (matchedTile)
-						shifted ? matchedTile.flip() : matchedTile.open();
+					var topIdx = win.topTileIds.findIndex(id => (win.tileMap[id]?.key ?? "") !== "" && key === win.tileMap[id].key.charCodeAt(0));
+					if (topIdx >= 0) {
+						win.selectTopTile(topIdx);
+						var topItem = topRepeater.itemAt(topIdx);
+						if (topItem)
+							shifted ? topItem.flip() : topItem.open();
+					} else {
+						var lowIdx = win.lowerTileIds.findIndex(id => (win.tileMap[id]?.key ?? "") !== "" && key === win.tileMap[id].key.charCodeAt(0));
+						if (lowIdx < 0)
+							return;
+						win.selectLowerTile(lowIdx);
+						var lowItem = lowerRepeater.itemAt(lowIdx);
+						if (lowItem)
+							shifted ? lowItem.flip() : lowItem.open();
+					}
 				}
 			}
 			event.accepted = true;
@@ -919,47 +1094,190 @@ Drawer {
 			}
 		}
 
-		SliderRow {
-			id: volRow
-			visible: !win.editing
-			current: win.navRow === 0
-			icon: Audio.icon
-			label: !ready ? "…" : Audio.muted ? "Muted" : Audio.volume + "%"
-			ready: Audio.ready
-			muted: Audio.muted
-			value: Audio.volume
-			iconInteractive: true
-			wheelStep: 2
-			key: "S"
-			onSelectRequested: win.navRow = 0
-			onIconClicked: Audio.toggleMute()
-			onScrubbed: v => Audio.setVolume(v)
-			// Devices and the microphone.
-			pageName: "Sound"
-			onPageRequested: win.subView = "sound"
+		// Connectivity hero cards sit cleanly at the top above the sliders.
+		GridLayout {
+			visible: !win.editing && win.topTileIds.length > 0
+			Layout.fillWidth: true
+			columns: 2
+			columnSpacing: 8
+			rowSpacing: 8
+
+			Repeater {
+				id: topRepeater
+				model: win.topTileIds
+
+				delegate: Tile {
+					required property string modelData
+					required property int index
+					readonly property var spec: win.tileMap[modelData]
+					tileIndex: index
+					inTopRow: true
+					tileId: modelData
+					key: spec?.key ?? ""
+					title: spec?.title ?? ""
+					icon: spec?.icon ?? ""
+					subtitle: spec?.subtitle ?? ""
+					active: spec?.active ?? false
+					tint: spec?.tint ?? Theme.accentBlue
+					page: spec?.page ?? ""
+					toggle: spec?.toggle ?? null
+				}
+			}
 		}
 
-		SliderRow {
-			id: briRow
-			visible: !win.editing && Brightness.percent >= 0
-			current: win.navRow === 1 && visible
-			icon: "sun"
-			label: Brightness.percent + "%"
-			ready: visible
-			value: Brightness.percent
-			key: "D"
-			onSelectRequested: win.navRow = 1
-			onScrubbed: v => {
-				win.navRow = 1;
-				Brightness.setPercent(v);
+		ColumnLayout {
+			visible: !win.editing
+			Layout.fillWidth: true
+			spacing: 6
+
+			SliderRow {
+				id: volRow
+				pill: true
+				title: "Volume"
+				current: win.navRow === win.topRows
+				icon: Audio.icon
+				label: !ready ? "…" : Audio.muted ? "Muted" : Audio.volume + "%"
+				ready: Audio.ready
+				muted: Audio.muted
+				value: Audio.volume
+				iconInteractive: true
+				wheelStep: 2
+				key: "S"
+				onSelectRequested: win.navRow = win.topRows
+				onIconClicked: Audio.toggleMute()
+				onScrubbed: v => Audio.setVolume(v)
+				// Devices and the microphone.
+				pageName: "Sound"
+				onPageRequested: win.subView = "sound"
 			}
-			pageName: "Display settings"
-			onPageRequested: Panels.open("launcher", "settings", { section: "displays", back: { panel: "actions" } })
+
+			SliderRow {
+				id: briRow
+				pill: true
+				title: "Display"
+				visible: Brightness.percent >= 0
+				current: win.navRow === win.topRows + 1 && visible
+				icon: "sun"
+				label: Brightness.percent + "%"
+				ready: visible
+				value: Brightness.percent
+				key: "D"
+				onSelectRequested: win.navRow = win.topRows + 1
+				onScrubbed: v => {
+					win.navRow = win.topRows + 1;
+					Brightness.setPercent(v);
+				}
+				pageName: "Display settings"
+				onPageRequested: Panels.open("launcher", "settings", { section: "displays", back: { panel: "actions" } })
+			}
+		}
+
+		// Lower modes & actions render as compact split bars below the sliders.
+		GridLayout {
+			visible: !win.editing && win.lowerTileIds.length > 0
+			Layout.fillWidth: true
+			columns: 2
+			columnSpacing: 8
+			rowSpacing: 8
+
+			Repeater {
+				id: lowerRepeater
+				model: win.lowerTileIds
+
+				delegate: SplitTile {
+					required property string modelData
+					required property int index
+					readonly property var spec: win.tileMap[modelData]
+					tileIndex: index
+					tileId: modelData
+					key: spec?.key ?? ""
+					title: spec?.title ?? ""
+					icon: spec?.icon ?? ""
+					subtitle: spec?.subtitle ?? ""
+					active: spec?.active ?? false
+					tint: spec?.tint ?? Theme.accentBlue
+					page: spec?.page ?? ""
+					toggle: spec?.toggle ?? null
+				}
+			}
+		}
+
+		// Quiet bottom utility row: passive RAM readout and ghost Edit trigger (no header clutter).
+		RowLayout {
+			visible: !win.editing
+			Layout.fillWidth: true
+			Layout.topMargin: 2
+			spacing: 6
+
+			Row {
+				visible: System.memoryPercent >= 0
+				spacing: 5
+				leftPadding: 4
+
+				LineIcon {
+					anchors.verticalCenter: parent.verticalCenter
+					name: "memory-stick"
+					size: 13
+					color: System.memoryPercent >= 90 ? Theme.critical : System.memoryPercent >= 75 ? Theme.warning : Theme.textMuted
+				}
+
+				StyledText {
+					anchors.verticalCenter: parent.verticalCenter
+					text: "RAM " + System.memoryPercent + "%"
+					tabular: true
+					font.pixelSize: Math.max(11, Theme.fontSizeSmall - 1)
+					color: System.memoryPercent >= 90 ? Theme.critical : System.memoryPercent >= 75 ? Theme.warning : Theme.textMuted
+				}
+			}
+
+			Item { Layout.fillWidth: true }
+
+			Rectangle {
+				Layout.preferredHeight: 26
+				Layout.preferredWidth: editFootRow.implicitWidth + 12
+				radius: Theme.roundingSubtle
+				color: editFootArea.containsMouse ? Theme.raised : "transparent"
+
+				Row {
+					id: editFootRow
+					anchors.centerIn: parent
+					spacing: 5
+
+					LineIcon {
+						anchors.verticalCenter: parent.verticalCenter
+						name: "pencil"
+						size: 12
+						color: editFootArea.containsMouse ? Theme.textMain : Theme.textMuted
+					}
+
+					StyledText {
+						anchors.verticalCenter: parent.verticalCenter
+						text: "Edit"
+						font.pixelSize: Math.max(11, Theme.fontSizeSmall - 1)
+						color: editFootArea.containsMouse ? Theme.textMain : Theme.textMuted
+					}
+
+					HotkeyHint {
+						anchors.verticalCenter: parent.verticalCenter
+						key: "E"
+						lit: editFootArea.containsMouse
+					}
+				}
+
+				MouseArea {
+					id: editFootArea
+					anchors.fill: parent
+					hoverEnabled: true
+					cursorShape: Qt.PointingHandCursor
+					onClicked: win.enterEdit()
+				}
+			}
 		}
 
 		// Live 2-column tile grid and available shelf under one drag-and-drop overlay in edit mode.
 		Item {
 			id: gridHost
+			visible: win.editing
 			Layout.fillWidth: true
 			implicitHeight: editCol.implicitHeight
 
