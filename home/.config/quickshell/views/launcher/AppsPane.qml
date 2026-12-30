@@ -376,7 +376,23 @@ LauncherPane {
 			accent: true,
 			run: () => Modes.focusFor(focusSecs / 60, 0)
 		}] : [];
-		var synthetic = timer.concat(focus);
+		var nowMatch = /^\/?now\s+(.+)$/i.exec(pane.q);
+		var nowRow = nowMatch && nowMatch[1].trim() !== "" ? [{
+			label: "Now: " + nowMatch[1].trim(),
+			subtitle: Modes.nowText !== "" ? "Replaces " + Modes.nowText : "Pin in the top bar",
+			lineIcon: "target",
+			accent: true,
+			run: () => Modes.setNow(nowMatch[1].trim())
+		}] : [];
+		var nextMatch = /^\/?next\s+(.+)$/i.exec(pane.q);
+		var nextRow = nextMatch && nextMatch[1].trim() !== "" ? [{
+			label: "Queue next: " + nextMatch[1].trim(),
+			subtitle: "Adds to Next queue",
+			lineIcon: "plus",
+			accent: true,
+			run: () => Modes.addNext(nextMatch[1].trim())
+		}] : [];
+		var synthetic = timer.concat(focus, nowRow, nextRow);
 		if (pane.q === "/")
 			return pane.commands.map(c => Object.assign({ heading: c.group }, c));
 		if (pane.commandsOnly)

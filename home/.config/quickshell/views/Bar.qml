@@ -903,10 +903,11 @@ PanelWindow {
 		}
 
 		// Focus that ends on its own counts down there too, while the timer & dictation are off.
-		// Click opens Focus controls; right-click turns Focus off.
+		// When a "Now" goal is active, nowPill integrates the remaining Focus time cleanly.
+		readonly property bool nowInCenter: Modes.nowText !== "" && Modes.timerLeft === 0 && Modes.dictation === ""
 		readonly property bool focusInCenter: Modes.focusLeft > 0 && Modes.timerLeft === 0 && Modes.dictation === ""
 		BarCountdown {
-			wanted: strip.focusInCenter && Panels.osdScreen !== bar.screenName
+			wanted: strip.focusInCenter && !strip.nowInCenter && Panels.osdScreen !== bar.screenName
 			barBottom: bar.bottom
 			secondsLeft: Modes.focusLeft
 			total: (Modes.focusUntil - Modes.focusFrom) / 1000
@@ -914,6 +915,62 @@ PanelWindow {
 			tone: Theme.warning
 			onActivated: Panels.toggle("actions", "focus")
 			onRightClicked: Modes.focus = false
+		}
+
+		// Calm visible "Now" goal anchor in the center of the bar.
+		Pill {
+			id: nowPill
+			readonly property bool focusTimed: Modes.focusLeft > 0
+			readonly property string focusShort: {
+				if (Modes.focusLeft <= 60)
+					return Modes.timerText(Modes.focusLeft);
+				var min = Math.ceil(Modes.focusLeft / 60), h = Math.floor(min / 60);
+				return h > 0 ? h + "h" + (min % 60 ? " " + min % 60 + "m" : "") : min + "m";
+			}
+
+			anchors.centerIn: parent
+			shown: strip.nowInCenter && Panels.osdScreen !== bar.screenName
+			custom: true
+			inset: 10
+			isActive: Panels.active === "actions" && Panels.mode === "focus"
+			tone: Modes.focus ? Theme.warning : Theme.accentBlue
+			panel: "actions"
+			tipEnabled: shown && !isActive
+			tipText: [
+				Modes.nowText,
+				Modes.nowNext.length > 0 ? "Next: " + Modes.nowNext[0] : "",
+				Modes.nowDoneToday > 0 ? Modes.nowDoneToday + " done today" : "",
+				"Click: focus & queue · Right-click: mark done"
+			].filter(t => t !== "").join("\n")
+			onActivated: Panels.toggle("actions", "focus")
+			onRightClicked: Modes.doneNow(false)
+
+			LineIcon {
+				anchors.verticalCenter: parent.verticalCenter
+				name: "target"
+				size: 15
+				color: Modes.focus ? Theme.warning : Theme.accentBlue
+			}
+
+			StyledText {
+				anchors.verticalCenter: parent.verticalCenter
+				width: Math.min(implicitWidth, 320)
+				text: Modes.nowText
+				font.pixelSize: Theme.fontSizeBar
+				font.bold: true
+				color: Theme.textMain
+				elide: Text.ElideRight
+			}
+
+			StyledText {
+				visible: nowPill.focusTimed
+				anchors.verticalCenter: parent.verticalCenter
+				text: "· " + nowPill.focusShort
+				tabular: true
+				font.pixelSize: Theme.fontSizeBar
+				font.bold: Modes.focusLeft <= 60
+				color: Modes.focusLeft <= 60 ? Theme.warning : Theme.textDim
+			}
 		}
 
 		// Centered dictation recording timeline: live voice waves enter from the right and
