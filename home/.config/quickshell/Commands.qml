@@ -265,7 +265,7 @@ Singleton {
 	}
 
 	function open(panel: string, mode): bool {
-		Panels.open(panel, mode);
+		Panels.open(panel, mode, panel === "launcher" ? { clearQuery: true } : undefined);
 		return false;
 	}
 
@@ -290,25 +290,29 @@ Singleton {
 	] : [
 		{ id: "record", group: "capture", name: "Record screen", desc: "Computer audio, microphone, webcam", icon: "video", keywords: "video audio mic microphone webcam camera", run: () => open("actions", "record") }
 	]).concat([
+		{ id: "capture", group: "capture", bind: "Apps & Launcher: Quick Capture", name: "Quick Capture", desc: "Dump a thought to your inbox hook or ~/Inbox.md", icon: "pencil", keywords: "brain dump inbox note task todo", run: () => open("launcher", "capture") },
 		{ id: "screenshot", group: "capture", bind: "Capture: Screenshot", name: "Screenshot", desc: "An area, a window or a click for the screen", icon: "camera", run: () => afterClose([libexec + "screenshot", "region"]) },
 		{ id: "dictation", group: "capture", bind: "Capture: Dictation", name: "Dictation", desc: "Types what you say", icon: "audio-lines", active: Modes.dictation !== "", keywords: "speech voice", run: () => script("dictation") },
 		{ id: "picker", group: "capture", name: "Color picker", desc: "Copies the hex value", icon: "pipette", run: () => afterClose(["hyprpicker", "-a", "--notify"]) },
 		{ id: "ocr", group: "capture", name: "OCR", desc: "Copies text from the screen", icon: "scan-text", run: () => afterClose([libexec + "ocr"]) },
 
-		{ id: "dnd", group: "modes", name: "Focus", desc: Modes.focusUntil > 0 ? () => Modes.timerText(Modes.focusLeft) + " left" : "Silences notifications", icon: "bell-off", active: Modes.focus, tint: Theme.warning, keywords: "dnd do not disturb silence", argument: Modes.focus ? "" : "duration", hint: "25, 1h 30, 90s", run: () => { Modes.focus = !Modes.focus; } },
+		{ id: "dnd", group: "modes", name: "Focus", desc: Modes.focusUntil > 0 ? () => Modes.timerText(Modes.focusLeft) + " left" : "Silences notifications", icon: "bell-off", active: Modes.focus, tint: Theme.warning, keywords: "dnd do not disturb silence", query: Modes.focus ? "" : "/focus ", queryOptional: true, argument: Modes.focus ? "" : "duration", hint: "25, 1h 30, 90s", run: () => { Modes.focus = !Modes.focus; } },
+		{ id: "now", group: "modes", name: "Now", desc: Modes.nowText !== "" ? () => Modes.nowText : "Pin your current goal in the top bar", icon: "target", keywords: "goal intent task focus anchor", query: "/now ", argument: "goal", hint: "Pay bills", run: () => open("actions", "focus") },
 		{ id: "nightlight", group: "modes", name: "Warm light", desc: "Turns on at " + Modes.nightStart, icon: "moon", active: Modes.nightLight, tint: Theme.warning, keywords: "night light blue light warmth redshift", run: () => Modes.toggleNightLight() },
 		Modes.timerActive
 			? { id: "timer", group: "modes", name: "Stop timer", desc: () => Modes.timerText(Modes.timerLeft) + " left", icon: "timer", keywords: "countdown alarm", run: () => script("timer stop") }
 			: { id: "timer", group: "modes", name: "Timer", icon: "timer", keywords: "countdown alarm", query: "/timer ", argument: "duration", hint: "25, 1h 30, 90s", run: () => script("timer") },
 		{ id: "awake", group: "modes", name: "Keep awake", icon: "coffee", active: Modes.awake, keywords: "caffeine", run: () => script("awake-toggle") }
-	].concat(Modes.batteryCareSupported ? [
+	].concat(Modes.nowText !== "" ? [
+		{ id: "now-done", group: "modes", name: "Done", desc: () => Modes.nowText, icon: "check", tint: Theme.accentGreen, keywords: "complete finish goal now", run: () => { Modes.doneNow(false); return open("actions", "focus"); } }
+	] : [], Modes.batteryCareSupported ? [
 		{ id: "batterycare", group: "modes", name: "Battery care", desc: "Stops charging short of full to preserve battery health", icon: "battery-medium", active: Modes.batteryCare, tint: Theme.accentGreen, keywords: "battery charge limit threshold conservation care", run: () => script("battery-care") }
 	] : [], Settings.powerProfiles.length > 1 ? [
 		{ id: "power-profile", group: "modes", name: "Cycle power profile", desc: () => Settings.powerProfileLabel, icon: "gauge", keywords: "power profile performance balanced saver battery cpu tdp", run: () => Settings.cyclePowerProfile() }
 	] : [], [
 
 		{ id: "sound", group: "connections", bind: "System: Sound", name: "Sound", desc: "Output, microphone", icon: "volume-2", keywords: "audio speakers headphones input", run: () => open("actions", "sound") },
-		{ id: "mic", group: "connections", name: Audio.inputMuted ? "Unmute microphone" : "Mute microphone", icon: Audio.inputMuted ? "mic" : "mic-off", keywords: "mic", run: () => Audio.toggleInputMute() },
+		{ id: "mic", group: "connections", bind: "Media: Microphone mute", name: Audio.inputMuted ? "Unmute microphone" : "Mute microphone", icon: Audio.inputMuted ? "mic" : "mic-off", keywords: "mic", run: () => Audio.toggleInputMute() },
 		{ id: "network", group: "connections", name: "Network", icon: "wifi", keywords: "wifi wireless internet network dns vpn tailscale", run: () => open("actions", "network") },
 		{ id: "bluetooth", group: "connections", name: "Bluetooth", icon: "bluetooth", keywords: "headphones", run: () => open("actions", "bluetooth") },
 		{ id: "cloud", group: "connections", name: "Cloud drive", desc: "Mount cloud storage as a folder in ~", icon: "cloud", keywords: "rclone google drive onedrive dropbox nextcloud proton sync", run: () => terminal("cloud-drive add") },
@@ -335,7 +339,7 @@ Singleton {
 
 		{ id: "power", group: "session", bind: "System: Power menu", name: "Power menu", icon: "power", keywords: "shutdown session", run: () => open("power", "") },
 		{ id: "screensaver", group: "session", name: "Screensaver", desc: "Topographic animated screensaver", icon: "terminal", keywords: "idle screen saver topo", run: () => Panels.startScreensaver() },
-		{ id: "lock", group: "session", name: "Lock", icon: "lock", run: () => Panels.lockScreen() },
+		{ id: "lock", group: "session", bind: "System: Lock screen", name: "Lock", icon: "lock", run: () => Panels.lockScreen() },
 		{ id: "suspend", group: "session", name: "Suspend", icon: "bed", run: () => root.suspend() },
 		{ id: "logout", group: "session", name: "Log out", icon: "log-out", confirm: "log out", keywords: "logout exit", run: () => shutdown("", "Logging out…") },
 		{ id: "reboot", group: "session", name: "Reboot", icon: "rotate-cw", confirm: "reboot", run: () => shutdown("systemctl reboot --no-wall", "Rebooting…") },

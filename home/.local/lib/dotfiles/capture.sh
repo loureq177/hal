@@ -213,3 +213,50 @@ stop_pid_file() {
         sleep 0.02
     done
 }
+
+# Unique D-Bus connection owning org.freedesktop.Notifications; changes whenever
+# Quickshell restarts and resets notification IDs to 1.
+_notif_server_owner() {
+    command -v gdbus >/dev/null 2>&1 || return 0
+    local out
+    out=$(timeout 1 gdbus call --session \
+        --dest org.freedesktop.DBus \
+        --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.GetNameOwner \
+        org.freedesktop.Notifications 2>/dev/null) || return 0
+    [[ "$out" =~ \'([^\']+)\' ]] && printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+# Run `notify-send -A ...` while guarding against notification ID reuse after a
+# Quickshell restart: prune waiters from previous D-Bus owners and drop any action
+# returned after the notification daemon's unique owner changed.
+notify_action() {
+    local owner_before owner_after dir file old_owner old_pid action
+    owner_before=$(_notif_server_owner || true)
+    dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hal-notify-waiters"
+    if [[ -n "$owner_before" ]]; then
+        mkdir -p "$dir" 2>/dev/null || true
+        for file in "$dir"/*; do
+            [[ -f "$file" ]] || continue
+            old_pid="${file##*/}"
+            read -r old_owner <"$file" 2>/dev/null || old_owner=""
+            if ! kill -0 "$old_pid" 2>/dev/null; then
+                rm -f "$file"
+            elif [[ -n "$old_owner" && "$old_owner" != "$owner_before" ]]; then
+                pkill -P "$old_pid" 2>/dev/null || true
+                kill "$old_pid" 2>/dev/null || true
+                rm -f "$file"
+            fi
+        done
+        printf '%s\n' "$owner_before" >"$dir/$$" 2>/dev/null || true
+    fi
+    action=$(notify-send "$@" 2>/dev/null || true)
+    [[ -z "$owner_before" ]] || rm -f "$dir/$$" 2>/dev/null || true
+    if [[ -n "$owner_before" ]]; then
+        owner_after=$(_notif_server_owner || true)
+        if [[ -n "$owner_after" && "$owner_after" != "$owner_before" ]]; then
+            return 0
+        fi
+    fi
+    printf '%s' "$action"
+}

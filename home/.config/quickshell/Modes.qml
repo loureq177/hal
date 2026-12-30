@@ -22,6 +22,7 @@ Singleton {
 	readonly property bool focusWallpaper: focus && Prefs.values.focusWallpaper
 	// Focus or screen share holds toasts back so people watching don't read them.
 	readonly property bool quiet: focus || sharing
+	signal focusBlocked(string label)
 
 	function _saveFocus(): void {
 		focusStore.schedule(() => ({ dnd: root.focus, from: root.focusFrom, until: root.focusUntil }));
@@ -34,11 +35,36 @@ Singleton {
 			focusLeft = 0;
 		}
 		_dimOthers(focus && Prefs.values.focusDim);
+		syncFocusBlocks();
 	}
 	onFocusUntilChanged: _saveFocus()
 
 	function _dimOthers(on: bool): void {
 		Hypr.dispatch("function() require(\"hyprland.util\").focus_dim(" + (on ? "true" : "false") + ") end");
+	}
+
+	function notifyFocusBlocked(target: string): void {
+		var key = String(target || "").trim();
+		if (key === "")
+			return;
+		var sp = Prefs.findSpecial(key.toLowerCase());
+		focusBlocked(sp ? (sp.app || sp.title || key) : key);
+	}
+
+	function syncFocusBlocks(): void {
+		var apps = String(Prefs.values.focusBlockedApps || "");
+		var sites = String(Prefs.values.focusBlockedSites || "").trim();
+		Hypr.dispatch("function() require(\"hyprland.util\").focus_block_sync("
+			+ (root.focus ? "true" : "false") + ", " + JSON.stringify(apps) + ") end");
+		if (root.focus && sites !== "")
+			focusBlockProc.run([Commands.libexec + "focus-block", "apply", sites]);
+		else if (sites !== "" || !root.focus)
+			focusBlockProc.run([Commands.libexec + "focus-block", "clear"]);
+	}
+
+	CommandRunner {
+		id: focusBlockProc
+		mode: "replace"
 	}
 
 	// On for `minutes` (fractional allowed), or until turned off with 0; `until` a time of its own instead.
@@ -71,11 +97,68 @@ Singleton {
 		id: focusStore
 		path: Prefs.runDir + "/focus.json"
 	}
+
+	// Local-first "Now" goal anchor & Next queue (~/.local/state/hal/now.json, written by `hal now`).
+	readonly property var nowState: nowMarker.parseJson({ now: "", next: [], doneToday: 0, doneDate: "", hooks: [] })
+	readonly property string nowText: String(nowState.now ?? "").trim()
+	readonly property var nowNext: Array.isArray(nowState.next) ? nowState.next : []
+	readonly property int nowDoneToday: String(nowState.doneDate ?? "") === Qt.formatDate(Panels.now, "yyyy-MM-dd")
+		? Math.max(0, Number(nowState.doneToday) || 0) : 0
+	readonly property bool nowHasPullHook: Array.isArray(nowState.hooks) && nowState.hooks.includes("pull")
+
+	function reloadNow(): void {
+		nowMarker.reload();
+	}
+
+	function _runNow(args: var): void {
+		nowControl.run([Commands.localBin + "hal", "now"].concat(args), {
+			done: () => root.reloadNow()
+		});
+	}
+
+	function setNow(text: string): void {
+		var clean = String(text ?? "").trim();
+		if (clean !== "")
+			_runNow(["set", clean]);
+	}
+
+	function doneNow(promoteNext): void {
+		_runNow(promoteNext ? ["done", "--next"] : ["done"]);
+	}
+
+	function clearNow(): void {
+		_runNow(["clear"]);
+	}
+
+	function addNext(text: string): void {
+		var clean = String(text ?? "").trim();
+		if (clean !== "")
+			_runNow(["add", clean]);
+	}
+
+	function pickNext(index: int): void {
+		_runNow(["next", String(index + 1)]);
+	}
+
+	function dropNext(index: int): void {
+		_runNow(["drop", String(index + 1)]);
+	}
+
+	function pullNow(): void {
+		_runNow(["pull"]);
+	}
 	Connections {
 		target: Prefs.values
 		function onFocusDimChanged() {
 			if (root.focus)
 				root._dimOthers(Prefs.values.focusDim);
+		}
+		function onFocusBlockedAppsChanged() {
+			if (root.focus)
+				root.syncFocusBlocks();
+		}
+		function onFocusBlockedSitesChanged() {
+			root.syncFocusBlocks();
 		}
 	}
 	readonly property bool batteryCareSupported: batteryCareMarker.loaded
@@ -171,7 +254,6 @@ Singleton {
 	readonly property bool recordingMic: recording ? !!recordingState.mic : Prefs.values.recordMic
 	readonly property bool recordingCam: recording ? !!recordingState.cam : Prefs.values.recordCam
 	readonly property bool recordingPortal: recording && recordingMarker.state.split("\n")[1] === "portal"
-	readonly property string recordOverlayReq: overlayReqMarker.loaded ? overlayReqMarker.state : ""
 
 	function saveRecordCam(posX: int, posY: int, w: int, h: int): void {
 		var patch = {};
@@ -187,10 +269,6 @@ Singleton {
 			Prefs.setMany(patch);
 	}
 
-	function answerRecordOverlay(text: string): void {
-		overlayAnsFile.setText(text + "\n");
-	}
-
 	function startRecording(): void {
 		var custom = Prefs.values.recordMode === "custom";
 		var useCam = !custom && Prefs.values.recordCam;
@@ -200,7 +278,8 @@ Singleton {
 			Prefs.values.recordAudio ? "--audio" : "--no-audio",
 			Prefs.values.recordMic ? "--mic" : "--no-mic",
 			useCam ? "--cam" : "--no-cam",
-			"--cam-size=" + Prefs.values.recordCamW + "x" + Prefs.values.recordCamH
+			"--cam-size=" + Prefs.values.recordCamW + "x" + Prefs.values.recordCamH,
+			"--cam-device=" + (Prefs.values.recordCamDevice || "auto")
 		]);
 	}
 
@@ -213,6 +292,13 @@ Singleton {
 		Prefs.set(key, on);
 		if (recording)
 			recordControl.run([Commands.libexec + "record-screen", "set", kind, on ? "on" : "off"]);
+	}
+
+	function setRecordCamDevice(device: string): void {
+		var val = device || "auto";
+		Prefs.set("recordCamDevice", val);
+		if (recording && recordingCam)
+			recordControl.run([Commands.libexec + "record-screen", "set", "cam-device", val]);
 	}
 	// "recording", "transcribing", or "" while it is off.
 	readonly property string dictation: dictationMarker.loaded ? dictationMarker.state : ""
@@ -622,19 +708,16 @@ Singleton {
 		mode: "queue"
 	}
 
+	CommandRunner {
+		id: nowControl
+		mode: "queue"
+	}
+
+	Marker { id: nowMarker; path: Prefs.stateDir + "/hal/now.json" }
+
 	Marker { id: awakeMarker; path: Prefs.runDir + "/awake_inhibit.pid" }
 	Marker { id: recordingMarker; path: Prefs.runDir + "/recording_status" }
 	Marker { id: recordingStateMarker; path: Prefs.runDir + "/recording_state" }
-	Marker { id: overlayReqMarker; path: Prefs.runDir + "/record_overlay_req" }
-	Marker {
-		id: camSavedMarker
-		path: Prefs.runDir + "/record_cam_saved"
-		onStateChanged: {
-			var m = /^(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)$/.exec(state);
-			if (m && Math.abs(Date.now() - parseInt(m[5]) / 1000) < 10000)
-				root.saveRecordCam(parseInt(m[1]), parseInt(m[2]), parseInt(m[3]), parseInt(m[4]));
-		}
-	}
 	Marker { id: dictationMarker; path: Prefs.runDir + "/dictation" }
 	Marker { id: dictationBandsMarker; path: Prefs.runDir + "/dictation_bands" }
 	Marker { id: batteryCareMarker; path: Prefs.runDir + "/battery_care" }
@@ -657,6 +740,80 @@ Singleton {
 				root._refreshDebugEntries();
 		}
 	}
+	// AI-Agent Attention Queue ($XDG_RUNTIME_DIR/hal_agents.json): watched live with Focus batching.
+	readonly property var agentState: {
+		var empty = { working: 0, needsYou: 0, done: 0, total: 0, label: "", items: [] };
+		var parsed = agentsMarker.parseJson(null);
+		return parsed && typeof parsed === "object" && Array.isArray(parsed.items) ? parsed : empty;
+	}
+	readonly property var agentItems: agentState.items
+	onAgentItemsChanged: _onAgentsUpdated()
+	readonly property int agentsWorking: Number(agentState.working) || 0
+	readonly property int agentsNeedsYou: Number(agentState.needsYou) || 0
+	readonly property int agentsDone: Number(agentState.done) || 0
+	readonly property int agentsCount: Number(agentState.total) || 0
+	readonly property string agentsLabel: String(agentState.label || "")
+	property var _seenNeedsYouIds: []
+	property var _heldAgentIds: []
+
+	onQuietChanged: {
+		if (!quiet && _heldAgentIds.length > 0) {
+			var waiting = agentItems.filter(a => a.state === "needs-you" && _heldAgentIds.includes(a.id));
+			_heldAgentIds = [];
+			if (waiting.length > 0) {
+				var names = waiting.map(a => a.name || a.id).slice(0, 3).join(", ");
+				var title = waiting.length === 1 ? "1 agent needs your input" : waiting.length + " agents need your input";
+				Quickshell.execDetached(["notify-send", "-a", "Agents", "-u", "normal", title, names]);
+			}
+		}
+	}
+
+	function _onAgentsUpdated(): void {
+		var curNeeds = agentItems.filter(a => a.state === "needs-you").map(a => String(a.id));
+		var arrived = curNeeds.filter(id => !_seenNeedsYouIds.includes(id));
+		_seenNeedsYouIds = curNeeds;
+		if (arrived.length > 0 && quiet) {
+			var merged = _heldAgentIds.slice();
+			for (var id of arrived) {
+				if (!merged.includes(id))
+					merged.push(id);
+			}
+			_heldAgentIds = merged;
+		}
+	}
+
+	function jumpToAgent(item: var): void {
+		var target = String(item?.target || "").trim();
+		if (target === "")
+			return;
+		if (target.startsWith("0x"))
+			Hypr.focusWhenFree(target);
+		else if (target.includes("://"))
+			Hypr.exec(["xdg-open", target]);
+		else
+			Hypr.focusApp(target, String(item?.name || ""));
+	}
+
+	function dismissAgent(id: string): void {
+		if (!id)
+			return;
+		agentControl.run([Commands.localBin + "hal", "agents", "remove", id]);
+	}
+
+	function clearAgents(scope: string): void {
+		agentControl.run([Commands.localBin + "hal", "agents", "clear", scope || "done"]);
+	}
+
+	CommandRunner {
+		id: agentControl
+		mode: "queue"
+	}
+
+	Marker {
+		id: agentsMarker
+		path: Prefs.runDir + "/hal_agents.json"
+	}
+
 	Marker { id: sandboxMarker; path: Prefs.runDir + "/hal_sandbox" }
 
 	FileView {
@@ -673,12 +830,6 @@ Singleton {
 		repeat: true
 		running: !root.inSandbox && root.sandboxPid > 0
 		onTriggered: sandboxProcStat.reload()
-	}
-
-	FileView {
-		id: overlayAnsFile
-		path: Prefs.runDir + "/record_overlay_ans"
-		printErrors: false
 	}
 
 	Marker {

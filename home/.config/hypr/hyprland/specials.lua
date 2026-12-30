@@ -243,6 +243,14 @@ local function toggle(name, monitor_name)
 	local showing = hl.get_active_special_workspace()
 	local ws = hl.get_active_workspace()
 	local opening = showing == nil or name_of(showing) ~= name
+	if opening and name ~= "sandbox" and name ~= "focus-held" then
+		local sp_app = specials[name]
+		local blocked = util.focus_block_match(name, sp_app and sp_app.class or "", sp_app and sp_app.title or "")
+		if blocked ~= nil then
+			util.focus_block_notify(blocked)
+			return
+		end
+	end
 	if name == "sandbox" and opening and not has_special_window(name) then
 		if sandbox_marker_path() == nil then
 			return
@@ -347,6 +355,16 @@ hl.on("window.open", function(w)
 		return
 	end
 	local ws = w.workspace
+	if ws ~= nil and not ws.special then
+		local blocked = util.focus_block_match("", w.class, w.title)
+		if blocked ~= nil then
+			evicting = true
+			hl.dispatch(hl.dsp.window.move({ workspace = "special:focus-held", window = w, follow = false }))
+			evicting = false
+			util.focus_block_notify(blocked)
+			return
+		end
+	end
 	if ws == nil or not ws.special then
 		return
 	end

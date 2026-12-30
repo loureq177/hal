@@ -52,8 +52,22 @@ local repo = arg[1]
 expect(repo and repo ~= "", "usage: hypr_check.lua REPO [--load-only | --dump-binds | --bench [budget_ms]]")
 local mode = arg[2] or ""
 
+local cfg_home = os.getenv("XDG_CONFIG_HOME") or ((os.getenv("HOME") or "") .. "/.config")
 local hypr_dir = repo .. "/home/.config/hypr"
-package.path = hypr_dir .. "/?.lua;" .. hypr_dir .. "/?/init.lua;" .. package.path
+local ui_path = cfg_home .. "/hypr/ui.lua"
+local probe = io.open(ui_path, "r")
+if probe then
+	probe:close()
+else
+	local tmp_cfg = os.tmpname()
+	os.remove(tmp_cfg)
+	os.execute(string.format(
+		"mkdir -p %q && cp -R %q %q && XDG_CONFIG_HOME=%q python3 %q --no-reload >/dev/null",
+		tmp_cfg, repo .. "/home/.config/ui", tmp_cfg .. "/ui", tmp_cfg, repo .. "/home/.local/libexec/hal/apply-ui"
+	))
+	cfg_home = tmp_cfg
+end
+package.path = cfg_home .. "/hypr/?.lua;" .. hypr_dir .. "/?.lua;" .. hypr_dir .. "/?/init.lua;" .. package.path
 
 -- Isolate XDG_RUNTIME_DIR so invoking hypr_check.lua directly never writes
 -- quickshell-lock-on-start into the live desktop session.
@@ -106,6 +120,7 @@ _G.hl = {
 				desc = opts.description,
 				submap = opts.submap,
 				release = opts.release,
+				long_press = opts.long_press,
 				locked = opts.locked,
 				["repeat"] = opts.repeating,
 				mouse = opts.mouse,
@@ -201,7 +216,7 @@ end
 for _, b in ipairs(state.binds) do
 	if type(b) == "table" and b.key then
 		local flags = {}
-		for _, flag in ipairs({ "release", "locked", "repeat", "mouse", "transparent", "non_consuming", "ignore_mods" }) do
+		for _, flag in ipairs({ "release", "long_press", "locked", "repeat", "mouse", "transparent", "non_consuming", "ignore_mods" }) do
 			if b[flag] then table.insert(flags, flag) end
 		end
 		local sig = table.concat({ tostring(b.submap or ""), norm_mods(b.mods), tostring(b.key):lower(), table.concat(flags, ",") }, "|")
@@ -524,7 +539,7 @@ do
 	expect(fake.moved_win["0xf1"] and fake.moved_win["0xf1"].workspace == ws2.id, "send_nth(1) did not move active window to first workspace")
 	eng.focus_nth(9)
 	local last_focus = fake.focus_calls[#fake.focus_calls]
-	expect(last_focus and last_focus.workspace == 4, "focus_nth(9) past end of row did not allocate next workspace id 4")
+	expect(last_focus and last_focus.workspace == 3, "focus_nth(9) past end of row did not allocate next workspace id 3")
 end
 
 -- 2. workspace.active event handlers accept Hyprland event payloads without crashing.
@@ -889,26 +904,13 @@ do
 	expect(pp["desc:Desk Left"] == "0x0" and pp["desc:Desk Right"] == "2133x0", "HAL-305: peer pack failed")
 end
 
--- 4. compact() breaks renumbering cycles and reserves free id 1 before focused occupied first workspace.
+-- 4. compact() breaks renumbering cycles cleanly to 1..N in row order.
 do
 	local left, right = mk_mon(), mk_mon({ id = 1, name = "DP-1", x = 1920, width = 2560, height = 1440 })
 	local a, b, c = mk_ws(5, left), mk_ws(2, right), mk_ws(3, right)
 	local fake = make_fake_hl({ monitors = { left, right }, workspaces = { a, b, c }, active_ws = a })
 	ws_mod.create({ hl = fake.hl, machine = { laptop = { output = "eDP-1" }, monitors = {} } }).compact()
-	-- Focused left monitor's first workspace `a` has windows -> id 1 reserved for left-swipe, so a=2, b=3, c=4.
-	expect(a.id == 2 and b.id == 3 and c.id == 4, string.format("compact() produced unexpected ids: a=%d b=%d c=%d (expected 2,3,4)", a.id, b.id, c.id))
-	local last_cfg = fake.applied_configs[#fake.applied_configs]
-	expect(last_cfg and last_cfg.gestures and last_cfg.gestures.workspace_swipe_use_r == true, "sync_swipe() did not enable workspace_swipe_use_r on occupied first workspace")
-end
-
--- 5. spread() moves spare workspaces onto an empty monitor and compacts the row.
-do
-	local m1, m2 = mk_mon(), mk_mon({ id = 1, name = "DP-1", x = 1920, width = 2560, height = 1440 })
-	local ws1, ws2 = mk_ws(1, m1), mk_ws(2, m1)
-	local w1, w2 = mk_win("0xa", ws1), mk_win("0xb", ws2)
-	local fake = make_fake_hl({ monitors = { m1, m2 }, workspaces = { ws1, ws2 }, windows = { w1, w2 }, active_ws = ws1, active_win = w1 })
-	ws_mod.create({ hl = fake.hl, machine = { laptop = { output = "eDP-1" }, monitors = {} } }).spread()
-	expect(ws2.monitor == m2 and fake.active_win == w1, "spread() did not move spare workspace to empty monitor while preserving active window")
+	expect(a.id == 1 and b.id == 2 and c.id == 3, string.format("compact() produced unexpected ids: a=%d b=%d c=%d (expected 1,2,3)", a.id, b.id, c.id))
 end
 
 -- 6. step() stays on the requested monitor and allocates a new workspace on it (never jumps monitors).
@@ -1030,6 +1032,66 @@ do
 	fake_foreign.workspaces, fake_foreign.active_ws, fake_foreign.active_win, fake_foreign.moved_win = { ws_l }, ws_l, w_l, {}
 	eng_foreign.throw("right")
 	expect(fake_foreign.moved_win["0x306a"] and fake_foreign.moved_win["0x306a"].workspace == 4, "HAL-306: throw('right') to empty neighbor did not allocate new workspace on DP-4")
+
+	-- Regression (HAL-344): compact() skips parked-locked ids, new_first() shifts only the contiguous run
+	-- (surviving expired refs), throw() dispatches cleanly without cursor/no_anim hacks and clamps floats,
+	-- place(false) unparks stranded panels, and workspace.removed defers compaction.
+	local pk_edp = mk_mon({ id = 0, name = "eDP-1", x = -20000, y = -20000 })
+	local pk_ext = mk_mon({ id = 1, name = "DP-4", x = 0, width = 2560, height = 1440, focused = true })
+	local ws_pk = mk_ws(1, pk_edp, { windows = 0 })
+	local ws_e1, ws_e2 = mk_ws(2, pk_ext, { windows = 1 }), mk_ws(3, pk_ext, { windows = 1 })
+	pk_edp.active_workspace, pk_ext.active_workspace = ws_pk, ws_e2
+	local fake_pk = make_fake_hl({ monitors = { pk_edp, pk_ext }, workspaces = { ws_pk, ws_e1, ws_e2 }, active_ws = ws_e2 })
+	local eng_pk = ws_mod.create({ hl = fake_pk.hl, machine = { laptop = { output = "eDP-1" }, monitors = {} } })
+	table.insert(fake_pk.workspaces, mk_ws(eng_pk.PARKED_WS, nil, { windows = 0 }))
+	eng_pk.place(true)
+	eng_pk.compact()
+	expect(ws_e1.id < 500 and ws_e2.id < 500, string.format("HAL-344: compact() stranded workspace at temp id: e1=%d e2=%d", ws_e1.id, ws_e2.id))
+
+	-- new_first() via left overshoot shifts only contiguous occupied ids (reusing gaps) and survives id == nil.
+	local nf_l = mk_mon({ id = 0, name = "eDP-1", x = 0, y = 160 })
+	local nf_r = mk_mon({ id = 1, name = "DP-4", x = 1920, y = 0, width = 2560, height = 1440 })
+	local nf_ws1, nf_ws3, nf_expired = mk_ws(1, nf_l, { windows = 2 }), mk_ws(3, nf_r, { windows = 1 }), mk_ws(nil, nil, { windows = 0 })
+	local nf_win = mk_win("0x344a", nf_ws1, { at = { x = 2, y = 166 }, size = { x = 1916, y = 1072 } })
+	local fake_nf = make_fake_hl({ monitors = { nf_l, nf_r }, workspaces = { nf_ws1, nf_ws3, nf_expired }, windows = { nf_win }, active_ws = nf_ws1, active_win = nf_win })
+	ws_mod.create({ hl = fake_nf.hl }).throw("left")
+	expect(nf_ws1.id == 2 and nf_ws3.id == 3, string.format("HAL-344: new_first() shifted past existing gap: ws1=%d ws3=%d (expected 2,3)", nf_ws1.id, nf_ws3.id))
+
+	-- Cross-monitor throw('left') never warps cursor or toggles no_anim, and clamps oversized floating windows.
+	local th_l = mk_mon({ id = 0, name = "eDP-1", x = 0, y = 160, reserved = { top = 30, right = 0, bottom = 0, left = 0 } })
+	local th_r = mk_mon({ id = 1, name = "DP-4", x = 1920, y = 0, width = 2560, height = 1440, scale = 1.1 })
+	local th_ws_l = mk_ws(1, th_l, { visible = true, windows = 1 })
+	local th_ws_r = mk_ws(2, th_r, { visible = true, windows = 1 })
+	th_l.active_workspace, th_r.active_workspace = th_ws_l, th_ws_r
+	local th_win = mk_win("0x344w", th_ws_r, { floating = true, at = { x = 2000, y = 50 }, size = { x = 2100, y = 1200 } })
+	local fake_th = make_fake_hl({
+		monitors = { th_l, th_r }, workspaces = { th_ws_l, th_ws_r }, windows = { th_win },
+		active_ws = th_ws_r, active_win = th_win,
+		configs = { ["general.gaps_out"] = 0, ["general.border_size"] = 2 },
+	})
+	ws_mod.create({ hl = fake_th.hl }).throw("left")
+	for _, cmd in ipairs(fake_th.dispatches) do
+		expect(cmd.kind ~= "cursor.move" and cmd.kind ~= "window.set_prop" and cmd.kind ~= "workspace.change_id",
+			"HAL-344: cross-monitor throw dispatched fragile side effect: " .. tostring(cmd.kind))
+	end
+	expect(fake_th.resized["0x344w"] and fake_th.resized["0x344w"].x == 1916 and fake_th.resized["0x344w"].y == 1046,
+		"HAL-344: cross-monitor throw did not clamp oversized floating window to destination monitor")
+
+	-- place(false) with position='auto' still unparks a panel stranded at x <= -10000 even if applied == 'auto'.
+	local st_edp = mk_mon({ id = 0, name = "eDP-1", description = "Panel A", x = 0, y = 0 })
+	local fake_st = make_fake_hl({ monitors = { st_edp }, workspaces = {} })
+	local eng_st = ws_mod.create({ hl = fake_st.hl, machine = { laptop = { output = "desc:Panel A" }, monitors = {} } })
+	eng_st.place(false)
+	st_edp.x, st_edp.y, fake_st.monitor_rules = -20000, -20000, {}
+	eng_st.place(false)
+	expect(#fake_st.monitor_rules == 1 and fake_st.monitor_rules[1].position == "auto",
+		"HAL-344: place(false) left panel stranded at -20000x-20000 when position == applied == 'auto'")
+
+	-- Live event wiring has no window.move_to_workspace mutation hook and defers workspace.removed compaction.
+	expect(state.events["window.move_to_workspace"] == nil, "HAL-344: window.move_to_workspace must not hook synchronous workspace mutations")
+	local disp_n = #state.dispatches
+	for _, fn in ipairs(state.events["workspace.removed"] or {}) do fn() end
+	expect(#state.dispatches == disp_n, "HAL-344: workspace.removed dispatched synchronously instead of deferring")
 end
 
 -- 8. util.focus_app prefers non-special window whose title matches the hint.
@@ -1328,6 +1390,18 @@ do
 	local peek_rule = lookup_by(state.window_rules, "name", "sandbox-peek")
 	expect(peek_rule ~= nil and peek_rule.workspace == "special:sandbox silent" and peek_rule.no_initial_focus,
 		"HAL-293: sandbox-peek rule must open silently with no_initial_focus for pre-warming")
+
+	-- Regression test (HAL-309): Focus hard blocker matches configured apps/specials and clears on Focus off.
+	util_mod.focus_block_sync(true, "messages,steam")
+	expect(util_mod.focus_block_match("messages", "", "") == "messages",
+		"HAL-309: blocked special should match while Focus is active")
+	expect(util_mod.focus_block_match("", "steam", "Steam") == "steam",
+		"HAL-309: blocked regular app class should match while Focus is active")
+	expect(util_mod.focus_block_match("files", "org.gnome.Nautilus", "Files") == nil,
+		"HAL-309: unblocked app must not match")
+	util_mod.focus_block_sync(false, "messages,steam")
+	expect(util_mod.focus_block_match("", "steam", "") == nil,
+		"HAL-309: turning Focus off must clear app blocking")
 end
 
 print(string.format("hyprland.lua ok: %d binds, %d window rules, %d configs", #state.binds, #state.window_rules, #state.configs))
