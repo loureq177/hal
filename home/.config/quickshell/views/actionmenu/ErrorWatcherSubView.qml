@@ -56,9 +56,7 @@ SubViewPage {
 			event.isAutoRepeat || root.clearLog();
 		} else if (event.key === Qt.Key_O || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
 			event.isAutoRepeat || root.openLog();
-		} else if (ListNav.back(event)) {
-			root.backRequested();
-		} else {
+		} else if (!root.handleBackKey(event)) {
 			return;
 		}
 		event.accepted = true;

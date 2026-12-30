@@ -153,6 +153,7 @@ SubViewPage {
 		scanning: root.scanning
 		items: root.items
 		showError: root.renaming === null
+		direct: root.direct
 		extraAction: ({
 			icon: "pencil",
 			key: Qt.Key_R,

@@ -1,5 +1,6 @@
 import "../.."
 import "../../widgets"
+import "../../widgets/Input.js" as ListNav
 import QtQuick
 import QtQuick.Layouts
 
@@ -16,6 +17,7 @@ FocusScope {
 	property string toggleKey: ""
 	property bool showHeader: true
 	property bool showToggle: true
+	property bool direct: false
 	property int spacing: 12
 	property bool fillHeight: false
 	property int minHeight: 0
@@ -24,6 +26,15 @@ FocusScope {
 
 	signal backRequested()
 	signal toggleRequested()
+
+	function handleBackKey(event): bool {
+		if (!ListNav.back(event))
+			return false;
+		if (page.direct && (event.key === Qt.Key_Escape || event.key === Qt.Key_Q))
+			return false;
+		page.backRequested();
+		return true;
+	}
 
 	function scrollToTop(): void {
 		bodyFlick.contentY = 0;

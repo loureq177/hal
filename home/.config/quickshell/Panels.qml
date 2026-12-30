@@ -177,10 +177,11 @@ Singleton {
 	}
 
 	function toggle(name: string, newMode): void {
-		if (root.active === name && (!newMode || newMode === root.mode))
+		var target = newMode || "";
+		if (root.active === name && (target === root.mode || (target === "" && name !== "actions")))
 			root.close();
 		else
-			root.open(name, newMode);
+			root.open(name, target);
 	}
 
 	// The window Hyprland last reported focused. A layer taking the keyboard
