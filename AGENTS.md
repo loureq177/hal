@@ -1,6 +1,6 @@
 # `hal` Agent Guide
 
-Update [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) when changing module boundaries, IPC seams (`HalIpc.qml` / `qs_hal`), or subsystems (also holds the 3-repo map).
+Update [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) when changing module boundaries, IPC seams (`HalIpc.qml` / `qs_hal`), or subsystems (also holds the 3-repo map). Read [docs/DECISIONS.md](./docs/DECISIONS.md) before auditing or refactoring so intentional UX and architecture choices are preserved.
 
 ## Repo & Sources of Truth
 
