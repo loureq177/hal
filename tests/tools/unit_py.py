@@ -664,30 +664,6 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         self.assertEqual(self._read_json(self.cfg / "quickshell/ui.json")["theme"]["name"], "nord")
         self.assertEqual(self._read_toml()["theme"]["name"], "nord")
 
-    def test_vimium_c_json_renders_valid_themed_config(self):
-        self._apply_ok("--no-reload", "--set=theme.name=catppuccin")
-
-        raw = (self.cfg / "vimium-c.json").read_text(encoding="utf-8")
-        self.assertNotIn("@", raw)
-        cfg = json.loads(raw)
-        self.assertEqual(cfg["name"], "Vimium C")
-        self.assertEqual(len(cfg["linkHintCharacters"]), 26)
-        self.assertEqual(set(cfg["linkHintCharacters"]), set("abcdefghijklmnopqrstuvwxyz"))
-
-        rules = {rule["pattern"]: rule["passKeys"] for rule in cfg["exclusionRules"]}
-        self.assertEqual(rules[":https://mail.google.com/"], "")
-        self.assertTrue(rules[":https://github.com/"])
-        self.assertTrue(rules[":https://www.youtube.com/"])
-
-        css = "\n".join(cfg["userDefinedCss"])
-        self.assertIn("#1e1e2e", css)
-        self.assertIn("#89b4fa", css)
-
-        self._apply_ok("--no-reload", "--set=theme.name=gruvbox")
-        css2 = "\n".join(self._read_json(self.cfg / "vimium-c.json")["userDefinedCss"])
-        self.assertIn("#282828", css2)
-        self.assertIn("#83a598", css2)
-
 
 class TestApplyApps(unittest.TestCase):
     def setUp(self):

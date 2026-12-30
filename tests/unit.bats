@@ -26,9 +26,10 @@ setup_capture_env() {
     setup_bin_env
     fakehome="$BATS_TEST_TMPDIR/home"
     cfg="$BATS_TEST_TMPDIR/cfg"
-    mkdir -p "$fakehome/.local/lib/dotfiles" "$cfg/ui"
+    mkdir -p "$fakehome/.local/lib/dotfiles" "$cfg"
     cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
-    cp "$REPO/home/.config/ui/ui.sh" "$cfg/ui/ui.sh"
+    cp -r "$REPO/home/.config/ui" "$cfg/ui"
+    XDG_CONFIG_HOME="$cfg" python3 "$REPO/home/.local/libexec/hal/apply-ui" --no-reload >/dev/null
 }
 
 run_env() {
@@ -174,7 +175,6 @@ stub_slurp() {
     need jq
     setup_capture_env
     mkdir -p "$cfg/quickshell"
-    cp "$REPO/home/.config/quickshell/ui.json" "$cfg/quickshell/ui.json"
     printf '{"recordCamX":250,"recordCamY":750,"recordCamW":240,"recordCamH":240}\n' >"$cfg/quickshell/prefs.json"
 
     make_stub "$fakebin" hyprctl <<'EOF'
