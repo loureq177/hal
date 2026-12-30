@@ -273,11 +273,11 @@ def op_power(action: str, *, confirm: bool = False, when_done: bool = False, loc
         return {"pending": status.get("pending") or "", "label": status.get("label") or "", "blocked": bool(blockers), "blockers": blockers}
     if act == "cancel":
         return ipc.qs_hal("power", "cancel", "", "")
-    if act in {"lock", "screensaver"}:
+    if act == "lock":
         return ipc.qs_hal("panel", act, "", "")
     if act in DESTRUCTIVE_POWER:
         return _exec_destructive_power(act, confirm=confirm, when_done=when_done, lock=lock)
     raise HalError(
-        f"unknown power action: {action} (expected status|cancel|lock|screensaver|suspend|logout|reboot|poweroff)",
+        f"unknown power action: {action} (expected status|cancel|lock|suspend|logout|reboot|poweroff)",
         code=2,
     )

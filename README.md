@@ -35,9 +35,8 @@ compromise on functionality.
     - Weather module (`SUPER + W`), for where the network is or a town set in Settings
     - Memory on the bar above 70%
     - Tray: the apps running in the background (Discord, Steam)
-- **Lock screen & screensaver**: instant Quickshell `WlSessionLock` + PAM lock screen
-  with GPU-blurred wallpaper, inline media controls, and seamless handoff from the
-  built-in screensaver
+- **Lock screen**: instant Quickshell `WlSessionLock` + PAM lock screen with
+  generative topographic canvas, corner clock, and deferred power status HUD
 - **Unified CLI & MCP server (`hal`)**: JSON-first control and live inspection of
   windows, workspaces, panels, modes, audio, notifications, themes, displays, and
   shell health (`hal --help`, `hal health`, `hal state`, `hal mcp` for AI agents),
