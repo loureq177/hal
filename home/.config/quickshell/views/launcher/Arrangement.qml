@@ -197,9 +197,10 @@ Item {
 		anchors.verticalCenter: buttons.verticalCenter
 		horizontalAlignment: buttons.visible ? Text.AlignLeft : Text.AlignHCenter
 		elide: Text.ElideRight
+		visible: text !== ""
 		text: root.draft.length < 2 ? "One screen: nothing to arrange"
 			: root.apart ? "A screen touches none of the others: the pointer can't reach it"
-			: "←↑↓→: move · Tab: next screen · Drag with the mouse · Enter: apply · Esc: cancel"
+			: ""
 		font.pixelSize: Theme.fontSizeTiny
 		color: root.apart ? Theme.warning : Theme.textDim
 	}
