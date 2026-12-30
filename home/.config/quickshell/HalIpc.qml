@@ -146,6 +146,8 @@ Scope {
 			nowDoneToday: Modes.nowDoneToday,
 			focusDim: !!Prefs.values.focusDim,
 			focusWallpaper: !!Prefs.values.focusWallpaper,
+			focusBlockedApps: String(Prefs.values.focusBlockedApps || ""),
+			focusBlockedSites: String(Prefs.values.focusBlockedSites || ""),
 			nightLight: Modes.nightLight,
 			nightLightKelvin: Modes.nightLightKelvin,
 			nightLightStrength: Modes.nightLightStrength,
@@ -286,7 +288,7 @@ Scope {
 			if (dom === "status")
 				return root.ok(root.modesSnapshot());
 			if (dom === "focus" || dom === "dnd") {
-				var snap = () => ({ focus: Modes.focus, focusLeft: Modes.focusLeft, focusUntil: Modes.focusUntil, focusDim: !!Prefs.values.focusDim, focusWallpaper: !!Prefs.values.focusWallpaper });
+				var snap = () => ({ focus: Modes.focus, focusLeft: Modes.focusLeft, focusUntil: Modes.focusUntil, focusDim: !!Prefs.values.focusDim, focusWallpaper: !!Prefs.values.focusWallpaper, focusBlockedApps: String(Prefs.values.focusBlockedApps || ""), focusBlockedSites: String(Prefs.values.focusBlockedSites || "") });
 				var setPref = () => {
 					var bv = root.parseBool(value);
 					if (bv === null)
@@ -298,6 +300,10 @@ Scope {
 					on: () => { var m = parseInt(value || "0", 10); Modes.focusFor(isNaN(m) || m < 0 ? 0 : m, 0); },
 					off: () => { Modes.focus = false; },
 					toggle: () => { if (Modes.focus) Modes.focus = false; else Modes.focusFor(0, 0); },
+					blocked: () => {
+						if (value)
+							Modes.notifyFocusBlocked(value);
+					},
 					dim: setPref, wallpaper: setPref
 				}, act, "unknown focus action: " + act, snap);
 			}
