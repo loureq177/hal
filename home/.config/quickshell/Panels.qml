@@ -76,9 +76,12 @@ Singleton {
 	}
 
 	// Single compositor vsync clock shared across screensaver overlays and the lock screen.
+	readonly property bool screensaverAllowed: Prefs.values.screensaverEnabled
+		&& !(Battery.present && Battery.onBattery && !Prefs.values.screensaverOnBattery)
+
 	FrameAnimation {
 		running: root.screensaver
-			|| (root.locked && Prefs.values.screensaverEnabled && !root.lockDisplayOff)
+			|| (root.locked && root.screensaverAllowed && !root.lockDisplayOff)
 			|| screensaverFadeTail.running
 		onTriggered: root.screensaverElapsed += Math.min(frameTime, 0.05)
 	}
@@ -314,11 +317,7 @@ Singleton {
 		target: "screensaver"
 
 		function canIdle(): string {
-			if (root.locked || !Prefs.values.screensaverEnabled)
-				return "no";
-			if (Battery.present && Battery.onBattery && !Prefs.values.screensaverOnBattery)
-				return "no";
-			return "yes";
+			return (!root.locked && root.screensaverAllowed) ? "yes" : "no";
 		}
 
 		function start(): void {

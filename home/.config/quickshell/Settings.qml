@@ -734,7 +734,7 @@ Singleton {
 			{ name: "Screensaver", keywords: "screensaver idle lock topo animation" })
 	].concat(Battery.present ? [
 		_prefEntry("screensaverOnBattery", "idle", "Screensaver", "Run on battery",
-			"Also start the idle screensaver while on battery (locked screens turn off after 15 s on battery, 5 min on AC)", "battery-medium",
+			"Also run the screensaver while idle and on the lock screen on battery (locked screens turn off after 15 s on battery, 5 min on AC)", "battery-medium",
 			{ name: "Screensaver on battery", keywords: "screensaver battery unplugged idle power" })
 	] : [], [
 		_prefEntry("screensaverClock", "idle", "Screensaver", "Clock",
