@@ -28,6 +28,8 @@ Singleton {
 	// Live contextual shortcuts state for WhichKey (bottom-left corner card).
 	property bool recordOverlayActive: false
 	property bool whichKeyHeld: false
+	// Active desktop modifier bits matching Keybinds.modifiers (1=SHIFT, 4=CTRL, 8=ALT).
+	property int whichKeyMods: 0
 	// Per-panel visibility override: 0 follows Prefs.values.shortcutHints, 1 pins on, -1 hides.
 	property int whichKeyOverride: 0
 	// Fullscreen terminal-style screensaver overlay across all monitors.
@@ -42,8 +44,13 @@ Singleton {
 	signal lockRefocus()
 	signal relock(bool instant)
 
-	function clearWhichKey(): void {
+	function clearWhichKeyHold(): void {
 		whichKeyHeld = false;
+		whichKeyMods = 0;
+	}
+
+	function clearWhichKey(): void {
+		clearWhichKeyHold();
 		whichKeyOverride = 0;
 	}
 
@@ -197,11 +204,11 @@ Singleton {
 				var moved = root.focusedWindow !== "" && addr !== root.focusedWindow;
 				root.focusedWindow = addr;
 				if (moved) {
-					root.whichKeyHeld = false;
+					root.clearWhichKeyHold();
 					root.close();
 				}
 			} else if (ev.name === "workspacev2" || ev.name === "activespecial" || ev.name === "focusedmon") {
-				root.whichKeyHeld = false;
+				root.clearWhichKeyHold();
 				root.close();
 			} else if (ev.name === "openwindow" && root.active !== "") {
 				// Hyprland withholds the focus from a window opened under a panel: the panel goes, the window gets it.
@@ -243,10 +250,43 @@ Singleton {
 		appid: "shell"
 		name: "whichkey-hold"
 		onPressed: {
-			if (!root.locked && !root.screensaver)
+			if (!root.locked && !root.screensaver) {
+				root.whichKeyMods = 0;
 				root.whichKeyHeld = true;
+			}
 		}
-		onReleased: root.whichKeyHeld = false
+		onReleased: root.clearWhichKeyHold()
+	}
+
+	Variants {
+		model: [
+			{ name: "whichkey-shift", bit: 1, hold: false },
+			{ name: "whichkey-ctrl", bit: 4, hold: false },
+			{ name: "whichkey-alt", bit: 8, hold: false },
+			{ name: "whichkey-hold-shift", bit: 1, hold: true },
+			{ name: "whichkey-hold-ctrl", bit: 4, hold: true },
+			{ name: "whichkey-hold-alt", bit: 8, hold: true }
+		]
+
+		GlobalShortcut {
+			required property var modelData
+			appid: "shell"
+			name: modelData.name
+			onPressed: {
+				if (!modelData.hold) {
+					root.whichKeyMods |= modelData.bit;
+				} else if (!root.locked && !root.screensaver) {
+					root.whichKeyMods = modelData.bit;
+					root.whichKeyHeld = true;
+				}
+			}
+			onReleased: {
+				if (modelData.hold)
+					root.clearWhichKeyHold();
+				else
+					root.whichKeyMods &= ~modelData.bit;
+			}
+		}
 	}
 
 	IpcHandler {
