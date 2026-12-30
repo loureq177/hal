@@ -30,8 +30,6 @@ Singleton {
 	property bool whichKeyHeld: false
 	// Active desktop modifier bits matching Keybinds.modifiers (1=SHIFT, 4=CTRL, 8=ALT).
 	property int whichKeyMods: 0
-	// Per-panel visibility override: 0 follows Prefs.values.shortcutHints, 1 pins on, -1 hides.
-	property int whichKeyOverride: 0
 	// Shared generative shader clock so multi-monitor LockScreen surfaces stay phase-locked.
 	property real screensaverElapsed: 0
 	// Instant Wayland ext-session-lock-v1 screen (LockScreen.qml).
@@ -42,18 +40,9 @@ Singleton {
 	signal lockRefocus()
 	signal relock(bool instant)
 
-	function clearWhichKeyHold(): void {
+	function clearWhichKey(): void {
 		whichKeyHeld = false;
 		whichKeyMods = 0;
-	}
-
-	function clearWhichKey(): void {
-		clearWhichKeyHold();
-		whichKeyOverride = 0;
-	}
-
-	function toggleWhichKey(): void {
-		whichKeyOverride = (whichKeyOverride === 1 || (whichKeyOverride === 0 && Prefs.values.shortcutHints)) ? -1 : 1;
 	}
 
 	onActiveChanged: clearWhichKey()
@@ -178,11 +167,11 @@ Singleton {
 				var moved = root.focusedWindow !== "" && addr !== root.focusedWindow;
 				root.focusedWindow = addr;
 				if (moved) {
-					root.clearWhichKeyHold();
+					root.clearWhichKey();
 					root.close();
 				}
 			} else if (ev.name === "workspacev2" || ev.name === "activespecial" || ev.name === "focusedmon") {
-				root.clearWhichKeyHold();
+				root.clearWhichKey();
 				root.close();
 			} else if (ev.name === "openwindow" && root.active !== "") {
 				// Hyprland withholds the focus from a window opened under a panel: the panel goes, the window gets it.
@@ -211,29 +200,15 @@ Singleton {
 					root.peekScreen = Hyprland.focusedMonitor?.name ?? "";
 				else if (modelData === "lock")
 					root.lockScreen();
-				else if (modelData === "launcher-keys"
-					&& ((root.active !== "" && !(root.active === "launcher" && root.mode === "keys")) || root.recordOverlayActive))
-					root.toggleWhichKey();
 				else
 					root.toggle(...modelData.split("-"));
 			}
 		}
 	}
 
-	GlobalShortcut {
-		appid: "shell"
-		name: "whichkey-hold"
-		onPressed: {
-			if (!root.locked) {
-				root.whichKeyMods = 0;
-				root.whichKeyHeld = true;
-			}
-		}
-		onReleased: root.clearWhichKeyHold()
-	}
-
 	Variants {
 		model: [
+			{ name: "whichkey-hold", bit: 0, hold: true },
 			{ name: "whichkey-shift", bit: 1, hold: false },
 			{ name: "whichkey-ctrl", bit: 4, hold: false },
 			{ name: "whichkey-alt", bit: 8, hold: false },
@@ -256,7 +231,7 @@ Singleton {
 			}
 			onReleased: {
 				if (modelData.hold)
-					root.clearWhichKeyHold();
+					root.clearWhichKey();
 				else
 					root.whichKeyMods &= ~modelData.bit;
 			}
