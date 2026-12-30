@@ -35,7 +35,7 @@ end
 do
 	local bind = section("Apps & Launcher")
 	-- SHIFT, as the specials: B is reserved for it in catalog.toml.
-	bind("SUPER + B", "Browser", exec(apps.browser.exec))
+	bind("SUPER + B", "Browser", exec("~/.local/libexec/hal/default-apps launch browser " .. string.format("%q", apps.browser.exec)))
 	bind("SUPER + RETURN", "Terminal", exec("gapplication action com.mitchellh.ghostty new-window || ghostty"))
 	bind("SUPER + space", "Launcher", panel("launcher-apps"))
 	bind("SUPER + E", "Emoji", panel("launcher-emoji"))
