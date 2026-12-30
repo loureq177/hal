@@ -1376,6 +1376,30 @@ PanelWindow {
 			}
 
 			Pill {
+				id: agentsPill
+				shown: Modes.agentsCount > 0
+				icon: "bot"
+				value: Modes.agentsLabel
+				isActive: Panels.active === "agents" || Modes.agentsNeedsYou > 0
+				tone: Modes.agentsNeedsYou > 0 ? Theme.warning : Theme.accentBlue
+				textColor: Modes.agentsNeedsYou > 0 ? Theme.warning : Modes.agentsWorking > 0 ? Theme.accentBlue : Theme.accentGreen
+				panel: "agents"
+				tipEnabled: shown && Panels.active !== "agents"
+				tipText: Modes.agentItems.slice(0, 4).map(a => (a.name || a.id) + " · " + a.state + (a.summary ? " — " + a.summary : "")).join("\n")
+				onActivated: {
+					if (Panels.active !== "agents" && Modes.agentsNeedsYou === 1) {
+						var waiting = Modes.agentItems.find(a => a.state === "needs-you");
+						if (waiting && waiting.target) {
+							Modes.jumpToAgent(waiting);
+							return;
+						}
+					}
+					Panels.toggle("agents");
+				}
+				onRightClicked: Panels.toggle("agents")
+			}
+
+			Pill {
 				id: focusPill
 				shown: Modes.focus && !strip.focusInCenter
 				icon: "bell-off"

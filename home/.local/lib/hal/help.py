@@ -46,6 +46,7 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("net", (), "hal net [status|wifi|bt|dns|tailscale|vpn] [ACT] [TARGET]", "Wi-Fi, Bluetooth, DNS, Tailscale & VPN"),
     CmdSpec("capture", ("c",), "hal capture [screen|window|region|ocr] [--monitor M|--geom G|--window W|--output P|--lang L|--clipboard]", "Non-blocking screenshot & OCR"),
     CmdSpec("clipboard", ("cb",), "hal clipboard [list [N]|get [ID]|copy <TEXT>|wipe]", "Clipboard history"),
+    CmdSpec("agents", ("ag",), "hal agents [status|list|set <ID> <working|needs-you|done> [SUMMARY] [--name N] [--target T]|remove <ID>|clear [done|all]]", "AI-Agent Attention Queue status"),
     CmdSpec("inbox", (), "hal inbox [status|list|add <TEXT>]", "Quick Capture brain dump (hook or ~/Inbox.md)"),
     CmdSpec("keys", ("k",), "hal keys [FILTER]", "Search Hyprland & shell keybinds"),
     CmdSpec("cmd", (), "hal cmd [list|run <ID>]", "List or run Quickshell launcher commands"),
@@ -207,7 +208,7 @@ def _complete_apply_ui(kind: str) -> list[str]:
 
 
 _STATIC_TOPICS: dict[str, list[str]] = {
-    "panels": ["launcher:Launcher", "actions:Quick settings", "notifications:Notifications", "weather:Weather", "look:Theme & wallpaper", "power:Power menu"],
+    "panels": ["launcher:Launcher", "actions:Quick settings", "notifications:Notifications", "weather:Weather", "agents:AI-Agent queue", "look:Theme & wallpaper", "power:Power menu"],
     "modes": ["status:All modes", "focus:Focus / DND", "dnd:Focus alias", "nightlight:Warm light", "awake:Keep awake", "battery-care:Charge limit", "timer:Timer", "record:Recording", "dictation:Dictation", "debug:Error watcher"],
 }
 
