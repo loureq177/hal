@@ -35,7 +35,7 @@ end
 do
 	local bind = section("Apps & Launcher")
 	-- SHIFT, as the specials: B is reserved for it in catalog.toml.
-	bind("SUPER + B", "Browser", exec("~/.local/libexec/hal/default-apps launch browser " .. string.format("%q", apps.browser.exec)))
+	bind("SUPER + SHIFT + B", "Browser", exec("~/.local/libexec/hal/default-apps launch browser " .. string.format("%q", apps.browser.exec)))
 	bind("SUPER + RETURN", "Terminal", exec("gapplication action com.mitchellh.ghostty new-window || ghostty"))
 	bind("SUPER + space", "Launcher", panel("launcher-apps"))
 	bind("SUPER + E", "Emoji", panel("launcher-emoji"))
@@ -88,7 +88,7 @@ do
 	each("SUPER + CTRL + ", "Resize window", function(d)
 		return hl.dsp.window.resize({ x = d.x * 25, y = d.y * 25, relative = true })
 	end, { repeating = true })
-	bind("SUPER + TAB", "Focus previous window", hl.dsp.focus({ last = true }))
+	bind("SUPER + grave", "Focus previous window", hl.dsp.focus({ last = true }))
 	for i = 1, 9 do
 		bind("SUPER + " .. i, "Switch to workspace", calls(workspaces.focus_nth, i))
 	end
@@ -116,7 +116,7 @@ end
 do
 	-- In the order of their keys.
 	local bind = section("Quick Apps")
-	bind("SUPER + grave", "Toggle quick app", specials.toggle_last)
+	bind("SUPER + TAB", "Toggle quick app", specials.toggle_last)
 	bind("SUPER + SHIFT + A", "Agent sandbox", calls(specials.toggle, "sandbox"))
 	local keyed = {}
 	for name, app in pairs(specials.list) do
@@ -136,11 +136,15 @@ do
 	local bind = section("System")
 	bind("SUPER + A", "Actions", panel("actions"))
 	bind("SUPER + S", "Sound", panel("actions-sound"))
+	bind("SUPER + B", "Bluetooth", panel("actions-bluetooth"))
+	bind("SUPER + I", "Network", panel("actions-network"))
+	bind("SUPER + Z", "Focus", panel("actions-focus"))
 	bind("SUPER + T", "Theme & wallpaper", panel("look-theme"))
 	bind("SUPER + W", "Weather", panel("weather"))
+	bind("SUPER + comma", "Settings", panel("launcher-settings"))
 	bind("SUPER + N", "Toggle notification center", panel("notifications"))
 	bind("SUPER + period", "Open latest notification", panel("notification-open"))
-	bind("SUPER + comma", "Close latest notification", panel("notification-close"))
+	bind("SUPER + X", "Close latest notification", panel("notification-close"))
 	-- Left-hand lock chord; Power menu takes Shift so destructive actions stay guarded.
 	bind("SUPER + escape", "Lock screen", panel("lock"))
 	bind("SUPER + SHIFT + escape", "Power menu", panel("power"))
