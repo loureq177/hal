@@ -1294,3 +1294,35 @@ mod.swap(choices, {"files": "nautilus-old", "notes": "notes-same", "mail": "gmai
     grep -q 0xc "$calls" || fail "window of the removed app stayed open"
     ! grep -q 0xb "$calls" || fail "window of an unchanged app was closed"
 }
+
+@test "install/system.sh gates NVIDIA and AMD /etc configs on detected PCI GPU vendor" {
+    local pci="$BATS_TEST_TMPDIR/pci"
+    mkdir -p "$pci/0000:00:02.0" "$pci/0000:01:00.1"
+    printf '0x030000\n' >"$pci/0000:00:02.0/class"
+    printf '0x8086\n' >"$pci/0000:00:02.0/vendor"
+    # Non-display PCI audio device with AMD vendor must not count as an AMD GPU.
+    printf '0x040300\n' >"$pci/0000:01:00.1/class"
+    printf '0x1002\n' >"$pci/0000:01:00.1/vendor"
+
+    run env PCI_DEVICES_DIR="$pci" bash -c '
+        set -euo pipefail
+        eval "$(sed -n "/^has_gpu_vendor()/,/^}/p" "$1/install/system.sh")"
+        eval "$(sed -n "/^should_install_etc()/,/^}/p" "$1/install/system.sh")"
+        ! has_gpu_vendor 0x10de && ! has_gpu_vendor 0x1002 && has_gpu_vendor 0x8086
+        ! should_install_etc etc/modprobe.d/nvidia-display-sync.conf 0 0
+        ! should_install_etc etc/nvidia-clock-floor.sh 0 0
+        ! should_install_etc etc/systemd/system/nvidia-clock-floor.service 0 0
+        ! should_install_etc etc/udev/rules.d/90-nvidia-clock-floor.rules 0 0
+        ! should_install_etc etc/systemd/system/suspend-settle.service 0 0
+        ! should_install_etc etc/udev/rules.d/70-gpu-boost.rules 0 0
+        should_install_etc etc/sysctl.d/99-zram.conf 0 0
+        should_install_etc etc/modprobe.d/nvidia-display-sync.conf 1 0
+        should_install_etc etc/systemd/system/suspend-settle.service 1 0
+        ! should_install_etc etc/udev/rules.d/70-gpu-boost.rules 1 0
+        should_install_etc etc/udev/rules.d/70-gpu-boost.rules 0 1
+        ! should_install_etc etc/systemd/system/suspend-settle.service 0 1
+        echo ok
+    ' _ "$REPO"
+    assert_status 0
+    [[ "$output" == "ok" ]] || fail "unexpected output: $output"
+}
