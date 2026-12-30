@@ -514,6 +514,32 @@ class EventStore:
             self._rebuild((), clear_cooldowns=True)
             self._write_summary_unlocked()
 
+    def clear_if_new_boot(self, boot_id: str | None = None) -> bool:
+        """Drop stale pre-boot entries once per Linux boot while keeping same-boot restarts intact."""
+        cur = _current_boot_id() if boot_id is None else boot_id
+        if not cur:
+            return False
+        boot_path = self.dir / "boot_id"
+        with self._locked():
+            prev = ""
+            with contextlib.suppress(OSError):
+                prev = boot_path.read_text(encoding="utf-8").strip()
+            if prev == cur:
+                return False
+            self._atomic_write(boot_path, f"{cur}\n")
+            if self._total == 0 and not self.log_path.is_file():
+                return False
+            self._atomic_write(self.log_path, "")
+            self._rebuild((), clear_cooldowns=True)
+            self._write_summary_unlocked()
+            return True
+
+
+def _current_boot_id() -> str:
+    with contextlib.suppress(OSError):
+        return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
+    return ""
+
 
 # --- Notifications -----------------------------------------------------------
 
@@ -981,6 +1007,7 @@ class _LogWatcher:
     def __init__(self, no_notify: bool) -> None:
         self.no_notify = no_notify
         self.store = EventStore(state_dir(), cooldown_sec=float(os.environ.get("SHELL_DEBUG_COOLDOWN", DEFAULT_COOLDOWN_SEC)))
+        self.store.clear_if_new_boot()
         self.store.write_summary()
         self.qs = QuickshellLogAssembler()
         self.batcher = NotificationBatcher(batch_sec=float(os.environ.get("SHELL_DEBUG_BATCH_MS", DEFAULT_BATCH_MS)) / 1000.0)
