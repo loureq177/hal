@@ -3,6 +3,7 @@ import Quickshell.Io
 import QtQuick
 import QtTest
 import "widgets"
+import "views/launcher"
 
 // Headless QML runtime harness executed under QT_QPA_PLATFORM=offscreen by tests/qml_runtime.bats.
 // Boots all 14 singletons, HalIpc, and core widgets without a Wayland compositor so CI catches
@@ -166,6 +167,12 @@ ShellRoot {
 		CornerClock {}
 		LockStatusHud {}
 		Confirm { armed: "test" }
+		SettingsPane {
+			id: sampleSettingsPane
+			visible: false
+			width: 820
+			height: 460
+		}
 	}
 
 	IpcHandler {
@@ -412,6 +419,41 @@ ShellRoot {
 
 		function settingsStatus(): string {
 			var quickRows = Settings.quickAppEntries.filter(e => e.kind === "shortcut" && !e.readOnly);
+			// Regression check (HAL-356): pruned Appearance/Desktop bloat, multi-monitor tabs, and unified inline sliders.
+			var appearanceIds = Settings.pageEntries("appearance").map(e => e.id);
+			var desktopIds = Settings.pageEntries("desktop").map(e => e.id);
+			var advancedIds = Settings.pageEntries("advanced").map(e => e.id);
+			var prunedOk = !appearanceIds.includes("ui:colors.accent_blue")
+				&& !appearanceIds.includes("ui:colors.accent_purple")
+				&& !appearanceIds.includes("ui:theme.gtk")
+				&& !appearanceIds.includes("ui:theme.icon")
+				&& !appearanceIds.includes("ui:font.ui")
+				&& !desktopIds.includes("debug:mode")
+				&& advancedIds.includes("ui:colors.accent_blue")
+				&& advancedIds.includes("debug:mode");
+			var origMons = Settings.allMonitors;
+			Settings.allMonitors = [
+				{ name: "eDP-1", make: "BOE", model: "Panel", description: "Laptop", width: 1920, height: 1080, refreshRate: 60, x: 0, y: 0, scale: 1, transform: 0, disabled: false, availableModes: ["1920x1080@60.00Hz"] },
+				{ name: "DP-1", make: "LG", model: "UltraFine", description: "Desk", width: 3840, height: 2160, refreshRate: 60, x: 1920, y: 0, scale: 1.5, transform: 0, disabled: false, availableModes: ["3840x2160@60.00Hz"] }
+			];
+			sampleSettingsPane.visible = true;
+			sampleSettingsPane.section = "displays";
+			sampleSettingsPane.query = "";
+			sampleSettingsPane.mode = "browse";
+			sampleSettingsPane.selectedMonitor = "";
+			var multiTabsVisible = sampleSettingsPane.showMonitorTabs && Settings.monitorTabs.length === 2;
+			var scaleEntry = Settings.displayEntries.find(e => e.id === "display:eDP-1:scale");
+			var hasBothScales = Settings.displayEntries.filter(e => e.label === "Scale").length === 2;
+			sampleSettingsPane.enter(scaleEntry);
+			var sliderInlineOk = sampleSettingsPane.mode === "type" && sampleSettingsPane.editing?.id === "display:eDP-1:scale";
+			sampleSettingsPane.leave();
+			sampleSettingsPane.cycleMonitor(1);
+			var cycledToDp1 = sampleSettingsPane.activeMonitorName === "DP-1";
+			Settings.allMonitors = [Settings.allMonitors[0]];
+			var singleTabsHidden = !sampleSettingsPane.showMonitorTabs
+				&& !Settings.displayEntries.some(e => e.id === "display:eDP-1:enabled");
+			sampleSettingsPane.visible = false;
+			Settings.allMonitors = origMons;
 			return JSON.stringify({
 				ok: true,
 				lastError: Settings.lastError,
@@ -422,6 +464,11 @@ ShellRoot {
 				quickAppsPageLabel: Settings.page("quickapps")?.label ?? "",
 				quickRowCount: quickRows.length,
 				quickRowHintsOk: quickRows.every(e => e.desc.includes("Enter rebind") && e.desc.includes("Del×2 remove") && !e.desc.includes("←→")),
+				prunedOk: prunedOk,
+				multiTabsVisible: multiTabsVisible && hasBothScales,
+				sliderInlineOk: sliderInlineOk,
+				cycledToDp1: cycledToDp1,
+				singleTabsHidden: singleTabsHidden,
 			});
 		}
 	}

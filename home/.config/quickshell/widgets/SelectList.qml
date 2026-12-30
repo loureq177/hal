@@ -17,6 +17,8 @@ ListView {
 	// One highlight sliding from row to row; off for rows that light up on
 	// their own (ListHighlight), as the notification cards do.
 	property bool slidingHighlight: true
+	// Freeze hover selection changes (e.g. while a row is actively being edited inline).
+	property bool hoverLocked: false
 	// Constant width when scrollBar is enabled so ThinScrollBar.visible never reflows rows in a binding loop.
 	readonly property int rowWidth: width - (scrollBar ? 10 : 0)
 	readonly property alias gliding: scrolling.gliding

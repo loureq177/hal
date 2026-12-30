@@ -205,6 +205,22 @@ function displayName(m) {
 	return named || m.description || m.name;
 }
 
+function monitorTabs(monitors) {
+	var list = Array.isArray(monitors) ? monitors : [];
+	var counts = {};
+	for (const m of list) {
+		var base = displayName(m);
+		counts[base] = (counts[base] || 0) + 1;
+	}
+	return list.map(m => {
+		var base = displayName(m);
+		var label = counts[base] > 1 ? base + " (" + m.name + ")" : base;
+		if (m.disabled)
+			label += " (Off)";
+		return { key: m.name, label: label, icon: m.disabled ? "eye-off" : "monitor" };
+	});
+}
+
 // --- Entry formatting, parsing, stepping & colors ----------------------------
 
 function hyprColorInput(reported) {
@@ -235,6 +251,8 @@ function display(e) {
 }
 
 function inputText(e) {
+	if (e.kind === "enum" && hasSlider(e))
+		return display(e);
 	if (e.kind === "color" && e.source === "hyprland")
 		return hyprColorInput(e.value);
 	if (isFractionPercent(e))
@@ -245,7 +263,11 @@ function inputText(e) {
 }
 
 function range(e) {
-	if (!e || e.min === null || e.min === undefined || e.max === null || e.max === undefined)
+	if (!e)
+		return "";
+	if (e.kind === "enum" && hasSlider(e))
+		return " (" + e.choices[0].label + "–" + e.choices[e.choices.length - 1].label + ")";
+	if (e.min === null || e.min === undefined || e.max === null || e.max === undefined)
 		return "";
 	if (isFractionPercent(e))
 		return " (" + Math.round(e.min * 100) + "–" + Math.round(e.max * 100) + "%)";
@@ -274,6 +296,21 @@ function swatch(e) {
 
 function parse(e, text) {
 	var t = String(text).trim();
+	if (e.kind === "enum" && hasSlider(e)) {
+		if (typeof e.custom === "function")
+			return e.custom(t);
+		var exact = (e.choices ?? []).find(c => String(c.label).toLowerCase() === t.toLowerCase());
+		if (exact)
+			return exact.value;
+		var numMatch = /^(-?\d+(?:[.,]\d+)?)/.exec(t);
+		if (!numMatch)
+			return undefined;
+		var numVal = Number(numMatch[1].replace(",", "."));
+		var nums = (e.choices ?? []).filter(c => typeof c.value === "number");
+		if (nums.length === 0 || isNaN(numVal) || numVal < nums[0].value || numVal > nums[nums.length - 1].value)
+			return undefined;
+		return nums.reduce((best, c) => Math.abs(c.value - numVal) < Math.abs(best.value - numVal) ? c : best, nums[0]).value;
+	}
 	if (e.kind !== "int" && e.kind !== "float")
 		return t;
 	var hasPercent = e.unit === "%" && t.endsWith("%");

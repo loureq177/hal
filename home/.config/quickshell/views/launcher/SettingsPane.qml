@@ -6,15 +6,19 @@ import QtQuick.Layouts
 
 // Fixed 2-column master-detail Settings: left category rail previews the selected category's
 // settings live on the right. ← / Ctrl+H always returns from column 2 to categories (even on
-// sliders/toggles), while Enter / → / Ctrl+L activates or opens slider adjustment (↑/↓ and
-// Ctrl+H/L live step, type exact value), Ctrl+R resets, and typing searches all.
+// sliders/toggles), while Enter / → / Ctrl+L activates or lights up inline slider adjustment
+// (←/→, ↑/↓, Ctrl+H/J/K/L live step, or type exact value), Ctrl+R resets, and typing searches all.
 LauncherPane {
 	id: pane
 
-	// "browse" the settings, "choose" from choices of `editing`, "type" an exact value,
+	// "browse" the settings, "choose" from choices of `editing`, "type" an exact value / slider adjust,
 	// "bind" a Quick App shortcut key, or "arrange" the screens.
 	property string mode: "browse"
 	property var editing: null
+	// True once the user starts manually typing inside `type` mode so ←/→ move the text cursor.
+	property bool sliderTyped: false
+	// Active monitor tab name when multiple displays are connected.
+	property string selectedMonitor: ""
 	readonly property string firstSection: Settings.pages[0]?.key ?? "displays"
 	// Active category key from Settings.pages or "changed".
 	property string section: firstSection
@@ -31,6 +35,20 @@ LauncherPane {
 	readonly property bool showRail: mode === "browse" ? q === "" : browseQuery.trim() === ""
 	readonly property bool railFocused: layout.railFocused
 	readonly property var liveEditing: editing ? (Settings.entries.find(e => e.id === editing.id) ?? editing) : null
+	readonly property var liveEditingValue: liveEditing ? liveEditing.value : undefined
+	onLiveEditingValueChanged: {
+		if (mode === "type" && !sliderTyped && liveEditing)
+			syncTypeInput();
+	}
+	readonly property string activeMonitorName: {
+		var mons = Settings.monitors;
+		if (mons.length === 0)
+			return "";
+		if (selectedMonitor !== "" && mons.some(m => m.name === selectedMonitor))
+			return selectedMonitor;
+		return (mons.find(m => !m.disabled) ?? mons[0]).name;
+	}
+	readonly property bool showMonitorTabs: (mode === "browse" || mode === "type") && filterQuery === "" && section === "displays" && Settings.monitors.length > 1
 	readonly property var currentRow: !railFocused ? (list.items[list.currentIndex] ?? null) : null
 	readonly property var current: mode === "browse" ? (currentRow?.entry ?? null) : liveEditing
 	readonly property bool onBrightness: active && current?.id === "display:brightness"
@@ -81,7 +99,7 @@ LauncherPane {
 			if (liveEditing.section === "advanced")
 				return Settings.describe(liveEditing);
 			var r = Settings.range(liveEditing);
-			return r !== "" ? "Range" + r : "";
+			return [liveEditing.desc || "", r !== "" ? "Range" + r : ""].filter(t => t !== "").join(" · ");
 		}
 		if (mode === "bind")
 			return liveEditing ? "Press A–Z for SUPER+SHIFT+<key> on " + liveEditing.label : "";
@@ -109,17 +127,22 @@ LauncherPane {
 			return [["A–Z", "Assign shortcut"], ["Esc", "Cancel"]];
 		if (mode === "choose")
 			return [["↑↓", "Select"], ["↵", "Pick"], ["Esc", "Back"]].concat(reset);
-		if (mode === "type")
+		if (mode === "type") {
+			if (Settings.hasSlider(liveEditing))
+				return [["←→ / ↑↓", "Adjust"], ["↵ / Esc", "Done"]].concat(reset);
 			return (Settings.canStep(liveEditing) ? [["↑↓", "Step value"]] : []).concat([["↵", "Apply"], ["Esc", "Cancel"]], reset);
+		}
 		if (railFocused)
 			return [["→ / ↵", "Open section"], ["↑↓", "Browse"], ["Tab", "Switch column"]];
 		var out = showRail ? [["←", "Categories"]] : [];
+		if (showMonitorTabs)
+			out = out.concat([["Tab", "Next display"]]);
 		if (!current)
 			return currentRow ? out.concat([["↵", "Open"]]) : out;
 		if (current.kind === "shortcut")
 			return out.concat(current.readOnly ? [] : [["↵", "Rebind"]], current.stepCustom ? [["Ctrl+E", "Switch app"]] : [], current.remove ? [["Del×2", "Remove"]] : []);
 		var verb = current.kind === "bool" ? "Toggle"
-			: Settings.hasSlider(current) ? (current.kind === "enum" ? "Pick" : "Adjust")
+			: Settings.hasSlider(current) ? "Adjust"
 			: current.kind === "arrange" ? "Arrange"
 			: Settings.canStep(current) ? (current.kind === "enum" ? "List" : "Edit")
 			: "Edit";
@@ -166,10 +189,29 @@ LauncherPane {
 			pane.queryRequested("");
 	}
 
+	function selectMonitor(name: string): void {
+		if (selectedMonitor === name)
+			return;
+		selectedMonitor = name;
+		removal.reset();
+		Settings.clearError();
+		list.rewind();
+	}
+
+	function cycleMonitor(delta: int): void {
+		var mons = Settings.monitors;
+		if (mons.length < 2)
+			return;
+		var cur = mons.findIndex(m => m.name === activeMonitorName);
+		var next = ((cur < 0 ? 0 : cur) + delta + mons.length) % mons.length;
+		selectMonitor(mons[next].name);
+	}
+
 	function stepEditing(delta: int): void {
 		var live = liveEditing;
 		if (!live || !Settings.canStep(live))
 			return;
+		sliderTyped = false;
 		list.keepIndex(() => Settings.step(live, delta));
 		syncTypeInput();
 	}
@@ -197,7 +239,10 @@ LauncherPane {
 	function tab(delta: int, repeat: bool): void {
 		if (mode === "arrange")
 			arrangement.choose(delta);
-		else if (mode !== "type") {
+		else if (mode === "browse" && !railFocused && showMonitorTabs) {
+			if (!repeat)
+				cycleMonitor(delta);
+		} else if (mode !== "type") {
 			if (mode === "browse" && q !== "")
 				rowFocused = true;
 			layout.tab(delta, repeat);
@@ -240,7 +285,7 @@ LauncherPane {
 			return;
 		}
 		if (mode === "type") {
-			if (!Settings.commitText(liveEditing, query))
+			if ((!Settings.hasSlider(liveEditing) || sliderTyped) && !Settings.commitText(liveEditing, query))
 				return;
 			leave();
 			return;
@@ -293,6 +338,8 @@ LauncherPane {
 	// From bare Finder search: open the setting's category focused on that row and enter its editor.
 	function edit(e: var): void {
 		section = e.section || firstSection;
+		if (section === "displays" && e.monitorName)
+			selectedMonitor = e.monitorName;
 		layout.focusPane = "list";
 		pane.queryRequested("");
 		Qt.callLater(() => {
@@ -309,8 +356,10 @@ LauncherPane {
 		if (!current)
 			return;
 		list.keepIndex(() => Settings.reset(current));
-		if (mode === "type")
+		if (mode === "type") {
+			sliderTyped = false;
 			syncTypeInput();
+		}
 	}
 
 	function editValue(): void {
@@ -318,10 +367,8 @@ LauncherPane {
 			return;
 		if (current.kind === "shortcut" && current.stepCustom)
 			list.keepIndex(() => Settings.step(current, 1));
-		else if (current.kind === "int" || current.kind === "float" || current.kind === "text" || current.kind === "color")
+		else if (Settings.hasSlider(current) || current.kind === "int" || current.kind === "float" || current.kind === "text" || current.kind === "color")
 			enterSubmode("type", current, Settings.inputText(current));
-		else if (current.kind === "enum" && Settings.hasSlider(current))
-			enterSubmode("choose", current, "");
 	}
 
 	function removeValue(): void {
@@ -340,6 +387,7 @@ LauncherPane {
 	function opened(params): void {
 		active = true;
 		rowFocused = false;
+		sliderTyped = false;
 		mode = "browse";
 		editing = null;
 		browseQuery = "";
@@ -366,6 +414,7 @@ LauncherPane {
 	function closed(): void {
 		active = false;
 		rowFocused = false;
+		sliderTyped = false;
 		mode = "browse";
 		editing = null;
 		browseQuery = "";
@@ -374,21 +423,44 @@ LauncherPane {
 	}
 
 	function captureKey(event): bool {
+		if (mode === "browse" && showMonitorTabs
+			&& !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+			if (event.key === Qt.Key_BracketLeft) {
+				if (!event.isAutoRepeat)
+					cycleMonitor(-1);
+				return true;
+			}
+			if (event.key === Qt.Key_BracketRight) {
+				if (!event.isAutoRepeat)
+					cycleMonitor(1);
+				return true;
+			}
+		}
 		if (mode === "type") {
 			if (event.key === Qt.Key_Backspace && query === "")
 				return true;
 			var ctrl = event.modifiers & Qt.ControlModifier;
+			var plain = !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier | Qt.ShiftModifier));
 			if (Settings.canStep(liveEditing)) {
 				if (event.key === Qt.Key_Up || (ctrl && (event.key === Qt.Key_K || event.key === Qt.Key_L))
-					|| (!ctrl && (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal))) {
+					|| (!ctrl && (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal))
+					|| (plain && !sliderTyped && event.key === Qt.Key_Right)) {
 					stepEditing(1);
 					return true;
 				}
-				if (event.key === Qt.Key_Down || (ctrl && (event.key === Qt.Key_J || event.key === Qt.Key_H))) {
+				var allowMinusStep = liveEditing.kind === "enum" || liveEditing.min === null || liveEditing.min >= 0;
+				if (event.key === Qt.Key_Down || (ctrl && (event.key === Qt.Key_J || event.key === Qt.Key_H))
+					|| (!ctrl && allowMinusStep && event.key === Qt.Key_Minus)
+					|| (plain && !sliderTyped && event.key === Qt.Key_Left)) {
 					stepEditing(-1);
 					return true;
 				}
 			}
+			if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete
+				|| event.key === Qt.Key_Home || event.key === Qt.Key_End
+				|| (ctrl && (event.key === Qt.Key_V || event.key === Qt.Key_X))
+				|| (!ctrl && event.text && event.text.length > 0 && event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter && event.key !== Qt.Key_Escape && event.key !== Qt.Key_Tab))
+				sliderTyped = true;
 			return false;
 		}
 		if (mode !== "bind")
@@ -418,6 +490,7 @@ LauncherPane {
 		browseQuery = query;
 		browseIndex = list.currentIndex;
 		editing = e;
+		sliderTyped = false;
 		if (nextMode === "arrange")
 			arrangement.load();
 		mode = nextMode;
@@ -459,6 +532,8 @@ LauncherPane {
 			enterSubmode("bind", e, undefined);
 		else if (e.kind === "arrange")
 			enterSubmode("arrange", e, "");
+		else if (Settings.hasSlider(e))
+			enterSubmode("type", e, Settings.inputText(e));
 		else if (e.kind === "enum")
 			enterSubmode("choose", e, "");
 		else
@@ -475,6 +550,7 @@ LauncherPane {
 		var restoreQuery = browseQuery;
 		var index = browseIndex;
 		rowFocused = false;
+		sliderTyped = false;
 		mode = "browse";
 		editing = null;
 		browseQuery = "";
@@ -502,12 +578,6 @@ LauncherPane {
 				Settings.resetAll();
 				return false;
 			}), { confirm: "undo all", desc: "Restore every modified setting to its default", alwaysDesc: true })];
-		if (section === "displays")
-			return [Object.assign(actionRow("Font & text size", "type", () => {
-				pane.openSection("appearance");
-				Qt.callLater(() => pane.queryRequested("font size"));
-				return false;
-			}), { chevron: true, desc: "Shell and app font size sliders", alwaysDesc: true })];
 		if (section === "keyboard")
 			return [Object.assign(actionRow("Shortcuts", "keyboard", () => {
 				Panels.open("launcher", "keys", { back: { panel: "launcher", mode: "settings", params: { section: "keyboard" } } });
@@ -591,6 +661,47 @@ LauncherPane {
 			}
 		}
 
+		// Horizontal monitor switcher shown at the top of Displays when 2+ monitors are connected.
+		Item {
+			id: monitorBar
+			visible: pane.showMonitorTabs
+			anchors.top: chooseHeader.bottom
+			anchors.left: parent.left
+			anchors.right: parent.right
+			height: visible ? monitorPills.pillHeight + 12 : 0
+			opacity: pane.mode === "type" ? 0.6 : 1.0
+
+			Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
+
+			PillBar {
+				id: monitorPills
+				anchors.left: parent.left
+				anchors.right: parent.right
+				anchors.top: parent.top
+				anchors.topMargin: 2
+				anchors.leftMargin: 4
+				anchors.rightMargin: 4
+				model: Settings.monitorTabs
+				activeKey: pane.activeMonitorName
+				filled: true
+				outlined: true
+				interactive: pane.mode === "browse"
+				onPicked: (_idx, item) => {
+					pane.selectMonitor(item.key);
+					if (pane.railFocused)
+						layout.focusList();
+				}
+			}
+
+			Rectangle {
+				anchors.left: parent.left
+				anchors.right: parent.right
+				anchors.bottom: parent.bottom
+				height: 1
+				color: Theme.tileBorder
+			}
+		}
+
 		Arrangement {
 			id: arrangement
 			anchors.fill: parent
@@ -601,18 +712,18 @@ LauncherPane {
 
 		ResultList {
 			id: list
-			anchors.top: chooseHeader.bottom
-			anchors.topMargin: chooseHeader.visible ? 4 : 0
+			anchors.top: monitorBar.bottom
+			anchors.topMargin: (chooseHeader.visible || monitorBar.visible) ? 4 : 0
 			anchors.left: parent.left
 			anchors.right: parent.right
 			anchors.bottom: parent.bottom
 			visible: pane.mode !== "arrange"
 			focused: !pane.railFocused
 			stackedDesc: pane.mode !== "choose"
-			// Typing or binding owns the keyboard: hover and clicks on other rows must not move the selection or commit.
-			enabled: pane.mode !== "type" && pane.mode !== "bind"
+			editingId: (pane.mode === "type" || pane.mode === "bind") ? (pane.editing?.id ?? "") : ""
 			armedId: removal.armed
 			armedText: "Delete again to remove"
+			onEditDismissed: pane.leave()
 			onCurrentIndexChanged: removal.reset()
 			onPointerPicked: {
 				if (pane.mode === "browse" && pane.railFocused)
@@ -660,9 +771,17 @@ LauncherPane {
 					});
 				}
 				var isGlobalSearch = pane.filterQuery !== "";
+				var isDisplaysPage = !isGlobalSearch && pane.section === "displays";
+				var multiMonitor = isDisplaysPage && Settings.monitors.length > 1;
 				var all = isGlobalSearch ? Settings.entries
 					: pane.section === "changed" ? pane.changedEntries
 					: Settings.pageEntries(pane.section);
+				if (isDisplaysPage) {
+					var activeMon = pane.activeMonitorName;
+					var perMonitor = all.filter(e => e.monitorName && (!multiMonitor || e.monitorName === activeMon));
+					var shared = all.filter(e => !e.monitorName);
+					all = perMonitor.concat(shared);
+				}
 				var shown = isGlobalSearch ? Search.rank(all, e => pane.score(e)) : all;
 				var extrasRows = !isGlobalSearch ? pane.extraRows() : [];
 				var links = isGlobalSearch ? Search.rank(pane.actionLinks, l => Search.itemScore(l, pane.filterQuery)) : [];
@@ -671,12 +790,16 @@ LauncherPane {
 					var rv = Settings.rowValue(e);
 					if (binding)
 						rv = Object.assign({}, rv, { display: "Press key…", changed: true });
+					var rowHeading = isGlobalSearch ? ""
+						: pane.section === "changed" ? e.group
+						: isDisplaysPage ? (!e.monitorName && multiMonitor ? "All displays" : "")
+						: e.sub;
 					return {
 						label: e.label,
 						subtitle: isGlobalSearch ? e.group : "",
 						desc: e.section === "advanced" ? (e.desc || e.name) : (e.desc ?? ""),
 						alwaysDesc: true,
-						heading: isGlobalSearch ? "" : pane.section === "changed" ? e.group : e.sub,
+						heading: rowHeading,
 						icon: e.appIcon ?? "",
 						lineIcon: e.icon,
 						armId: e.id,

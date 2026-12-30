@@ -22,6 +22,9 @@ SelectList {
 	// The row asking for a second press, by its armId, and what it says: no new list.
 	property string armedId: ""
 	property string armedText: ""
+	// The row currently being edited inline (slider, text, shortcut bind): lights up unmistakably.
+	property string editingId: ""
+	signal editDismissed()
 	readonly property int headingHeight: Theme.fontSizeTiny + 10
 	property int tilesPerRow: 6
 	// An app's tile: the icon, its name on up to tileLines lines under it, both in the middle.
@@ -91,7 +94,8 @@ SelectList {
 	}
 
 	wrap: true
-	slidingHighlight: focused
+	slidingHighlight: focused && editingId === ""
+	hoverLocked: editingId !== ""
 	// Rows stay as the items change, only their count follows: making every row again
 	// was most of a keypress.
 	model: ListModel {
@@ -103,6 +107,11 @@ SelectList {
 		var item = items[index]?.tiles ? picked() : items[index];
 		if (!item)
 			return;
+		if (editingId !== "") {
+			if (item.armId !== editingId)
+				editDismissed();
+			return;
+		}
 		if (item.confirm && !confirm.ask(item.label, list.byPointer))
 			return;
 		Prefs.noteUsage(item.usage ?? "");
@@ -198,15 +207,17 @@ SelectList {
 		id: svRoot
 		required property var setting
 		property bool selected: false
+		property bool editing: false
+		property bool sliderInteractive: true
 		property int maxDisplayWidth: 340
 		signal stepRequested(int delta)
 		signal valueSet(var value)
 
 		readonly property string kind: setting?.kind ?? ""
 		readonly property bool changed: !!setting?.changed
-		readonly property bool steppable: kind === "enum" && !setting?.stepless
-		readonly property color tint: changed ? Theme.accentBlue : selected ? Theme.textMain : Theme.textDim
 		readonly property bool choiceSlider: !!setting?.hasSlider && kind === "enum" && Array.isArray(setting?.choices) && setting.choices.length > 1
+		readonly property bool steppable: kind === "enum" && !choiceSlider && !setting?.stepless
+		readonly property color tint: editing || changed ? Theme.accentBlue : selected ? Theme.textMain : Theme.textDim
 		readonly property real fraction: {
 			if (!setting?.hasSlider)
 				return -1;
@@ -259,7 +270,7 @@ SelectList {
 			border.width: 1
 		}
 
-		StepArrow { glyph: "‹"; show: svRoot.kind === "enum"; active: svRoot.selected && svRoot.steppable; onClicked: svRoot.stepRequested(-1) }
+		StepArrow { glyph: "‹"; show: svRoot.kind === "enum" && !svRoot.choiceSlider; active: svRoot.selected && svRoot.steppable; onClicked: svRoot.stepRequested(-1) }
 		StyledText {
 			visible: svRoot.kind !== "bool"
 			anchors.verticalCenter: parent.verticalCenter
@@ -269,9 +280,10 @@ SelectList {
 			text: svRoot.setting?.display ?? ""
 			tabular: true
 			font.pixelSize: Theme.fontSizeSmall
+			font.bold: svRoot.editing
 			color: svRoot.tint
 		}
-		StepArrow { id: nextWrap; glyph: "›"; show: svRoot.kind === "enum"; active: svRoot.selected && svRoot.steppable; onClicked: svRoot.stepRequested(1) }
+		StepArrow { id: nextWrap; glyph: "›"; show: svRoot.kind === "enum" && !svRoot.choiceSlider; active: svRoot.selected && svRoot.steppable; onClicked: svRoot.stepRequested(1) }
 
 		ScrubSlider {
 			visible: svRoot.fraction >= 0
@@ -281,17 +293,22 @@ SelectList {
 			fraction: svRoot.fraction
 			trackHeight: 4
 			hoverExpands: true
-			showThumb: false
+			expandOnHighlight: true
+			highlighted: svRoot.editing
+			showThumb: svRoot.editing
+			thumbSize: 12
+			interactive: svRoot.sliderInteractive
 			hitPaddingY: 8
-			accentColor: svRoot.changed || pressed || hovered ? Theme.accentBlue : Theme.textDim
+			accentColor: svRoot.editing || svRoot.changed || pressed || hovered ? Theme.accentBlue : Theme.textDim
 			onScrubbed: f => svRoot.scrub(f)
 
 			WheelSteps {
+				enabled: svRoot.sliderInteractive
 				onStepped: delta => svRoot.stepRequested(-delta)
 			}
 		}
 		Item {
-			visible: svRoot.kind !== "enum"
+			visible: svRoot.kind !== "enum" || svRoot.choiceSlider
 			width: nextWrap.implicitWidth
 			height: 1
 		}
@@ -304,9 +321,10 @@ SelectList {
 		readonly property var modelData: list.items[index] ?? ({ label: "" })
 		readonly property string heading: list.headingAt(index)
 		readonly property bool activeSelected: selected && list.focused
+		readonly property bool isEditing: list.editingId !== "" && modelData.armId === list.editingId
 		readonly property bool armed: modelData.confirm !== undefined && confirm.armed === modelData.label
 		readonly property bool armedOutside: list.armedId !== "" && modelData.armId === list.armedId
-		readonly property color tint: modelData.accent ? Theme.accentBlue
+		readonly property color tint: isEditing || modelData.accent ? Theme.accentBlue
 			: armed || armedOutside ? Theme.warning
 			: activeSelected ? Theme.textMain : Theme.textDim
 		readonly property string rawDesc: activeSelected || modelData.alwaysDesc === true
@@ -411,6 +429,17 @@ SelectList {
 			title: row.heading
 		}
 
+		// Unmistakable active-edit highlight when this row is actively being edited.
+		Rectangle {
+			visible: row.isEditing && row.tiles === null
+			anchors.fill: parent
+			anchors.topMargin: row.topInset
+			radius: Theme.roundingElement
+			color: Theme.tint(Theme.accentBlue)
+			border.color: Theme.accentBlue
+			border.width: Math.max(2, Theme.borderSize)
+		}
+
 		RowLayout {
 			visible: row.tiles === null
 			anchors.fill: parent
@@ -441,8 +470,8 @@ SelectList {
 
 					StyledText {
 						Layout.fillWidth: (row.modelData.subtitle ?? "") === ""
-						font.bold: row.modelData.accent ?? false
-						color: row.modelData.accent ? Theme.accentBlue : Theme.textMain
+						font.bold: row.isEditing || (row.modelData.accent ?? false)
+						color: row.isEditing ? Theme.textStrong : row.modelData.accent ? Theme.accentBlue : Theme.textMain
 						elide: Text.ElideRight
 						textFormat: Text.PlainText
 						text: row.modelData.label
@@ -513,8 +542,12 @@ SelectList {
 				visible: row.modelData.setting !== undefined
 				setting: row.modelData.setting ?? null
 				selected: row.activeSelected
+				editing: row.isEditing
+				sliderInteractive: list.editingId === "" || row.isEditing
 				maxDisplayWidth: list.stackedDesc ? Math.max(120, Math.round(row.width * 0.36)) : 340
 				onStepRequested: delta => {
+					if (list.editingId !== "" && !row.isEditing)
+						return;
 					var s = row.modelData.setting;
 					if (!s?.stepBy)
 						return;
@@ -522,6 +555,8 @@ SelectList {
 					list.keepIndex(() => s.stepBy(delta));
 				}
 				onValueSet: val => {
+					if (list.editingId !== "" && !row.isEditing)
+						return;
 					var s = row.modelData.setting;
 					if (!s?.setValue)
 						return;
