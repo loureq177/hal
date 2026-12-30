@@ -5,13 +5,14 @@ import "."
 import QtQuick
 import QtQuick.Layouts
 
-// How long Focus stays on: a pick turns it on and goes back. Under it, what Focus changes besides.
+// How long Focus stays on and what it changes besides.
 SubViewPage {
 	id: root
 
 	title: "Focus"
-	subtitle: !Modes.focus ? "" : Modes.focusUntil > 0
-		? "Until " + Modes.clockText(Modes.focusUntil) : "Until turned off"
+	subtitle: !Modes.focus ? "" : Modes.focusLeft > 0
+		? Modes.timerText(Modes.focusLeft) + " left · until " + Modes.clockText(Modes.focusUntil)
+		: Modes.focusUntil > 0 ? "Until " + Modes.clockText(Modes.focusUntil) : "Until turned off"
 	enabledState: Modes.focus
 	tone: Theme.warning
 	toggleKey: "F"
@@ -20,10 +21,12 @@ SubViewPage {
 	readonly property double now: visible ? Panels.now.getTime() : 0
 	readonly property var choices: [
 		{ name: "Until turned off", minutes: 0 },
+		{ name: "15 minutes", minutes: 15 },
+		{ name: "25 minutes", minutes: 25 },
 		{ name: "30 minutes", minutes: 30 },
 		{ name: "1 hour", minutes: 60 },
 		{ name: "2 hours", minutes: 120 },
-		{ name: "Until morning", until: morning(now) }
+		{ name: "Until morning", untilMorning: true }
 	]
 	readonly property var options: [
 		{ key: "focusWallpaper", text: "Black wallpaper", hotkey: "W" },
@@ -42,12 +45,11 @@ SubViewPage {
 	}
 
 	function endOf(c): double {
-		return c.until ?? (c.minutes > 0 ? now + c.minutes * 60000 : 0);
+		return c.untilMorning ? morning(now) : (c.minutes > 0 ? now + c.minutes * 60000 : 0);
 	}
 
 	function pick(c): void {
-		Modes.focusFor(c.minutes ?? 0, c.until ?? 0);
-		root.backRequested();
+		Modes.focusFor(c.minutes ?? 0, c.untilMorning ? morning(Date.now()) : 0);
 	}
 
 	function flip(key: string): void {

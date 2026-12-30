@@ -133,6 +133,8 @@ assert len(d["pillLabelWidths"]) == 2 and all(w > 10 for w in d["pillLabelWidths
 assert d["wheelScrollStacked"] is True, d
 assert d["focusSummaryOk"] is True and d["focusSummaryDismissOk"] is True, d
 assert d["criticalKept"] is True, d
+assert d["dismissNoToastKeptHistory"] is True and d["dismissPanelOpenKeptToast"] is True and d["dismissVisibleToastRemoved"] is True, d
+assert d["screensaverDisabledOk"] is True, d
 assert d["focusedNativeSuppressed"] is True and d["focusedBrowserAllowed"] is True, d
 assert d["whichKeyDefault"] is True and d["whichKeyHidden"] is True and d["whichKeyPinned"] is True and d["whichKeyReset"] is True, d
 assert d["launcherShellEntries"] == 0, d
