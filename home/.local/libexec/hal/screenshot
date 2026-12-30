@@ -65,7 +65,8 @@ exec 200>&-
 wl-copy -t image/png <"$FILE" || true
 
 # No timeout: notify-send waits while the center keeps it, so Edit works there too.
-ACTION=$(notify-send --app-name "Screenshot" "Captured" -i "$FILE" -A "default=Edit" -A "edit=Edit" "Saved and copied to the clipboard" 2>/dev/null || true)
+# Guarded by notify_action so restarted Quickshell ID reuse never wakes stale waiters.
+ACTION=$(notify_action --app-name "Screenshot" "Captured" -i "$FILE" -A "default=Edit" -A "edit=Edit" "Saved and copied to the clipboard")
 
 if [ "$ACTION" = "default" ] || [ "$ACTION" = "edit" ]; then
     BEFORE_HASH=$(sha256sum "$FILE" 2>/dev/null || true)
