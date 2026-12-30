@@ -14,14 +14,14 @@ SequentialAnimation {
 		target: root.target
 		property: "scale"
 		to: root.depth
-		duration: Theme.animFast * 0.6
+		duration: Math.max(40, Math.round(Theme.animFast * 0.35))
 		easing.type: Easing.OutCubic
 	}
 	NumberAnimation {
 		target: root.target
 		property: "scale"
 		to: 1
-		duration: Theme.animFast
+		duration: Math.max(70, Math.round(Theme.animFast * 0.7))
 		easing.type: Easing.OutCubic
 	}
 }
