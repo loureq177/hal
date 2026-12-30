@@ -4,23 +4,21 @@ import Quickshell
 import Quickshell.Wayland
 import QtQuick
 
-// What just changed, a line in the middle of the bar. It opens from there and takes the
-// timer's place for the moment. Over a fullscreen window there is no bar: it comes on glass.
-PanelWindow {
-	id: win
+// What just changed, a line in the middle of every bar. It opens from there and takes the
+// center's place for the moment. Over a fullscreen window there is no bar: it comes on glass.
+Scope {
+	id: root
 
 	property string kind: ""
 	property int value: 0
 	property bool muted: false
 	property bool shown: false
-	property real revealed: 0
-	// A fresh window's first frame comes late: the growth waits for it, or it starts a third grown.
-	property bool drawn: false
 	property string killName: ""
 	property string blockedLabel: ""
 	property string mediaAction: ""
 	property string mediaLabel: ""
-	readonly property bool open: shown && drawn
+
+	signal bounced(int direction)
 
 	readonly property string icon: kind === "brightness" ? "sun"
 		: kind === "mic" ? (muted ? "mic-off" : "mic")
@@ -55,9 +53,6 @@ PanelWindow {
 			return;
 		if (newKind === "wallpaper" && Panels.active === "look")
 			return;
-		// Where it appears stays put while it is up and fading.
-		if (!shown)
-			screen = Panels.screen;
 		kind = newKind;
 		if (newValue !== undefined)
 			value = newValue;
@@ -66,77 +61,17 @@ PanelWindow {
 		hideTimer.restart();
 	}
 
-	onShownChanged: Panels.osdScreen = shown ? (screen?.name ?? "") : ""
-
-	visible: shown || revealed > 0
-	onVisibleChanged: {
-		if (!visible)
-			drawn = false;
+	function syncBarOsd(): void {
+		Panels.osdShown = shown && kind !== "timer";
 	}
-	// In as the drawers come in, out as the bar's pills go.
-	onOpenChanged: {
-		reveal.stop();
-		reveal.to = open ? 1 : 0;
-		reveal.easing.type = open ? Easing.BezierSpline : Easing.OutCubic;
-		reveal.start();
-	}
-	color: "transparent"
-	exclusionMode: ExclusionMode.Ignore
-	exclusiveZone: 0
-	// It only shows: clicks go through to what is under it.
-	mask: Region {}
-
-	WlrLayershell.layer: WlrLayer.Overlay
-	WlrLayershell.namespace: "quickshell"
-
-	screen: Panels.screen
-
-	Connections {
-		target: Panels
-		function onScreenChanged() {
-			if (!win.shown || !Panels.hasScreen(win.screen))
-				win.screen = Panels.screen;
-		}
-	}
-
-	readonly property bool barBottom: Prefs.values.barPosition === "bottom"
-
-	anchors {
-		top: !barBottom
-		bottom: barBottom
-		left: true
-		right: true
-	}
-
-	readonly property bool overFullscreen: Hypr.fullscreenOn(win.screen)
-	readonly property bool belowBar: !overFullscreen && Modes.dictation !== ""
-	readonly property bool floatingCard: overFullscreen || belowBar
-	implicitHeight: (belowBar ? Theme.panelTop : Theme.barMarginY) + Theme.barHeight + (floatingCard ? 24 : 0)
-
-	readonly property bool animating: reveal.running || nudge.running
-	onAnimatingChanged: System.boostGpu("osd", animating)
-	Component.onDestruction: System.boostGpu("osd", false)
-
-	NumberAnimation {
-		id: reveal
-		target: win
-		property: "revealed"
-		duration: Theme.animNormal
-		easing.bezierCurve: Theme.easeOutQuint
-	}
-
-	Connections {
-		target: face.Window.window
-		enabled: win.visible && !win.drawn
-		function onFrameSwapped() {
-			win.drawn = true;
-		}
-	}
+	onShownChanged: syncBarOsd()
+	onKindChanged: syncBarOsd()
+	Component.onDestruction: Panels.osdShown = false
 
 	Timer {
 		id: hideTimer
-		interval: win.kind === "timer" ? 3000 : win.kind === "focus" || win.kind === "kill" ? 2500 : win.kind === "focus-blocked" ? 2000 : win.kind === "media" ? 1800 : 1200
-		onTriggered: win.shown = false
+		interval: root.kind === "timer" ? 3000 : root.kind === "focus" || root.kind === "kill" ? 2500 : root.kind === "focus-blocked" ? 2000 : root.kind === "media" ? 1800 : 1200
+		onTriggered: root.shown = false
 	}
 
 	// Pushed past 0 or 100: the line nudges that way and springs back.
@@ -147,81 +82,161 @@ PanelWindow {
 		if (!shown || now - _lastBounceMs < 90)
 			return;
 		_lastBounceMs = now;
-		nudge.stop();
-		nudgeOut.to = 8 * direction;
-		nudge.start();
+		bounced(direction);
 	}
 
-	SequentialAnimation {
-		id: nudge
-		NumberAnimation { id: nudgeOut; target: shift; property: "x"; duration: 55; easing.type: Easing.OutQuad }
-		NumberAnimation { target: shift; property: "x"; to: 0; duration: 220; easing.type: Easing.OutBack; easing.overshoot: 3 }
-	}
+	Variants {
+		model: Quickshell.screens
 
-	Item {
-		id: face
-		anchors.horizontalCenter: parent.horizontalCenter
-		y: win.barBottom
-			? parent.height - height - (win.belowBar ? Theme.panelTop : Theme.barMarginY)
-			: (win.belowBar ? Theme.panelTop : Theme.barMarginY)
-		transform: Translate { id: shift }
-		width: (line.width + 2 * Theme.paddingCard) * win.revealed
-		height: Theme.barHeight
-		scale: win.floatingCard ? 0.94 + 0.06 * win.revealed : 1
-		opacity: win.revealed
+		PanelWindow {
+			id: win
 
-		Squircle {
-			visible: win.floatingCard
-			anchors.fill: parent
-			radius: Theme.roundingElement
-			shadow: true
-			shadowOffsetY: 6
-			shadowBlur: 20
-			shadowOpacity: 0.42
-		}
+			required property var modelData
+			readonly property string screenName: modelData?.name ?? ""
+			readonly property bool overFullscreen: Hypr.fullscreenOn(modelData)
+			readonly property bool screenShown: root.shown && (root.kind !== "timer" || overFullscreen)
+			property real revealed: 0
+			// A fresh window's first frame comes late: the growth waits for it, or it starts a third grown.
+			property bool drawn: false
+			readonly property bool open: screenShown && drawn
+			readonly property bool barBottom: Prefs.values.barPosition === "bottom"
+			readonly property bool belowBar: !overFullscreen && Modes.dictation !== ""
+			readonly property bool floatingCard: overFullscreen || belowBar
 
-		Item {
-			anchors.fill: parent
-			clip: win.revealed < 1
+			screen: modelData
+			visible: screenShown || revealed > 0
+			onVisibleChanged: {
+				if (!visible)
+					drawn = false;
+			}
+			// In as the drawers come in, out as the bar's pills go.
+			onOpenChanged: {
+				reveal.stop();
+				reveal.to = open ? 1 : 0;
+				reveal.easing.type = open ? Easing.BezierSpline : Easing.OutCubic;
+				reveal.start();
+			}
+			color: "transparent"
+			exclusionMode: ExclusionMode.Ignore
+			exclusiveZone: 0
+			// It only shows: clicks go through to what is under it.
+			mask: Region {}
 
-			Halo {
-				anchors.fill: line
-				source: line
+			WlrLayershell.layer: WlrLayer.Overlay
+			WlrLayershell.namespace: "quickshell"
+
+			anchors {
+				top: !barBottom
+				bottom: barBottom
+				left: true
+				right: true
 			}
 
-			Row {
-				id: line
-				anchors.centerIn: parent
-				height: parent.height
-				spacing: 10
+			implicitHeight: (belowBar ? Theme.panelTop : Theme.barMarginY) + Theme.barHeight + (floatingCard ? 24 : 0)
 
-				LineIcon {
-					anchors.verticalCenter: parent.verticalCenter
-					name: win.icon
-					color: win.tone
+			readonly property bool animating: reveal.running || nudge.running
+			onAnimatingChanged: System.boostGpu("osd " + win.screenName, animating)
+			Component.onDestruction: System.boostGpu("osd " + win.screenName, false)
+
+			NumberAnimation {
+				id: reveal
+				target: win
+				property: "revealed"
+				duration: Theme.animNormal
+				easing.bezierCurve: Theme.easeOutQuint
+			}
+
+			Connections {
+				target: face.Window.window
+				enabled: win.visible && !win.drawn
+				function onFrameSwapped() {
+					win.drawn = true;
+				}
+			}
+
+			Connections {
+				target: root
+				function onBounced(direction) {
+					if (!win.screenShown)
+						return;
+					nudge.stop();
+					nudgeOut.to = 8 * direction;
+					nudge.start();
+				}
+			}
+
+			SequentialAnimation {
+				id: nudge
+				NumberAnimation { id: nudgeOut; target: shift; property: "x"; duration: 55; easing.type: Easing.OutQuad }
+				NumberAnimation { target: shift; property: "x"; to: 0; duration: 220; easing.type: Easing.OutBack; easing.overshoot: 3 }
+			}
+
+			Item {
+				id: face
+				anchors.horizontalCenter: parent.horizontalCenter
+				y: win.barBottom
+					? parent.height - height - (win.belowBar ? Theme.panelTop : Theme.barMarginY)
+					: (win.belowBar ? Theme.panelTop : Theme.barMarginY)
+				transform: Translate { id: shift }
+				width: (line.width + 2 * Theme.paddingCard) * win.revealed
+				height: Theme.barHeight
+				scale: win.floatingCard ? 0.94 + 0.06 * win.revealed : 1
+				opacity: win.revealed
+
+				Squircle {
+					visible: win.floatingCard
+					anchors.fill: parent
+					radius: Theme.roundingElement
+					shadow: true
+					shadowOffsetY: 6
+					shadowBlur: 20
+					shadowOpacity: 0.42
 				}
 
-				Level {
-					anchors.verticalCenter: parent.verticalCenter
-					visible: win.hasLevel
-					height: win.kind === "timer" ? 6 : 4
-					radius: height / 2
-					value: win.kind === "timer" ? Modes.timerFraction : win.value / 100
-					fill: win.tone
-				}
+				Item {
+					anchors.fill: parent
+					clip: win.revealed < 1
 
-				// Fixed width for numeric levels so 9% -> 10% -> "Muted" never shifts the bar.
-				StyledText {
-					anchors.verticalCenter: parent.verticalCenter
-					readonly property int cap: win.kind === "kill" ? 640 : win.kind === "focus-blocked" ? 360 : win.kind === "media" ? 320 : win.kind === "wallpaper" ? 300 : 0
-					width: win.fixedNumeric ? Math.round(50 * Theme.fontSizeBar / 15) : cap > 0 ? Math.min(implicitWidth, cap) : implicitWidth
-					horizontalAlignment: win.fixedNumeric ? Text.AlignRight : Text.AlignLeft
-					elide: win.kind === "media" ? Text.ElideRight : cap > 0 ? Text.ElideMiddle : Text.ElideNone
-					textFormat: Text.PlainText
-					text: win.labelText
-					tabular: win.hasLevel
-					font.bold: true
-					font.pixelSize: Theme.fontSizeBar
+					Halo {
+						anchors.fill: line
+						source: line
+					}
+
+					Row {
+						id: line
+						anchors.centerIn: parent
+						height: parent.height
+						spacing: 10
+
+						LineIcon {
+							anchors.verticalCenter: parent.verticalCenter
+							name: root.icon
+							color: root.tone
+						}
+
+						Level {
+							anchors.verticalCenter: parent.verticalCenter
+							visible: root.hasLevel
+							height: root.kind === "timer" ? 6 : 4
+							radius: height / 2
+							value: root.kind === "timer" ? Modes.timerFraction : root.value / 100
+							fill: root.tone
+						}
+
+						// Fixed width for numeric levels so 9% -> 10% -> "Muted" never shifts the bar.
+						StyledText {
+							anchors.verticalCenter: parent.verticalCenter
+							readonly property int cap: root.kind === "kill" ? 640 : root.kind === "focus-blocked" ? 360 : root.kind === "media" ? 320 : root.kind === "wallpaper" ? 300 : 0
+							width: root.fixedNumeric ? Math.round(50 * Theme.fontSizeBar / 15) : cap > 0 ? Math.min(implicitWidth, cap) : implicitWidth
+							horizontalAlignment: root.fixedNumeric ? Text.AlignRight : Text.AlignLeft
+							elide: root.kind === "media" ? Text.ElideRight : cap > 0 ? Text.ElideMiddle : Text.ElideNone
+							textFormat: Text.PlainText
+							text: root.labelText
+							tabular: root.hasLevel
+							font.bold: true
+							font.pixelSize: Theme.fontSizeBar
+						}
+					}
 				}
 			}
 		}
@@ -231,46 +246,46 @@ PanelWindow {
 	// that is not ready yet is only filling in its values, not changing.
 	Connections {
 		target: Audio.sink?.audio ?? null
-		function onVolumeChanged() { win.showVolume(); }
-		function onMutedChanged() { win.showVolume(); }
+		function onVolumeChanged() { root.showVolume(); }
+		function onMutedChanged() { root.showVolume(); }
 	}
 
 	Connections {
 		target: Audio.source?.audio ?? null
 		function onMutedChanged() {
 			if (Audio.source?.ready && Audio.source?.audio)
-				win.show("mic", undefined, Audio.source?.audio?.muted ?? false);
+				root.show("mic", undefined, Audio.source?.audio?.muted ?? false);
 		}
 	}
 
 	function showVolume(): void {
 		if (Audio.ready)
-			win.show("volume", Audio.volume, Audio.muted);
+			root.show("volume", Audio.volume, Audio.muted);
 	}
 
 	Connections {
 		target: Audio
 		function onAtLimit(direction) {
 			if (Audio.ready)
-				win.bounce("volume", Audio.volume, Audio.muted, direction);
+				root.bounce("volume", Audio.volume, Audio.muted, direction);
 		}
 		function onMediaTriggered(action, label) {
-			win.mediaAction = action;
-			win.mediaLabel = label;
-			win.show("media");
+			root.mediaAction = action;
+			root.mediaLabel = label;
+			root.show("media");
 		}
 	}
 
 	Connections {
 		target: Theme
-		function onWallpaperSwitched() { win.show("wallpaper"); }
+		function onWallpaperSwitched() { root.show("wallpaper"); }
 	}
 
 	Connections {
 		target: Modes
 		function onTimerMoment() {
-			if (Hypr.fullscreenOn(Panels.screen))
-				win.show("timer");
+			if (Quickshell.screens.some(s => Hypr.fullscreenOn(s)))
+				root.show("timer");
 		}
 	}
 
@@ -278,33 +293,33 @@ PanelWindow {
 		target: Modes
 		function onFocusChanged() {
 			if (Panels.active !== "actions")
-				win.show("focus");
+				root.show("focus");
 		}
 		function onFocusUntilChanged() {
 			if (Modes.focus && Panels.active !== "actions")
-				win.show("focus");
+				root.show("focus");
 		}
 		function onFocusBlocked(label) {
-			win.blockedLabel = label;
-			win.show("focus-blocked");
+			root.blockedLabel = label;
+			root.show("focus-blocked");
 		}
 	}
 
 	Connections {
 		target: Hypr
 		function onKillPrompt(appName) {
-			win.killName = appName;
-			win.show("kill");
+			root.killName = appName;
+			root.show("kill");
 		}
 		function onKillCleared() {
-			if (win.kind === "kill")
-				win.shown = false;
+			if (root.kind === "kill")
+				root.shown = false;
 		}
 	}
 
 	Connections {
 		target: Brightness
-		function onAdjusted() { win.show("brightness", Brightness.percent); }
-		function onAtLimit(direction) { win.bounce("brightness", Brightness.percent, false, direction); }
+		function onAdjusted() { root.show("brightness", Brightness.percent); }
+		function onAtLimit(direction) { root.bounce("brightness", Brightness.percent, false, direction); }
 	}
 }
