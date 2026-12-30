@@ -8,6 +8,11 @@ StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
+Slice=session.slice
+CPUWeight=500
+IOWeight=500
+IOSchedulingClass=best-effort
+IOSchedulingPriority=0
 ExecStartPre=/usr/bin/mkdir -p %S/quickshell %C/quickshell
 ExecStart=/usr/bin/quickshell --no-duplicate
 Environment=MALLOC_CONF=narenas:1,muzzy_decay_ms:0
