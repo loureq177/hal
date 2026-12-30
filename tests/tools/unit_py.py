@@ -1905,8 +1905,8 @@ class TestHal(unittest.TestCase):
     def test_cli_public_contract_help_completions_aliases_and_json_errors(self):
         rc, out, _ = self._run_cli(["--help"])
         self.assertEqual(rc, 0)
-        self.assertIn("Usage: hal [OPTIONS] [COMMAND]", out)
-        self.assertIn("Commands:", out)
+        self.assertIn("Usage: hal [OPTIONS] <COMMAND>", out)
+        self.assertIn("Common:", out)
 
         for argv, expected in (
             (["help", "lock"], "Usage: hal power"),
@@ -1916,7 +1916,7 @@ class TestHal(unittest.TestCase):
             (["help", "audio"], "Aliases: a"),
             (["help", "update"], "Usage: hal update"),
             (["help", "screenshot"], "libexec/hal/screenshot"),
-            (["help", "help"], "Commands:"),
+            (["help", "help"], "Common:"),
         ):
             rc, out, _ = self._run_cli(argv)
             self.assertEqual(rc, 0, argv)
@@ -2306,6 +2306,30 @@ asyncio.run(run())
         self.assertEqual(res["count"], 1)
         self.assertEqual(res["pacnew"], 1)
         self.assertEqual(res["packages"], ["linux 6.12-1 -> 6.12-2"])
+        self.assertNotIn("lines", res)
+
+    def test_bare_hal_prints_grouped_help_and_fmt_renders_clean_tables(self):
+        rc, out, _ = self._run_cli([])
+        self.assertEqual(rc, 0)
+        self.assertIn("Common:", out)
+        self.assertIn("Desktop & Agent Control:", out)
+        from hal import fmt
+
+        rendered = fmt._fmt_generic(
+            {
+                "status": "ok",
+                "dns": {"preset": "cloudflare", "servers": ["1.1.1.1"]},
+                "items": [
+                    {"name": "alpha", "active": True, "ready": False},
+                    {"name": "beta", "active": False, "ready": False},
+                ],
+            },
+            fmt.Style("never"),
+        )
+        self.assertIn("\n\ndns\n", rendered)
+        self.assertIn("\n\nitems (2)\n", rendered)
+        self.assertNotIn("{", rendered)
+        self.assertNotIn("ready", rendered)
 
     def test_op_net_tailscale_status_reads_without_toggling(self):
         seen: list[list[str]] = []
