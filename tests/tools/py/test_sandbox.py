@@ -239,6 +239,14 @@ class TestAgentSandbox(unittest.TestCase):
         self.assertEqual(treble_bands.index(max(treble_bands)), 7)
         self.assertGreater(bass_bands[1], 0.5)
         self.assertGreater(treble_bands[7], 0.5)
+        # Quiet broadband audio (e.g. voice/YouTube) still reaches a lively bar amplitude via AGC.
+        quiet_mix = array.array(
+            "h",
+            (int(2200 * (math.sin(2 * math.pi * 250 * i / sr) + 0.4 * math.sin(2 * math.pi * 3200 * i / sr))) for i in range(n)),
+        )
+        scaled, _ = spec._scale_frame(spec.compute_bands(quiet_mix), 0.25)
+        self.assertGreater(scaled[2], 0.55)
+        self.assertGreater(scaled[6], 0.55)
         # Regression (HAL-347): pw-cat accepts -P/--properties + --raw, never --stream-properties,
         # and main() must surface non-zero pw-cat startup failures instead of exiting 0 silently.
         self.assertIn("--raw", spec.PW_CAT_CMD)
