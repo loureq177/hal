@@ -2936,6 +2936,39 @@ class Hal286RegressionTests(unittest.TestCase):
             da.update_mimeapps_file(p, ["text/plain"], "nvim.desktop")
             self.assertIn("text/plain=nvim.desktop", p.read_text(encoding="utf-8"))
 
+    def test_op_cloud_list_string_and_client_passthrough(self):
+        from hal import ipc, system
+
+        with mock.patch.object(ipc, "run", return_value=subprocess.CompletedProcess([], 0, b"gdrive\nonedrive\n", b"")):
+            res = system.op_cloud("list")
+        self.assertEqual(res["mounts"], ["gdrive", "onedrive"])
+        self.assertEqual(res["output"], "gdrive\nonedrive")
+        with (
+            mock.patch.object(sys.stdin, "isatty", return_value=True),
+            mock.patch.object(sys.stdout, "isatty", return_value=True),
+            mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sp_run,
+        ):
+            res = system.op_cloud("add", "gdrive")
+        self.assertTrue(res["ok"])
+        self.assertEqual(sp_run.call_args.args[0][-2:], ["add", "gdrive"])
+        with (
+            mock.patch.object(sys.stdin, "isatty", return_value=True),
+            mock.patch.object(sys.stdout, "isatty", return_value=True),
+            mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sp_run,
+        ):
+            res = system.op_cloud("client", "gdrive")
+        self.assertEqual(res["action"], "client")
+        self.assertEqual(sp_run.call_args.args[0][-2:], ["client", "gdrive"])
+
+    def test_default_apps_launch_prefers_xdg_default(self):
+        da = load_module("default_apps_launch", LIBEXEC_DIR / "default-apps")
+        with (
+            mock.patch.object(da.shutil, "which", return_value="/usr/bin/gtk-launch"),
+            mock.patch.object(da.os, "execvp") as execvp,
+        ):
+            da.launch_role("browser", "ardia", query_fn=lambda _m: "brave-browser.desktop")
+        execvp.assert_called_once_with("gtk-launch", ["gtk-launch", "brave-browser.desktop"])
+
 
 if __name__ == "__main__":
     unittest.main()

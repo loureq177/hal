@@ -51,7 +51,7 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("debug", (), "hal debug [status|on|off|toggle|log|scan|clear]", "Track or scan shell/system runtime errors"),
     CmdSpec("prefs", ("cfg",), "hal prefs [list|get|set|reset|hidden-apps|hide-app|unhide-app] [ARGS...]", "Quickshell preferences"),
     CmdSpec("weather", (), "hal weather [status|refresh]", "Local weather forecast"),
-    CmdSpec("cloud", (), "hal cloud [list|add|remove] [ARGS...]", "Manage rclone cloud drives"),
+    CmdSpec("cloud", (), "hal cloud [list|add|client|remove] [ARGS...]", "Manage rclone cloud drives"),
     CmdSpec("sys", (), "hal sys [info|battery|updates|reload] [TARGET]", "System info, updates & reloads"),
     CmdSpec("reload", ("r",), "hal reload [quickshell|hyprland|all]", "Reload Quickshell, Hyprland, or both"),
     CmdSpec("power", (), "hal power [status|cancel|lock|screensaver|suspend|logout|reboot|poweroff] [--confirm] [--when-done] [--no-lock]", "Session, deferred power & sleep blockers"),
