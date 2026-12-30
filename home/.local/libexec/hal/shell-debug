@@ -106,7 +106,7 @@ QS_CONFIG_LOADED_RE = re.compile(r"\bINFO:\s+Configuration Loaded\b")
 HYPR_LUA_LOC_RE = re.compile(r"([A-Za-z0-9_./-]+\.lua:\d+)")
 
 SYSTEMD_SKIP_UNITS = {"quickshell.service", UNIT_NAME, "dbus-broker.service", "gnome-keyring-daemon.service"}
-SYSTEMD_SKIP_TOKENS = ("docker", "postgres", "podman", "containerd", "kaneo_")
+SYSTEMD_SKIP_TOKENS = ("docker", "postgres", "podman", "libpod", "conmon", "containerd", "crio", "kaneo_")
 INTERACTIVE_TERMINAL_SCOPE_RE = re.compile(
     r"^(?:app-(?:[\w.-]+[.-])?(?:ghostty|kitty|alacritty|foot|wezterm)(?:[-@].*)?|vte-spawn-.*)\.scope$"
 )

@@ -346,6 +346,17 @@ class TestShellDebug(unittest.TestCase):
         self.assertIsNotNone(self._journal_ev("fatal renderer error", unit="app-com.mitchellh.ghostty.service", prio="3"))
         self.assertIsNotNone(self._journal_ev("fatal sandbox crash", unit="app-firefox-1234.scope", prio="3"))
 
+    def test_systemd_filters_podman_and_container_scopes(self):
+        for scope in (
+            "libpod-conmon-6e3f0d9a8b7c4f21a0b1c2d3e4f5a6b7.scope",
+            "libpod-6e3f0d9a8b7c4f21a0b1c2d3e4f5a6b7.scope",
+            "crio-6e3f0d9a8b7c4f21a0b1c2d3e4f5a6b7.scope",
+        ):
+            self.assertIsNone(
+                self._journal_ev("container stderr error line", unit=scope, ident="conmon", prio="3")
+            )
+        self.assertIsNotNone(self._journal_ev("real service failure", unit="my-app.service", prio="3"))
+
     def _make_fake_waiter(self):
         import threading
 

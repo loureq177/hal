@@ -91,7 +91,7 @@ Singleton {
 	readonly property ListModel history: ListModel {}
 	readonly property ListModel toasts: ListModel {}
 	readonly property int historyLimit: 100
-	readonly property int maxToasts: 4
+	readonly property int maxToasts: 3
 	readonly property int toastTimeoutMs: 8000
 	// Generic multi-tab browsers: never suppress background-tab alerts just because the browser is focused.
 	readonly property var multiTabBrowsers: ["ardia", "chromium", "google-chrome", "firefox", "zen", "zen-browser", "brave", "brave-browser"]
