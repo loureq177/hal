@@ -40,6 +40,13 @@ ShellRoot {
 			if (shown)
 				screen = Panels.screen;
 		}
+		Connections {
+			target: Panels
+			function onOpened() {
+				if (drawerWindow.shown)
+					drawerWindow.screen = Panels.screen;
+			}
+		}
 
 		Item {
 			width: drawerWindow.fullWidth
