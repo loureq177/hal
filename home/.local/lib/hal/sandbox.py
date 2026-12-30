@@ -331,7 +331,6 @@ def _seed_configs(repo: Path, paths: SandboxPaths, wallpaper: str, theme: str | 
     _link_dir_entries(repo_cfg / "hypr", paths.config / "hypr", skip={"local.lua", "settings.lua", "displays.lua"})
     (paths.config / "hypr/settings.lua").write_text('return { ["misc:disable_watchdog_warning"] = true }\n', encoding="utf-8")
     _link_dir_entries(repo_cfg / "quickshell", paths.config / "quickshell", skip={"prefs.json", "ui.json"})
-    shutil.copy2(repo_cfg / "quickshell/ui.json", paths.config / "quickshell/ui.json")
     (paths.config / "quickshell/prefs.json").write_text('{"barPosition": "top"}\n', encoding="utf-8")
     shutil.copytree(repo_cfg / "ui", paths.config / "ui")
 
@@ -341,10 +340,13 @@ def _seed_configs(repo: Path, paths: SandboxPaths, wallpaper: str, theme: str | 
     base_env = _base_env(paths)
     if (apply_apps := repo_home / ".local/libexec/hal/apply-apps").is_file():
         subprocess.run([str(apply_apps)], env=base_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    if theme and (apply_ui := repo_home / ".local/libexec/hal/apply-ui").is_file():
-        res = subprocess.run([str(apply_ui), f"--set=theme.name={theme}", "--no-reload"], env=base_env, capture_output=True, text=True, check=False)
+    if (apply_ui := repo_home / ".local/libexec/hal/apply-ui").is_file():
+        argv = [str(apply_ui), "--no-reload"]
+        if theme:
+            argv.insert(1, f"--set=theme.name={theme}")
+        res = subprocess.run(argv, env=base_env, capture_output=True, text=True, check=False)
         if res.returncode != 0:
-            raise HalError(f"failed to apply sandbox theme '{theme}': {(res.stderr or res.stdout or '').strip() or f'exit {res.returncode}'}")
+            raise HalError(f"failed to apply sandbox theme '{theme or 'default'}': {(res.stderr or res.stdout or '').strip() or f'exit {res.returncode}'}")
 
     _seed_wallpaper(paths, wallpaper)
 
