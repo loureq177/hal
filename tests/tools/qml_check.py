@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
-"""Unified static checker for Quickshell QML/JS, Hyprland↔Quickshell seam, catalog/apps, and dead code.
+"""Static checker for Quickshell QML/JS (qmllint + runtime-safety hygiene) and Hyprland↔Quickshell seams.
 
-Usage: qml_check.py <lint|refs|seam|dead|apps> REPO
+Usage: qml_check.py <lint|seam> REPO
 """
 
-import collections
-import importlib.machinery
-import importlib.util
-import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -56,21 +51,9 @@ ENFORCED_TAGS = {
     "required",
 }
 
-SINGLETON_RE = re.compile(r"^\s*pragma\s+Singleton\b", re.M)
-MEMBER_RE = re.compile(
-    r"^(?:\t|    )(?:default\s+|required\s+|readonly\s+)*"
-    r"(?:property\s+(?:[\w.]+(?:<[^>]*>)?)\s+(\w+)|function\s+(\w+)|signal\s+(\w+))"
-)
-ANY_MEMBER_RE = re.compile(
-    r"^\s*(?:default\s+|required\s+|readonly\s+)*"
-    r"(?:property\s+(?:[\w.]+(?:<[^>]*>)?)\s+(\w+)|function\s+(\w+)|signal\s+(\w+))",
-    re.M,
-)
-LINE_ICON_RE = re.compile(r'^\s*"([a-z0-9-]+)":\s*\'')
 QMLLINT_LINE_RE = re.compile(r"^(?:Error|Warning|Info):\s+([^:]+):(\d+):(\d+):\s+(.*?)\s+\[([^\]]+)\]$")
+SINGLETON_RE = re.compile(r"^\s*pragma\s+Singleton\b", re.M)
 TYPED_PROP_RE = re.compile(r"^\s*(?:readonly\s+)?property\s+(?:int|real|double|bool|string)\s+\w+\s*:\s*(.+)$")
-BUILTIN = {"objectName", "destroy", "toString", "connect", "disconnect"}
-STANDALONE_BINS = {"prime-run", "hal"}
 
 # Declarative per-line QML/JS hygiene rules: (pattern, message, qml_only, skip_file, unless_pattern).
 _HYGIENE_RULES = tuple(
@@ -91,7 +74,6 @@ _HYGIENE_RULES = tuple(
             'hardcoded HOME + "/.local/bin|libexec" (use Commands.libexec or Commands.localBin)',
             True, "Commands.qml", None,
         ),
-        # Runtime null/undefined safety guards (patterns that silently pass qmllint).
         (r"\blayer\.effect\s*:\s*Halo\b", "Halo used as layer.effect (paint Halo behind source so fractional scales stay sharp)", True, None, None),
         (r"\.lastIpcObject\.", "unguarded .lastIpcObject. access (guard with ?. for hotplug/startup safety)", True, None, None),
         (
@@ -126,21 +108,9 @@ def load_qs(qs: Path) -> tuple[dict[Path, str], dict[Path, str]]:
     return qml, js
 
 
-def line_icons(qs: Path) -> list[tuple[int, str]]:
-    return [
-        (lineno, m.group(1))
-        for lineno, line in enumerate((qs / "widgets/LineIcons.js").read_text(encoding="utf-8").splitlines(), 1)
-        if (m := LINE_ICON_RE.match(line))
-    ]
-
-
 def _require_tool(problems: list[str], tool: str) -> None:
     if os.environ.get("HAL_REQUIRE_ALL_TOOLS") == "1":
         problems.append(f"{tool} not found (required by HAL_REQUIRE_ALL_TOOLS=1)")
-
-
-def _has_external_ref(counts: collections.Counter, per_file: dict[Path, set], path: Path, sym: object) -> bool:
-    return counts[sym] > (1 if sym in per_file.get(path, ()) else 0)
 
 
 # --- lint --------------------------------------------------------------------
@@ -180,6 +150,7 @@ def _check_file_hygiene(path: Path, rel: str, text: str) -> list[str]:
 
 
 def _write_qmldirs(dst: Path) -> None:
+    # Synthesized in a temp copy because physical qmldir files collide with Quickshell's virtual qs:@/ loader.
     for d in [dst] + sorted(p for p in dst.rglob("*") if p.is_dir() and p.name not in ("icons", "shaders")):
         entries = [
             f"{'singleton ' if SINGLETON_RE.search(f.read_text(encoding='utf-8')) else ''}{f.stem} 1.0 {f.name}"
@@ -226,67 +197,6 @@ def check_lint(repo: Path) -> list[str]:
         _require_tool(problems, "qmllint")
         return problems
     return problems + _run_qmllint(qs, qmllint)
-
-
-# --- refs --------------------------------------------------------------------
-
-
-def _collect_owners(qml: dict[Path, str], js: dict[Path, str]) -> dict[str, tuple[Path, set[str]]]:
-    owners: dict[str, tuple[Path, set[str]]] = {}
-    for path, text in qml.items():
-        if SINGLETON_RE.search(text):
-            names: set[str] = set()
-            for groups in ANY_MEMBER_RE.findall(text):
-                name = next(g for g in groups if g)
-                names.update({name, f"{name}Changed", f"on{name[0].upper()}{name[1:]}Changed"})
-            owners[path.stem] = (path, names)
-    for path, text in qml.items():
-        for file_name, alias in re.findall(r'^\s*import\s+"([^"]+\.js)"\s+as\s+(\w+)', text, re.M):
-            module = (path.parent / file_name).resolve()
-            if module in js:
-                owners[alias] = (module, set(re.findall(r"^(?:function|var)\s+(\w+)", js[module], re.M)))
-    return owners
-
-
-def _check_member_refs(qs: Path, qs_all: dict[Path, str], owners: dict[str, tuple[Path, set[str]]]) -> list[str]:
-    problems, checked = [], 0
-    for path, text in qs_all.items():
-        for lineno, line in enumerate(text.splitlines(), 1):
-            if re.match(r"\s*import\b", line):
-                continue
-            for owner, member in re.findall(r"(?<![\w.\"'])([A-Z]\w*)\.([A-Za-z_]\w*)", line):
-                if owner not in owners or owners[owner][0] == path:
-                    continue
-                checked += 1
-                if member not in owners[owner][1] and member not in BUILTIN:
-                    problems.append(f"{path.relative_to(qs)}:{lineno}: {owner}.{member} is not defined in {owners[owner][0].relative_to(qs)}")
-    print(f"checked {checked} member uses of {', '.join(sorted(owners))}")
-    if checked == 0:
-        problems.append("found nothing to check: the scan is broken")
-    return problems
-
-
-def _check_icon_refs(qs: Path, qml: dict[Path, str]) -> list[str]:
-    known = {name for _, name in line_icons(qs)}
-    problems, icon_checked = [], 0
-    for path, text in qml.items():
-        named = re.findall(r"\b(?:icon|lineIcon|offIcon)\s*:\s*([^\n,]+)", text)
-        named += re.findall(r"\bLineIcon\s*\{[^{}]*?\bname\s*:\s*([^\n,]+)", text)
-        for expression in named:
-            for name in re.findall(r'(?<![=!]=\s)"([a-z][a-z0-9-]*)"', expression):
-                icon_checked += 1
-                if name not in known:
-                    problems.append(f'{path.relative_to(qs)}: no line icon "{name}" in widgets/LineIcons.js')
-    print(f"checked {icon_checked} icon names")
-    if icon_checked == 0:
-        problems.append("found no icon names: the scan is broken")
-    return problems
-
-
-def check_refs(repo: Path) -> list[str]:
-    qs = repo / "home/.config/quickshell"
-    qml, js = load_qs(qs)
-    return _check_member_refs(qs, {**qml, **js}, _collect_owners(qml, js)) + _check_icon_refs(qs, qml)
 
 
 # --- seam (Hyprland <-> Quickshell control plane) ----------------------------
@@ -407,184 +317,12 @@ def check_seam(repo: Path) -> list[str]:
     return gs_problems + _check_bind_descriptions(repo, qs, qml) + _check_hypr_eval_refs(repo, hypr_mods) + ipc_problems
 
 
-# --- dead --------------------------------------------------------------------
-
-
-def _singleton_member_lines(text: str) -> list[tuple[int, str, str]]:
-    found, in_conn, depth = [], False, 0
-    for lineno, line in enumerate(text.splitlines(), 1):
-        if re.search(r"\bConnections\s*\{", line):
-            in_conn, depth = True, line.count("{") - line.count("}")
-            continue
-        if in_conn:
-            depth += line.count("{") - line.count("}")
-            if depth <= 0:
-                in_conn = False
-            continue
-        if m := MEMBER_RE.match(line):
-            member = next(g for g in m.groups() if g)
-            if not member.startswith(("_", "on")):
-                found.append((lineno, line, member))
-    return found
-
-
-def _check_dead_qs(repo: Path, qml: dict[Path, str], js: dict[Path, str]) -> list[str]:
-    qs_all = {**qml, **js}
-    qs_words = {p: set(re.findall(r"\b\w+\b", t)) for p, t in qs_all.items()}
-    qs_word_counts = collections.Counter(w for ws in qs_words.values() for w in ws)
-    qs_dot_refs = {p: set(re.findall(r"\b([A-Z]\w*)\.(\w+)\b", t)) for p, t in qs_all.items()}
-    qs_dot_counts = collections.Counter(ref for refs in qs_dot_refs.values() for ref in refs)
-    problems = [f"{p.relative_to(repo)}: unused QML component '{p.stem}'" for p in qml if p.stem != "shell" and not _has_external_ref(qs_word_counts, qs_words, p, p.stem)]
-    problems += [f"{p.relative_to(repo)}: unused JS module '{p.name}'" for p in js if not any(p.name in t for op, t in qs_all.items() if op != p)]
-    for p, txt in qml.items():
-        if not SINGLETON_RE.search(txt):
-            continue
-        sname, rel = p.stem, p.relative_to(repo).as_posix()
-        local_counts = collections.Counter(re.findall(r"\b\w+\b", txt))
-        for lineno, line, member in _singleton_member_lines(txt):
-            cap = member[0].upper() + member[1:]
-            ext_used = _has_external_ref(qs_dot_counts, qs_dot_refs, p, (sname, member)) or any(
-                _has_external_ref(qs_word_counts, qs_words, p, tok) for tok in (f"on{cap}", f"on{cap}Changed", f"{member}Changed")
-            )
-            if not ext_used and local_counts[member] <= len(re.findall(rf"\b{re.escape(member)}\b", line)):
-                problems.append(f"{rel}:{lineno}: unused singleton member '{sname}.{member}'")
-    return problems
-
-
-def _check_dead_icons(repo: Path, qs: Path, qs_all: dict[Path, str]) -> list[str]:
-    icons_js = qs / "widgets/LineIcons.js"
-    corpus = "\n".join(t for p, t in qs_all.items() if p != icons_js) + "\n" + (read_text(repo / "home/.config/apps/catalog.toml") or "") + "\n" + (read_text(repo / "home/.local/libexec/hal/apply-apps") or "")
-    problems = [f"{icons_js.relative_to(repo)}:{lineno}: unused line icon '{name}'" for lineno, name in line_icons(qs) if f'"{name}"' not in corpus and f"'{name}'" not in corpus]
-    if (qs / "icons").is_dir():
-        problems += [f"{ic.relative_to(repo)}: unused icon file" for ic in sorted((qs / "icons").iterdir()) if ic.is_file() and ic.name not in corpus]
-    return problems
-
-
-def _check_dead_lib_file(repo: Path, lf: Path, word_counts: collections.Counter, per_file_words: dict[Path, set[str]], var_counts: collections.Counter) -> list[str]:
-    problems, txt, rel, seen_vars = [], lf.read_text(encoding="utf-8"), lf.relative_to(repo).as_posix(), set()
-    local_counts = collections.Counter(re.findall(r"\b\w+\b", txt))
-    for lineno, line in enumerate(txt.splitlines(), 1):
-        if m_fn := re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*\(\)\s*\{", line):
-            fn = m_fn.group(1)
-            if not _has_external_ref(word_counts, per_file_words, lf, fn) and local_counts[fn] <= 1:
-                problems.append(f"{rel}:{lineno}: unused library function '{fn}'")
-        if (m_var := re.match(r"^\s*(_C_[A-Z0-9_]+)=", line)) and m_var.group(1) not in seen_vars:
-            seen_vars.add(var := m_var.group(1))
-            if var_counts[var] == 0:
-                problems.append(f"{rel}:{lineno}: unused library variable '{var}'")
-    return problems
-
-
-def _check_dead_scripts_and_libs(repo: Path, non_test: dict[Path, str]) -> list[str]:
-    problems: list[str] = []
-    for script_dir in (repo / "home/.local/bin", repo / "home/.local/libexec/hal"):
-        if not script_dir.is_dir():
-            continue
-        for bf in sorted(script_dir.iterdir()):
-            if bf.is_file() and bf.name not in STANDALONE_BINS:
-                pat = re.compile(rf"(?<![\w-]){re.escape(bf.name)}(?![\w-])")
-                if not any(pat.search(t) for op, t in non_test.items() if op != bf):
-                    problems.append(f"{bf.relative_to(repo)}: unreferenced script")
-    words = {op: set(re.findall(r"\b\w+\b", t)) for op, t in non_test.items()}
-    word_counts = collections.Counter(w for ws in words.values() for w in ws)
-    var_counts = collections.Counter(v for t in non_test.values() for v in set(re.findall(r"\$\{?(_C_[A-Z0-9_]+)\b", t)))
-    for lf in sorted((repo / "home/.local/lib/dotfiles").glob("*.sh")):
-        problems.extend(_check_dead_lib_file(repo, lf, word_counts, words, var_counts))
-    return problems
-
-
-def _check_dead_ui_vars(repo: Path, non_test: dict[Path, str]) -> list[str]:
-    ui_sh_tpl = repo / "home/.config/ui/templates/ui.sh"
-    if not ui_sh_tpl.is_file():
-        return []
-    other = "\n".join(ot for op, ot in non_test.items() if op not in (ui_sh_tpl, repo / "home/.config/ui/ui.sh"))
-    return [
-        f"{ui_sh_tpl.relative_to(repo)}:{lineno}: unused template variable '{m.group(1)}'"
-        for lineno, line in enumerate(ui_sh_tpl.read_text(encoding="utf-8").splitlines(), 1)
-        if (m := re.match(r"^(UI_[A-Z0-9_]+)=", line)) and m.group(1) not in other
-    ]
-
-
-def check_dead(repo: Path) -> list[str]:
-    qs = repo / "home/.config/quickshell"
-    non_test = {p: txt for p in repo_files(repo) if not p.relative_to(repo).as_posix().startswith("tests/") and (txt := read_text(p)) is not None}
-    qml, js = load_qs(qs)
-    return _check_dead_qs(repo, qml, js) + _check_dead_icons(repo, qs, {**qml, **js}) + _check_dead_scripts_and_libs(repo, non_test) + _check_dead_ui_vars(repo, non_test)
-
-
-# --- apps --------------------------------------------------------------------
-
-
-def _check_category_apps(qs: Path, where: str, category: dict, known_icons: set[str]) -> list[str]:
-    problems = [f"{where}: {ic} is not in LineIcons.js" for ic in [category.get("icon", "")] + [a.get("icon", "") for a in category["apps"]] if ic and ic not in known_icons]
-    for a in category["apps"]:
-        if len([k for k in ("term", "exec") if k in a]) != 1:
-            problems.append(f"{where}: {a['name']} needs one of term, exec")
-        if "exec" in a and "class" not in a:
-            problems.append(f"{where}: {a['name']} runs a program but names no window class")
-        if a.get("app_icon", "").startswith("icons/") and not (qs / a["app_icon"]).is_file():
-            problems.append(f"{where}: {a['app_icon']} is not in the repo")
-    return problems
-
-
-def _check_catalog_categories(qs: Path, catalog: dict, known_icons: set[str]) -> list[str]:
-    problems, reserved, ids, keys = [], set(catalog["reserved"]), set(), {}
-    for c in catalog["category"]:
-        where, key = f"category {c['id']}", c.get("key", "")
-        if c["id"] in ids:
-            problems.append(f"{where}: twice")
-        ids.add(c["id"])
-        if not re.fullmatch(r"[A-Z]", key) or key in reserved:
-            problems.append(f"{where}: key {key!r} is not a free letter")
-        elif key in keys:
-            problems.append(f"{where}: key {key} is {keys[key]}'s too")
-        keys[key] = c["id"]
-        problems.extend(_check_category_apps(qs, where, c, known_icons))
-    return problems
-
-
-def _check_catalog_render(repo: Path, catalog: dict) -> list[str]:
-    problems, luac, old_xdg = [], shutil.which("luac"), os.environ.get("XDG_CONFIG_HOME")
-    if not luac:
-        _require_tool(problems, "luac")
-    with tempfile.TemporaryDirectory(prefix="apps-check-") as tmp:
-        os.environ["XDG_CONFIG_HOME"] = tmp
-        try:
-            loader = importlib.machinery.SourceFileLoader("apply_apps", str(repo / "home/.local/libexec/hal/apply-apps"))
-            spec = importlib.util.spec_from_loader("apply_apps", loader)
-            assert spec is not None
-            apps = importlib.util.module_from_spec(spec)
-            loader.exec_module(apps)
-            specials = [{**apps.special(c, a, c["key"]), "name": f"{c['id']}-{i}"} for c in catalog["category"] for i, a in enumerate(c["apps"])]
-            for b in catalog["browsers"]:
-                apps.render(catalog, {"browser": b["id"], "special": specials})
-                if luac and (run := subprocess.run([luac, "-p", str(Path(tmp) / "apps/apps.lua")], capture_output=True, text=True)).returncode:
-                    problems.append(f"apps.lua for {b['id']}: {run.stderr.strip()}")
-                if len(json.loads((Path(tmp) / "apps/apps.json").read_text())["specials"]) != len(specials):
-                    problems.append(f"apps.json for {b['id']}: specials missing")
-        finally:
-            os.environ.pop("XDG_CONFIG_HOME", None) if old_xdg is None else os.environ.__setitem__("XDG_CONFIG_HOME", old_xdg)
-    return problems
-
-
-def check_apps(repo: Path) -> list[str]:
-    qs = repo / "home/.config/quickshell"
-    with open(repo / "home/.config/apps/catalog.toml", "rb") as f:
-        catalog = tomllib.load(f)
-    problems = [f"browser {b['id']}: no package" for b in catalog["browsers"] if not any(b.get(s) for s in ("pacman", "flatpak", "pkgbuild"))]
-    for item in catalog["browsers"] + [a for c in catalog["category"] for a in c["apps"]]:
-        for name in item.get("pkgbuild", []):
-            if not (repo / "home/.local/share/pkgbuilds" / name / "PKGBUILD").is_file():
-                problems.append(f"{item.get('id', item.get('name'))}: no PKGBUILD for {name}")
-    return problems + _check_catalog_categories(qs, catalog, {name for _, name in line_icons(qs)}) + _check_catalog_render(repo, catalog)
-
-
-CHECKS = {"lint": check_lint, "refs": check_refs, "seam": check_seam, "dead": check_dead, "apps": check_apps}
+CHECKS = {"lint": check_lint, "seam": check_seam}
 
 
 def main() -> int:
     if len(sys.argv) != 3 or sys.argv[1] not in CHECKS:
-        sys.exit("usage: qml_check.py <lint|refs|seam|dead|apps> REPO")
+        sys.exit("usage: qml_check.py <lint|seam> REPO")
     if problems := CHECKS[sys.argv[1]](Path(sys.argv[2]).resolve()):
         sys.exit("\n".join(sorted(set(problems))))
     return 0

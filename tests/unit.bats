@@ -110,7 +110,7 @@ stub_slurp() {
 }
 
 @test "python tools and libraries pass unit tests" {
-    run python3 -B -m unittest "$BATS_TEST_DIRNAME/tools/unit_py.py"
+    run python3 -B -m unittest discover -s "$BATS_TEST_DIRNAME/tools/py" -p 'test_*.py'
     assert_status 0
 }
 

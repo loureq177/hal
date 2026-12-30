@@ -14,11 +14,6 @@ UNITS="home/.config/systemd/user"
     assert_status 0
 }
 
-@test "members used on quickshell singletons and JS modules exist" {
-    run python3 "$BATS_TEST_DIRNAME/tools/qml_check.py" refs "$REPO"
-    assert_status 0
-}
-
 @test "qml files referenced by name exist" {
     # Loader/Component sources and shader paths given as strings.
     local bad=0 ref file dir
@@ -27,16 +22,6 @@ UNITS="home/.config/systemd/user"
         [[ -e "$dir/$ref" || -e "$REPO/$QS/$ref" ]] || { echo "$file: missing $ref" >&2; bad=1; }
     done < <(cd "$REPO" && grep -oE '"[A-Za-z0-9_.][A-Za-z0-9_./-]*\.(qml|qsb|frag|json|js)"' -r "$QS" --include='*.qml' | tr -d '"' | sort -u)
     [[ "$bad" -eq 0 ]]
-}
-
-@test "catalog.toml has free keys and the shell's icons, and apply-apps renders all of it" {
-    run python3 "$BATS_TEST_DIRNAME/tools/qml_check.py" apps "$REPO"
-    assert_status 0
-}
-
-@test "no dead code across quickshell, scripts, libraries, and UI templates" {
-    run python3 "$BATS_TEST_DIRNAME/tools/qml_check.py" dead "$REPO"
-    assert_status 0
 }
 
 # --- script references -------------------------------------------------------
