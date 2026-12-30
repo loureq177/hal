@@ -47,10 +47,10 @@ ShellRoot {
 			width: drawerWindow.fullWidth
 			height: drawerWindow.fullHeight
 
-			ActionsDrawer { id: actions }
-			NotificationCenter { id: notifications }
-			WeatherView { id: weather }
-			AgentsView { id: agents }
+			ActionsDrawer { id: actions; hostReady: drawerWindow.surfaceReady }
+			NotificationCenter { id: notifications; hostReady: drawerWindow.surfaceReady }
+			WeatherView { id: weather; hostReady: drawerWindow.surfaceReady }
+			AgentsView { id: agents; hostReady: drawerWindow.surfaceReady }
 		}
 	}
 

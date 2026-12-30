@@ -11,6 +11,7 @@ FocusScope {
 	// The body's height; the card stops growing at maxHeight, at 680 px unless tall.
 	property int contentHeight: maxHeight
 	property bool tall: false
+	property bool hostReady: true
 	readonly property int maxHeight: Math.min(tall ? height : 680, height - Theme.panelTop - Theme.panelMargin)
 	readonly property bool shown: Panels.active === name
 	// 0 off screen, 1 in place.
@@ -32,18 +33,30 @@ FocusScope {
 	visible: progress > 0
 	enabled: shown
 
+	function startSlide(): void {
+		anim.stop();
+		anim.to = shown ? 1 : 0;
+		anim.duration = handoff ? Theme.animFast : Theme.animNormal;
+		anim.easing.type = shown ? Easing.BezierSpline : handoff ? Easing.OutCubic : Easing.InCubic;
+		anim.start();
+	}
+
+	onHostReadyChanged: {
+		if (hostReady && shown)
+			startSlide();
+	}
+
 	onShownChanged: {
 		anim.stop();
 		if (shown) {
 			handoff = false;
 			forceActiveFocus();
+			if (!hostReady)
+				return;
 		} else {
 			handoff = Panels.active !== "" && Panels.drawers.includes(Panels.active);
 		}
-		anim.to = shown ? 1 : 0;
-		anim.duration = handoff ? Theme.animFast : Theme.animNormal;
-		anim.easing.type = shown ? Easing.BezierSpline : handoff ? Easing.OutCubic : Easing.InCubic;
-		anim.start();
+		startSlide();
 	}
 
 	Connections {
