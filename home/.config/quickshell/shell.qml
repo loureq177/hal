@@ -67,14 +67,11 @@ ShellRoot {
 	Osd {}
 
 	WhichKey {
-		readonly property var activeSource: record.active ? record
-			: Panels.active === "launcher" ? launcher
-			: Panels.active === "actions" ? actions
-			: Panels.active === "notifications" ? notifications
-			: Panels.active === "weather" ? weather
-			: Panels.active === "look" ? look
-			: Panels.active === "power" ? power
-			: null
+		readonly property var panelSources: ({
+			launcher: launcher, actions: actions, notifications: notifications,
+			weather: weather, look: look, power: power
+		})
+		readonly property var activeSource: record.active ? record : (panelSources[Panels.active] ?? null)
 		panelHints: activeSource ? activeSource.hints : []
 		panelTitle: activeSource ? activeSource.hintsTitle : ""
 	}

@@ -11,19 +11,12 @@ LauncherPane {
 
 	readonly property string q: query.trim()
 	readonly property bool showRail: q === "" && railItems.length > 0
-	readonly property var currentRow: !layout.railFocused ? (list.items[list.currentIndex] ?? null) : null
 
 	icon: "keyboard"
 	placeholder: "Search shortcuts…"
 	grid: showRail
 	canGoBack: q !== "" || layout.focusPane === "list" || Panels.returnTo !== null
 	preferredHeight: showRail ? Theme.listHeight : Math.min(Theme.listHeight, list.preferredHeight + layout.footerHeight)
-	hintsTitle: "Shortcuts"
-	hints: !pane.visible ? []
-		: layout.railFocused ? [["→ / ↵", "View shortcuts"], ["↑↓", "Categories"]]
-		: (currentRow?.runnable ? [["↵", "Run"]] : []).concat(
-			pane.showRail ? [["← / Esc", "Categories"], ["↑↓", "Scroll"]]
-			: [["↑↓", "Browse matches"], ["Esc", "Clear search"]])
 
 	readonly property var categoryIcons: ({
 		"Apps & Launcher": "search",

@@ -3,9 +3,11 @@ import "../widgets"
 import Quickshell
 import Quickshell.Wayland
 import QtQuick
+import QtQuick.Layouts
 
-// Bottom-left contextual shortcut card: shows live [key, label] pairs for the
-// active shell panel, and bare Super + ... desktop chords while Super is held.
+// Bottom-left contextual shortcut card: shows calm [key, label] hints for the
+// active shell panel (after a brief delay so quick actions never flash), and
+// category-grouped Super + ... desktop chords while Super is held.
 PanelWindow {
 	id: win
 
@@ -13,6 +15,7 @@ PanelWindow {
 	property string panelTitle: ""
 	readonly property bool inPanel: Panels.active !== "" || Panels.recordOverlayActive
 	readonly property bool barBottom: Prefs.values.barPosition === "bottom"
+	readonly property string excludedDesktopBind: "Apps & Launcher: Shortcuts"
 
 	// Active desktop modifier list in Keybinds.modifiers order (SUPER, CTRL, ALT, SHIFT).
 	readonly property var activeMods: {
@@ -26,21 +29,21 @@ PanelWindow {
 		return mods;
 	}
 
-	readonly property string extraModsMeta: {
-		var extras = ["Shift", "Ctrl", "Alt"].filter(m =>
-			Keybinds.entries.some(e => (e.chord || "").startsWith("SUPER + " + m.toUpperCase() + " + "))
-		).map(m => "+" + m);
-		return extras.concat(["/ all"]).join(" · ");
-	}
+	readonly property string extraModsMeta: ["Shift", "Ctrl", "Alt"].filter(m =>
+		Keybinds.entries.some(e => (e.chord || "").startsWith("SUPER + " + m.toUpperCase() + " + "))
+	).map(m => "+" + m).join(" · ")
 
-	// Live SUPER (+ held modifiers) chords derived dynamically from Hyprland's binds.
-	readonly property var desktopHints: {
+	// Live SUPER (+ held modifiers) chords grouped by category from Hyprland's binds.
+	readonly property var desktopGroups: {
 		if (!Keybinds.loaded)
 			return [];
 		var prefix = activeMods.join(" + ") + " + ";
 		var keyMap = { "H J K L / ← ↓ ↑ →": "HJKL", "SPACE": "Space", "ENTER": "↵", "ESC": "Esc", "TAB": "Tab" };
-		var out = [];
+		var byCategory = {};
+		var order = [];
 		for (const e of Keybinds.entries) {
+			if (e.id === excludedDesktopBind)
+				continue;
 			var c = e.chord || "";
 			if (!c.startsWith(prefix))
 				continue;
@@ -52,51 +55,115 @@ PanelWindow {
 				.replace(/^Focus previous /, "Prev ")
 				.replace(/notification center$/i, "Notifications")
 				.replace(/latest notification$/i, "notification");
-			out.push([keyMap[rest] ?? rest, act.charAt(0).toUpperCase() + act.slice(1)]);
+			var cat = e.category || "Shortcuts";
+			if (!byCategory[cat]) {
+				byCategory[cat] = { title: cat, rows: [] };
+				order.push(byCategory[cat]);
+			}
+			byCategory[cat].rows.push([keyMap[rest] ?? rest, act.charAt(0).toUpperCase() + act.slice(1)]);
 		}
-		return out;
+		return order;
 	}
 
-	readonly property var liveItems: inPanel ? panelHints : desktopHints
-	readonly property bool shown: !Panels.locked && liveItems.length > 0 && (inPanel
-		? (Panels.whichKeyHeld || Panels.whichKeyOverride === 1 || (Panels.whichKeyOverride === 0 && Prefs.values.shortcutHints))
-		: Panels.whichKeyHeld)
+	readonly property var liveGroups: inPanel
+		? (panelHints && panelHints.length > 0 ? [{ title: "", rows: panelHints }] : [])
+		: desktopGroups
+
+	// Delay passive panel hints briefly so quick muscle-memory panel use never flashes the corner card.
+	property bool panelReady: false
+	readonly property bool wantPanelAuto: !Panels.locked && inPanel && Prefs.values.shortcutHints && liveGroups.length > 0
+	readonly property bool shown: !Panels.locked && liveGroups.length > 0 && (Panels.whichKeyHeld || panelReady)
+
 	readonly property var liveSnapshot: ({
-		items: liveItems,
+		groups: liveGroups,
 		title: inPanel ? (panelTitle || "Shortcuts") : activeMods.map(m => m.charAt(0) + m.slice(1).toLowerCase()).join(" + ") + " +",
-		meta: inPanel ? "Super+/" : (activeMods.length > 1 ? "/ all" : extraModsMeta)
+		meta: inPanel || activeMods.length > 1 ? "" : extraModsMeta,
+		inPanel: inPanel
 	})
 
-	// Latch displayed contents while shown so slide-out never flashes an empty card.
-	property var shownItems: []
+	// Latch displayed contents while shown so fade-out never flashes an empty card.
+	property var shownGroups: []
 	property string shownTitle: ""
 	property string shownMeta: ""
+	property bool shownInPanel: false
 	property real progress: 0
 	readonly property bool open: !Panels.locked && (shown || progress > 0)
 	readonly property bool covered: Hypr.fullscreenOn(Panels.screen)
 	readonly property int bottomOffset: win.barBottom ? Theme.panelTop : Theme.panelMargin
-	readonly property int shadowPad: 32
-	// Match Drawer.qml's overshoot so the exit curve clears the screen edge cleanly.
-	readonly property real offscreen: (card.width + Theme.panelMargin) * 1.6
+	readonly property int shadowPad: 24
+	readonly property var shownColumns: balanceGroups(shownGroups)
+	readonly property int rowFontSize: Theme.fontSizeSmall
+	readonly property int keyFontSize: Theme.fontSizeTiny
+	readonly property int headerFontSize: Theme.fontSizeTiny
+
+	function balanceGroups(groups: var): var {
+		if (!groups || groups.length === 0)
+			return [];
+		if (groups.length === 1)
+			return [groups];
+		var indexed = groups.map((g, i) => ({ group: g, index: i, weight: g.rows.length + 2.4 }));
+		indexed.sort((a, b) => b.weight - a.weight || a.index - b.index);
+		var cols = [[], []];
+		var heights = [0, 0];
+		for (const item of indexed) {
+			var target = heights[0] <= heights[1] ? 0 : 1;
+			cols[target].push(item);
+			heights[target] += item.weight;
+		}
+		cols.forEach(c => c.sort((a, b) => a.index - b.index));
+		if (cols[1].length > 0 && (cols[0].length === 0 || cols[1][0].index < cols[0][0].index))
+			cols = [cols[1], cols[0]];
+		return cols.map(c => c.map(x => x.group));
+	}
+
+	function columnKeyWidth(list: var): int {
+		if (keyMetrics.font.pixelSize <= 0 || !list)
+			return 0;
+		var w = 0;
+		for (const item of list)
+			w = Math.max(w, Math.ceil(Math.max(keyMetrics.advanceWidth(item[0]), keyMetrics.boundingRect(item[0]).width)));
+		return w;
+	}
 
 	function syncSnapshot(): void {
 		if (!shown)
 			return;
-		shownItems = liveSnapshot.items;
+		shownGroups = liveSnapshot.groups;
 		shownTitle = liveSnapshot.title;
 		shownMeta = liveSnapshot.meta;
+		shownInPanel = liveSnapshot.inPanel;
+	}
+
+	Timer {
+		id: panelDelay
+		interval: 260
+		onTriggered: win.panelReady = true
+	}
+
+	onWantPanelAutoChanged: {
+		if (wantPanelAuto) {
+			if (!panelReady)
+				panelDelay.restart();
+		} else {
+			panelDelay.stop();
+			panelReady = false;
+		}
 	}
 
 	onShownChanged: {
 		if (shown) {
 			screen = Panels.screen;
+			if (wantPanelAuto) {
+				panelDelay.stop();
+				panelReady = true;
+			}
 			syncSnapshot();
 		}
-		slideAnim.stop();
-		slideAnim.to = shown ? 1 : 0;
-		slideAnim.duration = Theme.animNormal;
-		slideAnim.easing.type = shown ? Easing.BezierSpline : Easing.InCubic;
-		slideAnim.start();
+		fadeAnim.stop();
+		fadeAnim.to = shown ? 1 : 0;
+		fadeAnim.duration = shown ? Theme.animFast : Math.min(140, Theme.animFast);
+		fadeAnim.easing.type = shown ? Easing.OutCubic : Easing.InCubic;
+		fadeAnim.start();
 	}
 	onOpenChanged: {
 		if (!open)
@@ -111,25 +178,11 @@ PanelWindow {
 		}
 	}
 
-	readonly property int splitAt: shownItems.length > 8 ? Math.ceil(shownItems.length / 2) : shownItems.length
-	readonly property int rowFontSize: Theme.fontSizeSmall
-	readonly property int headerFontSize: Theme.fontSizeSmall
-
-	function columnKeyWidth(list: var): int {
-		if (keyMetrics.font.pixelSize <= 0)
-			return 0;
-		var w = 0;
-		for (const item of list)
-			w = Math.max(w, Math.ceil(keyMetrics.advanceWidth(item[0])));
-		return w;
-	}
-
-	FontMetrics { id: keyMetrics; font.family: Theme.fontMono; font.pixelSize: win.rowFontSize; font.bold: true }
+	FontMetrics { id: keyMetrics; font.family: Theme.fontMono; font.pixelSize: win.keyFontSize; font.bold: true }
 	NumberAnimation {
-		id: slideAnim
+		id: fadeAnim
 		target: win
 		property: "progress"
-		easing.bezierCurve: Theme.easeOutQuint
 		onRunningChanged: System.boostGpu("whichkey", running)
 	}
 	Component.onDestruction: System.boostGpu("whichkey", false)
@@ -149,45 +202,122 @@ PanelWindow {
 	implicitWidth: open ? Math.ceil(card.width + Theme.panelMargin + shadowPad) : 1
 	implicitHeight: open ? Math.ceil(card.height + bottomOffset + shadowPad) : 1
 
-	component HintColumn: Column {
-		id: col
+	component GroupCard: Rectangle {
+		id: groupBox
+
+		property string title: ""
 		property var rows: []
 		readonly property int keyWidth: win.columnKeyWidth(rows)
-		spacing: 5
+		readonly property int keyPadH: 6
+		readonly property int keySlotWidth: keyWidth > 0 ? Math.max(22, keyWidth + keyPadH * 2) : 0
+		readonly property int padH: 10
+		readonly property int padV: 8
 
-		Repeater {
-			model: col.rows
+		radius: Theme.roundingSubtle
+		color: Theme.raised
+		border.color: Theme.tileBorder
+		border.width: 1
+		implicitWidth: groupCol.implicitWidth + padH * 2
+		implicitHeight: groupCol.implicitHeight + padV * 2
 
-			delegate: Row {
-				required property var modelData
-				spacing: 8
+		Column {
+			id: groupCol
+			x: groupBox.padH
+			y: groupBox.padV
+			spacing: 5
 
-				StyledText { width: col.keyWidth; horizontalAlignment: Text.AlignRight; anchors.verticalCenter: parent.verticalCenter; text: modelData[0]; mono: true; font.pixelSize: win.rowFontSize; font.bold: true; color: Theme.accentBlue; textFormat: Text.PlainText }
-				StyledText { anchors.verticalCenter: parent.verticalCenter; text: "→"; font.pixelSize: win.rowFontSize; color: Theme.textMuted }
-				StyledText { anchors.verticalCenter: parent.verticalCenter; text: modelData[1]; font.pixelSize: win.rowFontSize; color: Theme.textMain; textFormat: Text.PlainText }
+			StyledText {
+				visible: groupBox.title !== ""
+				text: groupBox.title.toUpperCase()
+				font.pixelSize: win.headerFontSize
+				font.bold: true
+				font.letterSpacing: 0.7
+				color: Theme.textDim
+				textFormat: Text.PlainText
+				bottomPadding: 2
+			}
+
+			Repeater {
+				model: groupBox.rows
+
+				delegate: Row {
+					id: hintRow
+					required property var modelData
+					spacing: 10
+
+					Item {
+						width: groupBox.keySlotWidth
+						height: keyCap.height
+						anchors.verticalCenter: parent.verticalCenter
+
+						Rectangle {
+							id: keyCap
+							anchors.right: parent.right
+							anchors.verticalCenter: parent.verticalCenter
+							width: Math.max(22, Math.ceil(keyLabel.implicitWidth) + groupBox.keyPadH * 2)
+							height: Math.max(19, keyLabel.implicitHeight + 4)
+							radius: Math.min(4, Theme.roundingSubtle)
+							color: Theme.raisedBg
+							border.color: Theme.tileBorder
+							border.width: 1
+
+							StyledText {
+								id: keyLabel
+								anchors.centerIn: parent
+								text: hintRow.modelData[0]
+								mono: true
+								font.pixelSize: win.keyFontSize
+								font.bold: true
+								color: Theme.textMain
+								textFormat: Text.PlainText
+							}
+						}
+					}
+
+					StyledText {
+						anchors.verticalCenter: parent.verticalCenter
+						text: hintRow.modelData[1]
+						font.pixelSize: win.rowFontSize
+						color: Theme.alpha(Theme.textMain, 0.86)
+						textFormat: Text.PlainText
+					}
+				}
 			}
 		}
 	}
 
 	Item {
 		id: card
+		readonly property int padH: 12
+		readonly property int padV: 10
 		visible: win.open
-		x: Theme.panelMargin - (1 - win.progress) * win.offscreen
+		x: Theme.panelMargin
 		y: win.height - height - win.bottomOffset
-		width: contentCol.contentWidth + Theme.paddingCard * 2
-		height: contentCol.implicitHeight + Theme.notifPadV * 2
+		width: contentCol.contentWidth + padH * 2
+		height: contentCol.implicitHeight + padV * 2
+		opacity: win.progress * (win.shownInPanel && !Panels.whichKeyHeld ? 0.90 : 1.0)
+		transform: Translate { y: (1 - win.progress) * 10 }
 
-		Squircle { anchors.fill: parent; radius: Theme.roundingElement; color: Theme.surface; borderColor: Theme.border; borderWidth: Theme.borderSize; shadow: true; shadowOffsetY: 8; shadowBlur: 24; shadowOpacity: 0.42 }
+		Squircle {
+			anchors.fill: parent
+			radius: Theme.roundingElement
+			color: Theme.surface
+			borderColor: Theme.selectionBorder
+			borderWidth: Theme.hairline
+			shadow: true
+			shadowOffsetY: 4
+			shadowBlur: 16
+			shadowOpacity: 0.22
+		}
 
 		Column {
 			id: contentCol
-			x: Theme.paddingCard
-			y: Theme.notifPadV
+			x: card.padH
+			y: card.padV
 			spacing: 8
 
-			readonly property int headerMinWidth: headerLeft.implicitWidth + (win.shownMeta !== "" ? headerMeta.implicitWidth + 18 : 0)
-			readonly property int gridWidth: leftCol.implicitWidth + (rightCol.visible ? gridRow.spacing + rightCol.implicitWidth : 0)
-			readonly property int contentWidth: Math.max(headerMinWidth, gridWidth)
+			readonly property int headerMinWidth: headerLeft.implicitWidth + (win.shownMeta !== "" ? headerMeta.implicitWidth + 16 : 0)
+			readonly property int contentWidth: Math.max(headerMinWidth, gridRow.implicitWidth)
 
 			Item {
 				width: contentCol.contentWidth
@@ -197,21 +327,41 @@ PanelWindow {
 					id: headerLeft
 					anchors.left: parent.left
 					anchors.verticalCenter: parent.verticalCenter
-					spacing: 7
-					LineIcon { anchors.verticalCenter: parent.verticalCenter; name: "keyboard"; size: win.headerFontSize; color: Theme.accentBlue }
+					spacing: 6
+					LineIcon { anchors.verticalCenter: parent.verticalCenter; name: "keyboard"; size: win.headerFontSize; color: Theme.textDim }
 					StyledText { anchors.verticalCenter: parent.verticalCenter; text: win.shownTitle.toUpperCase(); font.pixelSize: win.headerFontSize; font.bold: true; font.letterSpacing: 0.8; color: Theme.textDim; textFormat: Text.PlainText }
 				}
 
 				StyledText { id: headerMeta; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: win.shownMeta; mono: true; font.pixelSize: win.headerFontSize; color: Theme.textMuted; textFormat: Text.PlainText }
 			}
 
-			Rectangle { width: contentCol.contentWidth; height: 1; color: Theme.tileBorder }
-
-			Row {
+			RowLayout {
 				id: gridRow
-				spacing: 24
-				HintColumn { id: leftCol; rows: win.shownItems.slice(0, win.splitAt) }
-				HintColumn { id: rightCol; visible: win.splitAt < win.shownItems.length; rows: win.shownItems.slice(win.splitAt) }
+				width: contentCol.contentWidth
+				spacing: 8
+
+				Repeater {
+					model: win.shownColumns
+
+					delegate: ColumnLayout {
+						id: colLayout
+						required property var modelData
+						Layout.alignment: Qt.AlignTop
+						Layout.fillWidth: true
+						spacing: 8
+
+						Repeater {
+							model: colLayout.modelData
+
+							delegate: GroupCard {
+								required property var modelData
+								Layout.fillWidth: true
+								title: modelData.title
+								rows: modelData.rows
+							}
+						}
+					}
+				}
 			}
 		}
 	}

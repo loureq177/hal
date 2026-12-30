@@ -276,17 +276,15 @@ ShellRoot {
 				{ class: "chromium", title: "GitHub" },
 				""
 			);
-			// Regression check (HAL-322 / HAL-323): WhichKey toggle + modifier reset and deduplicated shellEntries.
+			// Regression check (HAL-322 / HAL-323 / HAL-350): WhichKey defaults on, Super+/ always toggles KeysPane, hold resets on close.
 			var whichKeyDefault = Prefs.values.shortcutHints === true;
-			Panels.open("launcher", "settings");
-			Panels.toggleWhichKey();
-			var whichKeyHidden = Panels.whichKeyOverride === -1;
-			Panels.toggleWhichKey();
-			var whichKeyPinned = Panels.whichKeyOverride === 1;
+			Panels.open("actions");
+			Panels.toggle("launcher", "keys");
+			var keysOpenedOverPanel = Panels.active === "launcher" && Panels.mode === "keys";
 			Panels.whichKeyHeld = true;
 			Panels.whichKeyMods = 5;
-			Panels.close();
-			var whichKeyReset = Panels.whichKeyOverride === 0 && !Panels.whichKeyHeld && Panels.whichKeyMods === 0;
+			Panels.toggle("launcher", "keys");
+			var whichKeyReset = Panels.active === "" && !Panels.whichKeyHeld && Panels.whichKeyMods === 0;
 			// Regression check (HAL-335): autoPauseMedia defaults off; SUPER+S -> SUPER+A switches to Actions main before closing.
 			var autoPauseDefaultOff = Prefs.values.autoPauseMedia === false;
 			Panels.toggle("actions", "sound");
@@ -316,8 +314,7 @@ ShellRoot {
 				focusedNativeSuppressed: focusedNativeSuppressed,
 				focusedBrowserAllowed: focusedBrowserAllowed,
 				whichKeyDefault: whichKeyDefault,
-				whichKeyHidden: whichKeyHidden,
-				whichKeyPinned: whichKeyPinned,
+				keysOpenedOverPanel: keysOpenedOverPanel,
 				whichKeyReset: whichKeyReset,
 				autoPauseDefaultOff: autoPauseDefaultOff,
 				actionsToggleSwitchOk: soundOpened && switchedToMain && closedFromMain,
