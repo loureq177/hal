@@ -97,6 +97,56 @@ Singleton {
 		id: focusStore
 		path: Prefs.runDir + "/focus.json"
 	}
+
+	// Local-first "Now" goal anchor & Next queue (~/.local/state/hal/now.json, written by `hal now`).
+	readonly property var nowState: nowMarker.parseJson({ now: "", next: [], doneToday: 0, doneDate: "", hooks: [] })
+	readonly property string nowText: String(nowState.now ?? "").trim()
+	readonly property var nowNext: Array.isArray(nowState.next) ? nowState.next : []
+	readonly property int nowDoneToday: String(nowState.doneDate ?? "") === Qt.formatDate(Panels.now, "yyyy-MM-dd")
+		? Math.max(0, Number(nowState.doneToday) || 0) : 0
+	readonly property bool nowHasPullHook: Array.isArray(nowState.hooks) && nowState.hooks.includes("pull")
+
+	function reloadNow(): void {
+		nowMarker.reload();
+	}
+
+	function _runNow(args: var): void {
+		nowControl.run([Commands.localBin + "hal", "now"].concat(args), {
+			done: () => root.reloadNow()
+		});
+	}
+
+	function setNow(text: string): void {
+		var clean = String(text ?? "").trim();
+		if (clean !== "")
+			_runNow(["set", clean]);
+	}
+
+	function doneNow(promoteNext): void {
+		_runNow(promoteNext ? ["done", "--next"] : ["done"]);
+	}
+
+	function clearNow(): void {
+		_runNow(["clear"]);
+	}
+
+	function addNext(text: string): void {
+		var clean = String(text ?? "").trim();
+		if (clean !== "")
+			_runNow(["add", clean]);
+	}
+
+	function pickNext(index: int): void {
+		_runNow(["next", String(index + 1)]);
+	}
+
+	function dropNext(index: int): void {
+		_runNow(["drop", String(index + 1)]);
+	}
+
+	function pullNow(): void {
+		_runNow(["pull"]);
+	}
 	Connections {
 		target: Prefs.values
 		function onFocusDimChanged() {
@@ -204,7 +254,6 @@ Singleton {
 	readonly property bool recordingMic: recording ? !!recordingState.mic : Prefs.values.recordMic
 	readonly property bool recordingCam: recording ? !!recordingState.cam : Prefs.values.recordCam
 	readonly property bool recordingPortal: recording && recordingMarker.state.split("\n")[1] === "portal"
-	readonly property string recordOverlayReq: overlayReqMarker.loaded ? overlayReqMarker.state : ""
 
 	function saveRecordCam(posX: int, posY: int, w: int, h: int): void {
 		var patch = {};
@@ -220,10 +269,6 @@ Singleton {
 			Prefs.setMany(patch);
 	}
 
-	function answerRecordOverlay(text: string): void {
-		overlayAnsFile.setText(text + "\n");
-	}
-
 	function startRecording(): void {
 		var custom = Prefs.values.recordMode === "custom";
 		var useCam = !custom && Prefs.values.recordCam;
@@ -233,7 +278,8 @@ Singleton {
 			Prefs.values.recordAudio ? "--audio" : "--no-audio",
 			Prefs.values.recordMic ? "--mic" : "--no-mic",
 			useCam ? "--cam" : "--no-cam",
-			"--cam-size=" + Prefs.values.recordCamW + "x" + Prefs.values.recordCamH
+			"--cam-size=" + Prefs.values.recordCamW + "x" + Prefs.values.recordCamH,
+			"--cam-device=" + (Prefs.values.recordCamDevice || "auto")
 		]);
 	}
 
@@ -246,6 +292,13 @@ Singleton {
 		Prefs.set(key, on);
 		if (recording)
 			recordControl.run([Commands.libexec + "record-screen", "set", kind, on ? "on" : "off"]);
+	}
+
+	function setRecordCamDevice(device: string): void {
+		var val = device || "auto";
+		Prefs.set("recordCamDevice", val);
+		if (recording && recordingCam)
+			recordControl.run([Commands.libexec + "record-screen", "set", "cam-device", val]);
 	}
 	// "recording", "transcribing", or "" while it is off.
 	readonly property string dictation: dictationMarker.loaded ? dictationMarker.state : ""
@@ -655,19 +708,16 @@ Singleton {
 		mode: "queue"
 	}
 
+	CommandRunner {
+		id: nowControl
+		mode: "queue"
+	}
+
+	Marker { id: nowMarker; path: Prefs.stateDir + "/hal/now.json" }
+
 	Marker { id: awakeMarker; path: Prefs.runDir + "/awake_inhibit.pid" }
 	Marker { id: recordingMarker; path: Prefs.runDir + "/recording_status" }
 	Marker { id: recordingStateMarker; path: Prefs.runDir + "/recording_state" }
-	Marker { id: overlayReqMarker; path: Prefs.runDir + "/record_overlay_req" }
-	Marker {
-		id: camSavedMarker
-		path: Prefs.runDir + "/record_cam_saved"
-		onStateChanged: {
-			var m = /^(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)$/.exec(state);
-			if (m && Math.abs(Date.now() - parseInt(m[5]) / 1000) < 10000)
-				root.saveRecordCam(parseInt(m[1]), parseInt(m[2]), parseInt(m[3]), parseInt(m[4]));
-		}
-	}
 	Marker { id: dictationMarker; path: Prefs.runDir + "/dictation" }
 	Marker { id: dictationBandsMarker; path: Prefs.runDir + "/dictation_bands" }
 	Marker { id: batteryCareMarker; path: Prefs.runDir + "/battery_care" }
@@ -706,12 +756,6 @@ Singleton {
 		repeat: true
 		running: !root.inSandbox && root.sandboxPid > 0
 		onTriggered: sandboxProcStat.reload()
-	}
-
-	FileView {
-		id: overlayAnsFile
-		path: Prefs.runDir + "/record_overlay_ans"
-		printErrors: false
 	}
 
 	Marker {

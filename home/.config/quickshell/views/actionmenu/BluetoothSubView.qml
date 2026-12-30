@@ -10,8 +10,8 @@ SubViewPage {
 	readonly property var btAdapter: System.btAdapter
 	readonly property bool radioOn: System.btEnabled
 	readonly property bool scanning: btAdapter?.discovering ?? false
-	// Ahead of the page only with nothing connected: discovery can make headphones stutter.
-	readonly property bool looking: radioOn && (visible || (panelOpen && System.btConnected.length === 0))
+	// Scan only while the Bluetooth subview is actually visible (never on Sound or other pages).
+	readonly property bool looking: radioOn && visible
 	// The device the name form is open for.
 	property var renaming: null
 	property bool pendingSawActive: false

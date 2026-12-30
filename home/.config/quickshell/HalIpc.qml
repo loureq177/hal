@@ -141,6 +141,9 @@ Scope {
 			focusLeft: Modes.focusLeft,
 			focusUntil: Modes.focusUntil,
 			quiet: Modes.quiet,
+			now: Modes.nowText,
+			nowNext: Modes.nowNext,
+			nowDoneToday: Modes.nowDoneToday,
 			focusDim: !!Prefs.values.focusDim,
 			focusWallpaper: !!Prefs.values.focusWallpaper,
 			focusBlockedApps: String(Prefs.values.focusBlockedApps || ""),
@@ -642,6 +645,20 @@ Scope {
 				return root.ok({ ran: target, name: Commands.label(cmd) });
 			}
 			return root.err("unknown commands action: " + act);
+		}
+
+		function now(action: string, target: string, extra: string): string {
+			var act = String(action || "status").toLowerCase();
+			if (act === "reload")
+				Modes.reloadNow();
+			else if (act !== "status")
+				return root.err("unknown now IPC action: " + act);
+			return root.ok({
+				now: Modes.nowText,
+				next: Modes.nowNext,
+				doneToday: Modes.nowDoneToday,
+				hasPullHook: Modes.nowHasPullHook
+			});
 		}
 
 		function apps(action: string, query: string): string {
