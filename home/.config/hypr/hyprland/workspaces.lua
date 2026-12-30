@@ -1,7 +1,6 @@
 -- Unified monitor-topology and workspace-row engine:
 -- - Places monitors from local.lua + displays.lua and parks/unparks the laptop panel on lid close/open.
--- - Orders visible workspaces into one row across active monitors (laptop first, then left-to-right),
---   compacting ids, spreading spares onto newly attached screens, and keeping a free id for left-swipe.
+-- - Orders visible workspaces into one row across active monitors by physical position, compacting ids.
 -- - Handles directional focus/throw/step, edge-drag carry, and floating window clamping.
 
 local util = require("hyprland.util")
@@ -53,7 +52,6 @@ function M.create(env)
 	local applied = nil
 	local applied_layout = nil
 	local parked = nil
-	local swipes_by_id = false
 	local syncing = false
 
 	local S = { PARKED_WS = PARKED_WS }
@@ -312,11 +310,6 @@ function M.create(env)
 		return b and api.get_monitor(b.output) or nil
 	end
 
-	local function panel_name()
-		local p = panel()
-		return p and p.name or nil
-	end
-
 	-- FALLBACK is Hyprland's stand-in while no real output is left.
 	local function externals()
 		local p, out = panel(), {}
@@ -349,13 +342,8 @@ function M.create(env)
 				table.insert(out, ws)
 			end
 		end
-		local pname = panel_name()
 		table.sort(out, function(a, b)
 			local ma, mb = a.monitor or nowhere, b.monitor or nowhere
-			-- The laptop's own come first, wherever the panel stands.
-			if (ma.name == pname) ~= (mb.name == pname) then
-				return ma.name == pname
-			end
 			if ma.x ~= mb.x then
 				return ma.x < mb.x
 			end
@@ -529,45 +517,7 @@ function M.create(env)
 		return next_free_id(workspaces)
 	end
 
-	-- A swipe makes a new workspace only past the last; by id (use_r), also before the first: that
-	-- from a first with windows, as with the keys, a free id before it, none before the next.
-	function S.sync_swipe(depth)
-		if syncing then
-			return
-		end
-		depth = type(depth) == "number" and depth or 0
-		syncing = true
-		local current = api.get_active_workspace()
-		local workspaces, taken = row(), taken_ids()
-		local own = (current ~= nil and current.monitor ~= nil) and own_workspaces(workspaces, current.monitor.name) or {}
-		local first, second = own[1], own[2]
-		local by_id = current ~= nil and first ~= nil and first.id == current.id and (first.windows or 0) > 0
-		if by_id then
-			local room = false
-			for id = 1, first.id - 1 do
-				room = room or not taken[id]
-			end
-			if not room and depth < 4 then
-				new_first(workspaces, first.id)
-				syncing = false
-				return S.sync_swipe(depth + 1)
-			end
-			for id = first.id + 1, (second and second.id or 1) - 1 do
-				if not taken[id] then
-					api.dispatch(api.dsp.workspace.change_id({ workspace = second.id, id = id }))
-					break
-				end
-			end
-		end
-		if by_id ~= swipes_by_id then
-			swipes_by_id = by_id
-			api.config({ gestures = { workspace_swipe_use_r = by_id } })
-		end
-		syncing = false
-	end
-
-	-- Compacts visible workspaces to start from 1 in row order, keeping one free id before the
-	-- focused monitor's first workspace when it has windows so left-swipe still creates a new one.
+	-- Compacts visible workspaces to 1..N in physical monitor row order.
 	function S.compact()
 		if syncing then
 			return
@@ -577,21 +527,8 @@ function M.create(env)
 			return
 		end
 		syncing = true
-		local current = api.get_active_workspace()
-		local own_first = (current ~= nil and current.monitor ~= nil)
-				and own_workspaces(workspaces, current.monitor.name)[1]
-			or nil
-		local reserve_before = current ~= nil
-			and own_first ~= nil
-			and own_first.id == current.id
-			and (own_first.windows or 0) > 0
-			and own_first
-			or nil
 		local next_id, moves, used = 1, {}, taken_ids()
 		for _, ws in ipairs(workspaces) do
-			if ws == reserve_before then
-				next_id = next_id + 1
-			end
 			if ws.id ~= next_id then
 				table.insert(moves, { from = ws.id, want = next_id })
 			end
@@ -632,7 +569,6 @@ function M.create(env)
 			end
 		end
 		syncing = false
-		S.sync_swipe()
 	end
 
 	-- Live non-parked monitors indexed by name, plus the best target to adopt orphaned workspaces.
@@ -1057,76 +993,6 @@ function M.create(env)
 		S.place()
 	end
 
-	-- Screens with nothing on them take workspaces from those holding several, left to right
-	-- and in order, the last one all that is left; each screen keeps its first.
-	function S.spread()
-		local screens, held = {}, {}
-		for _, m in ipairs(api.get_monitors()) do
-			if is_live_monitor(m) then
-				table.insert(screens, m)
-				held[m.name] = {}
-			end
-		end
-		table.sort(screens, function(a, b)
-			if a.x ~= b.x then
-				return a.x < b.x
-			end
-			return a.y < b.y
-		end)
-		local seen = {}
-		for _, w in ipairs(api.get_windows({ mapped = true })) do
-			local ws = w.workspace
-			if
-				ws ~= nil
-				and not ws.special
-				and not seen[ws.id]
-				and ws.monitor ~= nil
-				and held[ws.monitor.name] ~= nil
-			then
-				seen[ws.id] = true
-				table.insert(held[ws.monitor.name], { id = ws.id, window = w })
-			end
-		end
-		local empty, spare = {}, {}
-		for _, m in ipairs(screens) do
-			local items = held[m.name]
-			table.sort(items, function(a, b)
-				return a.id < b.id
-			end)
-			if items[1] == nil then
-				table.insert(empty, m.name)
-			end
-			for i = 2, #items do
-				table.insert(spare, items[i].window)
-			end
-		end
-		if empty[1] == nil or spare[1] == nil then
-			return
-		end
-		local active = api.get_active_window()
-		with_syncing(function()
-			for i, name in ipairs(empty) do
-				local shown
-				while spare[1] ~= nil and (shown == nil or i == #empty) do
-					local w = table.remove(spare, 1)
-					local ws = w.workspace
-					if ws ~= nil and ws.id ~= nil then
-						shown = shown or w
-						api.dispatch(api.dsp.workspace.move({ workspace = ws.id, monitor = name }))
-					end
-				end
-				local shown_ws = shown and shown.workspace or nil
-				if shown_ws ~= nil and shown_ws.id ~= nil then
-					api.dispatch(api.dsp.focus({ workspace = shown_ws.id }))
-				end
-			end
-			if active ~= nil and active.address ~= nil then
-				api.dispatch(api.dsp.focus({ window = active }))
-			end
-		end)
-		S.compact()
-	end
-
 	-- Whether Hyprland's focus and swap find a window on that side: a tiled one past `win`'s
 	-- edge and level with it. Not from a floating or fullscreen `win`; floating ones never count.
 	local function anything_beyond(win, dir)
@@ -1500,7 +1366,7 @@ hl.on("monitor.added", function()
 	hl.timer(function()
 		if mine == settling then
 			live.place()
-			live.spread()
+			live.compact()
 		end
 	end, { timeout = 1000, type = "oneshot" })
 end)
@@ -1528,18 +1394,6 @@ end, { locked = true })
 hl.bind("switch:off:Lid Switch", function()
 	live.wake(false, false)
 end, { locked = true })
-
-for _, event in ipairs({
-	"workspace.active",
-	"monitor.focused",
-	"window.open",
-	"window.destroy",
-	"window.move_to_workspace",
-}) do
-	hl.on(event, function()
-		live.sync_swipe()
-	end)
-end
 
 for _, event in ipairs({
 	"workspace.removed",
