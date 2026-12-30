@@ -27,7 +27,7 @@ Update [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) when changing module bound
   - `hal sandbox smoke --repo <repo>` (one-shot headless panel, notification-action, and zero-warning health tour)
   - `hal sandbox start --repo <repo>` (or `./home/.local/bin/hal sandbox start`)
   - `hal sandbox exec hal panel open actions` / `hal sandbox exec hal health --json`
-  - `hal sandbox capture /tmp/shot.png` (inspect pixels locally in chat; never upload live desktop captures from `grim`, `hal_capture`, or `gpu-screen-recorder` to public PRs, issues, or gists)
+  - `hal sandbox capture /tmp/shot.png` (isolated dummy-data sandbox captures and recordings are safe to attach to public PRs and show in chat; never upload live host desktop captures from `grim`, `hal_capture`, or host `gpu-screen-recorder` to public PRs, issues, or gists)
   - `hal sandbox stop` when finished (cleans up all sandbox processes and closes any host peek window)
   - While the sandbox runs, a bot icon appears in the host top bar; clicking it or pressing `SUPER + SHIFT + A` (`hal sandbox peek`) toggles a read-only live preview on `special:sandbox`.
 - For host-only integration tests that cannot run inside the sandbox (e.g., physical multi-monitor hotplug or systemd units), run live (`qs -p <repo>/home/.config/quickshell/shell.qml` with `quickshell.service` stopped), capture with `grim`, inspect pixels locally in chat, and restart `quickshell.service`.
