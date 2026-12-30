@@ -1049,6 +1049,71 @@ class TestWebcamOverlay(unittest.TestCase):
         self.assertEqual(cam.edge_at(150, 196, 300, 200), (Gdk.SurfaceEdge.SOUTH, "ns-resize"))
         self.assertEqual(cam.edge_at(150, 100, 300, 200), (None, "grab"))
 
+    def test_v4l2_discovery_filters_metadata_and_resolves_auto_and_phone_cameras(self):
+        cam = load_gi_module(
+            self, "webcam_overlay", LIB_DIR / "webcam-overlay.py", "GTK4/GStreamer bindings not available"
+        )
+        import struct
+
+        def cap_bytes(driver: str, card: str, caps: int, dev_caps: int) -> bytes:
+            return struct.pack(
+                "16s32s32sIII12s",
+                driver.encode()[:15],
+                card.encode()[:31],
+                b"usb-0",
+                1,
+                caps,
+                dev_caps,
+                b"",
+            )
+
+        with tempfile.TemporaryDirectory(prefix="test-v4l2-") as td:
+            dev_root = Path(td)
+            for name in ("video0", "video1", "video2", "video10"):
+                (dev_root / name).touch()
+            caps_map = {
+                str(dev_root / "video0"): cap_bytes("uvcvideo", "Integrated Camera: Integrated C", 0x84A00001, 0x04200001),
+                str(dev_root / "video1"): cap_bytes("uvcvideo", "Integrated Camera: Integrated C", 0x84A00001, 0x04A00000),
+                str(dev_root / "video2"): cap_bytes("uvcvideo", "USB Webcam", 0x84A00001, 0x04200001),
+                str(dev_root / "video10"): cap_bytes("v4l2 loopback", "Phone Camera", 0x85200002, 0x05200002),
+            }
+            fd_to_path: dict[int, str] = {}
+
+            def fake_open(path: str, _flags: int) -> int:
+                fd = 100 + len(fd_to_path)
+                fd_to_path[fd] = path
+                return fd
+
+            def fake_ioctl(fd: int, _req: int, buf: bytearray) -> int:
+                buf[:104] = caps_map[fd_to_path[fd]]
+                return 0
+
+            with mock.patch.object(cam.os, "open", side_effect=fake_open), \
+                 mock.patch.object(cam.os, "close"), \
+                 mock.patch.object(cam.fcntl, "ioctl", side_effect=fake_ioctl):
+                found = cam.list_cameras(dev_root)
+
+            self.assertEqual(
+                found,
+                [
+                    {"device": str(dev_root / "video0"), "name": "Integrated Camera", "ready": True, "virtual": False},
+                    {"device": str(dev_root / "video2"), "name": "USB Webcam", "ready": True, "virtual": False},
+                    {"device": str(dev_root / "video10"), "name": "Phone Camera", "ready": False, "virtual": True},
+                ],
+            )
+            self.assertEqual(cam.resolve_camera("auto", found), (str(dev_root / "video0"), ""))
+            self.assertEqual(cam.resolve_camera(str(dev_root / "video2"), found), (str(dev_root / "video2"), ""))
+            dev, err = cam.resolve_camera(str(dev_root / "video10"), found)
+            self.assertIsNone(dev)
+            self.assertIn("not streaming", err)
+            dev, err = cam.resolve_camera("/dev/video99", found)
+            self.assertIsNone(dev)
+            self.assertIn("not available", err)
+            # Active phone loopback is selectable directly and via auto when no other camera is ready.
+            active_phone = [{"device": "/dev/video10", "name": "Phone Camera", "ready": True, "virtual": True}]
+            self.assertEqual(cam.resolve_camera("/dev/video10", active_phone), ("/dev/video10", ""))
+            self.assertEqual(cam.resolve_camera("auto", active_phone), ("/dev/video10", ""))
+
 
 class TestCloudDrive(unittest.TestCase):
     @classmethod

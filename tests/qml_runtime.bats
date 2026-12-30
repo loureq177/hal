@@ -183,6 +183,12 @@ EOF
     out="$(qs_call hal prefs set weatherCity 10001)"
     jq -e '.ok == true and .data.value == "10001"' >/dev/null <<<"$out" || qs_fail "prefs set numeric string failed: $out"
     qs_call hal prefs reset weatherCity "" >/dev/null
+    # Regression check (HAL-339): recordCamDevice preference defaults to "auto" and persists /dev/video* selection.
+    out="$(qs_call hal prefs get recordCamDevice "")"
+    jq -e '.ok == true and .data.value == "auto"' >/dev/null <<<"$out" || qs_fail "recordCamDevice default check failed: $out"
+    out="$(qs_call hal prefs set recordCamDevice /dev/video10)"
+    jq -e '.ok == true and .data.value == "/dev/video10"' >/dev/null <<<"$out" || qs_fail "recordCamDevice set failed: $out"
+    qs_call hal prefs reset recordCamDevice "" >/dev/null
     out="$(qs_call hal mode nightlight kelvin 6500)"
     jq -e '.ok == false' >/dev/null <<<"$out" || qs_fail "expected ok=false for out-of-range kelvin 6500: $out"
 
