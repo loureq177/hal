@@ -49,9 +49,9 @@ compromise on functionality.
 - Screenshots with edits, screen recording with mic and camera (hardware NVENC/VA-API
   when available), OCR (`OCR_LANG=eng` by default; install extra `tesseract-data-*`
   packages for other languages)
-- **Dictation** with Parakeet v3 under `SUPER + D` (multilingual across 25 European
-  languages, including English and Polish), with live waveform on the bar and
-  automatic media pause
+- **Dictation** with Cohere Transcribe 2 (`transcribe-cpp`) under `SUPER + D`,
+  with live waveform on the bar, Silero VAD silence auto-stop, and automatic
+  media pause
 - Battery care, power profiles, awake-mode, night-light, Focus: notifications held for
   a time you pick (counted down on the bar), the wallpaper off and other windows dimmed
   (both can be toggled in Actions › Focus); notifications also held while the screen
@@ -98,6 +98,7 @@ Useful flags:
 - `--no-dotfiles` — leave out [`.files`](https://github.com/loureq177/.files) (zsh, Ghostty, nvim and terminal tools); the desktop still starts
 - `--no-autologin` — leave `getty@tty1` alone (also skipped automatically if a display manager is already enabled)
 - `--no-upgrade` — skip `pacman -Syu` before installing packages
+- `--system` / `--user` / `--only <step>` — run only the root system step, user step, or one user step (`dictation`, `mcp`, `links`, `units`, `flatpak`, `pkgbuilds`, `dotfiles`)
 
 The installer changes the system: packages (official, flatpak, and a few built
 from their makers' own releases in `home/.local/share/pkgbuilds`, never from the
@@ -106,10 +107,14 @@ PAM), and autologin on tty1 when no display manager is enabled. It also clones
 and installs [`.files`](https://github.com/loureq177/.files) unless
 `--no-dotfiles` is passed.
 
-`install.sh` asks, then runs two parts: `install/system.sh` as root (packages,
-`/etc`, autologin; it also runs in a chroot, leaving what needs the running
-system for its next boot) and `install/user.sh` as you (flatpaks, the packages
-built here, `.files`, the links into `~`, the theme and the session's units).
+### Uninstall
+
+```sh
+~/.local/share/hal/uninstall.sh            # remove links, units, runtimes, and /etc configs
+~/.local/share/hal/uninstall.sh --dry-run  # preview changes without deleting anything
+```
+
+Pass `--user-only` to leave `/etc` untouched, or `--purge` to also remove user-owned configs (`apps.toml`, `ui.toml`, `local.lua`, `prefs.json`). Installed pacman and Flatpak packages are kept.
 
 ### Per-machine overrides (`local.lua`)
 

@@ -33,7 +33,7 @@ mcp)
     if command -v uv >/dev/null 2>&1; then
         exec uv run --no-project --python 3.14 --with "$FASTMCP_SPEC" python -m hal.mcp_server "$@"
     fi
-    echo "error: HAL MCP runtime not installed (run install/user.sh or install uv)" >&2
+    echo "error: HAL MCP runtime not installed (run install.sh --only mcp or install uv)" >&2
     exit 1
     ;;
 hook)

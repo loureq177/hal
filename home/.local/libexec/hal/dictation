@@ -168,7 +168,9 @@ stop() {
 
 start() {
     if [[ ! -x "$DICTATION_PYTHON" ]] || ! has_model; then
-        dict_warn "Dictation is not installed" "transcribe-cpp or the speech model is missing: install/user.sh installs them"
+        local repo
+        repo=$(cd "$(dirname "$(realpath "$0")")/../../../.." 2>/dev/null && pwd || echo "$DATA_HOME/hal")
+        dict_warn "Dictation is not installed" "Run ${repo/#$HOME/\~}/install.sh --only dictation"
         exit 1
     fi
     pause_media
