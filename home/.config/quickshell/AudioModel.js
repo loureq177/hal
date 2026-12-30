@@ -32,6 +32,10 @@ var SILENCE_GRACE_MS = 350;
 // keeping its PipeWire link Active) resets as stopped.
 var SINGLETON_PAUSE_COOLDOWN_MS = 1000;
 var EXTERNAL_SILENCE_MS = 2500;
+// Suppress automatic playback-start OSD right after a manual media key/CLI action on the same
+// player (avoids a duplicate OSD from the D-Bus Playing echo) and ignore brief seek/buffer blips.
+var MEDIA_OSD_MANUAL_SUPPRESS_MS = 1000;
+var MEDIA_OSD_BRIEF_PAUSE_MS = 500;
 
 function streamProps(node) {
 	return (node && node.properties) ? node.properties : ({});
@@ -329,6 +333,82 @@ function reconcileSingletonPlayback(state, players, externalStreams, nowMs, seed
 	if (newExternalIds.length > 0)
 		return finish(pauseMatching(null));
 	return finish([]);
+}
+
+function createPlaybackOsdState() {
+	return { initialized: false, playingByDbus: {}, pausedAtByDbus: {}, manualAtByDbus: {} };
+}
+
+function noteManualMediaControl(state, dbusName, nowMs) {
+	var prev = state || createPlaybackOsdState();
+	var dbus = String(dbusName || "").trim();
+	if (dbus === "")
+		return prev;
+	var now = typeof nowMs === "number" && isFinite(nowMs) ? nowMs : 0;
+	var nextManual = Object.assign({}, prev.manualAtByDbus || {});
+	nextManual[dbus] = now;
+	return {
+		initialized: prev.initialized,
+		playingByDbus: prev.playingByDbus || {},
+		pausedAtByDbus: prev.pausedAtByDbus || {},
+		manualAtByDbus: nextManual
+	};
+}
+
+// Detects MPRIS players that transitioned into playing state (e.g. clicking Play in a browser
+// or Spotify) so the track title OSD appears without spamming on startup/reload, lock screen,
+// hardware key echoes, ignored utilities, or brief same-track seek/buffer pauses.
+function detectPlaybackOsdStart(state, players, nowMs, seedOnly, locked) {
+	var prev = state || createPlaybackOsdState();
+	var prevPlaying = prev.playingByDbus || {};
+	var prevPaused = prev.pausedAtByDbus || {};
+	var prevManual = prev.manualAtByDbus || {};
+	var now = typeof nowMs === "number" && isFinite(nowMs) ? nowMs : 0;
+	var nextPlaying = {};
+	var nextPaused = {};
+	var nextManual = {};
+	var started = null;
+
+	for (const dbus of Object.keys(prevManual)) {
+		var ts = prevManual[dbus];
+		if (now >= ts && now - ts < MEDIA_OSD_MANUAL_SUPPRESS_MS)
+			nextManual[dbus] = ts;
+	}
+
+	for (var i = 0; i < (players || []).length; i++) {
+		var p = players[i];
+		if (!p || isIgnoredMprisPlayer(p))
+			continue;
+		var dbus = String(p.dbusName || "").trim();
+		var title = String(p.trackTitle || "").trim();
+		if (p.isPlaying) {
+			nextPlaying[dbus] = true;
+			if (!locked && prev.initialized && !seedOnly && !prevPlaying[dbus] && started === null) {
+				var manualSuppressed = nextManual[dbus] !== undefined;
+				var paused = prevPaused[dbus];
+				var briefSameTrack = !!paused
+					&& now >= paused.atMs
+					&& (now - paused.atMs) < MEDIA_OSD_BRIEF_PAUSE_MS
+					&& (title === "" || title === paused.title);
+				if (!manualSuppressed && !briefSameTrack)
+					started = p;
+			}
+		} else if (prevPlaying[dbus]) {
+			nextPaused[dbus] = { atMs: now, title: title };
+		} else if (prevPaused[dbus] && now >= prevPaused[dbus].atMs && (now - prevPaused[dbus].atMs) < MEDIA_OSD_BRIEF_PAUSE_MS) {
+			nextPaused[dbus] = prevPaused[dbus];
+		}
+	}
+
+	return {
+		player: started,
+		nextState: {
+			initialized: true,
+			playingByDbus: nextPlaying,
+			pausedAtByDbus: nextPaused,
+			manualAtByDbus: nextManual
+		}
+	};
 }
 
 function isSourceAvailable(node, metaMap, currentId) {

@@ -968,6 +968,49 @@ test("AudioModel blocks playback-starting media actions while locked and pauses 
 	same(step([spotify(true), firefox(true)], [], 2700, false, false), ["org.mpris.MediaPlayer2.firefox.instance42"]);
 });
 
+test("AudioModel playback-start OSD triggers on external play without startup, lock, echo, or metadata spam", () => {
+	const mkTitled = (base, title) => ({ ...base, trackTitle: title });
+	let st = AudioModel.createPlaybackOsdState();
+	const step = (players, now, seedOnly = false, locked = false) => {
+		const r = AudioModel.detectPlaybackOsdStart(st, players, now, seedOnly, locked);
+		st = r.nextState;
+		return r.player ? r.player.dbusName : null;
+	};
+
+	const sp = (playing, title = "Song A") => mkTitled(mkPlayers.spotify(playing), title);
+	const br = (playing, title = "Video 1") => mkTitled(mkPlayers.browser(playing), title);
+
+	// Startup/reload seed: already-playing players and ignored utilities do not trigger OSD.
+	assert.equal(step([sp(true), mkPlayers.playerctld()], 1000, true), null);
+	assert.equal(step([sp(true), mkPlayers.playerctld()], 2000), null);
+
+	// Rapid track metadata updates while already playing do not spam OSD.
+	assert.equal(step([sp(true, "Song B")], 2200), null);
+	assert.equal(step([sp(true, "Song C")], 2400), null);
+
+	// Brief seek/buffer micro-pause (<500ms) on same track is suppressed; changed track triggers.
+	assert.equal(step([sp(false, "Song C")], 3000), null);
+	assert.equal(step([sp(true, "Song C")], 3300), null);
+	assert.equal(step([sp(false, "Song C")], 4000), null);
+	assert.equal(step([sp(true, "Song D")], 4250), "org.mpris.MediaPlayer2.spotify");
+
+	// Real pause -> resume (>500ms) and newly appearing playing player both trigger OSD.
+	assert.equal(step([sp(false, "Song D")], 5000), null);
+	assert.equal(step([sp(true, "Song D")], 5700), "org.mpris.MediaPlayer2.spotify");
+	assert.equal(step([br(true, "Video 1"), sp(true, "Song D")], 6200), "org.mpris.MediaPlayer2.chromium.instance1234");
+
+	// Hardware key / manual mediaControl suppresses the matching D-Bus Playing echo.
+	assert.equal(step([br(false, "Video 1"), sp(false, "Song D")], 7000), null);
+	st = AudioModel.noteManualMediaControl(st, "org.mpris.MediaPlayer2.spotify", 7800);
+	assert.equal(step([sp(true, "Song D"), br(false, "Video 1")], 7900), null);
+	// Different player starting externally is still detected while another has manual suppression.
+	assert.equal(step([sp(true, "Song D"), br(true, "Video 2")], 8000), "org.mpris.MediaPlayer2.chromium.instance1234");
+
+	// Lock screen suppresses playback-start OSD.
+	assert.equal(step([sp(false), br(false)], 9000, false, true), null);
+	assert.equal(step([sp(true), br(false)], 9600, false, true), null);
+});
+
 test("AudioModel.visibleDevices hides raw mic wrapped behind echo-cancel while preserving external mics and fallback safety", () => {
 	const mkDev = (id, name, description, isSink = false) => ({
 		id,
