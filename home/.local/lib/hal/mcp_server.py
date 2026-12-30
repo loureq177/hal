@@ -11,7 +11,7 @@ from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from hal import VERSION, HalError, health, hypr, shell, system
+from hal import VERSION, HalError, agents, health, hypr, inbox, now, shell, system
 from hal.fmt import format_alert_line
 
 MCP_INSTRUCTIONS = """\
@@ -167,6 +167,17 @@ async def hal_mode(
 
 
 @mcp.tool(annotations=_MUTATING)
+async def hal_now(
+    action: Literal["status", "set", "done", "clear", "add", "next", "drop", "pull"] = "status",
+    text: str = "",
+    promote_next: bool = False,
+    ctx: Context | None = None,
+) -> Any:
+    """Read or update the visible 'Now' goal anchor, Next queue, and pluggable tracker hooks."""
+    return await _dispatch_tool(ctx, action != "status", now.op_now, action, text, promote_next=promote_next)
+
+
+@mcp.tool(annotations=_MUTATING)
 async def hal_audio(
     action: str,
     kind: Literal["audio", "brightness"] = "audio",
@@ -193,20 +204,29 @@ async def hal_notifications(
     return await _dispatch_tool(ctx, action != "list", shell.op_notif, action, target, arg)
 
 
+def _mcp_agents(action: str, target: str, value: str) -> Any:
+    if action.lower() == "set" and ":" in target:
+        aid, st = target.split(":", 1)
+        return agents.op_agents("set", aid, st, value)
+    return agents.op_agents(action, target, value)
+
+
 @mcp.tool(annotations=_MUTATING)
 async def hal_system(
-    subsystem: Literal["look", "net", "prefs", "clipboard", "weather", "debug", "keys", "cmd", "app", "cloud", "sys"],
+    subsystem: Literal["look", "net", "prefs", "clipboard", "agents", "inbox", "weather", "debug", "keys", "cmd", "app", "cloud", "sys"],
     action: str = "status",
     target: str = "",
     value: str = "",
     ctx: Context | None = None,
 ) -> Any:
-    """Control look, net, prefs, clipboard, weather, debug, keys, cmd, app, cloud, and sys."""
+    """Control look, net, prefs, clipboard, agents, inbox, weather, debug, keys, cmd, app, cloud, and sys."""
     routes: dict[str, Any] = {
         "look": lambda: shell.op_look(action, value or target),
         "net": lambda: system.op_net(action, target, value),
         "prefs": lambda: shell.op_prefs("list" if action == "status" else action, target, value),
         "clipboard": lambda: system.op_clipboard("list" if action == "status" else action, target or value),
+        "agents": lambda: _mcp_agents(action, target, value),
+        "inbox": lambda: inbox.op_inbox(action, target or value),
         "weather": lambda: shell.op_weather(action),
         "debug": lambda: health.op_debug(action),
         "keys": lambda: shell.op_keys(target or ("" if action == "status" else action)),

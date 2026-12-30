@@ -38,7 +38,6 @@ TEMPLATES = {
     "gtk4.css": "gtk-4.0/gtk.css",
     "delta.conf": "git/delta-ui.conf",
     "btop.theme": "btop/themes/hal.theme",
-    "vimium-c.json": "vimium-c.json",
 }
 
 # Fast live-preview subset: terminal, editor, and btop pick up colours on signal;
@@ -534,13 +533,25 @@ def _apply_arg_mutations(args):
             reset(list(load_before()))
 
 
-def _reload_ui(cfg, values, theme_switched):
+# Keys whose Hyprland workspace rules or session env vars require a full config reload.
+_RELOAD_KEYS = frozenset({"spacing.fill_single", "theme.cursor", "font.size_cursor", "theme.icon"})
+
+
+def _hypr_eval_ok(lua):
+    res = subprocess.run(["hyprctl", "eval", lua], capture_output=True, text=True)
+    return res.returncode == 0 and not (res.stdout or "").strip().lower().startswith("error")
+
+
+def _reload_ui(cfg, values, theme_switched, *, full_reload=True):
     print(f"{_BLUE}[INFO]{_RESET} Reloading running UI components...")
     if subprocess.run(["pgrep", "-x", "Hyprland"], capture_output=True).returncode == 0:
-        subprocess.run(["hyprctl", "reload"], capture_output=True)
-        # The cursor's theme is read once, as Hyprland starts.
-        subprocess.run(["hyprctl", "setcursor", cfg["theme"]["cursor"], str(cfg["font"]["size_cursor"])], capture_output=True)
-        print(f"  {_GREEN}✓{_RESET} Hyprland reloaded")
+        if full_reload or not _hypr_eval_ok('require("hyprland.look").apply_ui()'):
+            subprocess.run(["hyprctl", "reload"], capture_output=True)
+            # The cursor's theme is read once, as Hyprland starts.
+            subprocess.run(["hyprctl", "setcursor", cfg["theme"]["cursor"], str(cfg["font"]["size_cursor"])], capture_output=True)
+            print(f"  {_GREEN}✓{_RESET} Hyprland reloaded")
+        else:
+            print(f"  {_GREEN}✓{_RESET} Hyprland updated live")
     _signal_live_apps(values, verbose=True)
     if theme_switched:
         with contextlib.suppress(OSError, ValueError):
@@ -557,7 +568,8 @@ def _run_locked(args, reload):
         preview_theme(preview, reload=reload)
         return
 
-    was = load_ui()["theme"]["name"]
+    before_cfg = load_ui()
+    was = before_cfg["theme"]["name"]
     _apply_arg_mutations(args)
     cfg = load_ui()
     theme_switched = cfg["theme"]["name"] != was
@@ -576,7 +588,15 @@ def _run_locked(args, reload):
         atomic_write(path, content)
         print(f"  {_GREEN}✓{_RESET} Generated: {path}")
     if reload:
-        _reload_ui(cfg, values, theme_switched)
+        has_mutations = any(a.startswith(("--set=", "--reset=")) or a == "--reset-all" for a in args)
+        changed_keys = {
+            f"{sec}.{key}"
+            for sec, tbl in cfg.items()
+            for key, val in tbl.items()
+            if before_cfg.get(sec, {}).get(key) != val
+        }
+        full_reload = not has_mutations or bool(changed_keys & _RELOAD_KEYS)
+        _reload_ui(cfg, values, theme_switched, full_reload=full_reload)
 
 
 def main():

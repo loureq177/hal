@@ -103,22 +103,25 @@ Variants {
 			id: second
 		}
 
-		// Darkens the top edge so the bar reads on a bright wallpaper; eased, so no line shows
+		// Darkens the bar edge so the bar reads on a bright wallpaper; eased, so no line shows
 		// where it ends.
 		Rectangle {
+			id: scrim
+			readonly property bool bottomBar: Prefs.values.barPosition === "bottom"
 			anchors {
-				top: parent.top
+				top: scrim.bottomBar ? undefined : parent.top
+				bottom: scrim.bottomBar ? parent.bottom : undefined
 				left: parent.left
 				right: parent.right
 			}
 			height: 120
 			z: 2
 			gradient: Gradient {
-				GradientStop { position: 0.0; color: Theme.alpha(Theme.scrimColor, 0.34) }
-				GradientStop { position: 0.25; color: Theme.alpha(Theme.scrimColor, 0.24) }
+				GradientStop { position: 0.0; color: scrim.bottomBar ? "transparent" : Theme.alpha(Theme.scrimColor, 0.34) }
+				GradientStop { position: 0.25; color: Theme.alpha(Theme.scrimColor, scrim.bottomBar ? 0.035 : 0.24) }
 				GradientStop { position: 0.5; color: Theme.alpha(Theme.scrimColor, 0.115) }
-				GradientStop { position: 0.75; color: Theme.alpha(Theme.scrimColor, 0.035) }
-				GradientStop { position: 1.0; color: "transparent" }
+				GradientStop { position: 0.75; color: Theme.alpha(Theme.scrimColor, scrim.bottomBar ? 0.24 : 0.035) }
+				GradientStop { position: 1.0; color: scrim.bottomBar ? Theme.alpha(Theme.scrimColor, 0.34) : "transparent" }
 			}
 		}
 

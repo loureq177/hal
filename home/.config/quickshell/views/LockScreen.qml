@@ -42,7 +42,7 @@ Scope {
 	readonly property int inhibitorPollMs: 4000
 	readonly property int batteryDpmsDelayMs: 15000
 	readonly property int acDpmsDelayMs: 300000
-	readonly property bool useScreensaver: Prefs.values.screensaverEnabled
+	readonly property bool useScreensaver: Panels.screensaverAllowed
 	readonly property bool dpmsEligible: lockActive && !checking && !unlocking
 	readonly property int dpmsDelayMs: (Battery.present && Battery.onBattery) ? batteryDpmsDelayMs : acDpmsDelayMs
 	readonly property var resumeRefocusDelays: [150, 450, 1200]

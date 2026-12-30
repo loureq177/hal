@@ -4,64 +4,9 @@
 local ui = require("ui")
 local util = require("hyprland.util")
 
-hl.config({
-	general = {
-		gaps_in = ui.spacing.gaps_in,
-		border_size = ui.border.size,
-		col = {
-			active_border = { colors = { ui.colors.accent_blue, ui.colors.accent_purple }, angle = 45 },
-			inactive_border = ui.colors.border,
-		},
-		resize_on_border = true,
-		snap = { enabled = true },
-	},
-	decoration = {
-		rounding = ui.rounding.window,
-		rounding_power = ui.rounding.power,
-		active_opacity = ui.opacity.active,
-		inactive_opacity = ui.opacity.inactive,
-		-- The border tells the focused window: a dim one on another screen looks off, not unfocused.
-		dim_inactive = false,
-		dim_strength = 0.15,
-		dim_special = ui.opacity.dim_special,
-		shadow = { range = 16, render_power = 4, color = ui.colors.shadow },
-		blur = {
-			passes = 3,
-			-- live (non-xray) blur halves the frame rate on outputs driven through the multi-GPU blit
-			xray = true,
-			vibrancy = 0.4,
-			noise = 0,
-		},
-	},
-	dwindle = { preserve_split = true },
-	xwayland = { enabled = false },
-	misc = {
-		force_default_wallpaper = 0,
-		disable_hyprland_logo = true,
-		background_color = ui.colors.shadow,
-		focus_on_activate = true,
-		-- hypridle wakes the screens instead, one at a time (workspaces.lua).
-		key_press_enables_dpms = false,
-		mouse_move_enables_dpms = false,
-		allow_session_lock_restore = true,
-	},
-})
+local M = {}
 
--- Outer gaps along the bar edge and single-window fill rule (shared with util.set_bar_position).
-util.apply_bar_gaps(ui)
-
--- The shell drawers' curve and time, no overshoot (a resizing client would draw
--- twice). Scaled from ui.animation.duration (300 ms baseline = Hyprland speed 3).
-hl.curve("easeOutQuint", { type = "bezier", points = { { 0.23, 1 }, { 0.32, 1 } } })
-hl.curve("almostLinear", { type = "bezier", points = { { 0.5, 0.5 }, { 0.75, 1 } } })
-hl.curve("quick", { type = "bezier", points = { { 0.15, 0 }, { 0.1, 1 } } })
-
-local anim_scale = ((ui.animation and ui.animation.duration) or 360) / 300
-local function anim_speed(base)
-	return math.floor(base * anim_scale * 100 + 0.5) / 100
-end
-
-for _, animation in ipairs({
+local ANIMATIONS = {
 	{ leaf = "global", speed = 10, bezier = "default" },
 	{ leaf = "border", speed = 3, bezier = "easeOutQuint" },
 	-- Focus moving: the dim (Focus's, or set on) changes with the border.
@@ -81,11 +26,89 @@ for _, animation in ipairs({
 	{ leaf = "zoomFactor", speed = 7, bezier = "quick" },
 	{ leaf = "specialWorkspaceIn", speed = 3, bezier = "easeOutQuint", style = "slide bottom" },
 	{ leaf = "specialWorkspaceOut", speed = 3, bezier = "easeOutQuint", style = "slide top" },
-}) do
-	animation.speed = anim_speed(animation.speed)
-	animation.enabled = true
-	hl.animation(animation)
+}
+
+local function apply_animations(u)
+	local scale = ((u.animation and u.animation.duration) or 360) / 300
+	for _, a in ipairs(ANIMATIONS) do
+		hl.animation({
+			leaf = a.leaf,
+			speed = math.floor(a.speed * scale * 100 + 0.5) / 100,
+			bezier = a.bezier,
+			style = a.style,
+			enabled = true,
+		})
+	end
 end
+
+-- Live-applies ui.lua look, spacing, and animation values without a full reload
+-- (leaves runtime state such as Focus Mode's dim_inactive/dim_strength untouched).
+function M.apply_ui(u)
+	u = u or util.load_ui()
+	if type(u) ~= "table" or type(u.spacing) ~= "table" then
+		return
+	end
+	hl.config({
+		general = {
+			gaps_in = u.spacing.gaps_in,
+			border_size = u.border.size,
+			col = {
+				active_border = { colors = { u.colors.accent_blue, u.colors.accent_purple }, angle = 45 },
+				inactive_border = u.colors.border,
+			},
+		},
+		decoration = {
+			rounding = u.rounding.window,
+			rounding_power = u.rounding.power,
+			active_opacity = u.opacity.active,
+			inactive_opacity = u.opacity.inactive,
+			dim_special = u.opacity.dim_special,
+			shadow = { color = u.colors.shadow },
+		},
+		misc = { background_color = u.colors.shadow },
+	})
+	util.apply_bar_gaps(u)
+	apply_animations(u)
+end
+
+hl.config({
+	general = {
+		resize_on_border = true,
+		snap = { enabled = true },
+	},
+	decoration = {
+		-- The border tells the focused window: a dim one on another screen looks off, not unfocused.
+		dim_inactive = false,
+		dim_strength = 0.15,
+		shadow = { range = 16, render_power = 4 },
+		blur = {
+			passes = 3,
+			-- live (non-xray) blur halves the frame rate on outputs driven through the multi-GPU blit
+			xray = true,
+			vibrancy = 0.4,
+			noise = 0,
+		},
+	},
+	dwindle = { preserve_split = true },
+	xwayland = { enabled = false },
+	misc = {
+		force_default_wallpaper = 0,
+		disable_hyprland_logo = true,
+		focus_on_activate = true,
+		-- hypridle wakes the screens instead, one at a time (workspaces.lua).
+		key_press_enables_dpms = false,
+		mouse_move_enables_dpms = false,
+		allow_session_lock_restore = true,
+	},
+})
+
+-- The shell drawers' curve and time, no overshoot (a resizing client would draw
+-- twice). Scaled from ui.animation.duration (300 ms baseline = Hyprland speed 3).
+hl.curve("easeOutQuint", { type = "bezier", points = { { 0.23, 1 }, { 0.32, 1 } } })
+hl.curve("almostLinear", { type = "bezier", points = { { 0.5, 0.5 }, { 0.75, 1 } } })
+hl.curve("quick", { type = "bezier", points = { { 0.15, 0 }, { 0.1, 1 } } })
+
+M.apply_ui(ui)
 
 for _, rule in ipairs({
 	{ name = "no-anim-capture", match = { namespace = "^(hyprpicker|selection)$" }, no_anim = true },
@@ -168,3 +191,5 @@ hl.on("window.open", function(w)
 		hl.dispatch(hl.dsp.cursor.move({ x = w.at.x + w.size.x / 2, y = w.at.y + w.size.y / 2 }))
 	end
 end)
+
+return M

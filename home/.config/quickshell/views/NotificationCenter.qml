@@ -6,8 +6,8 @@ import QtQuick
 import QtQuick.Layouts
 
 // Notifications grouped by app (newest app first, newest card first in each):
-// Enter activates, X dismisses a card, the group's X dismisses its app, Tab toggles
-// groups past maxPerApp (or expands a truncated card), Space expands a card, C clears all.
+// Enter activates, 1-9 invoke action buttons, X dismisses a card, the group's X dismisses its app,
+// Tab toggles groups past maxPerApp (or expands a truncated card), Space expands a card, C clears all.
 Drawer {
 	id: win
 
@@ -43,8 +43,12 @@ Drawer {
 	readonly property bool showing: groupsModel.count > 0
 	contentHeight: showing ? Math.max(1, targetContentHeight) : closeWhenCleared ? closingHeight : 140
 
+	readonly property int selectedActionCount: notifById[selectedNid]?.actions?.length ?? 0
 	readonly property string hintsTitle: "Notifications"
-	readonly property var hints: win.showing ? [["JK", "Select"], ["↵", "Open"], ["X", "Dismiss"], ["Space", "Expand card"], ["Tab", "Expand group"], ["C", "Clear all"]] : []
+	readonly property var hints: !win.showing ? []
+		: [["JK", "Select"], ["↵", "Open"]]
+			.concat(selectedActionCount > 0 ? [[selectedActionCount === 1 ? "1" : "1–" + Math.min(9, selectedActionCount), "Action"]] : [])
+			.concat([["X", "Dismiss"], ["Space", "Expand card"], ["Tab", "Expand group"], ["C", "Clear all"]])
 
 	ListModel {
 		id: groupsModel
@@ -444,6 +448,15 @@ Drawer {
 		Notifications.activate(nid);
 	}
 
+	function invokeAction(nid: int, index: int): bool {
+		var act = (notifById[nid]?.actions ?? [])[index];
+		if (!act)
+			return false;
+		clearConfirm.reset();
+		Notifications.invoke(nid, act.identifier);
+		return true;
+	}
+
 	function _prepareDismiss(remaining: int, nextNid: int): void {
 		clearConfirm.reset();
 		if (remaining <= 0) {
@@ -501,6 +514,9 @@ Drawer {
 			if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
 				win.activate(vis[curIdx].nid);
 				event.accepted = true;
+			} else if (event.key >= Qt.Key_1 && event.key <= Qt.Key_9 && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+				if (win.invokeAction(vis[curIdx].nid, event.key - Qt.Key_1))
+					event.accepted = true;
 			} else if (event.key === Qt.Key_C) {
 				win.clearAll(false);
 				event.accepted = true;
