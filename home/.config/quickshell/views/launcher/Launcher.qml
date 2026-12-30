@@ -10,9 +10,9 @@ OverlayPanel {
 
 	property string scope: "apps"
 	property bool live: false
-	readonly property var panes: ({ apps: apps, emoji: emoji, clipboard: clipboard, keys: keys, settings: settings })
+	readonly property var panes: ({ apps: apps, capture: capture, emoji: emoji, clipboard: clipboard, keys: keys, settings: settings })
 	readonly property var pane: panes[scope]
-	readonly property var lists: ["apps", "clipboard", "emoji", "keys", "settings"]
+	readonly property var lists: ["apps", "capture", "clipboard", "emoji", "keys", "settings"]
 
 	panelName: "launcher"
 	boostKey: "modal"
@@ -341,6 +341,13 @@ OverlayPanel {
 						id: apps
 						anchors.fill: parent
 						visible: root.scope === "apps"
+						query: visible ? search.text : ""
+					}
+
+					CapturePane {
+						id: capture
+						anchors.fill: parent
+						visible: root.scope === "capture"
 						query: visible ? search.text : ""
 					}
 

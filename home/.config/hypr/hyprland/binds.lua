@@ -40,6 +40,7 @@ do
 	bind("SUPER + space", "Launcher", panel("launcher-apps"))
 	bind("SUPER + E", "Emoji", panel("launcher-emoji"))
 	bind("SUPER + V", "Clipboard", panel("launcher-clipboard"))
+	bind("SUPER + C", "Quick Capture", panel("launcher-capture"))
 	bind("SUPER + slash", "Shortcuts", panel("launcher-keys"))
 	-- Hold Super without another key: peeks live panel shortcuts or top-level Super chords.
 	-- Non-consuming modifier binds switch the live WhichKey card to Super+Shift / Ctrl / Alt.
