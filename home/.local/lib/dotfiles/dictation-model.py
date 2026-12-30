@@ -1,8 +1,11 @@
-# Dictation's speech model, loaded while you speak and kept a minute (2 s to load, 0.3 to transcribe).
-# On onnx-asr's own Python, which `dictation` takes from onnx-asr's shebang.
+# Dictation's speech model (Cohere Transcribe 2 via transcribe-cpp), loaded while you speak
+# and kept a minute. Runs in ~/.local/share/hal/dictation-venv.
 #
-#   serve                         load it and answer on $XDG_RUNTIME_DIR/dictation.sock until a minute unasked
-#   ask WAV                       print WAV's text; exit 1 when no model answers
+#   serve                           load model and answer on $XDG_RUNTIME_DIR/dictation.sock
+#   ask WAV                         print WAV's text via running daemon; exit 1 if none answers
+#   transcribe WAV                  one-shot transcription fallback when daemon is not running
+#   warmup                          compile/cache Vulkan shaders once at install time
+#   recommend-model                 print 2b or nano for this hardware (or DICTATION_MODEL)
 #   watch WAV PIDFILE PID QUIET ME  stop/cancel ME once WAV stays quiet for QUIET seconds
 
 import array
@@ -13,14 +16,25 @@ import signal
 import socket
 import sys
 import time
+import wave
 
 RUN_DIR = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 SOCKET = os.path.join(RUN_DIR, "dictation.sock")
 BANDS_FILE = os.path.join(RUN_DIR, "dictation_bands")
 DATA = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-MODEL = os.path.join(DATA, "parakeet", "parakeet-tdt-0.6b-v3-onnx")
-VAD = os.path.join(DATA, "parakeet", "silero-vad")
+MODEL_DIR = os.path.join(DATA, "hal", "dictation")
+VAD = os.path.join(MODEL_DIR, "silero-vad")
 IDLE = 60
+DGPU_POWER_POLL_S = 5.0
+
+MODEL_FILES = {
+    "2b": "cohere-transcribe-2.0-Q4_K_M.gguf",
+    "nano": "cohere-transcribe-2.0-nano-Q8_0.gguf",
+}
+# Nominal 8 GB laptops with iGPU UMA carveout report ~6.5–7.7 GiB MemTotal.
+MIN_RAM_2B_MIB = 6500
+VRAM_HEADROOM_BYTES = 512 * 1024 * 1024
+_VK_FILTER_VARS = ("VK_DRIVER_FILES", "VK_ICD_FILENAMES", "MESA_VK_DEVICE_SELECT")
 
 # Voice-band Goertzel params (used by fallback VAD) and scrolling waveform timeline length.
 SAMPLE_RATE = 16000
@@ -31,14 +45,191 @@ _HANN = tuple(0.5 * (1.0 - math.cos(2.0 * math.pi * i / (SPECTRUM_WINDOW - 1))) 
 _GOERTZEL_COEFFS = tuple(2.0 * math.cos(2.0 * math.pi * f / SAMPLE_RATE) for f in BAND_FREQS)
 
 
-# One thread a core: the SMT siblings made it slower (0.50 s against 0.37 for 11 s of speech).
+# One thread per physical core: SMT siblings slow down CPU inference.
 def cores() -> int:
     base = "/sys/devices/system/cpu"
     seen = set()
-    for cpu in os.listdir(base):
-        with contextlib.suppress(OSError), open(f"{base}/{cpu}/topology/core_cpus_list") as f:
-            seen.add(f.read().strip())
+    with contextlib.suppress(OSError):
+        for cpu in os.listdir(base):
+            with contextlib.suppress(OSError), open(f"{base}/{cpu}/topology/core_cpus_list") as f:
+                seen.add(f.read().strip())
     return len(seen) or os.cpu_count() or 4
+
+
+def _read_sysfs(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def on_ac_power(power_dir: str = "/sys/class/power_supply") -> bool:
+    """Return True when plugged into AC/USB-PD power or on a desktop with no system battery."""
+    try:
+        entries = os.listdir(power_dir)
+    except OSError:
+        return True
+    has_battery = False
+    for name in entries:
+        entry = os.path.join(power_dir, name)
+        if _read_sysfs(os.path.join(entry, "scope")) == "Device":
+            continue
+        supply_type = _read_sysfs(os.path.join(entry, "type"))
+        if supply_type == "Battery":
+            has_battery = True
+        elif (supply_type == "Mains" or supply_type.startswith("USB")) and _read_sysfs(
+            os.path.join(entry, "online")
+        ) == "1":
+            return True
+    return not has_battery
+
+
+def mem_total_mib(meminfo: str = "/proc/meminfo") -> int:
+    with contextlib.suppress(OSError), open(meminfo, encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) // 1024
+    return 0
+
+
+def find_model(model_dir: str = MODEL_DIR, override: str | None = None) -> str | None:
+    choice = (override if override is not None else os.environ.get("DICTATION_MODEL", "")).strip()
+    if choice:
+        candidate = os.path.join(model_dir, MODEL_FILES[choice]) if choice in MODEL_FILES else choice
+        return candidate if os.path.isfile(candidate) and os.path.getsize(candidate) > 0 else None
+    for filename in MODEL_FILES.values():
+        candidate = os.path.join(model_dir, filename)
+        if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
+            return candidate
+    with contextlib.suppress(OSError):
+        for name in sorted(os.listdir(model_dir)):
+            if name.endswith(".gguf"):
+                candidate = os.path.join(model_dir, name)
+                if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
+                    return candidate
+    return None
+
+
+def _import_transcribe(allow_dgpu: bool):
+    if allow_dgpu:
+        for var in _VK_FILTER_VARS:
+            os.environ.pop(var, None)
+    import transcribe_cpp
+
+    return transcribe_cpp
+
+
+def select_device(devices, *, ac_power: bool, model_bytes: int, override: str = "auto"):
+    """Pick the fastest backend that fits the model without waking a dGPU on battery."""
+    choice = (override or "auto").strip().lower()
+    if choice == "cpu":
+        return None
+    min_mem = model_bytes + VRAM_HEADROOM_BYTES
+    order = (choice,) if choice in ("gpu", "igpu") else (("gpu", "igpu") if ac_power else ("igpu",))
+    for kind in order:
+        for dev in devices:
+            if dev.kind == "vulkan" and dev.device_type == kind and dev.memory_free >= min_mem:
+                return dev
+    return None
+
+
+def recommend_model(
+    *,
+    override: str | None = None,
+    mem_mib: int | None = None,
+    cpu_cores: int | None = None,
+    has_vulkan_gpu: bool | None = None,
+) -> str:
+    choice = (override if override is not None else os.environ.get("DICTATION_MODEL", "")).strip().lower()
+    if choice in MODEL_FILES:
+        return choice
+    ram = mem_total_mib() if mem_mib is None else mem_mib
+    if ram < MIN_RAM_2B_MIB:
+        return "nano"
+    if has_vulkan_gpu is None:
+        try:
+            tc = _import_transcribe(allow_dgpu=on_ac_power())
+            has_vulkan_gpu = any(d.kind == "vulkan" and d.device_type in ("gpu", "igpu") for d in tc.backends())
+        except Exception:
+            has_vulkan_gpu = False
+    phys_cores = cores() if cpu_cores is None else cpu_cores
+    return "2b" if (has_vulkan_gpu or phys_cores >= 4) else "nano"
+
+
+def _read_wav_pcm(wav_path: str):
+    import numpy as np
+
+    with wave.open(wav_path, "rb") as w:
+        nframes = w.getnframes()
+        if nframes == 0:
+            return np.zeros(0, dtype=np.float32)
+        raw = w.readframes(nframes)
+        channels = w.getnchannels()
+    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if channels > 1:
+        pcm = pcm.reshape(-1, channels).mean(axis=1)
+    return pcm
+
+
+class _Engine:
+    """Wraps a transcribe_cpp Model + Session with automatic CPU fallback on GPU errors."""
+
+    def __init__(self, model_path: str, *, ac_power: bool, device_override: str = "auto") -> None:
+        self.model_path = model_path
+        self.device_type = "cpu"
+        override_lc = device_override.strip().lower()
+        allow_dgpu = override_lc == "gpu" or (ac_power and override_lc not in ("cpu", "igpu"))
+        self._tc = _import_transcribe(allow_dgpu=allow_dgpu)
+        self._model = None
+        self._session = None
+        self._load(ac_power=ac_power, device_override=device_override)
+
+    def _load(self, *, ac_power: bool, device_override: str) -> None:
+        model_bytes = os.path.getsize(self.model_path)
+        chosen = select_device(
+            self._tc.backends(), ac_power=ac_power, model_bytes=model_bytes, override=device_override
+        )
+        if chosen is not None:
+            try:
+                self._model = self._tc.Model(self.model_path, device=chosen)
+                self._session = self._model.session(n_threads=cores())
+                self.device_type = chosen.device_type
+                return
+            except Exception:
+                self.close()
+        self._load_cpu()
+
+    def _load_cpu(self) -> None:
+        self.close()
+        self._model = self._tc.Model(self.model_path, backend="cpu")
+        self._session = self._model.session(n_threads=cores())
+        self.device_type = "cpu"
+
+    def run_pcm(self, pcm) -> str:
+        if len(pcm) == 0:
+            return ""
+        try:
+            result = self._session.run(pcm, transcript_style="clean")
+        except Exception:
+            if self.device_type == "cpu":
+                raise
+            self._load_cpu()
+            result = self._session.run(pcm, transcript_style="clean")
+        return result.text.strip()
+
+    def transcribe_file(self, wav_path: str) -> str:
+        return self.run_pcm(_read_wav_pcm(wav_path))
+
+    def close(self) -> None:
+        if self._session is not None:
+            with contextlib.suppress(Exception):
+                self._session.close()
+            self._session = None
+        if self._model is not None:
+            with contextlib.suppress(Exception):
+                self._model.close()
+            self._model = None
 
 
 def _socket_alive() -> bool:
@@ -70,7 +261,7 @@ def bind() -> socket.socket | None:
     return sock
 
 
-def _handle_conn(conn: socket.socket, model, use_vad: bool) -> None:
+def _handle_conn(conn: socket.socket, engine: _Engine) -> None:
     with conn:
         conn.settimeout(10)
         try:
@@ -81,12 +272,7 @@ def _handle_conn(conn: socket.socket, model, use_vad: bool) -> None:
         if not path:
             return
         try:
-            text = (
-                " ".join(s.text.strip() for s in model.recognize(path) if s.text.strip())
-                if use_vad
-                else model.recognize(path)
-            )
-            reply = f"ok\n{text}"
+            reply = f"ok\n{engine.transcribe_file(path)}"
         except Exception as e:  # a bad file must not take the model down
             reply = f"error\n{e}"
         with contextlib.suppress(OSError):
@@ -94,38 +280,72 @@ def _handle_conn(conn: socket.socket, model, use_vad: bool) -> None:
 
 
 def serve() -> None:
+    model_path = find_model()
+    if model_path is None:
+        return
     sock = bind()
     if sock is None:
         return
     # Stopped (logout, pkill): the socket goes with it.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     mine = os.stat(SOCKET).st_ino
+    engine: _Engine | None = None
     try:
-        import onnx_asr
-        import onnxruntime
-
-        options = onnxruntime.SessionOptions()
-        options.intra_op_num_threads = cores()
-        # 1.0 GB held instead of 1.3, as fast.
-        options.enable_cpu_mem_arena = False
-        model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", MODEL, quantization="int8", sess_options=options)
-        use_vad = os.path.isfile(os.path.join(VAD, "silero_vad.onnx"))
-        if use_vad:
-            vad_opts = onnxruntime.SessionOptions()
-            vad_opts.intra_op_num_threads = 1
-            model = model.with_vad(onnx_asr.load_vad("silero", VAD, sess_options=vad_opts))
-        sock.settimeout(IDLE)
+        device_override = os.environ.get("DICTATION_DEVICE", "auto")
+        engine = _Engine(model_path, ac_power=on_ac_power(), device_override=device_override)
+        poll_s = DGPU_POWER_POLL_S if engine.device_type == "gpu" else float(IDLE)
+        sock.settimeout(poll_s)
+        last_activity = time.monotonic()
         while True:
             try:
                 conn, _ = sock.accept()
             except TimeoutError:
+                if time.monotonic() - last_activity >= IDLE:
+                    break
+                if engine.device_type == "gpu" and not on_ac_power():
+                    break
+                continue
+            _handle_conn(conn, engine)
+            last_activity = time.monotonic()
+            if engine.device_type == "gpu" and not on_ac_power():
                 break
-            _handle_conn(conn, model, use_vad)
     finally:
+        if engine is not None:
+            engine.close()
         with contextlib.suppress(OSError):
             if os.stat(SOCKET).st_ino == mine:
                 os.unlink(SOCKET)
         sock.close()
+
+
+def transcribe_once(path: str) -> int:
+    model_path = find_model()
+    if model_path is None:
+        print("dictation model not found", file=sys.stderr)
+        return 1
+    engine = _Engine(model_path, ac_power=on_ac_power(), device_override=os.environ.get("DICTATION_DEVICE", "auto"))
+    try:
+        print(engine.transcribe_file(path))
+        return 0
+    finally:
+        engine.close()
+
+
+def warmup() -> int:
+    """Pre-compile persistent Vulkan shader pipelines once so first dictation has no stall."""
+    model_path = find_model()
+    if model_path is None:
+        return 0
+    import numpy as np
+
+    silence = np.zeros(SAMPLE_RATE // 2, dtype=np.float32)
+    engine = _Engine(model_path, ac_power=on_ac_power(), device_override=os.environ.get("DICTATION_DEVICE", "auto"))
+    try:
+        if engine.device_type in ("gpu", "igpu"):
+            engine.run_pcm(silence)
+    finally:
+        engine.close()
+    return 0
 
 
 def _connect(timeout: float = 2.0) -> socket.socket | None:
@@ -367,13 +587,29 @@ def watch(wav: str, pidfile: str, pid: str, quiet: float, me: str) -> None:
             os.unlink(BANDS_FILE)
 
 
-if __name__ == "__main__":
-    if len(sys.argv) == 2 and sys.argv[1] == "serve":
+def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[1] == "serve":
         serve()
-    elif len(sys.argv) == 3 and sys.argv[1] == "ask":
-        sys.exit(ask(sys.argv[2]))
-    elif len(sys.argv) == 7 and sys.argv[1] == "watch":
-        watch(sys.argv[2], sys.argv[3], sys.argv[4], float(sys.argv[5]), sys.argv[6])
-    else:
-        print("usage: dictation-model.py serve | ask WAV | watch WAV PIDFILE PID QUIET ME", file=sys.stderr)
-        sys.exit(2)
+        return 0
+    if len(argv) == 3 and argv[1] == "ask":
+        return ask(argv[2])
+    if len(argv) == 3 and argv[1] == "transcribe":
+        return transcribe_once(argv[2])
+    if len(argv) == 2 and argv[1] == "warmup":
+        return warmup()
+    if len(argv) == 2 and argv[1] == "recommend-model":
+        print(recommend_model())
+        return 0
+    if len(argv) == 7 and argv[1] == "watch":
+        watch(argv[2], argv[3], argv[4], float(argv[5]), argv[6])
+        return 0
+    print(
+        "usage: dictation-model.py serve | ask WAV | transcribe WAV | warmup | recommend-model"
+        " | watch WAV PIDFILE PID QUIET ME",
+        file=sys.stderr,
+    )
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
