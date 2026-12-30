@@ -380,12 +380,17 @@ ShellRoot {
 		}
 
 		function settingsStatus(): string {
+			var quickRows = Settings.quickAppEntries.filter(e => e.kind === "shortcut" && !e.readOnly);
 			return JSON.stringify({
 				ok: true,
 				lastError: Settings.lastError,
 				uiChoicesKeys: Object.keys(Settings.uiChoices || {}).length,
 				uiValuesKeys: Object.keys(Settings.uiValues || {}).length,
 				themeBgMain: String(Theme.bgMain),
+				appsPageLabel: Settings.page("apps")?.label ?? "",
+				quickAppsPageLabel: Settings.page("quickapps")?.label ?? "",
+				quickRowCount: quickRows.length,
+				quickRowHintsOk: quickRows.every(e => e.desc.includes("Enter rebind") && e.desc.includes("Del×2 remove") && !e.desc.includes("←→")),
 			});
 		}
 	}
