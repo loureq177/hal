@@ -362,35 +362,50 @@ EOF
     [[ ! -f "$log" ]] || fail "Close should not invoke systemd-run:" "$(cat "$log")"
 }
 
-@test "record-screen ask_overlay sends unique tokens, ignores stale answers, and matches replies" {
+@test "record-screen ask_overlay uses IPC, ignores stale answers, and fails fast when Quickshell is unreachable" {
     setup_capture_env
 
-    # Simulate RecordOverlay answering two identical countdowns plus a placement request,
-    # injecting a stale-token answer before the matching one on the first request.
+    # 1. Fast-fail when Quickshell is unreachable (must not hang for 60s).
+    make_stub "$fakebin" qs 'exit 1'
+    local t0=$SECONDS
+    run_env bash -c '
+            set -euo pipefail
+            source "$1/home/.local/libexec/hal/record-screen"
+            ask_overlay "countdown 0,0 1920x1080 3" 30
+        ' _ "$REPO"
+    assert_status 1
+    (((SECONDS - t0) < 5)) || fail "ask_overlay hung when Quickshell was unreachable ($((SECONDS - t0))s)"
+    [[ "$output" == *"overlay unavailable"* ]] || fail "expected clear unavailable error:" "$output"
+
+    # 2. IPC open + unique tokens + ignoring stale token answer before matching reply.
+    make_stub "$fakebin" qs <<'EOF'
+[[ "$1" == ipc && "$2" == call && "$3" == recordOverlay ]] || exit 1
+case "$4" in
+open)
+    tok=$5 req=$6
+    printf '%s\n' "$tok" >>"$XDG_RUNTIME_DIR/tokens.log"
+    count=$(wc -l <"$XDG_RUNTIME_DIR/tokens.log")
     (
-        for n in 1 2 3; do
-            for _ in $(seq 1 100); do
-                [[ -s "$rundir/record_overlay_req" ]] && break
-                sleep 0.01
-            done
-            read -r tok rest <"$rundir/record_overlay_req"
-            printf '%s\n' "$tok" >>"$rundir/tokens.log"
-            if [[ "$n" == 1 ]]; then
-                printf 'stale_tok cancel\n' >"$rundir/record_overlay_ans"
-                sleep 0.05
-            fi
-            if [[ "$rest" == place* ]]; then
-                printf '%s ok 100 200 360 202\n' "$tok" >"$rundir/record_overlay_ans"
-            else
-                printf '%s go\n' "$tok" >"$rundir/record_overlay_ans"
-            fi
-            for _ in $(seq 1 100); do
-                [[ ! -e "$rundir/record_overlay_req" ]] && break
-                sleep 0.01
-            done
-        done
+        if [[ "$count" == 1 ]]; then
+            printf 'stale_tok cancel\n' >"$XDG_RUNTIME_DIR/record_overlay_ans"
+            sleep 0.06
+        fi
+        if [[ "$req" == place* ]]; then
+            printf '%s ok 100 200 360 202\n' "$tok" >"$XDG_RUNTIME_DIR/record_overlay_ans"
+        else
+            printf '%s go\n' "$tok" >"$XDG_RUNTIME_DIR/record_overlay_ans"
+        fi
     ) &
-    local responder=$!
+    echo "ok"
+    ;;
+status)
+    echo "active"
+    ;;
+close)
+    exit 0
+    ;;
+esac
+EOF
 
     run_env bash -c '
             set -euo pipefail
@@ -400,7 +415,6 @@ EOF
             a3=$(ask_overlay "place 0,0 1920x1080 34")
             printf "a1=%s\na2=%s\na3=%s\n" "$a1" "$a2" "$a3"
         ' _ "$REPO"
-    wait "$responder"
     assert_status 0
     [[ "$output" == *"a1=go"* ]] || fail "first countdown did not ignore stale token or return go:" "$output"
     [[ "$output" == *"a2=go"* ]] || fail "second identical countdown failed:" "$output"
@@ -409,6 +423,27 @@ EOF
     local unique_tokens
     unique_tokens=$(sort -u "$rundir/tokens.log" | wc -l)
     [[ "$unique_tokens" -eq 3 ]] || fail "expected 3 distinct overlay tokens, got $unique_tokens"
+}
+
+@test "record-screen resolves camera device preference from prefs.json, env, and CLI" {
+    need jq
+    setup_capture_env
+    mkdir -p "$cfg/quickshell"
+    printf '{"recordCamDevice":"/dev/video10"}\n' >"$cfg/quickshell/prefs.json"
+
+    run_env bash -c '
+            set -euo pipefail
+            source "$1/home/.local/libexec/hal/record-screen"
+            CAM_X="" CAM_Y="" CAM_W="" CAM_H="" CAM_DEVICE=""
+            read_cam_prefs
+            echo "from_prefs=$CAM_DEVICE"
+            CAM_DEVICE="/dev/video2"
+            read_cam_prefs
+            echo "cli_preserved=$CAM_DEVICE"
+        ' _ "$REPO"
+    assert_status 0
+    [[ "$output" == *"from_prefs=/dev/video10"* ]] || fail "read_cam_prefs did not load recordCamDevice:" "$output"
+    [[ "$output" == *"cli_preserved=/dev/video2"* ]] || fail "read_cam_prefs clobbered explicit CAM_DEVICE:" "$output"
 }
 
 @test "dictation pauses only playing MPRIS players on start and resumes them on stop" {

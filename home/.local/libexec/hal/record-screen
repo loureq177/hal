@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# record-screen [stop | set <audio|mic|cam> <on|off> | toggle <audio|mic|cam> | [--screen|--region[=WxH+X+Y]|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--no-delay]]
+# record-screen [stop | set <audio|mic|cam|cam-device> <val> | toggle <audio|mic|cam> | [--screen|--region[=WxH+X+Y]|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--cam-device=<auto|/dev/videoN>] [--no-delay]]
 # Records the focused screen, a chosen region, or a PipeWire portal target (window, workspace,
 # region, or monitor) with gpu-screen-recorder, live-toggleable audio/mic, and optional webcam overlay.
 set -euo pipefail
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]] && [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    echo "usage: record-screen [stop | set <audio|mic|cam> <on|off> | toggle <audio|mic|cam> | [--screen|--region[=WxH+X+Y]|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--no-delay]]"
+    echo "usage: record-screen [stop | set <audio|mic|cam|cam-device> <val> | toggle <audio|mic|cam> | [--screen|--region[=WxH+X+Y]|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--cam-device=<auto|/dev/videoN>] [--no-delay]]"
     exit 0
 fi
 
@@ -17,9 +17,7 @@ STATE_FILE="$RUN_DIR/recording_state"
 REC_PID_FILE="$RUN_DIR/recording.pid"
 REC_LOG_FILE="$RUN_DIR/recording.log"
 GSR_IPC_SOCK="$RUN_DIR/recording_gsr.sock"
-OVERLAY_REQ_FILE="$RUN_DIR/record_overlay_req"
 OVERLAY_ANS_FILE="$RUN_DIR/record_overlay_ans"
-CAM_SAVED_FILE="$RUN_DIR/record_cam_saved"
 CAM_SPAWN_FILE="$RUN_DIR/recording_webcam_spawn"
 CAM_PID_FILE="$RUN_DIR/recording_webcam.pid"
 MIX_MODULE_FILE="$RUN_DIR/recording_mix_module"
@@ -37,6 +35,7 @@ CAM_DEFAULT_X=1000
 CAM_DEFAULT_Y=1000
 CAM_DEFAULT_W=360
 CAM_DEFAULT_H=202
+CAM_DEVICE="${HAL_CAM_DEVICE:-}"
 COUNTDOWN_SEC=3
 RECORD_FPS=60
 GSR_PROC_PATTERN='^([^ ]*/)?gpu-screen-recorder( |$)'
@@ -129,8 +128,7 @@ save_webcam_geometry() {
     ((span_x > 0)) && save_x=$(clamp $((((outer_x - (ux + CAM_MARGIN)) * 1000 + span_x / 2) / span_x)) 0 1000)
     ((span_y > 0)) && save_y=$(clamp $((((outer_y - (uy + CAM_MARGIN)) * 1000 + span_y / 2) / span_y)) 0 1000)
 
-    atomic_write_file "$CAM_SAVED_FILE" '%d %d %d %d %s\n' \
-        "$save_x" "$save_y" "$save_w" "$save_h" "${EPOCHREALTIME/[.,]/}"
+    timeout 2 qs ipc call recordOverlay saveCam "$save_x" "$save_y" "$save_w" "$save_h" >/dev/null 2>&1 || true
 
     if [[ -f "$STATUS_FILE" ]]; then
         local file geom
@@ -279,14 +277,7 @@ setup_audio_mix() {
 }
 
 webcam_device() {
-    local dev
-    for dev in /dev/video*; do
-        [[ -c "$dev" ]] || continue
-        if grep -q "^\s*\[" < <(v4l2-ctl -d "$dev" --list-formats 2>/dev/null); then
-            echo "$dev"
-            return
-        fi
-    done
+    python3 "$WEBCAM_HELPER" --resolve "${1:-${CAM_DEVICE:-auto}}"
 }
 
 # Focused monitor's logical rect ("x,y WxH"), reusing output_rects from capture.sh.
@@ -357,13 +348,15 @@ clamp_cam_size() {
 start_webcam() {
     local geom=$1 pos_x=${2:-$CAM_DEFAULT_X} pos_y=${3:-$CAM_DEFAULT_Y} req_w=${4:-$CAM_DEFAULT_W} req_h=${5:-$CAM_DEFAULT_H}
     cam_running && return 0
-    local dev
-    dev=$(webcam_device)
-    if [[ -z "$dev" ]]; then
-        rec_notify -i "dialog-warning" "No camera found" "Recording without the camera overlay"
+    local dev err_file="$RUN_DIR/recording_cam.err" err_msg=""
+    if ! dev=$(webcam_device "${CAM_DEVICE:-auto}" 2>"$err_file"); then
+        [[ -f "$err_file" ]] && err_msg=$(<"$err_file")
+        rm -f "$err_file"
+        rec_notify -i "dialog-warning" "Camera unavailable" "${err_msg:-Recording without the camera overlay}"
         return 0
     fi
-    local x y w h safe_top ux uy uw uh cam_w cam_h cam_x cam_y addr
+    rm -f "$err_file"
+    local x y w h safe_top ux uy uw uh cam_w cam_h cam_x cam_y addr cam_pid
     IFS=', x' read -r x y w h <<<"$geom"
     safe_top=$(region_safe_top "$geom")
     ux=$x uy=$safe_top uw=$w uh=$((y + h - safe_top))
@@ -376,11 +369,13 @@ start_webcam() {
     cam_y=$((uy + CAM_MARGIN + (span_y * pos_y + 500) / 1000 + BORDER_SIZE))
 
     python3 "$WEBCAM_HELPER" "$dev" "$cam_w" "$cam_h" "$CAM_TITLE" 200>&- >/dev/null 2>&1 &
-    echo $! >"$CAM_PID_FILE"
+    cam_pid=$!
+    echo "$cam_pid" >"$CAM_PID_FILE"
     disown
 
     addr=""
     for _ in $(seq 1 60); do
+        kill -0 "$cam_pid" 2>/dev/null || break
         addr=$(cam_client_query '.address')
         [[ -z "$addr" ]] || break
         sleep 0.05
@@ -392,27 +387,54 @@ start_webcam() {
         "$pos_x" "$pos_y" "$cam_x" "$cam_y" "$cam_w" "$cam_h" "$req_w" "$req_h" "$ux" "$uy" "$uw" "$uh" >"$CAM_SPAWN_FILE"
 }
 
-ask_overlay() {
-    local req=$1 token="${EPOCHREALTIME/[.,]/}_$$" ans="" line_tok=""
-    rm -f "$OVERLAY_ANS_FILE" "$OVERLAY_REQ_FILE"
-    atomic_write_file "$OVERLAY_REQ_FILE" '%s %s\n' "$token" "$req"
-    for _ in $(seq 1 2000); do
-        if [[ -s "$OVERLAY_ANS_FILE" ]]; then
-            read -r line_tok ans <"$OVERLAY_ANS_FILE" || true
-            ans=${ans%$'\r'}
-            [[ "$line_tok" == "$token" ]] && break
-            ans=""
-        fi
-        sleep 0.03
-    done
-    rm -f "$OVERLAY_REQ_FILE" "$OVERLAY_ANS_FILE"
+read_overlay_answer() {
+    local token=$1 line_tok="" ans=""
+    [[ -s "$OVERLAY_ANS_FILE" ]] || return 1
+    read -r line_tok ans <"$OVERLAY_ANS_FILE" || return 1
+    ans=${ans%$'\r'}
+    [[ "$line_tok" == "$token" ]] || return 1
+    rm -f "$OVERLAY_ANS_FILE"
     printf '%s\n' "$ans"
+}
+
+ask_overlay() {
+    local req=$1 timeout_sec=${2:-30} token="${EPOCHREALTIME/[.,]/}_$$" ans="" ticks=0 max_ticks
+    max_ticks=$((timeout_sec * 20))
+    rm -f "$OVERLAY_ANS_FILE"
+    if [[ "$(timeout 2 qs ipc call recordOverlay open "$token" "$req" 2>/dev/null || true)" != "ok" ]]; then
+        echo "record-screen: quickshell overlay unavailable" >&2
+        return 1
+    fi
+    trap 'timeout 1 qs ipc call recordOverlay close >/dev/null 2>&1 || true; rm -f "$OVERLAY_ANS_FILE"; exit 143' INT TERM
+    while ((ticks < max_ticks)); do
+        if ans=$(read_overlay_answer "$token"); then
+            printf '%s\n' "$ans"
+            return 0
+        fi
+        if ((ticks > 0 && ticks % 20 == 0)); then
+            if [[ "$(timeout 2 qs ipc call recordOverlay status "$token" 2>/dev/null || true)" != "active" ]]; then
+                if ans=$(read_overlay_answer "$token"); then
+                    printf '%s\n' "$ans"
+                    return 0
+                fi
+                rm -f "$OVERLAY_ANS_FILE"
+                echo "record-screen: quickshell overlay closed unexpectedly" >&2
+                return 1
+            fi
+        fi
+        sleep 0.05
+        ((ticks += 1))
+    done
+    timeout 2 qs ipc call recordOverlay close >/dev/null 2>&1 || true
+    rm -f "$OVERLAY_ANS_FILE"
+    echo "record-screen: timed out waiting for quickshell overlay" >&2
+    return 1
 }
 
 pick_webcam_placement() {
     local geom=$1 safe_top ans status px py w h
     safe_top=$(region_safe_top "$geom")
-    ans=$(ask_overlay "place $geom $safe_top")
+    ans=$(ask_overlay "place $geom $safe_top" 60) || return 2
     read -r status px py w h <<<"$ans" || true
     if [[ "$status" == ok && "$px" =~ ^[0-9]+$ && "$py" =~ ^[0-9]+$ && "$w" =~ ^[0-9]+$ && "$h" =~ ^[0-9]+$ ]]; then
         CAM_X="$px" CAM_Y="$py" CAM_W="$w" CAM_H="$h"
@@ -421,13 +443,17 @@ pick_webcam_placement() {
     return 1
 }
 
-run_countdown() { [[ "$(ask_overlay "countdown $1 $2")" == go ]]; }
+run_countdown() {
+    local ans
+    ans=$(ask_overlay "countdown $1 $2" $(($2 + 5))) || return 2
+    [[ "$ans" == go ]]
+}
 
 read_cam_prefs() {
     local prefs="$CFG_DIR/quickshell/prefs.json" vals=() names=(CAM_X CAM_Y CAM_W CAM_H) i
     [[ -r "$prefs" ]] || return 0
     read -r -a vals < <(
-        jq -r '[(.recordCamX // 1000), (.recordCamY // 1000), (.recordCamW // 360), (.recordCamH // 202)] | @tsv' \
+        jq -r '[(.recordCamX // 1000), (.recordCamY // 1000), (.recordCamW // 360), (.recordCamH // 202), (.recordCamDevice // "auto")] | @tsv' \
             "$prefs" 2>/dev/null || true
     ) || true
     for i in 0 1 2 3; do
@@ -436,6 +462,7 @@ read_cam_prefs() {
             ref="${vals[$i]}"
         fi
     done
+    [[ -z "${CAM_DEVICE:-}" && -n "${vals[4]:-}" ]] && CAM_DEVICE="${vals[4]}"
     return 0
 }
 
@@ -565,7 +592,21 @@ set | toggle)
     case "$kind" in
     audio) [[ "$1" == toggle ]] && { [[ -f "$AUDIO_LOOP_FILE" ]] && mode=off || mode=on; }; set_desktop_audio "$mode" ;;
     mic) [[ "$1" == toggle ]] && { [[ -f "$MIC_LOOP_FILE" ]] && mode=off || mode=on; }; set_mic_audio "$mode" ;;
-    cam) [[ "$1" == toggle ]] && { cam_running && mode=off || mode=on; }; set_webcam "$mode" ;;
+    cam)
+        [[ "$1" == toggle ]] && { cam_running && mode=off || mode=on; }
+        CAM_X="" CAM_Y="" CAM_W="" CAM_H=""
+        read_cam_prefs
+        CAM_DEVICE="${CAM_DEVICE:-auto}"
+        set_webcam "$mode"
+        ;;
+    cam-device)
+        [[ "$1" == set && -n "$mode" ]] || exit 2
+        CAM_DEVICE="$mode"
+        if cam_running; then
+            stop_webcam
+            set_webcam on
+        fi
+        ;;
     *) exit 2 ;;
     esac
     write_state
@@ -609,18 +650,20 @@ for arg in "$@"; do
         ;;
     --cam-pos=*,*) IFS=, read -r CAM_X CAM_Y <<<"${arg#--cam-pos=}"; SKIP_PLACE=true ;;
     --cam-size=*x*) IFS=x read -r CAM_W CAM_H <<<"${arg#--cam-size=}" ;;
+    --cam-device=*) CAM_DEVICE="${arg#--cam-device=}" ;;
     esac
 done
 
 read_cam_prefs
 CAM_X="${CAM_X:-$CAM_DEFAULT_X}" CAM_Y="${CAM_Y:-$CAM_DEFAULT_Y}"
 CAM_W="${CAM_W:-$CAM_DEFAULT_W}" CAM_H="${CAM_H:-$CAM_DEFAULT_H}"
+CAM_DEVICE="${CAM_DEVICE:-auto}"
 
 # Clean up setup artifacts if aborted before the recorder is running.
 STARTED=false
 REC_PID=""
 on_exit() {
-    rm -f "$OVERLAY_REQ_FILE" "$OVERLAY_ANS_FILE"
+    rm -f "$OVERLAY_ANS_FILE"
     if ! $STARTED; then
         [[ -z "$REC_PID" ]] || kill -TERM "$REC_PID" 2>/dev/null || true
         rm -f "$STATUS_FILE" "$REC_PID_FILE"
@@ -663,11 +706,15 @@ esac
 
 if [[ "$MODE" != custom ]]; then
     if $CAM && ! $SKIP_PLACE; then
-        pick_webcam_placement "$GEOM" || exit 0
+        rc=0; pick_webcam_placement "$GEOM" || rc=$?
+        ((rc == 0)) || { ((rc == 2)) && exit 1; exit 0; }
     fi
     # Show the live webcam before the countdown so you can see your frame before recording begins.
     $CAM && start_webcam "$GEOM" "$CAM_X" "$CAM_Y" "$CAM_W" "$CAM_H"
-    ((DELAY > 0)) && { run_countdown "$GEOM" "$DELAY" || exit 0; }
+    if ((DELAY > 0)); then
+        rc=0; run_countdown "$GEOM" "$DELAY" || rc=$?
+        ((rc == 0)) || { ((rc == 2)) && exit 1; exit 0; }
+    fi
 fi
 
 FILE="$OUT_DIR/$(date +'%Y-%m-%d_%H-%M-%S').mp4"
