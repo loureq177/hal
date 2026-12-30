@@ -548,10 +548,11 @@ Singleton {
 		return latest.count > 0 ? latest.get(0).nid : null;
 	}
 
+	// Only dismiss a currently visible toast; never silently delete unread Center history.
 	function dismissLatest(): void {
-		var nid = root.latestNid();
-		if (nid !== null)
-			root.dismiss(nid);
+		if (Panels.active !== "" || root.toasts.count === 0)
+			return;
+		root.dismiss(root.toasts.get(0).nid);
 	}
 
 	// As a click on it: to the conversation, to answer.
