@@ -26,13 +26,13 @@ Singleton {
 	property var savedDisplays: ({})
 
 	// Left out: ui.toml-managed look.lua options, Xwayland (xwayland-satellite),
-	// workspaces.lua-managed swipe flag, debug:*, and per-monitor VRR in Displays.
+	// debug:*, and per-monitor VRR in Displays.
 	readonly property var notHere: [
 		"general:gaps_in", "general:gaps_out", "general:border_size",
 		"general:col.active_border", "general:col.inactive_border",
 		"decoration:rounding", "decoration:rounding_power",
 		"decoration:active_opacity", "decoration:inactive_opacity", "decoration:dim_special",
-		"decoration:shadow:color", "xwayland:enabled", "gestures:workspace_swipe_use_r", "misc:vrr"
+		"decoration:shadow:color", "xwayland:enabled", "misc:vrr"
 	]
 
 	readonly property var pages: [
@@ -94,7 +94,9 @@ Singleton {
 		"input:touchpad:clickfinger_behavior": { section: "mouse", sub: "Touchpad", label: "Two fingers to right-click", icon: "hand", desc: "A press with two fingers right-clicks, with three middle-clicks, instead of the pad's corners" },
 		"input:touchpad:scroll_factor": { section: "mouse", sub: "Touchpad", label: "Scroll speed", icon: "gauge", unit: "×", min: 0.2, max: 5, step: 0.1 },
 		"cursor:hide_on_key_press": { section: "mouse", sub: "Pointer", label: "Hide while typing", icon: "mouse-pointer-2", desc: "Back as the mouse moves" },
-		"cursor:inactive_timeout": { section: "mouse", sub: "Pointer", label: "Hide when still", icon: "clock", unit: "s", min: 0, max: 60, step: 1, desc: "Time without a move before it hides; 0 never" }
+		"cursor:inactive_timeout": { section: "mouse", sub: "Pointer", label: "Hide when still", icon: "clock", unit: "s", min: 0, max: 60, step: 1, desc: "Time without a move before it hides; 0 never" },
+		"cursor:warp_on_change_workspace": { section: "mouse", sub: "Pointer", label: "Warp on workspace change", icon: "mouse-pointer-2", desc: "Move the pointer to the last focused window when switching workspaces",
+			choices: [[0, "Off"], [1, "On"], [2, "Force"]] }
 	})
 
 	readonly property var hyprIcons: ({

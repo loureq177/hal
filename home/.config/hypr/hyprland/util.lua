@@ -95,11 +95,21 @@ function M.apply_bar_gaps(ui)
 	end
 end
 
+-- Loads fresh ui.lua from XDG_CONFIG_HOME (falling back to cached require("ui") in unit tests).
+function M.load_ui()
+	local ui = M.load_table("hypr/ui.lua")
+	if type(ui.spacing) == "table" then
+		return ui
+	end
+	local ok, cached = pcall(require, "ui")
+	return ok and type(cached) == "table" and cached or nil
+end
+
 -- Live-updates bar edge cache and outer gaps when Settings flips top/bottom bar position.
 function M.set_bar_position(pos)
 	bar_is_bottom = pos == "bottom"
-	local ok, ui = pcall(require, "ui")
-	if ok and type(ui) == "table" then
+	local ui = M.load_ui()
+	if ui ~= nil then
 		M.apply_bar_gaps(ui)
 	end
 end

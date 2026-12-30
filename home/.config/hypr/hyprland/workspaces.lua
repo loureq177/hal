@@ -1,7 +1,6 @@
 -- Unified monitor-topology and workspace-row engine:
 -- - Places monitors from local.lua + displays.lua and parks/unparks the laptop panel on lid close/open.
--- - Orders visible workspaces into one row across active monitors (laptop first, then left-to-right),
---   compacting ids as workspaces close or move.
+-- - Orders visible workspaces into one row across active monitors by physical position, compacting ids.
 -- - Handles directional focus/throw/step, edge-drag carry, and floating window clamping.
 
 local util = require("hyprland.util")
@@ -311,11 +310,6 @@ function M.create(env)
 		return b and api.get_monitor(b.output) or nil
 	end
 
-	local function panel_name()
-		local p = panel()
-		return p and p.name or nil
-	end
-
 	-- FALLBACK is Hyprland's stand-in while no real output is left.
 	local function externals()
 		local p, out = panel(), {}
@@ -348,13 +342,8 @@ function M.create(env)
 				table.insert(out, ws)
 			end
 		end
-		local pname = panel_name()
 		table.sort(out, function(a, b)
 			local ma, mb = a.monitor or nowhere, b.monitor or nowhere
-			-- The laptop's own come first, wherever the panel stands.
-			if (ma.name == pname) ~= (mb.name == pname) then
-				return ma.name == pname
-			end
 			if ma.x ~= mb.x then
 				return ma.x < mb.x
 			end
@@ -527,7 +516,7 @@ function M.create(env)
 		return next_free_id(workspaces)
 	end
 
-	-- Compacts visible workspaces to 1..N in row order, skipping ids locked by excluded monitors.
+	-- Compacts visible workspaces to 1..N in physical monitor row order, skipping ids locked by excluded monitors.
 	function S.compact()
 		if syncing then
 			return
@@ -1377,7 +1366,6 @@ local function schedule_compact()
 		live.compact()
 	end, { timeout = 1, type = "oneshot" })
 end
-
 for _, event in ipairs({
 	"workspace.removed",
 	"workspace.move_to_monitor",
