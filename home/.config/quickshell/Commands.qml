@@ -296,7 +296,7 @@ Singleton {
 		{ id: "picker", group: "capture", name: "Color picker", desc: "Copies the hex value", icon: "pipette", run: () => afterClose(["hyprpicker", "-a", "--notify"]) },
 		{ id: "ocr", group: "capture", name: "OCR", desc: "Copies text from the screen", icon: "scan-text", run: () => afterClose([libexec + "ocr"]) },
 
-		{ id: "dnd", group: "modes", name: "Focus", desc: Modes.focusUntil > 0 ? () => Modes.timerText(Modes.focusLeft) + " left" : "Silences notifications", icon: "bell-off", active: Modes.focus, tint: Theme.warning, keywords: "dnd do not disturb silence", query: Modes.focus ? "" : "/focus ", queryOptional: true, argument: Modes.focus ? "" : "duration", hint: "25, 1h 30, 90s", run: () => { Modes.focus = !Modes.focus; } },
+		{ id: "dnd", group: "modes", bind: "System: Focus", name: "Focus", desc: Modes.focusUntil > 0 ? () => Modes.timerText(Modes.focusLeft) + " left" : "Silences notifications", icon: "bell-off", active: Modes.focus, tint: Theme.warning, keywords: "dnd do not disturb silence", query: Modes.focus ? "" : "/focus ", queryOptional: true, argument: Modes.focus ? "" : "duration", hint: "25, 1h 30, 90s", run: () => { Modes.focus = !Modes.focus; } },
 		{ id: "now", group: "modes", name: "Now", desc: Modes.nowText !== "" ? () => Modes.nowText : "Pin your current goal in the top bar", icon: "target", keywords: "goal intent task focus anchor", query: "/now ", argument: "goal", hint: "Pay bills", run: () => open("actions", "focus") },
 		{ id: "nightlight", group: "modes", name: "Warm light", desc: "Turns on at " + Modes.nightStart, icon: "moon", active: Modes.nightLight, tint: Theme.warning, keywords: "night light blue light warmth redshift", run: () => Modes.toggleNightLight() },
 		Modes.timerActive
@@ -313,15 +313,15 @@ Singleton {
 
 		{ id: "sound", group: "connections", bind: "System: Sound", name: "Sound", desc: "Output, microphone", icon: "volume-2", keywords: "audio speakers headphones input", run: () => open("actions", "sound") },
 		{ id: "mic", group: "connections", bind: "Media: Microphone mute", name: Audio.inputMuted ? "Unmute microphone" : "Mute microphone", icon: Audio.inputMuted ? "mic" : "mic-off", keywords: "mic", run: () => Audio.toggleInputMute() },
-		{ id: "network", group: "connections", name: "Network", icon: "wifi", keywords: "wifi wireless internet network dns vpn tailscale", run: () => open("actions", "network") },
-		{ id: "bluetooth", group: "connections", name: "Bluetooth", icon: "bluetooth", keywords: "headphones", run: () => open("actions", "bluetooth") },
+		{ id: "network", group: "connections", bind: "System: Network", name: "Network", icon: "wifi", keywords: "wifi wireless internet network dns vpn tailscale", run: () => open("actions", "network") },
+		{ id: "bluetooth", group: "connections", bind: "System: Bluetooth", name: "Bluetooth", icon: "bluetooth", keywords: "headphones", run: () => open("actions", "bluetooth") },
 		{ id: "cloud", group: "connections", name: "Cloud drive", desc: "Mount cloud storage as a folder in ~", icon: "cloud", keywords: "rclone google drive onedrive dropbox nextcloud proton sync", run: () => terminal("cloud-drive add") },
 
 		{ id: "theme", group: "appearance", bind: "System: Theme & wallpaper", name: "Theme", desc: "Switch color scheme and matching wallpaper", icon: "palette", keywords: "colors palette dark look appearance", run: () => open("look", "theme") },
 		{ id: "wallpaper", group: "appearance", name: "Wallpaper", desc: "Pick a desktop background", icon: "image", keywords: "background picture image look", run: () => open("look", "wallpaper") },
 		{ id: "accent", group: "appearance", name: "Accent", desc: "Change the highlight color", icon: "droplet", keywords: "accent color highlight tint look", run: () => open("look", "accent") },
 
-		{ id: "settings", group: "system", name: "Settings", icon: "settings", keywords: "config preferences", run: () => open("launcher", "settings") },
+		{ id: "settings", group: "system", bind: "System: Settings", name: "Settings", icon: "settings", keywords: "config preferences", run: () => open("launcher", "settings") },
 		{ id: "clipboard", group: "system", bind: "Apps & Launcher: Clipboard", name: "Clipboard", icon: "clipboard", keywords: "history paste", run: () => open("launcher", "clipboard") },
 		{ id: "emoji", group: "system", bind: "Apps & Launcher: Emoji", name: "Emoji", icon: "smile", keywords: "smiley", run: () => open("launcher", "emoji") },
 		{ id: "keys", group: "system", bind: "Apps & Launcher: Shortcuts", name: "Shortcuts", icon: "keyboard", keywords: "shortcuts hotkeys binds", run: () => open("launcher", "keys") },
