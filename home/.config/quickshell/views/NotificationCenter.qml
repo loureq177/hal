@@ -478,8 +478,9 @@ Drawer {
 	}
 
 	function clearAll(byPointer: bool): void {
-		if (!clearConfirm.ask("clear", byPointer === true))
+		if (!byPointer && !clearConfirm.ask("clear", false))
 			return;
+		clearConfirm.reset();
 		closingHeight = Math.max(140, flick.contentHeight);
 		closeWhenCleared = true;
 		Notifications.clear();
@@ -804,7 +805,7 @@ Drawer {
 										implicitHeight: Theme.controlHeightSmall
 										hitPadding: 6
 										icon: win.clearArmed ? "triangle-alert" : "list-x"
-										text: win.clearArmed ? (clearConfirm.byPointer ? "Click again" : "Press C again") : "Clear all"
+										text: win.clearArmed ? "Press C again" : "Clear all"
 										danger: win.clearArmed
 										key: win.clearArmed ? "" : "C"
 										onClicked: win.clearAll(true)
