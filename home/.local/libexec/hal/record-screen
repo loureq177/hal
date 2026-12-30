@@ -479,7 +479,8 @@ reveal_file() {
 notify_saved() {
     local file=$1 action
     # No timeout: notify-send waits while the center keeps it, so buttons work there too.
-    action=$(rec_notify -i "camera-video" \
+    # Guarded by notify_action so restarted Quickshell ID reuse never wakes stale waiters.
+    action=$(notify_action --app-name "Screen recording" -i "camera-video" \
         -A "default=Play" -A "copy=Copy path" -A "reveal=Go to file" \
         "Recording saved" "$file")
     case "$action" in
