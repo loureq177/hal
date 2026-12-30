@@ -11,37 +11,39 @@ LauncherPane {
 
 	readonly property string q: query.trim()
 	readonly property bool showRail: q === "" && railItems.length > 0
+	readonly property var currentRow: !layout.railFocused ? (list.items[list.currentIndex] ?? null) : null
 
 	icon: "keyboard"
 	placeholder: "Search shortcuts…"
 	grid: showRail
 	canGoBack: q !== "" || layout.focusPane === "list" || Panels.returnTo !== null
 	preferredHeight: showRail ? Theme.listHeight : Math.min(Theme.listHeight, list.preferredHeight + layout.footerHeight)
+	hintsTitle: "Shortcuts"
+	hints: !pane.visible ? []
+		: layout.railFocused ? [["→ / ↵", "View shortcuts"], ["↑↓", "Categories"], ["Ctrl+Shift+HL", "Switch tab"]]
+		: (currentRow?.runnable ? [["↵", "Run"]] : []).concat(
+			pane.showRail ? [["← / Esc", "Categories"], ["↑↓", "Scroll"]]
+			: [["↑↓", "Browse matches"], ["Esc", "Clear search"]])
 
 	readonly property var categoryIcons: ({
-		"Essential": "zap",
-		"Launcher": "search",
+		"Apps & Launcher": "search",
 		"Windows": "app-window",
-		"Special workspaces": "sparkles",
-		"System & Tools": "sliders-horizontal",
-		"Terminal": "terminal",
-		"Session": "lock",
+		"Quick Apps": "sparkles",
+		"System": "sliders-horizontal",
 		"Capture": "camera",
-		"Notifications": "bell",
-		"Media": "volume-2",
-		"In the launcher": "keyboard",
-		"Mouse": "mouse",
-		"Gestures": "hand"
+		"Media": "volume-2"
 	})
 
 	readonly property var actionIcons: ({
-		"Essential: Browser": "globe", "Essential: Terminal": "terminal", "Essential: Launcher": "search",
+		"Apps & Launcher: Browser": "globe", "Apps & Launcher: Terminal": "terminal", "Apps & Launcher: Launcher": "search",
 		"Windows: Focus window": "app-window", "Windows: Move window": "move", "Windows: Resize window": "maximize-2",
 		"Windows: Focus previous window": "rotate-ccw", "Windows: Switch to workspace": "layout-grid",
 		"Windows: Move window to workspace": "move", "Windows: Close window": "x", "Windows: Kill window": "circle-x",
 		"Windows: Toggle fullscreen": "maximize", "Windows: Toggle window split": "columns-2", "Windows: Toggle floating": "copy",
-		"Terminal: Scroll": "terminal", "Capture: Screenshot of the screen": "monitor",
-		"Notifications: Open latest notification": "message-square", "Notifications: Close latest notification": "x",
+		"Windows: Previous workspace": "mouse", "Windows: Next workspace": "mouse",
+		"System: Open latest notification": "message-square", "System: Close latest notification": "x",
+		"System: Lock screen": "lock",
+		"Capture: Screenshot of the screen": "monitor",
 		"Media: Volume up": "volume-2", "Media: Volume down": "volume-1",
 		"Media: Volume up, fine": "volume-2", "Media: Volume down, fine": "volume-1",
 		"Media: Volume mute": "volume-x", "Media: Microphone mute": "mic-off",
@@ -72,15 +74,23 @@ LauncherPane {
 	function keyIcon(e: var): string {
 		if (e.icon)
 			return e.icon;
-		if (e.category === "Mouse")
-			return "mouse";
-		if (e.category === "Gestures")
-			return "hand";
-		if (e.category === "In the launcher")
-			return "search";
-		if (e.category === "Special workspaces")
+		if (e.category === "Quick Apps")
 			return e.action === "Agent sandbox" ? "bot" : (Prefs.specials.find(sp => sp.title === e.action)?.icon || "app-window");
 		return actionIcons[e.id] ?? Commands.all.find(c => c.bind === e.id)?.icon ?? "keyboard";
+	}
+
+	function actionFor(e: var): var {
+		if (!e?.id || e.id === "Apps & Launcher: Shortcuts" || e.id === "Apps & Launcher: Launcher")
+			return null;
+		var cmd = Commands.all.find(c => c.bind === e.id);
+		if (cmd)
+			return { run: cmd.run, confirm: cmd.confirm };
+		if (e.category === "Quick Apps") {
+			var sp = Prefs.specials.find(s => s.title === e.action);
+			if (sp)
+				return { run: () => Hypr.toggleSpecial(sp.name) };
+		}
+		return null;
 	}
 
 	function step(delta: int, repeat: bool): void { layout.step(delta, repeat); }
@@ -89,6 +99,8 @@ LauncherPane {
 	function activate(): void {
 		if (layout.railFocused)
 			layout.focusList();
+		else
+			list.activate();
 	}
 
 	function back(): bool {
@@ -126,9 +138,6 @@ LauncherPane {
 		footerDetail: pane.showRail
 			? pane.activeCategory + " · " + list.count + (list.count === 1 ? " shortcut" : " shortcuts")
 			: list.count + (list.count === 1 ? " match" : " matches")
-		footerHint: layout.railFocused ? "→ / Enter list · ↑↓ categories"
-			: pane.showRail ? "← / Esc categories · ↑↓ scroll"
-			: "Esc clear search"
 		onPicked: key => {
 			pane.section = key;
 			layout.focusRail();
@@ -146,14 +155,19 @@ LauncherPane {
 				var source = pane.showRail
 					? Keybinds.entries.filter(e => e.category === pane.activeCategory)
 					: Search.rank(Keybinds.entries, e => Search.matchScore([[e.action, 0], [e.chord, 4], [e.category, 7]], pane.q));
-				return source.map(e => ({
-					label: e.action,
-					subtitle: pane.showRail ? "" : e.category,
-					heading: "",
-					lineIcon: pane.keyIcon(e),
-					chord: e.chord,
-					run: () => false
-				}));
+				return source.map(e => {
+					var mapped = pane.actionFor(e);
+					return {
+						label: e.action,
+						subtitle: pane.showRail ? "" : e.category,
+						heading: "",
+						lineIcon: pane.keyIcon(e),
+						chord: e.chord,
+						confirm: mapped?.confirm,
+						runnable: mapped !== null,
+						run: mapped ? mapped.run : () => false
+					};
+				});
 			}
 			emptyText: Keybinds.loaded ? "Nothing matches" : "Loading shortcuts…"
 			emptyIcon: Keybinds.loaded ? "search" : ""

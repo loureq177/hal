@@ -33,19 +33,31 @@ local function calls(fn, arg)
 end
 
 do
-	local bind = section("Essential")
+	local bind = section("Apps & Launcher")
 	-- SHIFT, as the specials: B is reserved for it in catalog.toml.
-	bind("SUPER + B", "Browser", exec(apps.browser.exec))
+	bind("SUPER + B", "Browser", exec("~/.local/libexec/hal/default-apps launch browser " .. string.format("%q", apps.browser.exec)))
 	bind("SUPER + RETURN", "Terminal", exec("gapplication action com.mitchellh.ghostty new-window || ghostty"))
 	bind("SUPER + space", "Launcher", panel("launcher-apps"))
-end
-
-do
-	-- The launcher's other lists, each straight to it.
-	local bind = section("Launcher")
 	bind("SUPER + E", "Emoji", panel("launcher-emoji"))
 	bind("SUPER + V", "Clipboard", panel("launcher-clipboard"))
 	bind("SUPER + slash", "Shortcuts", panel("launcher-keys"))
+	-- Hold Super without another key: peeks live panel shortcuts or top-level Super chords.
+	-- Non-consuming modifier binds switch the live WhichKey card to Super+Shift / Ctrl / Alt.
+	for _, key in ipairs({ "Super_L", "Super_R" }) do
+		hl.bind(key, panel("whichkey-hold"), { long_press = true, non_consuming = true })
+	end
+	for _, m in ipairs({
+		{ mod = "SHIFT", keys = { "Shift_L", "Shift_R" }, mod_act = panel("whichkey-shift"), hold_act = panel("whichkey-hold-shift") },
+		{ mod = "CTRL", keys = { "Control_L", "Control_R" }, mod_act = panel("whichkey-ctrl"), hold_act = panel("whichkey-hold-ctrl") },
+		{ mod = "ALT", keys = { "Alt_L", "Alt_R" }, mod_act = panel("whichkey-alt"), hold_act = panel("whichkey-hold-alt") },
+	}) do
+		for _, key in ipairs(m.keys) do
+			hl.bind("SUPER + " .. key, m.mod_act, { non_consuming = true })
+		end
+		for _, key in ipairs({ "Super_L", "Super_R" }) do
+			hl.bind(m.mod .. " + " .. key, m.hold_act, { long_press = true, non_consuming = true })
+		end
+	end
 end
 
 do
@@ -89,12 +101,21 @@ do
 	bind("SUPER + F", "Toggle fullscreen", hl.dsp.window.fullscreen())
 	bind("SUPER + T", "Toggle window split", hl.dsp.layout("togglesplit"))
 	bind("SUPER + M", "Toggle floating", workspaces.toggle_floating)
+	-- Called on press and release; resting at a monitor's outer side edge carries the
+	-- window to the workspace beside on that monitor (workspaces.lua).
+	bind("SUPER + mouse:272", "Move window", function()
+		hl.dispatch(hl.dsp.window.drag())
+		workspaces.drag_toggled()
+	end, { mouse = true })
+	-- The wheel steps along the row, on any mouse; a touchpad has its swipe.
+	bind("SUPER + mouse_up", "Previous workspace", calls(workspaces.step, "left"))
+	bind("SUPER + mouse_down", "Next workspace", calls(workspaces.step, "right"))
 end
 
 do
 	-- In the order of their keys.
-	local bind = section("Special workspaces")
-	bind("SUPER + grave", "Toggle special workspace", specials.toggle_last)
+	local bind = section("Quick Apps")
+	bind("SUPER + grave", "Toggle quick app", specials.toggle_last)
 	bind("SUPER + SHIFT + A", "Agent sandbox", calls(specials.toggle, "sandbox"))
 	local keyed = {}
 	for name, app in pairs(specials.list) do
@@ -111,29 +132,13 @@ do
 end
 
 do
-	local bind = section("System & Tools")
+	local bind = section("System")
 	bind("SUPER + A", "Actions", panel("actions"))
 	bind("SUPER + S", "Sound", panel("actions-sound"))
 	bind("SUPER + W", "Weather", panel("weather"))
-end
-
-do
-	-- AltGr + J / K scrolls Ghostty one-handed: Ghostty cannot see AltGr, so it
-	-- gets CTRL + SHIFT + J / K; other windows get the key as it was.
-	local bind = section("Terminal")
-	for _, key in ipairs({ "J", "K" }) do
-		bind("MOD5 + " .. key, "Scroll", function()
-			local win = hl.get_active_window()
-			local ghostty = win ~= nil and win.class == "com.mitchellh.ghostty"
-			hl.dispatch(
-				hl.dsp.send_shortcut({ mods = ghostty and "CTRL SHIFT" or "MOD5", key = key })
-			)
-		end, { repeating = true })
-	end
-end
-
-do
-	local bind = section("Session")
+	bind("SUPER + N", "Toggle notification center", panel("notifications"))
+	bind("SUPER + period", "Open latest notification", panel("notification-open"))
+	bind("SUPER + comma", "Close latest notification", panel("notification-close"))
 	-- Left-hand lock chord; Power menu takes Shift so destructive actions stay guarded.
 	bind("SUPER + escape", "Lock screen", panel("lock"))
 	bind("SUPER + SHIFT + escape", "Power menu", panel("power"))
@@ -155,27 +160,6 @@ do
 			cancel:set_enabled(on)
 		end
 	end
-end
-
-do
-	local bind = section("Notifications")
-	bind("SUPER + N", "Toggle notification center", panel("notifications"))
-	bind("SUPER + period", "Open latest notification", panel("notification-open"))
-	bind("SUPER + comma", "Close latest notification", panel("notification-close"))
-end
-
-do
-	-- No resize drag: resize_on_border already does it from any edge.
-	local bind = section("Mouse")
-	-- Called on press and release; resting at a monitor's outer side edge carries the
-	-- window to the workspace beside on that monitor (workspaces.lua).
-	bind("SUPER + mouse:272", "Move window", function()
-		hl.dispatch(hl.dsp.window.drag())
-		workspaces.drag_toggled()
-	end, { mouse = true })
-	-- The wheel steps along the row, on any mouse; a touchpad has its swipe.
-	bind("SUPER + mouse_up", "Previous workspace", calls(workspaces.step, "left"))
-	bind("SUPER + mouse_down", "Next workspace", calls(workspaces.step, "right"))
 end
 
 do

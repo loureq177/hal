@@ -28,15 +28,11 @@ Singleton {
 	})
 
 	readonly property var shellEntries: [
-		{ category: "In the launcher", chord: "/", action: "Filter commands", icon: "terminal" },
-		{ category: "In the launcher", chord: "=", action: "Calculate an expression", icon: "calculator" },
-		{ category: "In the launcher", chord: "CTRL + R", action: "Reset the selected setting", icon: "rotate-ccw" },
-		{ category: "In the launcher", chord: "CTRL + E", action: "Type an exact setting value or edit clipboard", icon: "pencil" },
-		{ category: "In the launcher", chord: "DELETE × 2", action: "Hide the app picked (Settings › Apps shows it again)", icon: "eye-off" },
-		{ category: "Mouse", chord: "RIGHT-CLICK BAR ICON", action: "Close a special workspace", special: true },
-		{ category: "Gestures", chord: "3 FINGERS ↔", action: "Switch workspace" },
-		{ category: "Gestures", chord: "3 FINGERS ↑", action: "Open the last special workspace", special: true },
-		{ category: "Gestures", chord: "3 FINGERS ↓", action: "Hide the special workspace", special: true }
+		{ category: "System", chord: "HOLD SUPER", action: "Peek shortcut hints", icon: "keyboard" },
+		{ category: "Quick Apps", chord: "RIGHT-CLICK BAR ICON", action: "Close a quick app", icon: "mouse", special: true },
+		{ category: "Windows", chord: "3 FINGERS ↔", action: "Switch workspace", icon: "hand" },
+		{ category: "Quick Apps", chord: "3 FINGERS ↑", action: "Open the last quick app", icon: "hand", special: true },
+		{ category: "Quick Apps", chord: "3 FINGERS ↓", action: "Hide the quick app", icon: "hand", special: true }
 	]
 
 	readonly property var modifiers: [
