@@ -274,11 +274,11 @@ hal_self_update() {
     [[ -n "$entries" ]] || entries=$(git -C "$repo" log --format='%h%x09%s' "$old_rev..$target_rev")
     while IFS=$'\t' read -r sha subject; do
         [[ -n "$sha" ]] || continue
-        task_detail "$(printf '    %s  %s%s%s' "$sha" "$_C_DIM" "$subject" "$_C_NC")"
+        task_detail "$(printf '%s  %s%s%s' "$sha" "$_C_DIM" "$subject" "$_C_NC")"
         shown=$((shown + 1))
         ((shown >= 10)) && break
     done <<<"$entries"
-    ((count > shown)) && task_detail "$(printf '    %s... and %d more%s' "$_C_DIM" $((count - shown)) "$_C_NC")"
+    ((count > shown)) && task_detail "$(printf '%s... and %d more%s' "$_C_DIM" $((count - shown)) "$_C_NC")"
 
     if ! _hal_apply_changes "$repo"; then
         # Roll back HEAD if restow failed so the next `hal update` retries cleanly instead of reporting "Up to date".
@@ -287,7 +287,7 @@ hal_self_update() {
     fi
 
     for warn in "${_HAL_WARNS[@]}"; do
-        task_detail "$(printf '    %s⚠ %s%s' "$_C_YELLOW" "$warn" "$_C_NC")"
+        task_detail "$(printf '%s⚠ %s%s' "$_C_YELLOW" "$warn" "$_C_NC")"
         [[ -n "${TASKS_DIR:-}" ]] && printf '%s\n' "$warn" >>"$TASKS_DIR/hal.attention"
     done
 

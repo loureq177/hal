@@ -83,10 +83,8 @@ Singleton {
 				root.flushHeld();
 		}
 		function onSharingChanged() {
-			for (var i = root.toasts.count - 1; Modes.sharing && i >= 0; i--) {
-				if (root.toasts.get(i).urgency !== NotificationUrgency.Critical)
-					root.toasts.remove(i);
-			}
+			if (Modes.sharing)
+				root.clearNonCriticalToasts();
 		}
 	}
 
@@ -95,6 +93,10 @@ Singleton {
 	readonly property int historyLimit: 100
 	readonly property int maxToasts: 4
 	readonly property int toastTimeoutMs: 8000
+	// Generic multi-tab browsers: never suppress background-tab alerts just because the browser is focused.
+	readonly property var multiTabBrowsers: ["ardia", "chromium", "google-chrome", "firefox", "zen", "zen-browser", "brave", "brave-browser"]
+	// Sentinel nid outside real (>0) and restored (-1..-historyLimit) ranges for transient Focus summaries.
+	readonly property int summaryToastNid: -1000000
 
 	// Milliseconds since the epoch: far past what an int holds.
 	property double lastSoundAt: 0
@@ -249,6 +251,41 @@ Singleton {
 		Quickshell.execDetached(["pw-play", "/usr/share/sounds/freedesktop/stereo/message.oga"]);
 	}
 
+	// True when the user is actively looking at the app/special that sent `n`.
+	function isSenderFocused(n, activeWin, visibleSpecial): bool {
+		if (Panels.locked || Panels.active !== "")
+			return false;
+		var win = activeWin !== undefined ? activeWin : Hyprland.activeToplevel;
+		var visibleSp = visibleSpecial !== undefined ? String(visibleSpecial || "") : Hypr.visibleSpecialOn(Hyprland.focusedMonitor);
+		var web = root.specialForBody(n.body);
+		var cls = String(win?.wayland?.appId || win?.lastIpcObject?.class || win?.class || "").trim().toLowerCase();
+		if (web !== null) {
+			if (visibleSp !== "" && visibleSp === web.name)
+				return true;
+			var title = String(win?.title || "").trim().toLowerCase();
+			return (cls.startsWith("chrome-") || cls.startsWith("chromium-"))
+				&& web.app !== "" && title.includes(web.app.toLowerCase());
+		}
+		var notifDisplay = root.displayAppName(n, null).trim().toLowerCase();
+		if (visibleSp !== "") {
+			var sp = Prefs.findSpecial(visibleSp);
+			if (sp && String(sp.app || "").trim().toLowerCase() === notifDisplay && notifDisplay !== "")
+				return true;
+		}
+		if (cls === "" || root.multiTabBrowsers.includes(cls))
+			return false;
+		var winEntry = DesktopEntries.byId(cls) ?? DesktopEntries.heuristicLookup(cls);
+		var winName = String(winEntry?.name || "").trim().toLowerCase();
+		var winId = String(winEntry?.id || "").trim().toLowerCase().replace(/\.desktop$/, "");
+		var notifDesktop = String(n.desktopEntry || "").trim().toLowerCase().replace(/\.desktop$/, "");
+		var notifRaw = String(n.appName || "").trim().toLowerCase();
+		if (notifDesktop !== "" && (cls === notifDesktop || winId === notifDesktop))
+			return true;
+		if (notifDisplay !== "" && (cls === notifDisplay || winName === notifDisplay))
+			return true;
+		return notifRaw !== "" && (cls === notifRaw || winName === notifRaw);
+	}
+
 	// The toasts from `from` on sink away under the newer ones.
 	function overflowToasts(from: int): void {
 		for (var j = root.toasts.count - 1; j >= from; j--) {
@@ -266,27 +303,44 @@ Singleton {
 		var ids = root.heldDuringQuiet;
 		root.heldDuringQuiet = [];
 		var alive = ids.filter(id => root.indexIn(root.history, id) >= 0);
-		var show = alive.slice(-root.maxToasts);
-		if (show.length === 0)
+		if (alive.length === 0)
 			return;
-		var now = Date.now();
+		var apps = [];
 		var play = false;
-		for (const id of show) {
+		for (var k = alive.length - 1; k >= 0; k--) {
+			var id = alive[k];
 			var n = root.live(id);
-			if (n) {
-				root.toasts.insert(0, root.row(n));
-				if (!n.hints["suppress-sound"])
-					play = true;
-			} else {
-				var hi = root.indexIn(root.history, id);
-				if (hi < 0)
-					continue;
-				root.toasts.insert(0, root._snapshotRow(root.history.get(hi), {
-					actions: [], shownAt: now, timeout: root.toastTimeoutMs, held: false
-				}));
+			if (!n || !n.hints["suppress-sound"])
 				play = true;
-			}
+			var hi = root.indexIn(root.history, id);
+			var app = hi >= 0 ? (root.history.get(hi).appName || "").trim() : "";
+			if (app !== "" && !apps.includes(app))
+				apps.push(app);
 		}
+		var count = alive.length;
+		var shownApps = apps.slice(0, 3);
+		var extraApps = apps.length - shownApps.length;
+		var body = shownApps.length > 0
+			? "From " + shownApps.join(", ") + (extraApps > 0 ? " +" + extraApps + " more" : "") + " · click to open"
+			: "Click to open Notification Center";
+		var now = Date.now();
+		root.removeFrom(root.toasts, root.summaryToastNid);
+		root.toasts.insert(0, {
+			nid: root.summaryToastNid,
+			appName: "Focus",
+			rawApp: "Focus",
+			desktopEntry: "",
+			summary: count === 1 ? "Focus ended · 1 notification waiting" : "Focus ended · " + count + " notifications waiting",
+			body: body,
+			urgency: NotificationUrgency.Normal,
+			image: "",
+			appIcon: "",
+			actions: [],
+			time: now,
+			shownAt: now,
+			timeout: root.toastTimeoutMs,
+			held: false
+		});
 		root.overflowToasts(root.maxToasts);
 		if (play)
 			root.playSound();
@@ -298,6 +352,8 @@ Singleton {
 				root.heldDuringQuiet = root.heldDuringQuiet.concat([n.id]);
 			return;
 		}
+		if (n.urgency !== NotificationUrgency.Critical && root.isSenderFocused(n))
+			return;
 		var i = root.indexIn(root.toasts, n.id);
 		if (i >= 0) {
 			var updated = root.row(n);
@@ -381,6 +437,10 @@ Singleton {
 	}
 
 	function dismiss(nid): void {
+		if (nid === root.summaryToastNid) {
+			root.removeFrom(root.toasts, nid);
+			return;
+		}
 		root.live(nid)?.dismiss();
 		root.unhold(nid);
 		root.removeFrom(root.toasts, nid);
@@ -425,6 +485,11 @@ Singleton {
 
 	// A click on the card: its default action, or else its app's window.
 	function activate(nid): void {
+		if (nid === root.summaryToastNid) {
+			root.removeFrom(root.toasts, nid);
+			Panels.open("notifications");
+			return;
+		}
 		var i = root.indexIn(root.history, nid);
 		var entry = i >= 0 ? root.history.get(i) : null;
 		var isDefault = a => a.identifier === "default";
@@ -483,10 +548,11 @@ Singleton {
 		return latest.count > 0 ? latest.get(0).nid : null;
 	}
 
+	// Only dismiss a currently visible toast; never silently delete unread Center history.
 	function dismissLatest(): void {
-		var nid = root.latestNid();
-		if (nid !== null)
-			root.dismiss(nid);
+		if (Panels.active !== "" || root.toasts.count === 0)
+			return;
+		root.dismiss(root.toasts.get(0).nid);
 	}
 
 	// As a click on it: to the conversation, to answer.
@@ -496,14 +562,21 @@ Singleton {
 			root.activate(nid);
 	}
 
-	// Opening any panel dismisses transient toasts; closing a panel after Focus ended flushes held ones.
+	function clearNonCriticalToasts(): void {
+		for (var i = root.toasts.count - 1; i >= 0; i--) {
+			if (root.toasts.get(i).urgency !== NotificationUrgency.Critical)
+				root.toasts.remove(i);
+		}
+	}
+
+	// Opening any panel hides non-critical toasts while preserving critical alerts (e.g. ringing alarms).
 	Connections {
 		target: Panels
 		function onActiveChanged() {
 			if (Panels.active === "notifications")
 				root.heldDuringQuiet = [];
 			if (Panels.active !== "")
-				root.toasts.clear();
+				root.clearNonCriticalToasts();
 			else if (!Modes.quiet && root.heldDuringQuiet.length > 0)
 				root.flushHeld();
 		}

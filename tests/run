@@ -36,6 +36,8 @@ while (($#)); do
     esac
     shift
 done
+full_suite=0
+((${#filter[@]} == 0 && ${#bats_files[@]} == 0)) && full_suite=1
 ((${#bats_files[@]})) || bats_files=(*.bats)
 
 if ! command -v bats >/dev/null; then
@@ -105,6 +107,16 @@ if ((run_perf)); then
 fi
 
 if ((rc == 0)); then
+    if ((full_suite)) && [[ -z "${HAL_PRE_COMMIT_RUNNING:-}" && -e "$REPO/.git" && ! -L "$REPO/.git/objects" ]]; then
+        _git_dir="$(git -C "$REPO" rev-parse --absolute-git-dir 2>/dev/null || true)"
+        if [[ -n "$_git_dir" ]]; then
+            _tmp_idx="$TEST_HOME/tested.index"
+            [[ -f "$_git_dir/index" ]] && cp "$_git_dir/index" "$_tmp_idx"
+            _wt_tree="$(GIT_INDEX_FILE="$_tmp_idx" git -C "$REPO" add -A 2>/dev/null &&
+                GIT_INDEX_FILE="$_tmp_idx" git -C "$REPO" write-tree 2>/dev/null || true)"
+            [[ -n "$_wt_tree" ]] && printf '%s\n' "$_wt_tree" >"$_git_dir/hal-tested-tree"
+        fi
+    fi
     echo "All tests passed."
 else
     echo "FAILED: see the 'not ok' lines above." >&2

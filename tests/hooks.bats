@@ -163,3 +163,47 @@ EOF
     assert_status 0
     [[ "$(git -C "$outer" status --porcelain)" == "" ]] || fail "outer repo index was dirtied by inner test commit"
 }
+
+@test "pre-commit skips duplicate run only when exact staged tree passed full tests/run" {
+    local repo="$BATS_TEST_TMPDIR/stamp-repo"
+    local log="$BATS_TEST_TMPDIR/runs.log"
+    mkdir -p "$repo/.githooks" "$repo/tests"
+    cp "$REPO/.githooks/pre-commit" "$repo/.githooks/pre-commit"
+    cp "$REPO/tests/run" "$repo/tests/run"
+    cat >"$repo/tests/smoke.bats" <<EOF
+#!/usr/bin/env bats
+@test "ok" { echo run >>"$log"; }
+EOF
+    git init -q --initial-branch=main "$repo"
+    git -C "$repo" config user.email "test@example.com"
+    git -C "$repo" config user.name "Test"
+    git -C "$repo" config core.hooksPath .githooks
+    printf 'v1\n' >"$repo/app.txt"
+    git -C "$repo" add -A
+
+    # Partial/filtered runs must not stamp hal-tested-tree.
+    run env -u HAL_PRE_COMMIT_RUNNING "$repo/tests/run" smoke
+    assert_status 0
+    [[ ! -f "$repo/.git/hal-tested-tree" ]] || fail "partial suite run stamped hal-tested-tree"
+
+    # Full run stamps the exact working-tree hash so the matching commit skips re-running.
+    : >"$log"
+    run env -u HAL_PRE_COMMIT_RUNNING "$repo/tests/run"
+    assert_status 0
+    [[ "$(wc -l <"$log")" -eq 1 ]] || fail "expected 1 run from tests/run"
+    run env -u HAL_PRE_COMMIT_RUNNING git -C "$repo" commit -q -m "hooks: initial"
+    assert_status 0
+    [[ "$(wc -l <"$log")" -eq 1 ]] || fail "pre-commit re-ran tests on identical stamped tree"
+
+    # HAL_FORCE_PRE_COMMIT=1 bypasses the stamp.
+    run env -u HAL_PRE_COMMIT_RUNNING HAL_FORCE_PRE_COMMIT=1 git -C "$repo" commit --amend --no-edit -q
+    assert_status 0
+    [[ "$(wc -l <"$log")" -eq 2 ]] || fail "HAL_FORCE_PRE_COMMIT=1 did not force pre-commit"
+
+    # Any edit changes the staged tree hash and triggers pre-commit again.
+    printf 'v2\n' >"$repo/app.txt"
+    git -C "$repo" add app.txt
+    run env -u HAL_PRE_COMMIT_RUNNING git -C "$repo" commit -q -m "hooks: update"
+    assert_status 0
+    [[ "$(wc -l <"$log")" -eq 3 ]] || fail "pre-commit skipped tests after file changed"
+}

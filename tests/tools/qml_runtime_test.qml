@@ -90,8 +90,15 @@ ShellRoot {
 			height: 120
 			model: ["one", "two", "three"]
 			delegate: Item {
-				width: 240
-				height: 24
+				width: sampleSelectList.rowWidth
+				height: Math.max(24, wrapSample.implicitHeight)
+				Text {
+					id: wrapSample
+					required property string modelData
+					width: parent.width
+					wrapMode: Text.Wrap
+					text: modelData
+				}
 			}
 			property int lastActivated: -1
 			onActivated: idx => lastActivated = idx
@@ -207,6 +214,73 @@ ShellRoot {
 			var wheelScrollStacked = wheelChild !== null
 				&& wheelChild.z >= 0
 				&& sampleSelectList.contentItem.z > wheelChild.z;
+			// Regression check (HAL-312): Focus-end flushHeld collapses held alerts into 1 summary toast.
+			var flushRow = (id, app) => ({
+				nid: id, appName: app, rawApp: app, desktopEntry: "", summary: "Msg " + id, body: "",
+				urgency: 1, image: "", appIcon: "", actions: [], time: 1700000000000, shownAt: 0, timeout: 8000, held: false
+			});
+			Notifications.history.insert(0, flushRow(901, "Mail"));
+			Notifications.history.insert(0, flushRow(902, "WhatsApp"));
+			Notifications.history.insert(0, flushRow(903, "WhatsApp"));
+			Notifications.heldDuringQuiet = [901, 902, 903];
+			Notifications.flushHeld();
+			var focusSummaryOk = Notifications.toasts.count === 1
+				&& Notifications.toasts.get(0).nid === Notifications.summaryToastNid
+				&& Notifications.toasts.get(0).summary.includes("3 notifications waiting")
+				&& Notifications.toasts.get(0).body.includes("WhatsApp");
+			Notifications.dismiss(Notifications.summaryToastNid);
+			var focusSummaryDismissOk = Notifications.toasts.count === 0 && Notifications.indexIn(Notifications.history, 903) >= 0;
+			Notifications.dismiss(901);
+			Notifications.dismiss(902);
+			Notifications.dismiss(903);
+			// Regression check (HAL-314): clearNonCriticalToasts keeps Critical toasts pinned.
+			var toastRow = (id, urg) => ({
+				nid: id, appName: "Timer", rawApp: "Timer", desktopEntry: "", summary: "Alarm", body: "",
+				urgency: urg, image: "", appIcon: "", actions: [], time: 1700000000000, shownAt: 0, timeout: 0, held: false
+			});
+			Notifications.toasts.insert(0, toastRow(951, 1));
+			Notifications.toasts.insert(0, toastRow(952, 2));
+			Notifications.clearNonCriticalToasts();
+			var criticalKept = Notifications.toasts.count === 1 && Notifications.toasts.get(0).nid === 952;
+			Notifications.toasts.clear();
+			// Regression check (HAL-336): dismissLatest only dismisses visible toasts, never unread history.
+			Notifications.history.insert(0, flushRow(961, "Mail"));
+			Notifications.dismissLatest();
+			var dismissNoToastKeptHistory = Notifications.indexIn(Notifications.history, 961) >= 0;
+			Notifications.toasts.insert(0, toastRow(961, 2));
+			Panels.open("notifications");
+			Notifications.dismissLatest();
+			var dismissPanelOpenKeptToast = Notifications.toasts.count === 1 && Notifications.indexIn(Notifications.history, 961) >= 0;
+			Panels.close();
+			Notifications.dismissLatest();
+			var dismissVisibleToastRemoved = Notifications.toasts.count === 0 && Notifications.indexIn(Notifications.history, 961) < 0;
+			// Regression check (HAL-336): Panels.screensaverAllowed honors screensaverEnabled.
+			Prefs.set("screensaverEnabled", false);
+			var screensaverDisabledOk = !Panels.screensaverAllowed;
+			Prefs.reset("screensaverEnabled");
+			// Regression check (HAL-313): focused native app is suppressed while multi-tab browser alerts stay allowed.
+			var focusedNativeSuppressed = Notifications.isSenderFocused(
+				{ appName: "Ghostty", desktopEntry: "com.mitchellh.ghostty", body: "" },
+				{ class: "com.mitchellh.ghostty", title: "zsh" },
+				""
+			);
+			var focusedBrowserAllowed = !Notifications.isSenderFocused(
+				{ appName: "Chromium", desktopEntry: "chromium", body: "" },
+				{ class: "chromium", title: "GitHub" },
+				""
+			);
+			// Regression check (HAL-322 / HAL-323): WhichKey toggle + modifier reset and deduplicated shellEntries.
+			var whichKeyDefault = Prefs.values.shortcutHints === true;
+			Panels.open("launcher", "settings");
+			Panels.toggleWhichKey();
+			var whichKeyHidden = Panels.whichKeyOverride === -1;
+			Panels.toggleWhichKey();
+			var whichKeyPinned = Panels.whichKeyOverride === 1;
+			Panels.whichKeyHeld = true;
+			Panels.whichKeyMods = 5;
+			Panels.close();
+			var whichKeyReset = Panels.whichKeyOverride === 0 && !Panels.whichKeyHeld && Panels.whichKeyMods === 0;
+			var launcherShellEntries = Keybinds.shellEntries.filter(e => e.category === "Apps & Launcher").length;
 			return JSON.stringify({
 				ok: true,
 				singletonCount: singletons.length,
@@ -217,6 +291,20 @@ ShellRoot {
 				accelHasEmpty: accelChoices.some(c => c[0] === ""),
 				pillLabelWidths: pillLabelWidths,
 				wheelScrollStacked: wheelScrollStacked,
+				focusSummaryOk: focusSummaryOk,
+				focusSummaryDismissOk: focusSummaryDismissOk,
+				criticalKept: criticalKept,
+				dismissNoToastKeptHistory: dismissNoToastKeptHistory,
+				dismissPanelOpenKeptToast: dismissPanelOpenKeptToast,
+				dismissVisibleToastRemoved: dismissVisibleToastRemoved,
+				screensaverDisabledOk: screensaverDisabledOk,
+				focusedNativeSuppressed: focusedNativeSuppressed,
+				focusedBrowserAllowed: focusedBrowserAllowed,
+				whichKeyDefault: whichKeyDefault,
+				whichKeyHidden: whichKeyHidden,
+				whichKeyPinned: whichKeyPinned,
+				whichKeyReset: whichKeyReset,
+				launcherShellEntries: launcherShellEntries,
 				notifActionsModel: sampleNotifCard.actionList.length,
 				notifActionsArray: sampleArrayNotifCard.actionList.length,
 				themeBgMain: String(Theme.bgMain),
@@ -284,6 +372,17 @@ ShellRoot {
 			var idxK = sampleSelectList.currentIndex;
 			uiEvents.keyClick(Qt.Key_J);
 			uiEvents.keyClick(Qt.Key_Return);
+			var activatedIdx = sampleSelectList.lastActivated;
+
+			// 5. Regression check (HAL-317): crossing overflow threshold with wrapping rows bound
+			// to SelectList.rowWidth must toggle ThinScrollBar without triggering a visible binding loop.
+			var longModel = [];
+			for (var n = 0; n < 20; n++)
+				longModel.push("Overflow row " + n + " with enough text to wrap at 230px width");
+			sampleSelectList.model = longModel;
+			sampleSelectList.forceLayout();
+			sampleSelectList.model = ["one", "two", "three"];
+			sampleSelectList.forceLayout();
 
 			return JSON.stringify({
 				sliderHits: sliderHits,
@@ -293,7 +392,7 @@ ShellRoot {
 				pickedKey: samplePillBar.pickedKey,
 				idxDown: idxDown,
 				idxK: idxK,
-				activatedIndex: sampleSelectList.lastActivated,
+				activatedIndex: activatedIdx,
 			});
 		}
 
@@ -302,12 +401,17 @@ ShellRoot {
 		}
 
 		function settingsStatus(): string {
+			var quickRows = Settings.quickAppEntries.filter(e => e.kind === "shortcut" && !e.readOnly);
 			return JSON.stringify({
 				ok: true,
 				lastError: Settings.lastError,
 				uiChoicesKeys: Object.keys(Settings.uiChoices || {}).length,
 				uiValuesKeys: Object.keys(Settings.uiValues || {}).length,
 				themeBgMain: String(Theme.bgMain),
+				appsPageLabel: Settings.page("apps")?.label ?? "",
+				quickAppsPageLabel: Settings.page("quickapps")?.label ?? "",
+				quickRowCount: quickRows.length,
+				quickRowHintsOk: quickRows.every(e => e.desc.includes("Enter rebind") && e.desc.includes("Del×2 remove") && !e.desc.includes("←→")),
 			});
 		}
 	}

@@ -34,6 +34,34 @@ Drawer {
 	tall: subView === "sound"
 	contentHeight: (pages[subView] ?? mainPage).implicitHeight
 
+	readonly property var subViewTitles: ({ sound: "Sound", network: "Network", wifi: "Network", bluetooth: "Bluetooth", nightlight: "Warm light", focus: "Focus", record: "Record", debug: "Error watcher" })
+	readonly property var subViewHints: ({
+		sound: [["HJKL", "Navigate / level"], ["Space / ↵", "Play or pick"], ["S / M", "Mute out / mic"], ["P / N", "Prev / next track"], ["O", "Focus app"], ["Esc", "Back"]],
+		network: [["JK", "Navigate"], ["↵", "Connect / toggle"], ["Space", "Wi-Fi on/off"], ["X", "Forget network"], ["Esc", "Back"]],
+		wifi: [["JK", "Navigate"], ["↵", "Connect / toggle"], ["Space", "Wi-Fi on/off"], ["X", "Forget network"], ["Esc", "Back"]],
+		bluetooth: [["JK", "Navigate"], ["↵", "Connect / pair"], ["Space", "Bluetooth on/off"], ["R", "Rename device"], ["X", "Forget device"], ["Esc", "Back"]],
+		nightlight: [["←→", "Warmth strength"], ["Space", "Toggle warm light"], ["Esc", "Back"]],
+		focus: [["JK", "Navigate"], ["↵", "Select"], ["Space", "Toggle"], ["Esc", "Back"]],
+		debug: [["JK", "Navigate"], ["↵ / O", "Open log"], ["Space", "Toggle watcher"], ["C", "Clear log"], ["Esc", "Back"]]
+	})
+	readonly property string hintsTitle: editing ? "Actions · Edit" : (subViewTitles[subView] ?? "Actions")
+	readonly property var hints: {
+		if (!win.shown)
+			return [];
+		if (editing)
+			return [["HJKL", "Move selection"], ["Shift+HJKL", "Reorder tile"], ["↵ / Space", editInAvailable ? "Add tile" : "Remove tile"]]
+				.concat(Prefs.changed("quickActions") ? [["R", "Reset default"]] : [], [["Esc / E", "Done"]]);
+		if (subView === "main")
+			return (navRow < sliders.length
+				? [["←→", "Adjust level"]].concat(navRow === 0 ? [["Space", "Mute"]] : [])
+				: [["HJKL", "Navigate"], ["Space", "Toggle switch"]]
+			).concat([["↵ / O", "Open page"], ["Shift+key", "Quick flip tile"], ["E", "Edit tiles"]]);
+		if (subView === "record")
+			return [["JK", "Navigate"]].concat(Modes.recording ? [] : [["Tab", "Switch target"]],
+				[["Space", "Toggle option"], ["↵", Modes.recording ? "Stop recording" : "Start recording"], ["Esc", "Back"]]);
+		return subViewHints[subView] ?? [];
+	}
+
 	// Available Quick Actions tiles; active subset & order come from Prefs.quickActionIds.
 	// Shortcuts avoid H/J/K/L (Vim nav), O (open page), S (sound), D (display), E (edit).
 	readonly property var tileCatalog: [
@@ -142,8 +170,6 @@ Drawer {
 	}
 	readonly property var activeTileSpecs: activeTileIds.map(id => tileMap[id]).filter(Boolean)
 	readonly property var inactiveTileSpecs: inactiveTileIds.map(id => tileMap[id]).filter(Boolean)
-	readonly property bool hasRecordTile: activeTileIds.includes("record")
-	readonly property bool hasAwakeTile: activeTileIds.includes("awake")
 	readonly property int tileHeight: Math.max(70, Theme.fontSize * 3 + 28)
 
 	// The keyboard's place: a slider's row, or a row and column of the tiles.
@@ -828,9 +854,7 @@ Drawer {
 			} else {
 				var shortcuts = [
 					{ ok: true, key: volRow.key, run: () => { win.navRow = 0; shifted ? Audio.toggleMute() : volRow.pageRequested(); } },
-					{ ok: briRow.visible, key: briRow.key, run: () => { win.navRow = 1; briRow.pageRequested(); } },
-					{ ok: awakeChip.visible, key: awakeChip.key, run: () => awakeChip.run() },
-					{ ok: recordChip.visible, key: recordChip.key, run: () => shifted ? (Modes.recording ? Modes.stopRecording() : Modes.startRecording()) : recordChip.run() }
+					{ ok: briRow.visible, key: briRow.key, run: () => { win.navRow = 1; briRow.pageRequested(); } }
 				];
 				var hit = shortcuts.find(s => s.ok && key === s.key.charCodeAt(0));
 				if (hit) {
@@ -848,7 +872,6 @@ Drawer {
 			event.accepted = true;
 		}
 
-		// Normal header: memory, optional Record/Keep awake chips, and Edit (E).
 		Scrollable {
 			id: mainFlick
 			anchors.fill: parent
@@ -860,77 +883,17 @@ Drawer {
 				width: mainFlick.width
 				spacing: 10
 
-		RowLayout {
-			visible: !win.editing
-			Layout.fillWidth: true
-			spacing: 8
-
-			Status {
-				visible: System.memoryPercent >= 0
-				icon: "memory-stick"
-				iconColor: System.memoryPercent >= 90 ? Theme.critical : System.memoryPercent >= 75 ? Theme.warning : Theme.textDim
-				text: System.memoryPercent + "%"
-				tabular: true
-			}
-
-			Item {
-				Layout.fillWidth: true
-			}
-
-			Status {
-				id: recordChip
-				visible: !win.hasRecordTile
-				active: Modes.recording
-				tone: Theme.critical
-				run: () => { win.subView = "record"; }
-				key: "R"
-				icon: Modes.recording ? "circle-stop" : "video"
-				iconColor: active ? Theme.critical : Theme.textDim
-				text: Modes.recording ? "Recording" : "Record"
-				textColor: active ? Theme.critical : Theme.textMain
-			}
-
-			Status {
-				id: awakeChip
-				visible: !win.hasAwakeTile
-				readonly property var cmd: Commands.get("awake")
-				active: cmd?.active ?? false
-				run: () => cmd?.run()
-				key: "A"
-				icon: "coffee"
-				iconColor: active ? Theme.accentBlue : Theme.textDim
-				text: "Keep awake"
-			}
-
-			Status {
-				run: () => win.enterEdit()
-				key: "E"
-				icon: "pencil"
-				iconSize: 14
-			}
-		}
-
-		// Inline edit header: title, live keyboard hint, Reset (R), Done (Esc).
+		// Inline edit header: title, Reset (R), Done (Esc).
 		RowLayout {
 			visible: win.editing
 			Layout.fillWidth: true
 			spacing: 8
 
-			ColumnLayout {
+			StyledText {
 				Layout.fillWidth: true
-				spacing: 0
-
-				StyledText {
-					text: "Edit quick actions"
-					font.pixelSize: Theme.fontSizeLarge
-					font.bold: true
-				}
-
-				StyledText {
-					text: "Drag or Shift+Arrows · Enter toggle"
-					font.pixelSize: Theme.fontSizeTiny
-					color: Theme.textDim
-				}
+				text: "Edit quick actions"
+				font.pixelSize: Theme.fontSizeLarge
+				font.bold: true
 			}
 
 			Status {
