@@ -9,6 +9,7 @@ OverlayPanel {
 	id: root
 
 	property string scope: "apps"
+	property bool live: false
 	readonly property var panes: ({ apps: apps, capture: capture, emoji: emoji, clipboard: clipboard, keys: keys, settings: settings })
 	readonly property var pane: panes[scope]
 	readonly property var lists: ["apps", "capture", "clipboard", "emoji", "keys", "settings"]
@@ -20,8 +21,10 @@ OverlayPanel {
 	Component.onDestruction: System.boostGpu("modal-h", false)
 
 	onShownChanged: {
-		if (!shown)
+		if (!shown) {
+			root.live = false;
 			root.pane.closed();
+		}
 	}
 	onProgressChanged: {
 		if (progress === 0)
@@ -30,13 +33,18 @@ OverlayPanel {
 	}
 	onOpened: (mode, params) => {
 		var next = root.panes[mode] ? mode : "apps";
+		var switching = root.live && next !== root.scope;
+		var keep = switching && !params?.clearQuery && !params?.section && !params?.edit && !params?.query
+			&& root.pane.searchable && root.panes[next].searchable;
 		if (next !== root.scope) {
 			root.pane.closed();
 			if (!root.animating)
 				contentFade.restart();
 		}
+		root.live = true;
 		root.scope = next;
-		search.clear();
+		if (!keep)
+			search.clear();
 		search.focusInput();
 		root.pane.opened(params);
 	}
@@ -78,6 +86,9 @@ OverlayPanel {
 			search.selectAll();
 		}
 	}
+
+	readonly property var hints: root.pane ? root.pane.hints : []
+	readonly property string hintsTitle: root.pane ? root.pane.hintsTitle : ""
 
 	NumberAnimation {
 		id: contentFade
@@ -160,7 +171,10 @@ OverlayPanel {
 					MouseArea {
 						anchors.fill: parent
 						cursorShape: search.editable ? Qt.IBeamCursor : Qt.ArrowCursor
-						onClicked: search.focusInput()
+						onClicked: {
+							root.pane.rowFocused = false;
+							search.focusInput();
+						}
 					}
 
 					RowLayout {
@@ -195,6 +209,7 @@ OverlayPanel {
 							cursorVisible: search.editable && activeFocus
 							focus: true
 							clip: true
+							onCursorPositionChanged: root.pane.rowFocused = false
 
 							Keys.onPressed: event => {
 								if (root.pane.captureKey(event)) {
@@ -205,6 +220,7 @@ OverlayPanel {
 								var vim = ctrl ? [Qt.Key_H, Qt.Key_J, Qt.Key_K, Qt.Key_L].indexOf(event.key) : -1;
 								var key = vim < 0 ? event.key : [Qt.Key_Left, Qt.Key_Down, Qt.Key_Up, Qt.Key_Right][vim];
 								var held = event.isAutoRepeat;
+								var plainOrVim = vim >= 0 || !(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier));
 								if (ctrl && event.modifiers & Qt.ShiftModifier && (vim === 0 || vim === 3)) {
 									var order = root.lists;
 									Panels.open("launcher", order[(order.indexOf(root.scope) + (vim === 0 ? -1 : 1) + order.length) % order.length]);
@@ -215,16 +231,16 @@ OverlayPanel {
 									root.pane.step(1, held);
 								else if (key === Qt.Key_Up)
 									root.pane.step(-1, held);
-								else if (search.leftRightNavigate && key === Qt.Key_Left)
+								else if (search.leftRightNavigate && plainOrVim && key === Qt.Key_Left)
 									root.pane.stepColumn(-1, held);
-								else if (search.leftRightNavigate && key === Qt.Key_Right)
+								else if (search.leftRightNavigate && plainOrVim && key === Qt.Key_Right)
 									root.pane.stepColumn(1, held);
 								else if (vim >= 0)
 									input.cursorPosition = Math.max(0, Math.min(input.text.length, input.cursorPosition + (key === Qt.Key_Right ? 1 : -1)));
 								else if (key === Qt.Key_Tab || key === Qt.Key_Backtab)
 									root.pane.tab(event.modifiers & Qt.ShiftModifier || key === Qt.Key_Backtab ? -1 : 1, held);
 								else if (key === Qt.Key_Backspace && input.text === "") {
-									if (!root.pane.back() && root.scope !== "apps")
+									if (!held && !root.pane.back() && root.scope !== "apps")
 										Panels.open("launcher", "apps");
 								} else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
 									if (!held) root.pane.activate();
@@ -239,8 +255,11 @@ OverlayPanel {
 									if (!held) root.pane.copyPath();
 								} else if (key === Qt.Key_Delete && input.cursorPosition === input.text.length) {
 									if (!held) root.pane.removeValue();
-								} else
+								} else {
+									if (key === Qt.Key_Left || key === Qt.Key_Right || key === Qt.Key_Home || key === Qt.Key_End)
+										root.pane.rowFocused = false;
 									return;
+								}
 								event.accepted = true;
 							}
 
