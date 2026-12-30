@@ -244,7 +244,7 @@ async def hal_system(
 
 @mcp.tool(annotations=_DESTRUCTIVE)
 async def hal_power(
-    action: Literal["status", "cancel", "lock", "screensaver", "suspend", "logout", "reboot", "poweroff"] = "status",
+    action: Literal["status", "cancel", "lock", "suspend", "logout", "reboot", "poweroff"] = "status",
     confirm: bool = False,
     when_done: bool = False,
     ctx: Context | None = None,

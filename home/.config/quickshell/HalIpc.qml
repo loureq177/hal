@@ -81,7 +81,7 @@ Scope {
 	}
 
 	function panelSnapshot(): var {
-		return { active: Panels.active, mode: Panels.mode, locked: Panels.locked, screensaver: Panels.screensaver };
+		return { active: Panels.active, mode: Panels.mode, locked: Panels.locked };
 	}
 
 	function powerSnapshot(): var {
@@ -256,15 +256,6 @@ Scope {
 			if (act === "lock") {
 				Panels.lockScreen(false);
 				return root.ok({ locked: true });
-			}
-			if (act === "screensaver") {
-				if (!Panels.locked) {
-					if (Panels.screensaver)
-						Panels.screensaver = false;
-					else
-						Panels.startScreensaver();
-				}
-				return root.ok({ screensaver: Panels.screensaver });
 			}
 			return root.err("unknown panel action: " + act);
 		}

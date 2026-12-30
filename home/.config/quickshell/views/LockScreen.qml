@@ -10,8 +10,8 @@ import QtQuick.Effects
 import QtQuick.Shapes
 
 // Unified Wayland ext-session-lock-v1 lock screen backed by the topographic ScreensaverCanvas
-// (with a plain dark surface fallback when screensavers are disabled or fail to load),
-// bottom-left shared CornerClock, idle DPMS power-off (15 s on battery, 5 min on AC), and a centered Squircle.
+// (with a plain dark surface fallback when disabled or on shader load failure),
+// bottom-left CornerClock, idle DPMS power-off (15 s on battery, 5 min on AC), and a centered Squircle.
 Scope {
 	id: root
 
@@ -784,9 +784,8 @@ Scope {
 					}
 				}
 
-				// Unified generative screensaver backdrop: stays phase-locked at 1:1 native pixels
-				// across Screensaver -> LockScreen handoffs, falls back to Theme.bgMain when disabled
-				// or on shader load failure, and zooms through cleanly on unlock.
+				// Generative topographic backdrop: stays phase-locked at 1:1 native pixels across monitors,
+				// falls back to Theme.bgMain when disabled or on shader load failure, and zooms cleanly on unlock.
 				Item {
 					anchors.fill: parent
 					opacity: root.bgFade
@@ -838,7 +837,7 @@ Scope {
 					}
 				}
 
-				// Bottom-left monospace clock & date (shared with Screensaver.qml on the same pixel grid).
+				// Bottom-left monospace clock & date.
 				CornerClock {
 					id: cornerClock
 					visible: (!root.useScreensaver || stage.shaderFailed) || Prefs.values.screensaverClock

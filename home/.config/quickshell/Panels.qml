@@ -32,9 +32,7 @@ Singleton {
 	property int whichKeyMods: 0
 	// Per-panel visibility override: 0 follows Prefs.values.shortcutHints, 1 pins on, -1 hides.
 	property int whichKeyOverride: 0
-	// Fullscreen terminal-style screensaver overlay across all monitors.
-	property bool screensaver: false
-	// Shared generative shader clock so multi-monitor surfaces and screensaver->lock handoff stay phase-locked.
+	// Shared generative shader clock so multi-monitor LockScreen surfaces stay phase-locked.
 	property real screensaverElapsed: 0
 	// Instant Wayland ext-session-lock-v1 screen (LockScreen.qml).
 	property bool locked: false
@@ -61,49 +59,22 @@ Singleton {
 	onActiveChanged: clearWhichKey()
 	onRecordOverlayActiveChanged: clearWhichKey()
 	onLockedChanged: { if (locked) clearWhichKey(); }
-	onScreensaverChanged: {
-		if (screensaver)
-			clearWhichKey();
-		if (!screensaver && !locked)
-			screensaverFadeTail.restart();
-		else
-			screensaverFadeTail.stop();
-	}
 
-	Timer {
-		id: screensaverFadeTail
-		interval: Theme.animFast + 50
-	}
-
-	// Single compositor vsync clock shared across screensaver overlays and the lock screen.
+	// Single compositor vsync clock shared across multi-monitor LockScreen surfaces.
 	readonly property bool screensaverAllowed: Prefs.values.screensaverEnabled
-		&& !(Battery.present && Battery.onBattery && !Prefs.values.screensaverOnBattery)
-
 	FrameAnimation {
-		running: root.screensaver
-			|| (root.locked && root.screensaverAllowed && !root.lockDisplayOff)
-			|| screensaverFadeTail.running
+		running: root.locked && root.screensaverAllowed && !root.lockDisplayOff
 		onTriggered: root.screensaverElapsed += Math.min(frameTime, 0.05)
-	}
-
-	function startScreensaver(): void {
-		if (root.locked)
-			return;
-		root.close();
-		root.screensaver = true;
 	}
 
 	function lockScreen(instant): void {
 		if (root.locked) {
-			root.screensaver = false;
 			root.close();
 			root.relock(!!instant);
 			return;
 		}
-		var fromScreensaver = root.screensaver;
-		root.instantLock = !!instant || fromScreensaver;
+		root.instantLock = !!instant;
 		root.locked = true;
-		root.screensaver = false;
 		root.close();
 	}
 	// Adaptive shared wall clock: 1 Hz only while seconds or Focus countdown are active;
@@ -159,7 +130,6 @@ Singleton {
 	function open(name: string, newMode, opts): void {
 		if (!root.validPanels.includes(name))
 			return;
-		root.screensaver = false;
 		var p = opts ?? ({});
 		root.mode = newMode || "";
 		root.params = p;
@@ -254,7 +224,7 @@ Singleton {
 		appid: "shell"
 		name: "whichkey-hold"
 		onPressed: {
-			if (!root.locked && !root.screensaver) {
+			if (!root.locked) {
 				root.whichKeyMods = 0;
 				root.whichKeyHeld = true;
 			}
@@ -279,7 +249,7 @@ Singleton {
 			onPressed: {
 				if (!modelData.hold) {
 					root.whichKeyMods |= modelData.bit;
-				} else if (!root.locked && !root.screensaver) {
+				} else if (!root.locked) {
 					root.whichKeyMods = modelData.bit;
 					root.whichKeyHeld = true;
 				}
@@ -311,41 +281,6 @@ Singleton {
 
 		function status(): string {
 			return root.locked ? "locked" : "unlocked";
-		}
-	}
-
-	IpcHandler {
-		target: "screensaver"
-
-		function canIdle(): string {
-			return (!root.locked && root.screensaverAllowed) ? "yes" : "no";
-		}
-
-		function start(): void {
-			root.startScreensaver();
-		}
-
-		function idleStart(): void {
-			if (canIdle() !== "yes")
-				return;
-			root.startScreensaver();
-		}
-
-		function stop(): void {
-			root.screensaver = false;
-		}
-
-		function toggle(): void {
-			if (root.locked)
-				return;
-			if (root.screensaver)
-				root.screensaver = false;
-			else
-				root.startScreensaver();
-		}
-
-		function status(): string {
-			return root.screensaver ? "active" : "inactive";
 		}
 	}
 }

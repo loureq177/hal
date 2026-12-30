@@ -43,9 +43,8 @@ on-start)
     _lock_instant || true
     ;;
 pre-dim)
-    # Skip the pre-lock brightness warning when already locked or when the screensaver will hand off silently.
+    # Skip the pre-lock brightness warning when already locked.
     [[ "$(qs ipc call lock status 2>/dev/null || echo unlocked)" == "locked" ]] && exit 0
-    [[ "$(qs ipc call screensaver status 2>/dev/null || echo inactive)" == "active" ]] && exit 0
     brightnessctl -q -c backlight -s set 20% 2>/dev/null || true
     ;;
 refocus)

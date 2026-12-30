@@ -29,7 +29,6 @@ Singleton {
 		quickActions: "network,bluetooth,nightlight,focus",
 		shortcutHints: true,
 		screensaverEnabled: true,
-		screensaverOnBattery: false,
 		screensaverClock: true,
 		batteryIcon: true,
 		batteryPercent: false,
@@ -107,7 +106,6 @@ Singleton {
 			property string quickActions: root.defaults.quickActions
 			property bool shortcutHints: root.defaults.shortcutHints
 			property bool screensaverEnabled: root.defaults.screensaverEnabled
-			property bool screensaverOnBattery: root.defaults.screensaverOnBattery
 			property bool screensaverClock: root.defaults.screensaverClock
 			property bool batteryIcon: root.defaults.batteryIcon
 			property bool batteryPercent: root.defaults.batteryPercent
