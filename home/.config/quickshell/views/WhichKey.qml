@@ -72,7 +72,6 @@ PanelWindow {
 	property string shownTitle: ""
 	property string shownMeta: ""
 	property real progress: 0
-	property bool drawn: false
 	readonly property bool open: !Panels.locked && (shown || progress > 0)
 	readonly property bool covered: Hypr.fullscreenOn(Panels.screen)
 	readonly property int bottomOffset: win.barBottom ? Theme.panelTop : Theme.panelMargin
@@ -88,53 +87,20 @@ PanelWindow {
 		shownMeta = liveSnapshot.meta;
 	}
 
-	function startSlide(): void {
+	onShownChanged: {
+		if (shown) {
+			screen = Panels.screen;
+			syncSnapshot();
+		}
 		slideAnim.stop();
 		slideAnim.to = shown ? 1 : 0;
 		slideAnim.duration = Theme.animNormal;
 		slideAnim.easing.type = shown ? Easing.BezierSpline : Easing.InCubic;
 		slideAnim.start();
 	}
-
-	onDrawnChanged: {
-		if (drawn && shown)
-			startSlide();
-	}
-
-	onShownChanged: {
-		if (shown) {
-			screen = Panels.screen;
-			syncSnapshot();
-			if (!drawn) {
-				slideAnim.stop();
-				readyFallback.restart();
-				return;
-			}
-		}
-		startSlide();
-	}
 	onOpenChanged: {
-		if (!open) {
-			drawn = false;
-			readyFallback.stop();
+		if (!open)
 			screen = Panels.screen;
-		}
-	}
-	Timer {
-		id: readyFallback
-		interval: 60
-		onTriggered: {
-			if (win.open)
-				win.drawn = true;
-		}
-	}
-	Connections {
-		target: card.Window.window
-		enabled: win.open && !win.drawn
-		function onFrameSwapped() {
-			readyFallback.stop();
-			win.drawn = true;
-		}
 	}
 	onLiveSnapshotChanged: syncSnapshot()
 	Connections {
