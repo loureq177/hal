@@ -304,7 +304,7 @@ Singleton {
 			root.mprisPlayers,
 			audibleExternal,
 			Date.now(),
-			!root.singletonReady,
+			!root.singletonReady || !Prefs.values.autoPauseMedia,
 			Panels.locked
 		);
 		root.singletonState = result.nextState;
