@@ -178,7 +178,7 @@ def op_sys(action: str = "info", target: str = "") -> Any:
             if shutil.which("pacdiff") and (pd := ipc.run(["pacdiff", "-o"], timeout=10.0)).returncode == 0
             else []
         )
-        return {"count": len(packages), "packages": packages, "pacnew": len(pacnew), "lines": packages}
+        return {"count": len(packages), "packages": packages, "pacnew": len(pacnew)}
     if act == "reload":
         return health.op_reload(target or "hyprland")
     raise HalError(f"unknown sys action: {action} (expected info|battery|updates|reload)")

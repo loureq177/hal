@@ -91,19 +91,45 @@ def _command_entries() -> list[tuple[str, str]]:
     return entries
 
 
+_COMMON_ORDER: tuple[str, ...] = (
+    "update",
+    "clean",
+    "health",
+    "state",
+    "reload",
+    "cloud",
+    "screenshot",
+    "record-screen",
+    "ocr",
+    "wallpaper",
+    "wifi",
+    "sandbox",
+    "debug",
+)
+
+
+def _format_rows(pairs: list[tuple[str, str]], style: Style) -> list[str]:
+    width = max((len(label) for label, _ in pairs), default=12) + 2
+    return [f"  {style.literal}{label}{style.reset}{' ' * max(2, width - len(label))}{desc}" for label, desc in pairs]
+
+
 def _format_command_rows(style: Style) -> list[str]:
-    rows = []
-    for cmd in COMMANDS:
-        label = ", ".join((cmd.name, *cmd.aliases))
-        rows.append(f"  {style.literal}{label}{style.reset}{' ' * max(2, 22 - len(label))}{cmd.summary}")
-    return rows
+    return _format_rows([(", ".join((cmd.name, *cmd.aliases)), cmd.summary) for cmd in COMMANDS], style)
 
 
 def render_main_help(style: Style) -> str:
+    common_set = set(_COMMON_ORDER)
+    common_pairs: list[tuple[str, str]] = []
+    for name in _COMMON_ORDER:
+        if cmd := COMMAND_BY_NAME.get(name):
+            common_pairs.append((", ".join((cmd.name, *cmd.aliases)), cmd.summary))
+        elif name in LIBEXEC_PASSTHROUGH:
+            common_pairs.append((name, LIBEXEC_PASSTHROUGH[name][1]))
+    control_pairs = [(", ".join((cmd.name, *cmd.aliases)), cmd.summary) for cmd in COMMANDS if cmd.name not in common_set]
     lines = [
         "Unified CLI & MCP server for your Hyprland + Quickshell desktop",
         "",
-        f"{style.header}Usage:{style.reset} {style.literal}hal{style.reset} [OPTIONS] [COMMAND]",
+        f"{style.header}Usage:{style.reset} {style.literal}hal{style.reset} [OPTIONS] <COMMAND>",
         "",
         f"{style.header}Options:{style.reset}",
         f"  {style.literal}-j, --json{style.reset}          Output raw JSON",
@@ -112,8 +138,11 @@ def render_main_help(style: Style) -> str:
         f"  {style.literal}-V, --version{style.reset}       Print version",
         f"  {style.literal}-h, --help{style.reset}          Print help (or 'hal help <command>')",
         "",
-        f"{style.header}Commands:{style.reset}",
-        *_format_command_rows(style),
+        f"{style.header}Common:{style.reset}",
+        *_format_rows(common_pairs, style),
+        "",
+        f"{style.header}Desktop & Agent Control:{style.reset}",
+        *_format_rows(control_pairs, style),
     ]
     return "\n".join(lines) + "\n"
 
