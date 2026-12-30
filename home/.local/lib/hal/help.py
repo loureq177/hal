@@ -46,6 +46,7 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("net", (), "hal net [status|wifi|bt|dns|tailscale|vpn] [ACT] [TARGET]", "Wi-Fi, Bluetooth, DNS, Tailscale & VPN"),
     CmdSpec("capture", ("c",), "hal capture [screen|window|region|ocr] [--monitor M|--geom G|--window W|--output P|--lang L|--clipboard]", "Non-blocking screenshot & OCR"),
     CmdSpec("clipboard", ("cb",), "hal clipboard [list [N]|get [ID]|copy <TEXT>|wipe]", "Clipboard history"),
+    CmdSpec("inbox", (), "hal inbox [status|list|add <TEXT>]", "Quick Capture brain dump (hook or ~/Inbox.md)"),
     CmdSpec("keys", ("k",), "hal keys [FILTER]", "Search Hyprland & shell keybinds"),
     CmdSpec("cmd", (), "hal cmd [list|run <ID>]", "List or run Quickshell launcher commands"),
     CmdSpec("app", (), "hal app [list|launch|defaults|default] [ARGS...]", "Desktop apps & default app roles"),
