@@ -276,9 +276,11 @@ Rectangle {
 
 				delegate: TextButton {
 					required property var modelData
+					required property int index
 
 					Layout.fillWidth: true
 					text: modelData.text ?? ""
+					key: !root.isToast && root.isSelected && index < 9 ? String(index + 1) : ""
 					subtle: true
 					hitPadding: 5
 					radius: root.isToast ? Theme.roundingElement : Theme.roundingSubtle

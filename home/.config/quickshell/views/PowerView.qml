@@ -23,7 +23,7 @@ OverlayPanel {
 	})
 
 	readonly property var actions: Commands.all
-		.filter(c => c.group === "session" && c.id !== "power")
+		.filter(c => c.group === "session" && root.keyMap[c.id])
 		.map(c => ({
 			id: c.id,
 			name: c.name,
@@ -37,6 +37,12 @@ OverlayPanel {
 
 	panelName: "power"
 	dimBackdrop: true
+
+	readonly property string hintsTitle: "Power"
+	readonly property var hints: [["←→ / HL", "Select"], ["↵", "Run"]].concat(
+		Commands.sleepBlocked && !root.hasPendingPower ? [["W", "When done"]] : [],
+		root.hasPendingPower ? [["X", "Cancel pending"]] : [],
+		[["Esc", "Close"]])
 
 	onShownChanged: {
 		if (shown) {

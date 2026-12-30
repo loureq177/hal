@@ -24,6 +24,7 @@ _hal() {
     'health:Check Hyprland, Lua, Quickshell IPC, runtime logs, monitors & systemd'
     'panel:Open, close, toggle, or inspect Quickshell panels'
     'mode:Control desktop modes (focus, nightlight, awake, battery-care, timer, record, dictation, debug)'
+    'now:Visible current goal anchor, Next queue & tracker hooks'
     'audio:Master/mic volume, per-app streams, output & input devices'
     'media:Control MPRIS media playback (play, pause, next, prev, seek)'
     'brightness:Get or set display backlight level'
@@ -35,6 +36,7 @@ _hal() {
     'net:Manage Wi-Fi, Bluetooth, DNS, Tailscale, and VPN'
     'capture:Non-blocking screenshot (screen, window, region) & OCR'
     'clipboard:Inspect, decode, copy, or wipe clipboard history'
+    'inbox:Quick Capture brain dump (hook or ~/Inbox.md)'
     'keys:Search Hyprland and shell keyboard shortcuts'
     'cmd:List or execute Quickshell launcher commands'
     'app:List/launch desktop applications and default app roles'
@@ -53,7 +55,7 @@ _hal() {
     'sandbox:Manage isolated headless Hyprland + Quickshell agent sandbox'
     'completions:Print shell completion script (zsh)'
     'hook:Agent lifecycle desktop-health hook (pre-invocation, stop, install)'
-    'mcp:Run FastMCP stdio server for AI agents (11 tools + live resources)'
+    'mcp:Run FastMCP stdio server for AI agents (12 tools + live resources)'
     'screenshot:Interactive screenshot capture (region, fullscreen)'
     'record-screen:Screen recording capture and controls'
     'ocr:Interactive screen OCR to clipboard'
@@ -114,13 +116,16 @@ _hal() {
     help)
       (( ${#pos} == 1 )) && _hal_dyn commands 'command'
       ;;
+    now)
+      (( ${#pos} == 1 )) && _hal_acts 'status:Show current goal and Next queue' 'set:Set current goal' 'done:Complete current goal' 'clear:Clear current goal' 'add:Append item to Next queue' 'next:Promote item from Next queue' 'drop:Remove item from Next queue' 'pull:Pull tasks via tracker hook'
+      ;;
     panel)
       case ${#pos} in
         1) _hal_acts 'status:Show active panel' 'open:Open a panel' 'close:Close panel' 'toggle:Toggle a panel' 'back:Step back in drawer' ;;
         2) _hal_dyn panels 'panel' ;;
         3)
           case "$arg1" in
-            launcher) compadd apps clipboard emoji keys settings ;;
+            launcher) compadd apps capture clipboard emoji keys settings ;;
             actions) compadd main sound network bluetooth nightlight focus record ;;
             look) compadd theme wallpaper accent ;;
           esac
@@ -329,7 +334,7 @@ _hal() {
         1) _hal_acts 'start:Start isolated headless Hyprland + Quickshell sandbox' 'stop:Stop running sandbox and close peek viewer' 'status:Inspect running sandbox status' 'exec:Run a command inside the running sandbox' 'capture:Capture a PNG screenshot from the sandbox' 'peek:Toggle live peek window on special:sandbox' 'smoke:Run headless panel and notification smoke tour' ;;
         2)
           case "$sub" in
-            start) compadd -- --monitors --repo --wallpaper --theme --no-shell --no-peek --reuse ;;
+            start) compadd -- --monitors --repo --wallpaper --theme --no-shell --no-peek --no-record --reuse ;;
             capture) compadd -- --monitor --geom ;;
             peek) compadd -- --close ;;
             smoke) compadd -- --repo --keep --reuse ;;

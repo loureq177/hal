@@ -16,7 +16,6 @@ Item {
 	property bool railDimmed: false
 	property bool footerVisible: true
 	property string footerDetail: ""
-	property string footerHint: ""
 	property var listView: null
 	property string focusPane: "rail"
 	readonly property bool railFocused: railVisible && !railDimmed && focusPane === "rail"
@@ -147,14 +146,6 @@ Item {
 						elide: Text.ElideRight
 						textFormat: Text.PlainText
 						text: root.footerDetail
-					}
-
-					StyledText {
-						visible: root.footerHint !== ""
-						font.pixelSize: Theme.fontSizeTiny
-						color: Theme.textMuted
-						textFormat: Text.PlainText
-						text: root.footerHint
 					}
 				}
 			}

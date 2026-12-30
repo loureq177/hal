@@ -42,6 +42,17 @@ MouseArea {
 	property bool byPointer: false
 	readonly property bool gliding: glide.running || flickable.moving
 	onByPointerChanged: Pointer.setScrolling(byPointer)
+	onVisibleChanged: {
+		if (!visible && byPointer) {
+			settle.stop();
+			byPointer = false;
+		}
+	}
+	Component.onDestruction: {
+		settle.stop();
+		if (byPointer)
+			byPointer = false;
+	}
 	onGlidingChanged: {
 		if (!gliding && byPointer)
 			settle.restart();

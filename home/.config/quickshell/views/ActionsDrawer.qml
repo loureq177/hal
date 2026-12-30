@@ -34,6 +34,34 @@ Drawer {
 	tall: subView === "sound"
 	contentHeight: (pages[subView] ?? mainPage).implicitHeight
 
+	readonly property var subViewTitles: ({ sound: "Sound", network: "Network", wifi: "Network", bluetooth: "Bluetooth", nightlight: "Warm light", focus: "Focus", record: "Record", debug: "Error watcher" })
+	readonly property var subViewHints: ({
+		sound: [["HJKL", "Navigate / level"], ["Space / ↵", "Play or pick"], ["S / M", "Mute out / mic"], ["P / N", "Prev / next track"], ["O", "Focus app"], ["Esc", "Back"]],
+		network: [["JK", "Navigate"], ["↵", "Connect / toggle"], ["Space", "Wi-Fi on/off"], ["X", "Forget network"], ["Esc", "Back"]],
+		wifi: [["JK", "Navigate"], ["↵", "Connect / toggle"], ["Space", "Wi-Fi on/off"], ["X", "Forget network"], ["Esc", "Back"]],
+		bluetooth: [["JK", "Navigate"], ["↵", "Connect / pair"], ["Space", "Bluetooth on/off"], ["R", "Rename device"], ["X", "Forget device"], ["Esc", "Back"]],
+		nightlight: [["←→", "Warmth strength"], ["Space", "Toggle warm light"], ["Esc", "Back"]],
+		focus: [["JK", "Navigate"], ["↵", "Select"], ["Space", "Toggle"], ["Esc", "Back"]],
+		debug: [["JK", "Navigate"], ["↵ / O", "Open log"], ["Space", "Toggle watcher"], ["C", "Clear log"], ["Esc", "Back"]]
+	})
+	readonly property string hintsTitle: editing ? "Actions · Edit" : (subViewTitles[subView] ?? "Actions")
+	readonly property var hints: {
+		if (!win.shown)
+			return [];
+		if (editing)
+			return [["HJKL", "Move selection"], ["Shift+HJKL", "Reorder tile"], ["↵ / Space", editInAvailable ? "Add tile" : "Remove tile"]]
+				.concat(Prefs.changed("quickActions") ? [["R", "Reset default"]] : [], [["Esc / E", "Done"]]);
+		if (subView === "main")
+			return (navRow < sliders.length
+				? [["←→", "Adjust level"]].concat(navRow === 0 ? [["Space", "Mute"]] : [])
+				: [["HJKL", "Navigate"], ["Space", "Toggle switch"]]
+			).concat([["↵ / O", "Open page"], ["Shift+key", "Quick flip tile"], ["E", "Edit tiles"]]);
+		if (subView === "record")
+			return [["JK", "Navigate"]].concat(Modes.recording ? [] : [["Tab", "Switch target"]],
+				[["Space", "Toggle option"], ["↵", Modes.recording ? "Stop recording" : "Start recording"], ["Esc", "Back"]]);
+		return subViewHints[subView] ?? [];
+	}
+
 	// Available Quick Actions tiles; active subset & order come from Prefs.quickActionIds.
 	// Shortcuts avoid H/J/K/L (Vim nav), O (open page), S (sound), D (display), E (edit).
 	readonly property var tileCatalog: [
@@ -855,27 +883,17 @@ Drawer {
 				width: mainFlick.width
 				spacing: 10
 
-		// Inline edit header: title, live keyboard hint, Reset (R), Done (Esc).
+		// Inline edit header: title, Reset (R), Done (Esc).
 		RowLayout {
 			visible: win.editing
 			Layout.fillWidth: true
 			spacing: 8
 
-			ColumnLayout {
+			StyledText {
 				Layout.fillWidth: true
-				spacing: 0
-
-				StyledText {
-					text: "Edit quick actions"
-					font.pixelSize: Theme.fontSizeLarge
-					font.bold: true
-				}
-
-				StyledText {
-					text: "Drag or Shift+Arrows · Enter toggle"
-					font.pixelSize: Theme.fontSizeTiny
-					color: Theme.textDim
-				}
+				text: "Edit quick actions"
+				font.pixelSize: Theme.fontSizeLarge
+				font.bold: true
 			}
 
 			Status {
