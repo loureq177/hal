@@ -10,8 +10,6 @@ PanelWindow {
 
 	// What it holds is on screen, or on its way in or out.
 	property bool open: false
-	// Set once the resized surface has swapped its first frame so open animations never lose opening frames to allocation/blit stalls.
-	property bool surfaceReady: false
 	// For the contents: they keep their layout while the window is a pixel.
 	readonly property int fullWidth: screen?.width ?? 0
 	readonly property int fullHeight: screen?.height ?? 0
@@ -52,33 +50,10 @@ PanelWindow {
 	// Closed, it waits on the monitor with the focus.
 	onOpenChanged: {
 		Panels.windowsShown += open ? 1 : -1;
-		if (!open) {
-			surfaceReady = false;
-			readyFallback.stop();
+		if (!open)
 			screen = Panels.screen;
-		} else if (!surfaceReady) {
-			readyFallback.restart();
-		}
 		pointerFollows.interval = open ? Theme.animNormal : 40;
 		pointerFollows.restart();
-	}
-
-	Timer {
-		id: readyFallback
-		interval: 60
-		onTriggered: {
-			if (root.open)
-				root.surfaceReady = true;
-		}
-	}
-
-	Connections {
-		target: backdrop.Window.window
-		enabled: root.open && !root.surfaceReady
-		function onFrameSwapped() {
-			readyFallback.stop();
-			root.surfaceReady = true;
-		}
 	}
 
 	Timer {
@@ -106,7 +81,6 @@ PanelWindow {
 	signal backdropPressed()
 
 	Rectangle {
-		id: backdrop
 		z: -1
 		width: root.fullWidth
 		height: root.fullHeight
