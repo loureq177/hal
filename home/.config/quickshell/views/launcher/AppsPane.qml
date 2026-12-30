@@ -29,7 +29,7 @@ LauncherPane {
 	hints: !pane.visible ? []
 		: pane.q === "" ? [["↵", "Launch"], ["/", "Commands"], ["=", "Calculate"], ["Del×2", "Hide app"], ["Ctrl+Shift+HL", "Switch tab"]]
 		: [["↵", currentSetting?.kind === "bool" ? "Toggle" : "Open"]].concat(
-			Settings.canStep(currentSetting) ? [["←→", "Adjust"]] : [],
+			Settings.canStep(currentSetting) ? (rowFocused ? [["←→", "Adjust"]] : [["↓", "Focus to adjust"]]) : [],
 			currentSetting && Settings.changed(currentSetting) ? [["Ctrl+R", "Reset"]] : [],
 			currentRow?.entry ? [["Del×2", "Hide app"]] : [],
 			[["Ctrl+Shift+HL", "Switch tab"]])
@@ -47,11 +47,13 @@ LauncherPane {
 		// A name's second line takes the tile's padding, not a row.
 		readonly property int rows: Math.max(1, Math.round(Theme.listHeight / (list.tileContent + 20)))
 	}
-	// App tiles when browsing, or a steppable setting when searching: Left and Right act on them.
-	grid: (q === "" && currentRow?.tiles !== undefined) || Settings.canStep(currentSetting)
+	// App tiles when browsing, or a focused steppable setting when searching: Left and Right act on them.
+	grid: (q === "" && currentRow?.tiles !== undefined) || (rowFocused && Settings.canStep(currentSetting))
 
 	function step(delta: int, repeat: bool): void {
 		applyRows();
+		if (q !== "")
+			rowFocused = true;
 		list.step(delta, repeat);
 	}
 
@@ -61,6 +63,8 @@ LauncherPane {
 			list.stepTile(delta);
 			return;
 		}
+		if (!rowFocused)
+			return;
 		var e = list.items[list.currentIndex]?.settingEntry ?? null;
 		if (Settings.canStep(e))
 			list.keepIndex(() => Settings.step(e, delta));
@@ -92,6 +96,7 @@ LauncherPane {
 
 	function opened(): void {
 		active = true;
+		rowFocused = false;
 		allFiles = false;
 		Settings.clearError();
 		list.rewind();
@@ -99,6 +104,7 @@ LauncherPane {
 
 	function closed(): void {
 		active = false;
+		rowFocused = false;
 		removal.reset();
 	}
 
@@ -141,6 +147,10 @@ LauncherPane {
 		confirm: c.confirm,
 		chord: c.bind ? Keybinds.chordFor(c.bind) : "",
 		run: c.query ? () => {
+			if (c.queryOptional && pane.q.toLowerCase() === c.query.trim().toLowerCase()) {
+				c.run();
+				return true;
+			}
 			pane.queryRequested(c.query);
 			return false;
 		} : c.run
@@ -211,7 +221,7 @@ LauncherPane {
 		property string found: ""
 		property bool failed: false
 		readonly property bool searching: wanted !== "" && found !== wanted && !failed
-		readonly property string wanted: words.reduce((a, w) => w.length > a.length ? w : a, "")
+		readonly property string wanted: words.join(" ")
 
 		function iconFor(name: string, folder: bool): string {
 			if (folder)
@@ -245,31 +255,28 @@ LauncherPane {
 		property Timer searchSoon: Timer {
 			interval: 60
 			onTriggered: {
-				var word = files.wanted;
-				if (word === "") {
+				var key = files.wanted;
+				var tokens = files.words.slice();
+				if (key === "" || tokens.length === 0) {
 					files.paths = [];
 					files.found = "";
 					files.failed = false;
 					return;
 				}
-				var cmd = ["fd", "--hidden", "--no-ignore-vcs", "--one-file-system", "--full-path", "--fixed-strings", "--ignore-case", "--max-results", "1000"];
-				for (var d of files.skipped)
-					cmd.push("--exclude", d);
-				fdProc.run(cmd.concat(["--", word, files.home]), {
+				fdProc.run(Search.fdArgs(tokens, files.home, files.skipped), {
 					done: (code, out) => {
-						if (word !== files.wanted)
+						if (key !== files.wanted)
 							return;
 						files.failed = code !== 0 && code !== 1;
-						var prefix = files.home + "/";
 						files.paths = out.split("\n").filter(l => l !== "").map(p => {
 							var folder = p.endsWith("/");
-							var full = folder ? p.slice(0, -1) : p;
-							var rel = full.startsWith(prefix) ? full.slice(prefix.length) : full;
+							var rel = (folder ? p.slice(0, -1) : p).replace(/^\.\//, "");
+							var full = rel.startsWith("/") ? rel : files.home + "/" + rel;
 							var parts = rel.split("/");
 							var hidden = parts.slice(0, -1).some(x => x.startsWith("."));
 							return { full: full, rel: rel, low: rel.toLowerCase(), name: parts[parts.length - 1], depth: parts.length, folder: folder, hidden: hidden };
 						});
-						files.found = word;
+						files.found = key;
 					},
 				});
 			}
@@ -332,6 +339,7 @@ LauncherPane {
 			list.items = rows;
 	}
 	onQueryChanged: {
+		rowFocused = false;
 		removal.reset();
 		if (files.query === "")
 			allFiles = false;
@@ -341,7 +349,8 @@ LauncherPane {
 	ResultList {
 		id: list
 		anchors.fill: parent
-		emptyText: files.searching ? "" : "Nothing matches"
+		emptyText: files.searching ? "Searching files…" : "Nothing matches"
+		emptyIcon: files.searching ? "" : "search"
 		armedId: removal.armed
 		armedText: "Delete again to hide"
 		tileHeight: Math.floor(Theme.listHeight / tileRoom.rows)
@@ -367,7 +376,23 @@ LauncherPane {
 			accent: true,
 			run: () => Modes.focusFor(focusSecs / 60, 0)
 		}] : [];
-		var synthetic = timer.concat(focus);
+		var nowMatch = /^\/?now\s+(.+)$/i.exec(pane.q);
+		var nowRow = nowMatch && nowMatch[1].trim() !== "" ? [{
+			label: "Now: " + nowMatch[1].trim(),
+			subtitle: Modes.nowText !== "" ? "Replaces " + Modes.nowText : "Pin in the top bar",
+			lineIcon: "target",
+			accent: true,
+			run: () => Modes.setNow(nowMatch[1].trim())
+		}] : [];
+		var nextMatch = /^\/?next\s+(.+)$/i.exec(pane.q);
+		var nextRow = nextMatch && nextMatch[1].trim() !== "" ? [{
+			label: "Queue next: " + nextMatch[1].trim(),
+			subtitle: "Adds to Next queue",
+			lineIcon: "plus",
+			accent: true,
+			run: () => Modes.addNext(nextMatch[1].trim())
+		}] : [];
+		var synthetic = timer.concat(focus, nowRow, nextRow);
 		if (pane.q === "/")
 			return pane.commands.map(c => Object.assign({ heading: c.group }, c));
 		if (pane.commandsOnly)

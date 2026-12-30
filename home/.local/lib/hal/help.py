@@ -34,6 +34,7 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("health", ("h",), "hal health", "Check Hyprland, Lua, Quickshell IPC, runtime logs, monitors & systemd"),
     CmdSpec("panel", ("p",), "hal panel [status|open|close|toggle|back] [NAME] [MODE]", "Control Quickshell panels"),
     CmdSpec("mode", (), "hal mode <status|focus|dnd|nightlight|awake|battery-care|timer|record|dictation|debug> [ACT] [VAL]", "Control desktop modes"),
+    CmdSpec("now", (), "hal now [status|set|done|clear|add|next|drop|pull] [TEXT|INDEX] [--next]", "Visible current goal anchor, Next queue & tracker hooks"),
     CmdSpec("audio", ("a",), "hal audio [status|vol|mute|mic|mic-mute|call-mute|stream|sink|source] [ARGS...]", "Master/mic volume, streams & devices"),
     CmdSpec("media", (), "hal media [status|play|pause|toggle|next|prev|seek] [SEC]", "MPRIS playback controls"),
     CmdSpec("brightness", ("bri", "b"), "hal brightness [status|set|step|<PCT>|±N]", "Display backlight level"),
@@ -45,19 +46,21 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("net", (), "hal net [status|wifi|bt|dns|tailscale|vpn] [ACT] [TARGET]", "Wi-Fi, Bluetooth, DNS, Tailscale & VPN"),
     CmdSpec("capture", ("c",), "hal capture [screen|window|region|ocr] [--monitor M|--geom G|--window W|--output P|--lang L|--clipboard]", "Non-blocking screenshot & OCR"),
     CmdSpec("clipboard", ("cb",), "hal clipboard [list [N]|get [ID]|copy <TEXT>|wipe]", "Clipboard history"),
+    CmdSpec("agents", ("ag",), "hal agents [status|list|set <ID> <working|needs-you|done> [SUMMARY] [--name N] [--target T]|remove <ID>|clear [done|all]]", "AI-Agent Attention Queue status"),
+    CmdSpec("inbox", (), "hal inbox [status|list|add <TEXT>]", "Quick Capture brain dump (hook or ~/Inbox.md)"),
     CmdSpec("keys", ("k",), "hal keys [FILTER]", "Search Hyprland & shell keybinds"),
     CmdSpec("cmd", (), "hal cmd [list|run <ID>]", "List or run Quickshell launcher commands"),
     CmdSpec("app", (), "hal app [list|launch|defaults|default] [ARGS...]", "Desktop apps & default app roles"),
     CmdSpec("debug", (), "hal debug [status|on|off|toggle|log|scan|clear]", "Track or scan shell/system runtime errors"),
     CmdSpec("prefs", ("cfg",), "hal prefs [list|get|set|reset|hidden-apps|hide-app|unhide-app] [ARGS...]", "Quickshell preferences"),
     CmdSpec("weather", (), "hal weather [status|refresh]", "Local weather forecast"),
-    CmdSpec("cloud", (), "hal cloud [list|add|remove] [ARGS...]", "Manage rclone cloud drives"),
+    CmdSpec("cloud", (), "hal cloud [list|add|client|remove] [ARGS...]", "Manage rclone cloud drives"),
     CmdSpec("sys", (), "hal sys [info|battery|updates|reload] [TARGET]", "System info, updates & reloads"),
     CmdSpec("reload", ("r",), "hal reload [quickshell|hyprland|all]", "Reload Quickshell, Hyprland, or both"),
     CmdSpec("power", (), "hal power [status|cancel|lock|suspend|logout|reboot|poweroff] [--confirm] [--when-done] [--no-lock]", "Session, deferred power & sleep blockers"),
     CmdSpec("run", (), "hal run [--who NAME] [--why REASON] -- <CMD...>", "Run a command while holding a sleep inhibitor"),
     CmdSpec("update", ("sysupdate",), "hal update [--self]", "Update hal, Arch, Flatpak, firmware, Neovim, uv & zsh"),
-    CmdSpec("clean", ("sysclean",), "hal clean [--auto]", "Clean caches, orphans, logs, clipboard & trash"),
+    CmdSpec("clean", ("sysclean",), "hal clean [--auto] [--all]", "Clean caches, orphans, logs, clipboard & trash"),
     CmdSpec("events", (), "hal events [--count N]", "Stream Hyprland socket2 events as NDJSON"),
     CmdSpec("eval", (), "hal eval <LUA>", "Evaluate Lua inside running Hyprland"),
     CmdSpec("sandbox", ("sb",), "hal sandbox <start|stop|status|exec|capture|peek|smoke> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
@@ -91,19 +94,45 @@ def _command_entries() -> list[tuple[str, str]]:
     return entries
 
 
+_COMMON_ORDER: tuple[str, ...] = (
+    "update",
+    "clean",
+    "health",
+    "state",
+    "reload",
+    "cloud",
+    "screenshot",
+    "record-screen",
+    "ocr",
+    "wallpaper",
+    "wifi",
+    "sandbox",
+    "debug",
+)
+
+
+def _format_rows(pairs: list[tuple[str, str]], style: Style) -> list[str]:
+    width = max((len(label) for label, _ in pairs), default=12) + 2
+    return [f"  {style.literal}{label}{style.reset}{' ' * max(2, width - len(label))}{desc}" for label, desc in pairs]
+
+
 def _format_command_rows(style: Style) -> list[str]:
-    rows = []
-    for cmd in COMMANDS:
-        label = ", ".join((cmd.name, *cmd.aliases))
-        rows.append(f"  {style.literal}{label}{style.reset}{' ' * max(2, 22 - len(label))}{cmd.summary}")
-    return rows
+    return _format_rows([(", ".join((cmd.name, *cmd.aliases)), cmd.summary) for cmd in COMMANDS], style)
 
 
 def render_main_help(style: Style) -> str:
+    common_set = set(_COMMON_ORDER)
+    common_pairs: list[tuple[str, str]] = []
+    for name in _COMMON_ORDER:
+        if cmd := COMMAND_BY_NAME.get(name):
+            common_pairs.append((", ".join((cmd.name, *cmd.aliases)), cmd.summary))
+        elif name in LIBEXEC_PASSTHROUGH:
+            common_pairs.append((name, LIBEXEC_PASSTHROUGH[name][1]))
+    control_pairs = [(", ".join((cmd.name, *cmd.aliases)), cmd.summary) for cmd in COMMANDS if cmd.name not in common_set]
     lines = [
         "Unified CLI & MCP server for your Hyprland + Quickshell desktop",
         "",
-        f"{style.header}Usage:{style.reset} {style.literal}hal{style.reset} [OPTIONS] [COMMAND]",
+        f"{style.header}Usage:{style.reset} {style.literal}hal{style.reset} [OPTIONS] <COMMAND>",
         "",
         f"{style.header}Options:{style.reset}",
         f"  {style.literal}-j, --json{style.reset}          Output raw JSON",
@@ -112,8 +141,11 @@ def render_main_help(style: Style) -> str:
         f"  {style.literal}-V, --version{style.reset}       Print version",
         f"  {style.literal}-h, --help{style.reset}          Print help (or 'hal help <command>')",
         "",
-        f"{style.header}Commands:{style.reset}",
-        *_format_command_rows(style),
+        f"{style.header}Common:{style.reset}",
+        *_format_rows(common_pairs, style),
+        "",
+        f"{style.header}Desktop & Agent Control:{style.reset}",
+        *_format_rows(control_pairs, style),
     ]
     return "\n".join(lines) + "\n"
 
@@ -176,7 +208,7 @@ def _complete_apply_ui(kind: str) -> list[str]:
 
 
 _STATIC_TOPICS: dict[str, list[str]] = {
-    "panels": ["launcher:Launcher", "actions:Quick settings", "notifications:Notifications", "weather:Weather", "look:Theme & wallpaper", "power:Power menu"],
+    "panels": ["launcher:Launcher", "actions:Quick settings", "notifications:Notifications", "weather:Weather", "agents:AI-Agent queue", "look:Theme & wallpaper", "power:Power menu"],
     "modes": ["status:All modes", "focus:Focus / DND", "dnd:Focus alias", "nightlight:Warm light", "awake:Keep awake", "battery-care:Charge limit", "timer:Timer", "record:Recording", "dictation:Dictation", "debug:Error watcher"],
 }
 

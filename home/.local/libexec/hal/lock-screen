@@ -5,6 +5,24 @@ set -euo pipefail
 cmd="${1:-lock}"
 run_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
+_lock_instant() {
+    if qs ipc call lock lockInstant >/dev/null 2>&1; then
+        return 0
+    fi
+    # If quickshell.service is restarting or stopped on lid close, bring it up and retry briefly.
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user start quickshell.service >/dev/null 2>&1 || true
+    fi
+    local i
+    for ((i = 0; i < 20; i++)); do
+        sleep 0.1
+        if qs ipc call lock lockInstant >/dev/null 2>&1; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 case "$cmd" in
 -h | --help)
     echo "usage: lock-screen [lock|sleep|on-start|pre-dim|refocus|status]"
@@ -14,17 +32,20 @@ lock)
     qs ipc call lock lock >/dev/null 2>&1
     ;;
 sleep)
-    qs ipc call lock lockInstant >/dev/null 2>&1 || true
+    if ! _lock_instant; then
+        echo "lock-screen: quickshell lock IPC did not respond" >&2
+        exit 1
+    fi
     ;;
 on-start)
     mkdir -p "$run_dir"
     printf '1\n' >"$run_dir/quickshell-lock-on-start"
-    qs ipc call lock lockInstant >/dev/null 2>&1 || true
+    _lock_instant || true
     ;;
 pre-dim)
     # Skip the pre-lock brightness warning when already locked.
     [[ "$(qs ipc call lock status 2>/dev/null || echo unlocked)" == "locked" ]] && exit 0
-    brightnessctl -q -c backlight -s set 1% 2>/dev/null || true
+    brightnessctl -q -c backlight -s set 20% 2>/dev/null || true
     ;;
 refocus)
     qs ipc call lock refocus >/dev/null 2>&1 || true

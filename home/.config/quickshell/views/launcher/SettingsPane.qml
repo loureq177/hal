@@ -117,20 +117,25 @@ LauncherPane {
 		if (!current)
 			return currentRow ? out.concat([["↵", "Open"]]) : out;
 		if (current.kind === "shortcut")
-			return out.concat([["↵", "Rebind"]], current.stepCustom ? [["Ctrl+E", "Switch app"]] : [], current.remove ? [["Del×2", "Remove"]] : []);
+			return out.concat(current.readOnly ? [] : [["↵", "Rebind"]], current.stepCustom ? [["Ctrl+E", "Switch app"]] : [], current.remove ? [["Del×2", "Remove"]] : []);
 		var verb = current.kind === "bool" ? "Toggle"
 			: Settings.hasSlider(current) ? (current.kind === "enum" ? "Pick" : "Adjust")
 			: current.kind === "arrange" ? "Arrange"
 			: Settings.canStep(current) ? (current.kind === "enum" ? "List" : "Edit")
 			: "Edit";
-		return out.concat([["↵", verb]], reset);
+		var stepHint = !showRail && Settings.canStep(current)
+			? (rowFocused ? [["←→", "Adjust"]] : [["↓", "Focus to adjust"]])
+			: [];
+		return out.concat([["↵", verb]], stepHint, reset);
 	}
 
 	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : mode === "bind" ? "keyboard" : "pencil"
 	grid: mode === "arrange" ? true
 		: mode === "bind" || mode === "type" ? false
-		: q === ""
+		: q === "" ? true
+		: mode === "browse" && rowFocused && Settings.canStep(current)
 	editable: mode !== "arrange" && mode !== "bind"
+	searchable: mode === "browse"
 	placeholder: mode === "arrange" ? "Arrange the screens"
 		: mode === "bind" ? "Press A–Z for " + (editing?.label ?? "shortcut")
 		: mode === "choose" ? "Filter " + (editing?.label ?? "").toLowerCase() + (editing?.customHint ? ", " + editing.customHint : "") + "…"
@@ -149,6 +154,7 @@ LauncherPane {
 
 	function selectSection(key: string): void {
 		var wasSub = mode !== "browse";
+		rowFocused = false;
 		removal.reset();
 		Settings.clearError();
 		mode = "browse";
@@ -181,20 +187,30 @@ LauncherPane {
 	function step(delta: int, repeat: bool): void {
 		if (mode === "arrange")
 			arrangement.move(0, delta);
-		else if (mode !== "type")
+		else if (mode !== "type") {
+			if (mode === "browse" && q !== "")
+				rowFocused = true;
 			layout.step(delta, repeat);
+		}
 	}
 
 	function tab(delta: int, repeat: bool): void {
 		if (mode === "arrange")
 			arrangement.choose(delta);
-		else if (mode !== "type")
+		else if (mode !== "type") {
+			if (mode === "browse" && q !== "")
+				rowFocused = true;
 			layout.tab(delta, repeat);
+		}
 	}
 
 	function stepColumn(delta: int, repeat: bool): void {
 		if (mode === "arrange") {
 			arrangement.move(delta, 0);
+			return;
+		}
+		if (mode === "browse" && q !== "" && rowFocused && Settings.canStep(current)) {
+			list.keepIndex(() => Settings.step(current, delta));
 			return;
 		}
 		if (railFocused) {
@@ -323,6 +339,7 @@ LauncherPane {
 
 	function opened(params): void {
 		active = true;
+		rowFocused = false;
 		mode = "browse";
 		editing = null;
 		browseQuery = "";
@@ -348,6 +365,7 @@ LauncherPane {
 
 	function closed(): void {
 		active = false;
+		rowFocused = false;
 		mode = "browse";
 		editing = null;
 		browseQuery = "";
@@ -456,6 +474,7 @@ LauncherPane {
 	function leave(): void {
 		var restoreQuery = browseQuery;
 		var index = browseIndex;
+		rowFocused = false;
 		mode = "browse";
 		editing = null;
 		browseQuery = "";
@@ -503,6 +522,7 @@ LauncherPane {
 	}
 
 	onQueryChanged: {
+		rowFocused = false;
 		removal.reset();
 		if (mode === "arrange" && query !== "")
 			pane.queryRequested("");

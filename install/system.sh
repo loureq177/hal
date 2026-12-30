@@ -44,6 +44,30 @@ fi
 # system is done now too.
 booted() { [ -d /run/systemd/system ] && ! systemd-detect-virt --quiet --chroot; }
 
+has_gpu_vendor() {
+    local want="$1" dev
+    for dev in "${PCI_DEVICES_DIR:-/sys/bus/pci/devices}"/*; do
+        [ -f "$dev/class" ] && [ -f "$dev/vendor" ] || continue
+        case "$(<"$dev/class")" in
+        0x03*) [ "$(<"$dev/vendor")" = "$want" ] && return 0 ;;
+        esac
+    done
+    return 1
+}
+
+should_install_etc() {
+    local src="$1" has_nvidia="$2" has_amd="$3"
+    case "$src" in
+    etc/modprobe.d/nvidia-display-sync.conf | etc/nvidia-clock-floor.sh | etc/systemd/system/nvidia-clock-floor.service | etc/udev/rules.d/90-nvidia-clock-floor.rules | etc/systemd/system/suspend-settle.service)
+        [ "$has_nvidia" -eq 1 ]
+        ;;
+    etc/udev/rules.d/70-gpu-boost.rules)
+        [ "$has_amd" -eq 1 ]
+        ;;
+    *) return 0 ;;
+    esac
+}
+
 pac_install() {
     (($#)) || return 0
     pacman -S --noconfirm --needed "$@"
@@ -108,8 +132,13 @@ EOF
 fi
 
 _log_info "Installing system configs (the session on tty1, zram, swap and hardening sysctls, zswap off, lock screen PAM, journal and coredump limits)..."
-# etc/ mirrors /etc; the files are copied, not linked.
+has_nvidia=0
+has_amd=0
+has_gpu_vendor 0x10de && has_nvidia=1
+has_gpu_vendor 0x1002 && has_amd=1
+# etc/ mirrors /etc; the files are copied, not linked (GPU-vendor configs gated on detected hardware).
 while IFS= read -r -d '' src; do
+    should_install_etc "$src" "$has_nvidia" "$has_amd" || continue
     install_etc_file "$src" "/$src"
 done < <(find etc -type f -print0 | sort -z)
 # Its old name: it would still start the session before locale.sh.
@@ -125,10 +154,16 @@ if booted; then
     systemctl restart systemd-journald || _log_warn "Failed to restart journald."
     systemctl daemon-reload 2>/dev/null || true
 fi
-systemctl enable suspend-settle.service || _log_warn "Failed to enable suspend-settle."
+if [ "$has_nvidia" -eq 1 ]; then
+    systemctl enable suspend-settle.service || _log_warn "Failed to enable suspend-settle."
+fi
 systemctl enable reflector.timer || _log_warn "Failed to enable reflector.timer."
-# Video group grants write access to GPU boost sysfs (etc/udev/rules.d/70-gpu-boost.rules).
-usermod -aG video "$user" || _log_warn "Failed to add $user to video group."
+if [ "$has_amd" -eq 1 ]; then
+    # Video group grants write access to GPU boost sysfs (etc/udev/rules.d/70-gpu-boost.rules).
+    usermod -aG video "$user" || _log_warn "Failed to add $user to video group."
+fi
+# systemd-journal lets oom-notify watch kernel OOM kills even for non-wheel users.
+usermod -aG systemd-journal "$user" || _log_warn "Failed to add $user to systemd-journal group."
 # Certificates of the networks that sign in with a username (wifi join): iwd reads no home.
 install -d -m 755 /var/lib/wifi-certs
 install -d -o "$user" -g "$(id -gn "$user")" -m 700 "/var/lib/wifi-certs/$user"

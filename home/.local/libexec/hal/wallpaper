@@ -6,8 +6,8 @@ WALL_DIR="${WALL_DIR:-$HOME/Pictures/Wallpapers}"
 SYSTEM_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/wallpapers"
 STATE_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/wallpaper/current"
 THUMB_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/wallpaper/thumbs"
-DEFAULT_WALLPAPER="$WALL_DIR/hyprland.webp"
-[[ -f "$DEFAULT_WALLPAPER" ]] || DEFAULT_WALLPAPER="$SYSTEM_DIR/hyprland.webp"
+DEFAULT_WALLPAPER="$WALL_DIR/github.webp"
+[[ -f "$DEFAULT_WALLPAPER" ]] || DEFAULT_WALLPAPER="$SYSTEM_DIR/github.webp"
 
 die() { echo "wallpaper: $*" >&2; exit 1; }
 

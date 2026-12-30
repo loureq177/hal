@@ -141,8 +141,13 @@ Scope {
 			focusLeft: Modes.focusLeft,
 			focusUntil: Modes.focusUntil,
 			quiet: Modes.quiet,
+			now: Modes.nowText,
+			nowNext: Modes.nowNext,
+			nowDoneToday: Modes.nowDoneToday,
 			focusDim: !!Prefs.values.focusDim,
 			focusWallpaper: !!Prefs.values.focusWallpaper,
+			focusBlockedApps: String(Prefs.values.focusBlockedApps || ""),
+			focusBlockedSites: String(Prefs.values.focusBlockedSites || ""),
 			nightLight: Modes.nightLight,
 			nightLightKelvin: Modes.nightLightKelvin,
 			nightLightStrength: Modes.nightLightStrength,
@@ -160,7 +165,14 @@ Scope {
 			debug: Modes.debug,
 			debugErrors: Modes.debugErrors,
 			debugWarnings: Modes.debugWarnings,
-			sandbox: Modes.sandbox
+			sandbox: Modes.sandbox,
+			agents: {
+				working: Modes.agentsWorking,
+				needsYou: Modes.agentsNeedsYou,
+				done: Modes.agentsDone,
+				total: Modes.agentsCount,
+				label: Modes.agentsLabel
+			}
 		};
 	}
 
@@ -274,7 +286,7 @@ Scope {
 			if (dom === "status")
 				return root.ok(root.modesSnapshot());
 			if (dom === "focus" || dom === "dnd") {
-				var snap = () => ({ focus: Modes.focus, focusLeft: Modes.focusLeft, focusUntil: Modes.focusUntil, focusDim: !!Prefs.values.focusDim, focusWallpaper: !!Prefs.values.focusWallpaper });
+				var snap = () => ({ focus: Modes.focus, focusLeft: Modes.focusLeft, focusUntil: Modes.focusUntil, focusDim: !!Prefs.values.focusDim, focusWallpaper: !!Prefs.values.focusWallpaper, focusBlockedApps: String(Prefs.values.focusBlockedApps || ""), focusBlockedSites: String(Prefs.values.focusBlockedSites || "") });
 				var setPref = () => {
 					var bv = root.parseBool(value);
 					if (bv === null)
@@ -286,6 +298,10 @@ Scope {
 					on: () => { var m = parseInt(value || "0", 10); Modes.focusFor(isNaN(m) || m < 0 ? 0 : m, 0); },
 					off: () => { Modes.focus = false; },
 					toggle: () => { if (Modes.focus) Modes.focus = false; else Modes.focusFor(0, 0); },
+					blocked: () => {
+						if (value)
+							Modes.notifyFocusBlocked(value);
+					},
 					dim: setPref, wallpaper: setPref
 				}, act, "unknown focus action: " + act, snap);
 			}
@@ -627,6 +643,20 @@ Scope {
 				return root.ok({ ran: target, name: Commands.label(cmd) });
 			}
 			return root.err("unknown commands action: " + act);
+		}
+
+		function now(action: string, target: string, extra: string): string {
+			var act = String(action || "status").toLowerCase();
+			if (act === "reload")
+				Modes.reloadNow();
+			else if (act !== "status")
+				return root.err("unknown now IPC action: " + act);
+			return root.ok({
+				now: Modes.nowText,
+				next: Modes.nowNext,
+				doneToday: Modes.nowDoneToday,
+				hasPullHook: Modes.nowHasPullHook
+			});
 		}
 
 		function apps(action: string, query: string): string {
