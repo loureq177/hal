@@ -100,7 +100,7 @@ do
 	-- The shell asks for a second press (Osd.qml): Q sits beside W, Messages.
 	bind("SUPER + SHIFT + Q", "Kill window", panel("kill-window"))
 	bind("SUPER + F", "Toggle fullscreen", hl.dsp.window.fullscreen())
-	bind("SUPER + T", "Toggle window split", hl.dsp.layout("togglesplit"))
+	bind("SUPER + O", "Toggle window split", hl.dsp.layout("togglesplit"))
 	bind("SUPER + M", "Toggle floating", workspaces.toggle_floating)
 	-- Called on press and release; resting at a monitor's outer side edge carries the
 	-- window to the workspace beside on that monitor (workspaces.lua).
@@ -136,6 +136,7 @@ do
 	local bind = section("System")
 	bind("SUPER + A", "Actions", panel("actions"))
 	bind("SUPER + S", "Sound", panel("actions-sound"))
+	bind("SUPER + T", "Theme & wallpaper", panel("look-theme"))
 	bind("SUPER + W", "Weather", panel("weather"))
 	bind("SUPER + N", "Toggle notification center", panel("notifications"))
 	bind("SUPER + period", "Open latest notification", panel("notification-open"))
