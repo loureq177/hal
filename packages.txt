@@ -50,7 +50,7 @@ noto-fonts-cjk
 noto-fonts-emoji
 papirus-icon-theme
 qt6ct
-ttf-jetbrains-mono-nerd
+ttf-ibmplex-mono-nerd
 
 # What the scripts in ~/.local/bin call
 cliphist
