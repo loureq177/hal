@@ -67,11 +67,17 @@ PanelWindow {
 		meta: inPanel ? "Super+/" : (activeMods.length > 1 ? "/ all" : extraModsMeta)
 	})
 
-	// Latch displayed contents while shown so fade-out never flashes an empty card.
+	// Latch displayed contents while shown so slide-out never flashes an empty card.
 	property var shownItems: []
 	property string shownTitle: ""
 	property string shownMeta: ""
 	property real progress: 0
+	readonly property bool open: !Panels.locked && (shown || progress > 0)
+	readonly property bool covered: Hypr.fullscreenOn(Panels.screen)
+	readonly property int bottomOffset: win.barBottom ? Theme.panelTop : Theme.panelMargin
+	readonly property int shadowPad: 32
+	// Match Drawer.qml's overshoot so the exit curve clears the screen edge cleanly.
+	readonly property real offscreen: (card.width + Theme.panelMargin) * 1.6
 
 	function syncSnapshot(): void {
 		if (!shown)
@@ -86,17 +92,21 @@ PanelWindow {
 			screen = Panels.screen;
 			syncSnapshot();
 		}
-		fadeAnim.stop();
-		fadeAnim.to = shown ? 1 : 0;
-		fadeAnim.duration = shown ? Theme.animFast : 120;
-		fadeAnim.easing.type = shown ? Easing.BezierSpline : Easing.InCubic;
-		fadeAnim.start();
+		slideAnim.stop();
+		slideAnim.to = shown ? 1 : 0;
+		slideAnim.duration = Theme.animNormal;
+		slideAnim.easing.type = shown ? Easing.BezierSpline : Easing.InCubic;
+		slideAnim.start();
+	}
+	onOpenChanged: {
+		if (!open)
+			screen = Panels.screen;
 	}
 	onLiveSnapshotChanged: syncSnapshot()
 	Connections {
 		target: Panels
 		function onScreenChanged() {
-			if (!win.shown || !Panels.hasScreen(win.screen))
+			if (!win.open || !Panels.hasScreen(win.screen))
 				win.screen = Panels.screen;
 		}
 	}
@@ -115,9 +125,18 @@ PanelWindow {
 	}
 
 	FontMetrics { id: keyMetrics; font.family: Theme.fontMono; font.pixelSize: win.rowFontSize; font.bold: true }
-	NumberAnimation { id: fadeAnim; target: win; property: "progress"; easing.bezierCurve: Theme.easeOutQuint }
+	NumberAnimation {
+		id: slideAnim
+		target: win
+		property: "progress"
+		easing.bezierCurve: Theme.easeOutQuint
+		onRunningChanged: System.boostGpu("whichkey", running)
+	}
+	Component.onDestruction: System.boostGpu("whichkey", false)
 
-	visible: shown || progress > 0
+	// Stay mapped at 1x1 while idle (like StandbyWindow) and size tightly to the card when
+	// open so opening panels on multi-GPU external displays avoids a 2nd full-screen surface.
+	visible: open || !covered
 	color: "transparent"
 	exclusionMode: ExclusionMode.Ignore
 	exclusiveZone: 0
@@ -126,7 +145,9 @@ PanelWindow {
 	WlrLayershell.namespace: "quickshell"
 	WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 	screen: Panels.screen
-	anchors { top: true; bottom: true; left: true; right: true }
+	anchors { bottom: true; left: true }
+	implicitWidth: open ? Math.ceil(card.width + Theme.panelMargin + shadowPad) : 1
+	implicitHeight: open ? Math.ceil(card.height + bottomOffset + shadowPad) : 1
 
 	component HintColumn: Column {
 		id: col
@@ -150,13 +171,11 @@ PanelWindow {
 
 	Item {
 		id: card
-		x: Theme.panelMargin
-		y: parent.height - height - (win.barBottom ? Theme.panelTop : Theme.panelMargin) + Math.round((1 - win.progress) * 10)
+		visible: win.open
+		x: Theme.panelMargin - (1 - win.progress) * win.offscreen
+		y: win.height - height - win.bottomOffset
 		width: contentCol.contentWidth + Theme.paddingCard * 2
 		height: contentCol.implicitHeight + Theme.notifPadV * 2
-		opacity: win.progress
-		scale: 0.96 + 0.04 * win.progress
-		transformOrigin: Item.BottomLeft
 
 		Squircle { anchors.fill: parent; radius: Theme.roundingElement; color: Theme.surface; borderColor: Theme.border; borderWidth: Theme.borderSize; shadow: true; shadowOffsetY: 8; shadowBlur: 24; shadowOpacity: 0.42 }
 
