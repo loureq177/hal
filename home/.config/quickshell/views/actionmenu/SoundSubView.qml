@@ -44,18 +44,15 @@ SubViewPage {
 	readonly property bool hasProgress: (selectedPlayer?.lengthSupported ?? false) && (selectedPlayer?.length ?? 0) > 0
 
 	// Flat keyboard row indices from top to bottom:
-	// [output slider] -> [output devices] -> [input slider] -> [input devices] -> [player tabs] -> [transport] -> [seek] -> [apps] -> [auto-pause toggle].
-	readonly property int outRow: 0
-	readonly property int outputsStart: 1
+	// [inline player switcher] -> [seek slider] -> [transport] -> [apps] -> [output slider] -> [output devices] -> [input slider] -> [input devices].
+	readonly property int tabsRow: hasPlayerTabs ? 0 : -1
+	readonly property int seekRow: hasProgress ? (hasPlayerTabs ? 1 : 0) : -1
+	readonly property int transportRow: hasPlayers ? (hasPlayerTabs ? 1 : 0) + (hasProgress ? 1 : 0) : -1
+	readonly property int appsStart: (hasPlayers ? 1 : 0) + (hasPlayerTabs ? 1 : 0) + (hasProgress ? 1 : 0)
+	readonly property int outRow: appsStart + streams.length
+	readonly property int outputsStart: outRow + 1
 	readonly property int micRow: outputsStart + outputs.length
-	readonly property int inputsStart: micRow + 1
-	readonly property int mediaStart: inputsStart + inputs.length
-	readonly property int tabsRow: hasPlayerTabs ? mediaStart : -1
-	readonly property int transportRow: hasPlayers ? mediaStart + (hasPlayerTabs ? 1 : 0) : -1
-	readonly property int seekRow: hasProgress ? transportRow + 1 : -1
-	readonly property int appsStart: mediaStart + (hasPlayers ? 1 : 0) + (hasPlayerTabs ? 1 : 0) + (hasProgress ? 1 : 0)
-	readonly property int autoPauseIdx: appsStart + streams.length
-	readonly property int rowCount: autoPauseIdx + 1
+	readonly property int rowCount: micRow + 1 + inputs.length
 
 	function syncPosition(): void {
 		var p = selectedPlayer;
@@ -109,24 +106,22 @@ SubViewPage {
 	}
 
 	function rowTarget(r: int): var {
+		if (r === tabsRow)
+			return { kind: "tabs", item: heroCard };
+		if (r === seekRow)
+			return { kind: "seek", item: heroCard };
+		if (r === transportRow)
+			return { kind: "transport", item: heroCard };
+		if (r >= appsStart && r < outRow)
+			return { kind: "app", item: appRepeater.itemAt(r - appsStart), stream: streams[r - appsStart] };
 		if (r === outRow)
 			return { kind: "out", item: outSlider };
 		if (r >= outputsStart && r < micRow)
 			return { kind: "output", item: outRepeater.itemAt(r - outputsStart), device: outputs[r - outputsStart] };
 		if (r === micRow)
 			return { kind: "mic", item: micSlider };
-		if (r >= inputsStart && r < mediaStart)
-			return { kind: "input", item: inRepeater.itemAt(r - inputsStart), device: inputs[r - inputsStart] };
-		if (r === tabsRow)
-			return { kind: "tabs", item: heroCard };
-		if (r === transportRow)
-			return { kind: "transport", item: heroCard };
-		if (r === seekRow)
-			return { kind: "seek", item: heroCard };
-		if (r >= appsStart && r < autoPauseIdx)
-			return { kind: "app", item: appRepeater.itemAt(r - appsStart), stream: streams[r - appsStart] };
-		if (r === autoPauseIdx)
-			return { kind: "autoPause", item: autoPauseRow };
+		if (r > micRow)
+			return { kind: "input", item: inRepeater.itemAt(r - micRow - 1), device: inputs[r - micRow - 1] };
 		return null;
 	}
 
@@ -179,8 +174,6 @@ SubViewPage {
 			Audio.toggleInputMute();
 		} else if ((t.kind === "output" || t.kind === "input") && t.device) {
 			Audio.choose(t.device.value);
-		} else if (t.kind === "autoPause") {
-			Prefs.set("autoPauseMedia", !Prefs.values.autoPauseMedia);
 		}
 	}
 
@@ -193,7 +186,7 @@ SubViewPage {
 			root.scrollToTop();
 			syncPosition();
 			Qt.callLater(() => {
-				root.navRow = root.outRow;
+				root.navRow = root.hasPlayers ? root.transportRow : root.outRow;
 			});
 		}
 	}
@@ -278,7 +271,9 @@ SubViewPage {
 			event.isAutoRepeat || Audio.toggleInputMute();
 		} else if (key === Qt.Key_S) {
 			event.isAutoRepeat || Audio.toggleMute();
-		} else if (!root.handleBackKey(event)) {
+		} else if (ListNav.back(event)) {
+			root.backRequested();
+		} else {
 			return;
 		}
 		event.accepted = true;
@@ -294,9 +289,9 @@ SubViewPage {
 		property bool focused: false
 		signal triggered()
 
-		implicitWidth: primary ? 34 : 30
-		implicitHeight: primary ? 34 : 30
-		radius: primary ? 17 : Theme.roundingSubtle
+		implicitWidth: primary ? 46 : 40
+		implicitHeight: primary ? 46 : 40
+		radius: primary ? 23 : Theme.roundingElement
 		opacity: interactive ? 1 : 0.35
 		scale: focused ? 1.07 : 1.0
 		color: primary
@@ -322,7 +317,7 @@ SubViewPage {
 			anchors.centerIn: parent
 			anchors.horizontalCenterOffset: tBtn.icon === "play" ? 1 : 0
 			name: tBtn.icon
-			size: tBtn.primary ? 16 : 15
+			size: tBtn.primary ? 21 : 19
 			color: tBtn.primary ? (tBtn.active ? Theme.bgMain : Theme.accentBlue) : (tBtn.focused ? Theme.textStrong : Theme.textMain)
 		}
 
@@ -536,9 +531,368 @@ SubViewPage {
 		}
 	}
 
-	// --- Output & Input first for fast pre-call device checks ------------
+	// --- Now Playing Hero Card (MPRIS) -----------------------------------
+	Rectangle {
+		id: heroCard
+				readonly property var p: root.selectedPlayer
+				readonly property bool hasArt: (p?.trackArtUrl ?? "") !== ""
+				readonly property real progressRatio: root.hasProgress && p && p.length > 0 ? Math.max(0, Math.min(1, root.livePosition / p.length)) : 0
+
+				visible: root.hasPlayers
+				Layout.fillWidth: true
+				Layout.preferredHeight: heroInner.implicitHeight + 24
+				Layout.bottomMargin: 2
+				radius: Theme.roundingElement
+				color: Theme.raised
+				border.color: heroFocusArea.containsMouse ? Theme.tileBorderHover
+					: p?.isPlaying ? Theme.tintBorder(Theme.accentBlue) : Theme.tileBorder
+				border.width: Theme.hairline
+				clip: true
+
+				Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+
+				Image {
+					id: artWash
+					anchors.fill: parent
+					source: heroCard.p?.trackArtUrl ?? ""
+					fillMode: Image.PreserveAspectCrop
+					asynchronous: true
+					visible: false
+				}
+
+				MultiEffect {
+					anchors.fill: parent
+					source: artWash
+					visible: heroCard.hasArt && artWash.status === Image.Ready
+					opacity: 0.17
+					blurEnabled: true
+					blur: 1.0
+					blurMax: 48
+					autoPaddingEnabled: false
+				}
+
+				MouseArea {
+					id: heroFocusArea
+					anchors.fill: parent
+					hoverEnabled: true
+					cursorShape: Qt.PointingHandCursor
+					onClicked: root.openHeroSource()
+				}
+
+				ColumnLayout {
+					id: heroInner
+					anchors {
+						left: parent.left
+						right: parent.right
+						top: parent.top
+						margins: 12
+					}
+					spacing: 10
+
+					RowLayout {
+						Layout.fillWidth: true
+						spacing: 14
+
+						// Generous 84x84 artwork / music glyph frame.
+						Rectangle {
+							Layout.preferredWidth: 84
+							Layout.preferredHeight: 84
+							radius: Theme.roundingElement
+							color: Theme.raisedBg
+							border.color: Theme.tileBorder
+							border.width: Theme.hairline
+							clip: true
+
+							Image {
+								id: artImg
+								anchors.fill: parent
+								source: heroCard.p?.trackArtUrl ?? ""
+								fillMode: Image.PreserveAspectCrop
+								asynchronous: true
+								visible: status === Image.Ready
+							}
+
+							LineIcon {
+								anchors.centerIn: parent
+								visible: artImg.status !== Image.Ready
+								name: "music"
+								size: 32
+								color: heroCard.p?.isPlaying ? Theme.accentBlue : Theme.textDim
+							}
+						}
+
+						ColumnLayout {
+							Layout.fillWidth: true
+							spacing: 5
+
+							// Minimal inline player switcher (Tab or H/L when focused): quiet ghost pills, no heavy tab box.
+							Rectangle {
+								id: tabsWrap
+								visible: root.hasPlayerTabs
+								Layout.fillWidth: true
+								Layout.preferredHeight: 26
+								radius: Theme.roundingSubtle
+								color: "transparent"
+
+								ListHighlight { selected: root.navRow === root.tabsRow }
+
+								HoverSelect {
+									enabled: root.hasPlayerTabs
+									onSelected: root.navRow = root.tabsRow
+								}
+
+								Row {
+									anchors.verticalCenter: parent.verticalCenter
+									anchors.left: parent.left
+									anchors.leftMargin: 2
+									spacing: 6
+
+									Repeater {
+										model: root.players
+
+										delegate: Item {
+											id: pChip
+											required property var modelData
+											required property int index
+											readonly property bool active: (modelData?.dbusName ?? "") === (root.selectedPlayer?.dbusName ?? "")
+											readonly property bool playing: modelData?.isPlaying ?? false
+											readonly property string pIcon: Audio.playerIcon(modelData)
+
+											width: chipRow.implicitWidth + 12
+											height: 22
+
+											Rectangle {
+												anchors.fill: parent
+												radius: 11
+												color: pChip.active ? Theme.tint(Theme.accentBlue)
+													: chipArea.containsMouse ? Theme.hoverBg : "transparent"
+												border.color: pChip.active ? Theme.tintBorder(Theme.accentBlue) : "transparent"
+												border.width: Theme.hairline
+
+												Behavior on color { ColorAnimation { duration: Theme.animFast } }
+												Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+											}
+
+											Row {
+												id: chipRow
+												anchors.centerIn: parent
+												spacing: 5
+
+												AppIcon {
+													anchors.verticalCenter: parent.verticalCenter
+													source: pChip.pIcon
+													lineIcon: "music"
+													iconSize: 13
+													lineSize: 12
+													color: pChip.active ? Theme.accentBlue : Theme.textDim
+													opacity: pChip.pIcon === "" || pChip.active || pChip.playing ? 1 : 0.65
+												}
+
+												StyledText {
+													anchors.verticalCenter: parent.verticalCenter
+													text: String(pChip.modelData?.identity || "Player")
+													font.pixelSize: Theme.fontSizeTiny
+													font.bold: pChip.active
+													color: pChip.active ? Theme.textStrong : Theme.textDim
+												}
+
+												Rectangle {
+													anchors.verticalCenter: parent.verticalCenter
+													visible: pChip.playing
+													width: 5
+													height: 5
+													radius: 2.5
+													color: Theme.accentGreen
+												}
+											}
+
+											MouseArea {
+												id: chipArea
+												anchors.fill: parent
+												anchors.topMargin: -6
+												anchors.bottomMargin: -6
+												hoverEnabled: true
+												cursorShape: Qt.PointingHandCursor
+												onClicked: {
+													root.navRow = root.tabsRow;
+													if (pChip.modelData?.dbusName)
+														root.selectPlayer(pChip.modelData.dbusName);
+												}
+											}
+										}
+									}
+								}
+							}
+
+							RowLayout {
+								visible: !root.hasPlayerTabs
+								Layout.fillWidth: true
+								spacing: 6
+
+								Rectangle {
+									Layout.preferredWidth: 7
+									Layout.preferredHeight: 7
+									radius: 3.5
+									color: heroCard.p?.isPlaying ? Theme.accentGreen : Theme.textMuted
+									Behavior on color { ColorAnimation { duration: Theme.animFast } }
+								}
+
+								StyledText {
+									Layout.fillWidth: true
+									text: String(heroCard.p?.identity || "Media").toUpperCase()
+									font.pixelSize: Theme.fontSizeTiny
+									font.bold: true
+									font.letterSpacing: 0.8
+									color: heroCard.p?.isPlaying ? Theme.accentGreen : Theme.textDim
+									elide: Text.ElideRight
+								}
+							}
+
+							StyledText {
+								Layout.fillWidth: true
+								text: String(heroCard.p?.trackTitle || "").trim() || String(heroCard.p?.identity || "Playing")
+								font.pixelSize: Theme.fontSizeLarge
+								font.bold: true
+								color: Theme.textStrong
+								elide: Text.ElideRight
+							}
+
+							StyledText {
+								readonly property string subLine: [heroCard.p?.trackArtist, heroCard.p?.trackAlbum]
+									.map(v => String(v || "").trim())
+									.filter(v => v !== "")
+									.join(" · ")
+								visible: subLine !== ""
+								Layout.fillWidth: true
+								text: subLine
+								font.pixelSize: Theme.fontSizeSmall
+								color: Theme.textDim
+								elide: Text.ElideRight
+							}
+						}
+					}
+
+					// Touch-friendly, keyboard-focusable scrubbable time slider (H/L seeks +/-5s).
+					Rectangle {
+						id: seekWrap
+						visible: root.hasProgress
+						Layout.fillWidth: true
+						Layout.preferredHeight: seekCol.implicitHeight + 8
+						radius: Theme.roundingSubtle
+						color: "transparent"
+
+						ListHighlight { selected: root.navRow === root.seekRow }
+
+						HoverSelect {
+							enabled: root.hasProgress
+							onSelected: root.navRow = root.seekRow
+						}
+
+						ColumnLayout {
+							id: seekCol
+							anchors {
+								left: parent.left
+								right: parent.right
+								verticalCenter: parent.verticalCenter
+								leftMargin: 6
+								rightMargin: 6
+							}
+							spacing: 2
+
+							ScrubSlider {
+								Layout.fillWidth: true
+								Layout.preferredHeight: 40
+								fraction: heroCard.progressRatio
+								trackHeight: 8
+								expandOnHighlight: true
+								thumbSize: 16
+								pressedThumbScale: 1.22
+								hoverThumbScale: 1.14
+								highlighted: root.navRow === root.seekRow
+								showThumb: heroCard.p?.canSeek ?? false
+								interactive: heroCard.p?.canSeek ?? false
+								animDuration: 150
+								onScrubStarted: root.navRow = root.seekRow
+								onScrubbed: f => root.seekTo(f * (heroCard.p?.length ?? 0))
+							}
+
+							RowLayout {
+								Layout.fillWidth: true
+
+								StyledText {
+									text: Modes.timerText(Math.max(0, Math.floor(isFinite(root.livePosition) ? root.livePosition : 0)))
+									tabular: true
+									font.pixelSize: Theme.fontSizeTiny
+									color: Theme.textDim
+								}
+
+								Item { Layout.fillWidth: true }
+
+								StyledText {
+									text: Modes.timerText(Math.max(0, Math.floor(heroCard.p?.length ?? 0)))
+									tabular: true
+									font.pixelSize: Theme.fontSizeTiny
+									color: Theme.textDim
+								}
+							}
+						}
+					}
+
+					// Touch-friendly, keyboard-focusable playback transport row (H/L picks button, Enter/Space fires).
+					Item {
+						Layout.fillWidth: true
+						Layout.preferredHeight: 48
+
+						HoverSelect {
+							enabled: root.hasPlayers
+							onSelected: root.navRow = root.transportRow
+						}
+
+						Row {
+							anchors.centerIn: parent
+							spacing: 16
+
+							Repeater {
+								model: 3
+
+								delegate: TransportBtn {
+									required property int index
+									readonly property var p: heroCard.p
+									anchors.verticalCenter: parent.verticalCenter
+									icon: index === 0 ? "skip-back" : index === 2 ? "skip-forward" : (p?.isPlaying ?? false) ? "pause" : "play"
+									primary: index === 1
+									active: index === 1 && (p?.isPlaying ?? false)
+									focused: root.navRow === root.transportRow && root.transportCol === index
+									interactive: index === 0 ? (p?.canGoPrevious ?? false) : index === 2 ? (p?.canGoNext ?? false) : (p?.canTogglePlaying ?? false)
+									onTriggered: {
+										root.navRow = root.transportRow;
+										root.transportCol = index;
+										root.triggerTransport(index);
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+
+	SectionDivider {
+		visible: root.streams.length > 0
+		Layout.fillWidth: true
+		Layout.topMargin: 4
+		title: "Apps"
+	}
+
+	Repeater {
+		id: appRepeater
+		model: root.streams
+
+		AppRow {}
+	}
+
 	SectionDivider {
 		Layout.fillWidth: true
+		Layout.topMargin: 4
 		title: "Output"
 	}
 
@@ -597,394 +951,7 @@ SubViewPage {
 		model: root.inputs
 
 		DeviceRow {
-			row: root.inputsStart + index
-		}
-	}
-
-	// --- Compact Now Playing Card (MPRIS) --------------------------------
-	SectionDivider {
-		visible: root.hasPlayers
-		Layout.fillWidth: true
-		Layout.topMargin: 4
-		title: "Now playing"
-	}
-
-	Rectangle {
-		id: heroCard
-		readonly property var p: root.selectedPlayer
-		readonly property bool hasArt: (p?.trackArtUrl ?? "") !== ""
-		readonly property real progressRatio: root.hasProgress && p && p.length > 0 ? Math.max(0, Math.min(1, root.livePosition / p.length)) : 0
-
-		visible: root.hasPlayers
-		Layout.fillWidth: true
-		Layout.preferredHeight: heroInner.implicitHeight + 20
-		radius: Theme.roundingElement
-		color: Theme.raised
-		border.color: heroFocusArea.containsMouse ? Theme.tileBorderHover
-			: p?.isPlaying ? Theme.tintBorder(Theme.accentBlue) : Theme.tileBorder
-		border.width: Theme.hairline
-		clip: true
-
-		Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
-
-		Image {
-			id: artWash
-			anchors.fill: parent
-			source: heroCard.p?.trackArtUrl ?? ""
-			fillMode: Image.PreserveAspectCrop
-			asynchronous: true
-			visible: false
-		}
-
-		MultiEffect {
-			anchors.fill: parent
-			source: artWash
-			visible: heroCard.hasArt && artWash.status === Image.Ready
-			opacity: 0.17
-			blurEnabled: true
-			blur: 1.0
-			blurMax: 48
-			autoPaddingEnabled: false
-		}
-
-		MouseArea {
-			id: heroFocusArea
-			anchors.fill: parent
-			hoverEnabled: true
-			cursorShape: Qt.PointingHandCursor
-			onClicked: root.openHeroSource()
-		}
-
-		ColumnLayout {
-			id: heroInner
-			anchors {
-				left: parent.left
-				right: parent.right
-				top: parent.top
-				margins: 10
-			}
-			spacing: 6
-
-			// Minimal inline player switcher (Tab or H/L when focused).
-			Rectangle {
-				id: tabsWrap
-				visible: root.hasPlayerTabs
-				Layout.fillWidth: true
-				Layout.preferredHeight: 24
-				radius: Theme.roundingSubtle
-				color: "transparent"
-
-				ListHighlight { selected: root.navRow === root.tabsRow }
-
-				HoverSelect {
-					enabled: root.hasPlayerTabs
-					onSelected: root.navRow = root.tabsRow
-				}
-
-				Row {
-					anchors.verticalCenter: parent.verticalCenter
-					anchors.left: parent.left
-					anchors.leftMargin: 2
-					spacing: 6
-
-					Repeater {
-						model: root.players
-
-						delegate: Item {
-							id: pChip
-							required property var modelData
-							required property int index
-							readonly property bool active: (modelData?.dbusName ?? "") === (root.selectedPlayer?.dbusName ?? "")
-							readonly property bool playing: modelData?.isPlaying ?? false
-							readonly property string pIcon: Audio.playerIcon(modelData)
-
-							width: chipRow.implicitWidth + 12
-							height: 20
-
-							Rectangle {
-								anchors.fill: parent
-								radius: 10
-								color: pChip.active ? Theme.tint(Theme.accentBlue)
-									: chipArea.containsMouse ? Theme.hoverBg : "transparent"
-								border.color: pChip.active ? Theme.tintBorder(Theme.accentBlue) : "transparent"
-								border.width: Theme.hairline
-
-								Behavior on color { ColorAnimation { duration: Theme.animFast } }
-								Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
-							}
-
-							Row {
-								id: chipRow
-								anchors.centerIn: parent
-								spacing: 5
-
-								AppIcon {
-									anchors.verticalCenter: parent.verticalCenter
-									source: pChip.pIcon
-									lineIcon: "music"
-									iconSize: 12
-									lineSize: 11
-									color: pChip.active ? Theme.accentBlue : Theme.textDim
-									opacity: pChip.pIcon === "" || pChip.active || pChip.playing ? 1 : 0.65
-								}
-
-								StyledText {
-									anchors.verticalCenter: parent.verticalCenter
-									text: String(pChip.modelData?.identity || "Player")
-									font.pixelSize: Theme.fontSizeTiny
-									font.bold: pChip.active
-									color: pChip.active ? Theme.textStrong : Theme.textDim
-								}
-
-								Rectangle {
-									anchors.verticalCenter: parent.verticalCenter
-									visible: pChip.playing
-									width: 5
-									height: 5
-									radius: 2.5
-									color: Theme.accentGreen
-								}
-							}
-
-							MouseArea {
-								id: chipArea
-								anchors.fill: parent
-								anchors.topMargin: -6
-								anchors.bottomMargin: -6
-								hoverEnabled: true
-								cursorShape: Qt.PointingHandCursor
-								onClicked: {
-									root.navRow = root.tabsRow;
-									if (pChip.modelData?.dbusName)
-										root.selectPlayer(pChip.modelData.dbusName);
-								}
-							}
-						}
-					}
-				}
-			}
-
-			RowLayout {
-				Layout.fillWidth: true
-				spacing: 10
-
-				Rectangle {
-					Layout.preferredWidth: 48
-					Layout.preferredHeight: 48
-					radius: Theme.roundingSubtle
-					color: Theme.raisedBg
-					border.color: Theme.tileBorder
-					border.width: Theme.hairline
-					clip: true
-
-					Image {
-						id: artImg
-						anchors.fill: parent
-						source: heroCard.p?.trackArtUrl ?? ""
-						fillMode: Image.PreserveAspectCrop
-						asynchronous: true
-						visible: status === Image.Ready
-					}
-
-					LineIcon {
-						anchors.centerIn: parent
-						visible: artImg.status !== Image.Ready
-						name: "music"
-						size: 20
-						color: heroCard.p?.isPlaying ? Theme.accentBlue : Theme.textDim
-					}
-				}
-
-				ColumnLayout {
-					Layout.fillWidth: true
-					spacing: 2
-
-					RowLayout {
-						visible: !root.hasPlayerTabs
-						Layout.fillWidth: true
-						spacing: 5
-
-						Rectangle {
-							Layout.preferredWidth: 6
-							Layout.preferredHeight: 6
-							radius: 3
-							color: heroCard.p?.isPlaying ? Theme.accentGreen : Theme.textMuted
-							Behavior on color { ColorAnimation { duration: Theme.animFast } }
-						}
-
-						StyledText {
-							Layout.fillWidth: true
-							text: String(heroCard.p?.identity || "Media").toUpperCase()
-							font.pixelSize: Theme.fontSizeTiny
-							font.bold: true
-							font.letterSpacing: 0.7
-							color: heroCard.p?.isPlaying ? Theme.accentGreen : Theme.textDim
-							elide: Text.ElideRight
-						}
-					}
-
-					StyledText {
-						Layout.fillWidth: true
-						text: String(heroCard.p?.trackTitle || "").trim() || String(heroCard.p?.identity || "Playing")
-						font.pixelSize: Theme.fontSize
-						font.bold: true
-						color: Theme.textStrong
-						elide: Text.ElideRight
-					}
-
-					StyledText {
-						readonly property string subLine: [heroCard.p?.trackArtist, heroCard.p?.trackAlbum]
-							.map(v => String(v || "").trim())
-							.filter(v => v !== "")
-							.join(" · ")
-						visible: subLine !== ""
-						Layout.fillWidth: true
-						text: subLine
-						font.pixelSize: Theme.fontSizeTiny
-						color: Theme.textDim
-						elide: Text.ElideRight
-					}
-				}
-
-				// Compact inline playback transport (H/L picks button, Enter/Space fires).
-				Item {
-					Layout.preferredWidth: transportRowItems.implicitWidth
-					Layout.preferredHeight: 36
-
-					HoverSelect {
-						enabled: root.hasPlayers
-						onSelected: root.navRow = root.transportRow
-					}
-
-					Row {
-						id: transportRowItems
-						anchors.centerIn: parent
-						spacing: 4
-
-						Repeater {
-							model: 3
-
-							delegate: TransportBtn {
-								required property int index
-								readonly property var p: heroCard.p
-								anchors.verticalCenter: parent.verticalCenter
-								icon: index === 0 ? "skip-back" : index === 2 ? "skip-forward" : (p?.isPlaying ?? false) ? "pause" : "play"
-								primary: index === 1
-								active: index === 1 && (p?.isPlaying ?? false)
-								focused: root.navRow === root.transportRow && root.transportCol === index
-								interactive: index === 0 ? (p?.canGoPrevious ?? false) : index === 2 ? (p?.canGoNext ?? false) : (p?.canTogglePlaying ?? false)
-								onTriggered: {
-									root.navRow = root.transportRow;
-									root.transportCol = index;
-									root.triggerTransport(index);
-								}
-							}
-						}
-					}
-				}
-			}
-
-			// Compact scrubbable time slider (H/L seeks +/-5s).
-			Rectangle {
-				id: seekWrap
-				visible: root.hasProgress
-				Layout.fillWidth: true
-				Layout.preferredHeight: 26
-				radius: Theme.roundingSubtle
-				color: "transparent"
-
-				ListHighlight { selected: root.navRow === root.seekRow }
-
-				HoverSelect {
-					enabled: root.hasProgress
-					onSelected: root.navRow = root.seekRow
-				}
-
-				RowLayout {
-					anchors {
-						fill: parent
-						leftMargin: 4
-						rightMargin: 4
-					}
-					spacing: 6
-
-					StyledText {
-						text: Modes.timerText(Math.max(0, Math.floor(isFinite(root.livePosition) ? root.livePosition : 0)))
-						tabular: true
-						font.pixelSize: Theme.fontSizeTiny
-						color: Theme.textDim
-					}
-
-					ScrubSlider {
-						Layout.fillWidth: true
-						Layout.preferredHeight: 24
-						fraction: heroCard.progressRatio
-						trackHeight: 6
-						expandOnHighlight: true
-						thumbSize: 12
-						pressedThumbScale: 1.22
-						hoverThumbScale: 1.14
-						highlighted: root.navRow === root.seekRow
-						showThumb: heroCard.p?.canSeek ?? false
-						interactive: heroCard.p?.canSeek ?? false
-						animDuration: 150
-						onScrubStarted: root.navRow = root.seekRow
-						onScrubbed: f => root.seekTo(f * (heroCard.p?.length ?? 0))
-					}
-
-					StyledText {
-						text: Modes.timerText(Math.max(0, Math.floor(heroCard.p?.length ?? 0)))
-						tabular: true
-						font.pixelSize: Theme.fontSizeTiny
-						color: Theme.textDim
-					}
-				}
-			}
-		}
-	}
-
-	SectionDivider {
-		visible: root.streams.length > 0
-		Layout.fillWidth: true
-		Layout.topMargin: 4
-		title: "Apps"
-	}
-
-	Repeater {
-		id: appRepeater
-		model: root.streams
-
-		AppRow {}
-	}
-
-	ActionRow {
-		id: autoPauseRow
-		Layout.topMargin: 4
-		selected: root.navRow === root.autoPauseIdx
-		rightMargin: 4
-		onSelectRequested: root.navRow = root.autoPauseIdx
-		onClicked: {
-			root.navRow = root.autoPauseIdx;
-			Prefs.set("autoPauseMedia", !Prefs.values.autoPauseMedia);
-		}
-
-		LineIcon {
-			name: "pause"
-			size: 16
-			color: Prefs.values.autoPauseMedia ? Theme.accentBlue : Theme.textDim
-		}
-
-		StyledText {
-			Layout.fillWidth: true
-			text: "Auto-pause other media"
-			font.pixelSize: Theme.fontSizeSmall
-			color: Prefs.values.autoPauseMedia ? Theme.textMain : Theme.textDim
-			elide: Text.ElideRight
-		}
-
-		Toggle {
-			on: Prefs.values.autoPauseMedia
-			interactive: false
+			row: root.micRow + 1 + index
 		}
 	}
 }
