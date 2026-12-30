@@ -2975,6 +2975,36 @@ class TestAgentSandbox(unittest.TestCase):
             self.assertEqual(self.sb.read_state(rt).peek_pid, 9876)
             self.assertTrue(any("sandbox-peek.py" in arg for arg in spawn_mock.call_args.args[0]))
 
+    def test_prune_old_recordings_removes_files_older_than_30_days(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rec_dir = Path(tmp)
+            now = 2_000_000_000.0
+            old_mp4 = rec_dir / "sandbox-old.mp4"
+            fresh_mp4 = rec_dir / "sandbox-fresh.mp4"
+            note = rec_dir / "keep.txt"
+            for p in (old_mp4, fresh_mp4, note):
+                p.write_bytes(b"x")
+            os.utime(old_mp4, (now - 31 * 86400, now - 31 * 86400))
+            os.utime(fresh_mp4, (now - 5 * 86400, now - 5 * 86400))
+            os.utime(note, (now - 60 * 86400, now - 60 * 86400))
+
+            removed = self.sb._prune_old_recordings(rec_dir, now=now)
+            self.assertEqual(removed, 1)
+            self.assertFalse(old_mp4.exists())
+            self.assertTrue(fresh_mp4.exists())
+            self.assertTrue(note.exists())
+
+    def test_stop_recording_sends_sigint_to_finalize_mp4(self):
+        import signal
+
+        sent: list[tuple[int | None, tuple[str, ...], int]] = []
+        with (
+            mock.patch.object(self.sb, "is_pid_alive", side_effect=[True, False]),
+            mock.patch.object(self.sb, "_signal_pid", side_effect=lambda pid, comm, sig: sent.append((pid, comm, sig))),
+        ):
+            self.sb._stop_recording(4321)
+        self.assertEqual(sent, [(4321, self.sb._REC_COMMS, signal.SIGINT)])
+
     def test_audio_spectrum_separates_bass_and_treble_sine_waves(self):
         import array
         import math
