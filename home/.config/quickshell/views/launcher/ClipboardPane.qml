@@ -1,4 +1,5 @@
 import "../.."
+import "../../Search.js" as Search
 import "../../widgets"
 import Quickshell
 import QtQuick
@@ -19,20 +20,27 @@ LauncherPane {
 
 	icon: "clipboard"
 	view: list
-	placeholder: editing ? "Ctrl+Enter: paste · Esc: save"
-		: expanded ? (whole.isImage ? "Enter: paste · Ctrl+P: copy path · Esc: back" : "Enter: paste · Ctrl+E: edit · Esc: back")
+	placeholder: editing ? "Editing snippet…"
+		: expanded ? (whole.isImage ? "Image preview" : "Snippet preview")
 		: "Search the clipboard…"
 	canGoBack: expanded
 	editable: !expanded
 	preferredHeight: Theme.listHeight * 2
+	hintsTitle: editing ? "Clipboard · Edit" : expanded ? "Clipboard · Preview" : "Clipboard"
+	hints: !pane.visible ? []
+		: editing ? [["Ctrl+↵", "Paste"], ["Ctrl+S", "Save"], ["Esc", "Save & back"]]
+		: expanded ? [["↵", "Paste"], whole.isImage ? ["Ctrl+P", "Copy path"] : ["Ctrl+E", "Edit"], ["Del×2", "Delete"], ["Tab / Esc", "Back"]]
+		: !current ? [["Ctrl+Shift+HL", "Switch tab"]]
+		: [["↵", "Paste"], ["Tab", "Preview"], imageInfo(current.preview) ? ["Ctrl+P", "Copy path"] : ["Ctrl+E", "Edit"], ["Del×2", "Delete"]]
 
 	readonly property var items: {
-		var tokens = query.trim().toLowerCase().split(/\s+/).filter(t => t !== "");
-		if (tokens.length === 0)
+		var q = query.trim();
+		if (q === "")
 			return entries;
-		return entries.filter(e => {
-			var hay = e.preview.toLowerCase();
-			return tokens.every(t => hay.includes(t));
+		return Search.rank(entries, e => {
+			var snip = snippets[e.id];
+			var text = snip && !snip.image && snip.text ? snip.text : e.preview;
+			return Search.matchScore([[text, 0]], q);
 		});
 	}
 	readonly property alias count: list.count
@@ -40,7 +48,7 @@ LauncherPane {
 	readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR")
 	readonly property string previewPath: runtimeDir + "/clipboard-preview"
 	readonly property string thumbDir: runtimeDir + "/clipboard-cards"
-	readonly property alias wipeArmed: wipeConfirm.armed
+	readonly property bool wipeArmed: confirm.armed === "wipe"
 
 	// Full decoded content of `current` while expanded.
 	property string decodedId: ""
@@ -95,13 +103,12 @@ LauncherPane {
 
 	function closed(): void {
 		saveEdited();
-		wipeConfirm.reset();
+		confirm.reset();
 		listProc.cancel();
 		decoder.cancel();
 		snipper.cancel();
 		snipper.wanted = [];
 		snipper.batch = [];
-		snipper.then = null;
 		decodedId = "";
 		wantEdit = false;
 		expanded = false;
@@ -191,10 +198,12 @@ LauncherPane {
 
 	function removeValue(): void {
 		if (current)
-			remove(current);
+			remove(current, false);
 	}
 
-	function remove(entry: var): void {
+	function remove(entry: var, pointer: bool): void {
+		if (!confirm.ask("del:" + entry.id, pointer))
+			return;
 		Quickshell.execDetached([Commands.libexec + "clipboard", "delete", entry.id]);
 		var keep = list.currentIndex;
 		entries = entries.filter(e => e.id !== entry.id);
@@ -204,7 +213,7 @@ LauncherPane {
 	}
 
 	function wipe(): void {
-		if (!wipeConfirm.ask("wipe", true))
+		if (!confirm.ask("wipe", true))
 			return;
 		Quickshell.execDetached(["cliphist", "wipe"]);
 		entries = [];
@@ -220,8 +229,12 @@ LauncherPane {
 		Qt.callLater(snipper.next);
 	}
 
-	onQueryChanged: list.currentIndex = 0
+	onQueryChanged: {
+		confirm.reset();
+		list.currentIndex = 0;
+	}
 	onCurrentChanged: {
+		confirm.reset();
 		edited = false;
 		if (editing)
 			queryRequested(query);
@@ -250,7 +263,7 @@ LauncherPane {
 	}
 
 	Confirm {
-		id: wipeConfirm
+		id: confirm
 	}
 
 	CommandRunner {
@@ -262,24 +275,17 @@ LauncherPane {
 				var tab = l.indexOf("\t");
 				return { id: l.substring(0, tab), preview: l.substring(tab + 1) };
 			});
-			snipper.then = () => {
-				pane.entries = all;
-				pane.loaded = true;
-				if (pane.openNewest) {
-					pane.openNewest = false;
-					var i = all.length > 0 ? pane.items.findIndex(e => e.id === all[0].id) : -1;
-					if (i < 0)
-						pane.expanded = false;
-					else
-						list.currentIndex = i;
-				}
-			};
-			all.slice(0, 12).forEach(e => pane.want(e));
-			if (!snipper.busy && snipper.wanted.length === 0) {
-				const done = snipper.then;
-				snipper.then = null;
-				done();
+			pane.entries = all;
+			pane.loaded = true;
+			if (pane.openNewest) {
+				pane.openNewest = false;
+				var i = all.length > 0 ? pane.items.findIndex(e => e.id === all[0].id) : -1;
+				if (i < 0)
+					pane.expanded = false;
+				else
+					list.currentIndex = i;
 			}
+			all.slice(0, 12).forEach(e => pane.want(e));
 		}
 	}
 
@@ -288,7 +294,6 @@ LauncherPane {
 		mode: "latest"
 		property var wanted: []
 		property var batch: []
-		property var then: null
 
 		function next(): void {
 			if (busy || wanted.length === 0)
@@ -310,11 +315,6 @@ LauncherPane {
 							got[e.id] = { text: "", lines: 0, chars: 0 };
 					pane.snippets = got;
 					batch = [];
-					if (then && wanted.length === 0) {
-						const cb = then;
-						then = null;
-						cb();
-					}
 					Qt.callLater(next);
 				}
 			});
@@ -377,6 +377,7 @@ LauncherPane {
 			required property var modelData
 			readonly property var image: pane.imageInfo(modelData.preview)
 			readonly property var snip: pane.snippets[modelData.id] ?? null
+			readonly property bool deleteArmed: confirm.armed === "del:" + modelData.id
 
 			height: body.height + 24
 			Component.onCompleted: pane.want(modelData)
@@ -425,16 +426,16 @@ LauncherPane {
 
 					LineIcon {
 						anchors.verticalCenter: parent.verticalCenter
-						name: pane.kindIcon(card.modelData, card.snip)
+						name: card.deleteArmed ? "triangle-alert" : pane.kindIcon(card.modelData, card.snip)
 						size: 13
-						color: card.selected ? Theme.accentBlue : Theme.textDim
+						color: card.deleteArmed ? Theme.warning : card.selected ? Theme.accentBlue : Theme.textDim
 					}
 
 					StyledText {
 						anchors.verticalCenter: parent.verticalCenter
-						text: pane.meta(card.modelData, card.snip)
+						text: card.deleteArmed ? (confirm.byPointer ? "Click again to delete" : "Delete again to remove") : pane.meta(card.modelData, card.snip)
 						font.pixelSize: Theme.fontSizeTiny
-						color: Theme.textDim
+						color: card.deleteArmed ? Theme.warning : Theme.textDim
 					}
 				}
 			}
@@ -445,7 +446,7 @@ LauncherPane {
 				anchors.right: parent.right
 				anchors.margins: 6
 				spacing: 2
-				opacity: card.hovered || card.selected ? 1 : 0
+				opacity: card.hovered || card.selected || card.deleteArmed ? 1 : 0
 				visible: opacity > 0
 
 				IconButton {
@@ -474,9 +475,9 @@ LauncherPane {
 
 				IconButton {
 					compact: true
-					icon: "x"
+					icon: card.deleteArmed ? "triangle-alert" : "x"
 					danger: true
-					onClicked: pane.remove(card.modelData)
+					onClicked: pane.remove(card.modelData, true)
 				}
 			}
 		}
@@ -514,6 +515,7 @@ LauncherPane {
 		readonly property bool decoded: pane.current !== null && pane.decodedId === pane.current.id
 		readonly property bool isImage: pane.current !== null && pane.imageInfo(pane.current.preview) !== null
 		readonly property var snip: pane.current ? pane.snippets[pane.current.id] ?? null : null
+		readonly property bool deleteArmed: pane.current !== null && confirm.armed === "del:" + pane.current.id
 		// Kept out of TextEdit.text: user edits in Qt break declarative bindings permanently.
 		readonly property string displayText: !pane.current ? "" : decoded ? pane.decodedText : snip?.text ?? pane.current.preview
 		onDisplayTextChanged: {
@@ -547,16 +549,18 @@ LauncherPane {
 
 			LineIcon {
 				anchors.verticalCenter: parent.verticalCenter
-				name: pane.current ? pane.kindIcon(pane.current, whole.snip) : "text"
+				name: whole.deleteArmed ? "triangle-alert" : pane.current ? pane.kindIcon(pane.current, whole.snip) : "text"
 				size: 15
-				color: Theme.accentBlue
+				color: whole.deleteArmed ? Theme.warning : Theme.accentBlue
 			}
 
 			StyledText {
 				anchors.verticalCenter: parent.verticalCenter
-				text: !pane.current ? "" : [pane.meta(pane.current, whole.snip), pane.count > 1 ? (list.currentIndex + 1) + " of " + pane.count : ""].filter(t => t !== "").join(" · ")
+				text: whole.deleteArmed ? (confirm.byPointer ? "Click again to delete" : "Delete again to remove")
+					: !pane.current ? ""
+					: [pane.meta(pane.current, whole.snip), pane.count > 1 ? (list.currentIndex + 1) + " of " + pane.count : ""].filter(t => t !== "").join(" · ")
 				font.pixelSize: Theme.fontSizeSmall
-				color: Theme.textDim
+				color: whole.deleteArmed ? Theme.warning : Theme.textDim
 			}
 		}
 
@@ -591,11 +595,11 @@ LauncherPane {
 
 			IconButton {
 				compact: true
-				icon: "trash"
+				icon: whole.deleteArmed ? "triangle-alert" : "trash"
 				danger: true
 				onClicked: {
 					if (pane.current)
-						pane.remove(pane.current);
+						pane.remove(pane.current, true);
 				}
 			}
 

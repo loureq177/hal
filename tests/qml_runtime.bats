@@ -133,6 +133,11 @@ assert len(d["pillLabelWidths"]) == 2 and all(w > 10 for w in d["pillLabelWidths
 assert d["wheelScrollStacked"] is True, d
 assert d["focusSummaryOk"] is True and d["focusSummaryDismissOk"] is True, d
 assert d["criticalKept"] is True, d
+assert d["dismissNoToastKeptHistory"] is True and d["dismissPanelOpenKeptToast"] is True and d["dismissVisibleToastRemoved"] is True, d
+assert d["screensaverDisabledOk"] is True, d
+assert d["focusedNativeSuppressed"] is True and d["focusedBrowserAllowed"] is True, d
+assert d["whichKeyDefault"] is True and d["whichKeyHidden"] is True and d["whichKeyPinned"] is True and d["whichKeyReset"] is True, d
+assert d["launcherShellEntries"] == 0, d
 assert d["notifActionsModel"] == 1 and d["notifActionsArray"] == 1, d
 assert d["themeBgMain"].startswith("#") and len(d["themeBgMain"]) >= 7, d
 assert d["themeTextMain"].startswith("#") and len(d["themeTextMain"]) >= 7, d
@@ -181,6 +186,12 @@ EOF
     out="$(qs_call hal prefs set weatherCity 10001)"
     jq -e '.ok == true and .data.value == "10001"' >/dev/null <<<"$out" || qs_fail "prefs set numeric string failed: $out"
     qs_call hal prefs reset weatherCity "" >/dev/null
+    # Regression check (HAL-339): recordCamDevice preference defaults to "auto" and persists /dev/video* selection.
+    out="$(qs_call hal prefs get recordCamDevice "")"
+    jq -e '.ok == true and .data.value == "auto"' >/dev/null <<<"$out" || qs_fail "recordCamDevice default check failed: $out"
+    out="$(qs_call hal prefs set recordCamDevice /dev/video10)"
+    jq -e '.ok == true and .data.value == "/dev/video10"' >/dev/null <<<"$out" || qs_fail "recordCamDevice set failed: $out"
+    qs_call hal prefs reset recordCamDevice "" >/dev/null
     out="$(qs_call hal mode nightlight kelvin 6500)"
     jq -e '.ok == false' >/dev/null <<<"$out" || qs_fail "expected ok=false for out-of-range kelvin 6500: $out"
 
@@ -234,7 +245,7 @@ EOF
     local st=""
     for _ in $(seq 1 40); do
         st="$(qs_call test settingsStatus)"
-        if jq -e '.uiChoicesKeys > 0 and .uiValuesKeys > 0' >/dev/null <<<"$st"; then
+        if jq -e '.uiChoicesKeys > 0 and .uiValuesKeys > 0 and .quickRowCount > 0' >/dev/null <<<"$st"; then
             break
         fi
         sleep 0.1
@@ -245,6 +256,9 @@ d = json.loads(sys.argv[1])
 assert d["uiChoicesKeys"] > 0, f"Settings.refresh did not populate uiChoices: {d}"
 assert d["uiValuesKeys"] > 0, f"Settings.refresh did not populate uiValues: {d}"
 assert d["lastError"] == "", f"Settings.refresh recorded lastError: {d}"
+assert d["appsPageLabel"] == "Default Apps", d
+assert d["quickAppsPageLabel"] == "Quick Apps", d
+assert d["quickRowCount"] > 0 and d["quickRowHintsOk"] is True, d
 EOF
 
     # 4. Run real apply-ui theme switch and verify Theme.qml updates live without warnings.

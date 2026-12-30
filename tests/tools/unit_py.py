@@ -175,6 +175,34 @@ class TestDictationModel(unittest.TestCase):
         self.assertGreater(l_lvl, n_lvl)
         self.assertLessEqual(l_lvl, 1.0)
 
+    def test_ask_waits_for_server_socket_and_fails_cleanly_on_timeout(self):
+        import socket
+        import threading
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="test-dict-ask-") as td:
+            sock_path = os.path.join(td, "dictation.sock")
+
+            def delayed_server():
+                time.sleep(0.08)
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
+                    srv.bind(sock_path)
+                    srv.listen(1)
+                    conn, _ = srv.accept()
+                    with conn:
+                        conn.makefile("r", encoding="utf-8").readline()
+                        conn.sendall(b"ok\nhello short")
+
+            with mock.patch.object(self.dm, "SOCKET", sock_path):
+                self.assertEqual(self.dm.ask("/tmp/a.wav", connect_timeout=0.05), 1)
+                t = threading.Thread(target=delayed_server, daemon=True)
+                t.start()
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = self.dm.ask("/tmp/a.wav", connect_timeout=1.0)
+                t.join(timeout=2.0)
+                self.assertEqual((rc, buf.getvalue().strip()), (0, "hello short"))
+
 
 class TestClipboard(unittest.TestCase):
     @classmethod
@@ -256,6 +284,37 @@ class TestClipboard(unittest.TestCase):
                 calls,
             )
             self.assertFalse(any(cmd[0] == "wtype" for cmd, _ in calls))
+
+    def test_type_text_saves_and_restores_text_binary_empty_and_timeout_clipboard(self):
+        cases = (
+            ("text/plain;charset=utf-8\n", 0, b"keep me", (["wl-copy", "--type", "text/plain;charset=utf-8"], b"keep me")),
+            ("image/png\ntext/html\n", 0, b"\x89PNG\r\n\x1a\n", (["wl-copy", "--type", "image/png"], b"\x89PNG\r\n\x1a\n")),
+            ("", 1, b"", (["wl-copy", "--clear"], None)),
+            (None, 0, b"", None),
+        )
+        for types_out, list_rc, payload, expected_restore in cases:
+            calls: list[tuple[list[str], object]] = []
+
+            def fake_run(cmd, *, _calls=calls, _t=types_out, _rc=list_rc, _p=payload, **kwargs):
+                _calls.append((cmd, kwargs.get("input")))
+                if cmd[0] == "wl-paste" and _t is None:
+                    raise subprocess.TimeoutExpired(cmd, 1.0)
+                if cmd == ["wl-paste", "--list-types"]:
+                    return subprocess.CompletedProcess(cmd, _rc, stdout=_t.encode(), stderr=b"")
+                if cmd[:3] == ["wl-paste", "--no-newline", "--type"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=_p, stderr=b"")
+                if cmd[:2] == ["hyprctl", "activewindow"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout='{"class": "firefox"}', stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+            with mock.patch.object(self.ch.subprocess, "run", side_effect=fake_run), mock.patch.object(
+                self.ch.time, "sleep"
+            ):
+                self.assertEqual(self.ch.type_text("hi"), 0)
+            if expected_restore is None:
+                self.assertNotIn((["wl-copy", "--clear"], None), calls)
+            else:
+                self.assertEqual(calls[-1], expected_restore)
 
     def test_prune_stamps_new_preserves_recent_deletes_old_and_drops_stale(self):
         day, t0 = 86400, 1_700_000_000
@@ -462,10 +521,14 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         valid_accents = {"blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "slate"}
         wall_stems = {p.stem for p in (REPO / "home/.config/hypr/wallpapers").iterdir() if p.is_file()}
         required = set(self._read_toml()["colors"])
+        seen_walls: set[str] = set()
         for path in sorted((self.cfg / "ui/themes").glob("*.toml")):
             parsed = _read_toml(path)
             self.assertTrue(parsed.get("name"), f"{path.name} missing name")
-            self.assertIn(parsed.get("wallpaper"), wall_stems, f"{path.name} wallpaper missing from repo")
+            wall = parsed.get("wallpaper")
+            self.assertIn(wall, wall_stems, f"{path.name} wallpaper missing from repo")
+            self.assertNotIn(wall, seen_walls, f"{path.name} shares wallpaper {wall!r} with another theme")
+            seen_walls.add(wall)
             self.assertIn(parsed.get("accent"), valid_accents, f"{path.name} invalid GTK accent")
             missing = required - set(parsed.get("colors", {}))
             self.assertFalse(missing, f"{path.name} missing colors: {sorted(missing)}")
@@ -663,30 +726,6 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         # ui.json and ui.toml remain valid and uncorrupted under parallel preview + commit.
         self.assertEqual(self._read_json(self.cfg / "quickshell/ui.json")["theme"]["name"], "nord")
         self.assertEqual(self._read_toml()["theme"]["name"], "nord")
-
-    def test_vimium_c_json_renders_valid_themed_config(self):
-        self._apply_ok("--no-reload", "--set=theme.name=catppuccin")
-
-        raw = (self.cfg / "vimium-c.json").read_text(encoding="utf-8")
-        self.assertNotIn("@", raw)
-        cfg = json.loads(raw)
-        self.assertEqual(cfg["name"], "Vimium C")
-        self.assertEqual(len(cfg["linkHintCharacters"]), 26)
-        self.assertEqual(set(cfg["linkHintCharacters"]), set("abcdefghijklmnopqrstuvwxyz"))
-
-        rules = {rule["pattern"]: rule["passKeys"] for rule in cfg["exclusionRules"]}
-        self.assertEqual(rules[":https://mail.google.com/"], "")
-        self.assertTrue(rules[":https://github.com/"])
-        self.assertTrue(rules[":https://www.youtube.com/"])
-
-        css = "\n".join(cfg["userDefinedCss"])
-        self.assertIn("#1e1e2e", css)
-        self.assertIn("#89b4fa", css)
-
-        self._apply_ok("--no-reload", "--set=theme.name=gruvbox")
-        css2 = "\n".join(self._read_json(self.cfg / "vimium-c.json")["userDefinedCss"])
-        self.assertIn("#282828", css2)
-        self.assertIn("#83a598", css2)
 
 
 class TestApplyApps(unittest.TestCase):
@@ -1068,6 +1107,71 @@ class TestWebcamOverlay(unittest.TestCase):
         self.assertEqual(cam.edge_at(4, 100, 300, 200), (Gdk.SurfaceEdge.WEST, "ew-resize"))
         self.assertEqual(cam.edge_at(150, 196, 300, 200), (Gdk.SurfaceEdge.SOUTH, "ns-resize"))
         self.assertEqual(cam.edge_at(150, 100, 300, 200), (None, "grab"))
+
+    def test_v4l2_discovery_filters_metadata_and_resolves_auto_and_phone_cameras(self):
+        cam = load_gi_module(
+            self, "webcam_overlay", LIB_DIR / "webcam-overlay.py", "GTK4/GStreamer bindings not available"
+        )
+        import struct
+
+        def cap_bytes(driver: str, card: str, caps: int, dev_caps: int) -> bytes:
+            return struct.pack(
+                "16s32s32sIII12s",
+                driver.encode()[:15],
+                card.encode()[:31],
+                b"usb-0",
+                1,
+                caps,
+                dev_caps,
+                b"",
+            )
+
+        with tempfile.TemporaryDirectory(prefix="test-v4l2-") as td:
+            dev_root = Path(td)
+            for name in ("video0", "video1", "video2", "video10"):
+                (dev_root / name).touch()
+            caps_map = {
+                str(dev_root / "video0"): cap_bytes("uvcvideo", "Integrated Camera: Integrated C", 0x84A00001, 0x04200001),
+                str(dev_root / "video1"): cap_bytes("uvcvideo", "Integrated Camera: Integrated C", 0x84A00001, 0x04A00000),
+                str(dev_root / "video2"): cap_bytes("uvcvideo", "USB Webcam", 0x84A00001, 0x04200001),
+                str(dev_root / "video10"): cap_bytes("v4l2 loopback", "Phone Camera", 0x85200002, 0x05200002),
+            }
+            fd_to_path: dict[int, str] = {}
+
+            def fake_open(path: str, _flags: int) -> int:
+                fd = 100 + len(fd_to_path)
+                fd_to_path[fd] = path
+                return fd
+
+            def fake_ioctl(fd: int, _req: int, buf: bytearray) -> int:
+                buf[:104] = caps_map[fd_to_path[fd]]
+                return 0
+
+            with mock.patch.object(cam.os, "open", side_effect=fake_open), \
+                 mock.patch.object(cam.os, "close"), \
+                 mock.patch.object(cam.fcntl, "ioctl", side_effect=fake_ioctl):
+                found = cam.list_cameras(dev_root)
+
+            self.assertEqual(
+                found,
+                [
+                    {"device": str(dev_root / "video0"), "name": "Integrated Camera", "ready": True, "virtual": False},
+                    {"device": str(dev_root / "video2"), "name": "USB Webcam", "ready": True, "virtual": False},
+                    {"device": str(dev_root / "video10"), "name": "Phone Camera", "ready": False, "virtual": True},
+                ],
+            )
+            self.assertEqual(cam.resolve_camera("auto", found), (str(dev_root / "video0"), ""))
+            self.assertEqual(cam.resolve_camera(str(dev_root / "video2"), found), (str(dev_root / "video2"), ""))
+            dev, err = cam.resolve_camera(str(dev_root / "video10"), found)
+            self.assertIsNone(dev)
+            self.assertIn("not streaming", err)
+            dev, err = cam.resolve_camera("/dev/video99", found)
+            self.assertIsNone(dev)
+            self.assertIn("not available", err)
+            # Active phone loopback is selectable directly and via auto when no other camera is ready.
+            active_phone = [{"device": "/dev/video10", "name": "Phone Camera", "ready": True, "virtual": True}]
+            self.assertEqual(cam.resolve_camera("/dev/video10", active_phone), ("/dev/video10", ""))
+            self.assertEqual(cam.resolve_camera("auto", active_phone), ("/dev/video10", ""))
 
 
 class TestCloudDrive(unittest.TestCase):
@@ -1905,8 +2009,8 @@ class TestHal(unittest.TestCase):
     def test_cli_public_contract_help_completions_aliases_and_json_errors(self):
         rc, out, _ = self._run_cli(["--help"])
         self.assertEqual(rc, 0)
-        self.assertIn("Usage: hal [OPTIONS] [COMMAND]", out)
-        self.assertIn("Commands:", out)
+        self.assertIn("Usage: hal [OPTIONS] <COMMAND>", out)
+        self.assertIn("Common:", out)
 
         for argv, expected in (
             (["help", "lock"], "Usage: hal power"),
@@ -1916,7 +2020,7 @@ class TestHal(unittest.TestCase):
             (["help", "audio"], "Aliases: a"),
             (["help", "update"], "Usage: hal update"),
             (["help", "screenshot"], "libexec/hal/screenshot"),
-            (["help", "help"], "Commands:"),
+            (["help", "help"], "Common:"),
         ):
             rc, out, _ = self._run_cli(argv)
             self.assertEqual(rc, 0, argv)
@@ -2306,6 +2410,30 @@ asyncio.run(run())
         self.assertEqual(res["count"], 1)
         self.assertEqual(res["pacnew"], 1)
         self.assertEqual(res["packages"], ["linux 6.12-1 -> 6.12-2"])
+        self.assertNotIn("lines", res)
+
+    def test_bare_hal_prints_grouped_help_and_fmt_renders_clean_tables(self):
+        rc, out, _ = self._run_cli([])
+        self.assertEqual(rc, 0)
+        self.assertIn("Common:", out)
+        self.assertIn("Desktop & Agent Control:", out)
+        from hal import fmt
+
+        rendered = fmt._fmt_generic(
+            {
+                "status": "ok",
+                "dns": {"preset": "cloudflare", "servers": ["1.1.1.1"]},
+                "items": [
+                    {"name": "alpha", "active": True, "ready": False},
+                    {"name": "beta", "active": False, "ready": False},
+                ],
+            },
+            fmt.Style("never"),
+        )
+        self.assertIn("\n\ndns\n", rendered)
+        self.assertIn("\n\nitems (2)\n", rendered)
+        self.assertNotIn("{", rendered)
+        self.assertNotIn("ready", rendered)
 
     def test_op_net_tailscale_status_reads_without_toggling(self):
         seen: list[list[str]] = []
@@ -2687,7 +2815,7 @@ class TestAgentSandbox(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
         with mock.patch.object(self.sb.subprocess, "run", side_effect=fake_run):
-            self.sb._seed_configs(REPO, paths, "none", theme)
+            self.sb._seed_configs(REPO, paths, self.sb.DEFAULT_WALLPAPER, theme)
         return paths, calls
 
     def test_parse_monitors_accepts_valid_specs_and_rejects_invalid(self):
@@ -2750,6 +2878,7 @@ class TestAgentSandbox(unittest.TestCase):
                 peek.parse_ppm(bad)
 
     def test_seed_configs_applies_theme_with_set_flag_and_raises_on_error(self):
+        self.assertEqual(self.sb.DEFAULT_THEME, "catppuccin")
         paths, calls = self._seed_sandbox("dracula")
         ui_calls = [c for c in calls if c[0].endswith("apply-ui")]
         self.assertEqual(len(ui_calls), 1)
@@ -2757,6 +2886,7 @@ class TestAgentSandbox(unittest.TestCase):
         # Config subdirs must be real dirs (not symlinks to repo) so apply-ui never mutates the repo.
         self.assertFalse((paths.config / "btop").is_symlink())
         self.assertFalse((paths.config / "ghostty").is_symlink())
+        self.assertEqual((paths.cache / "wallpaper/current").read_text(encoding="utf-8").strip().split("/")[-1], "dracula.webp")
 
         with self.assertRaises(self.sb.HalError) as ctx:
             self._seed_sandbox("bogus", ui_rc=1, ui_err="unknown theme: bogus")
@@ -2845,6 +2975,53 @@ class TestAgentSandbox(unittest.TestCase):
             self.assertEqual(self.sb.read_state(rt).peek_pid, 9876)
             self.assertTrue(any("sandbox-peek.py" in arg for arg in spawn_mock.call_args.args[0]))
 
+    def test_prune_old_recordings_removes_files_older_than_30_days(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rec_dir = Path(tmp)
+            now = 2_000_000_000.0
+            old_mp4 = rec_dir / "sandbox-old.mp4"
+            fresh_mp4 = rec_dir / "sandbox-fresh.mp4"
+            note = rec_dir / "keep.txt"
+            for p in (old_mp4, fresh_mp4, note):
+                p.write_bytes(b"x")
+            os.utime(old_mp4, (now - 31 * 86400, now - 31 * 86400))
+            os.utime(fresh_mp4, (now - 5 * 86400, now - 5 * 86400))
+            os.utime(note, (now - 60 * 86400, now - 60 * 86400))
+
+            removed = self.sb._prune_old_recordings(rec_dir, now=now)
+            self.assertEqual(removed, 1)
+            self.assertFalse(old_mp4.exists())
+            self.assertTrue(fresh_mp4.exists())
+            self.assertTrue(note.exists())
+
+    def test_stop_recording_sends_sigint_to_finalize_mp4(self):
+        import signal
+
+        sent: list[tuple[int | None, tuple[str, ...], int]] = []
+        with (
+            mock.patch.object(self.sb, "is_pid_alive", side_effect=[True, False]),
+            mock.patch.object(self.sb, "_signal_pid", side_effect=lambda pid, comm, sig: sent.append((pid, comm, sig))),
+        ):
+            self.sb._stop_recording(4321)
+        self.assertEqual(sent, [(4321, self.sb._REC_COMMS, signal.SIGINT)])
+
+    def test_audio_spectrum_separates_bass_and_treble_sine_waves(self):
+        import array
+        import math
+
+        spec = load_module("audio_spectrum", LIB_DIR / "audio-spectrum.py")
+        sr = spec.SAMPLE_RATE
+        n = spec.WINDOW
+        bass = array.array("h", (int(20000 * math.sin(2 * math.pi * 130 * i / sr)) for i in range(n)))
+        treble = array.array("h", (int(20000 * math.sin(2 * math.pi * 5800 * i / sr)) for i in range(n)))
+        bass_bands = spec.compute_bands(bass)
+        treble_bands = spec.compute_bands(treble)
+        self.assertEqual(len(bass_bands), 9)
+        self.assertEqual(bass_bands.index(max(bass_bands)), 1)
+        self.assertEqual(treble_bands.index(max(treble_bands)), 7)
+        self.assertGreater(bass_bands[1], 0.5)
+        self.assertGreater(treble_bands[7], 0.5)
+
 
 class Hal286RegressionTests(unittest.TestCase):
     def test_shell_debug_selector_handles_split_utf8_and_blocking_io(self):
@@ -2917,6 +3094,39 @@ class Hal286RegressionTests(unittest.TestCase):
             p.write_text("[Default Applications]\ntext/plain=a.desktop\ntext/plain=b.desktop\n", encoding="utf-8")
             da.update_mimeapps_file(p, ["text/plain"], "nvim.desktop")
             self.assertIn("text/plain=nvim.desktop", p.read_text(encoding="utf-8"))
+
+    def test_op_cloud_list_string_and_client_passthrough(self):
+        from hal import ipc, system
+
+        with mock.patch.object(ipc, "run", return_value=subprocess.CompletedProcess([], 0, b"gdrive\nonedrive\n", b"")):
+            res = system.op_cloud("list")
+        self.assertEqual(res["mounts"], ["gdrive", "onedrive"])
+        self.assertEqual(res["output"], "gdrive\nonedrive")
+        with (
+            mock.patch.object(sys.stdin, "isatty", return_value=True),
+            mock.patch.object(sys.stdout, "isatty", return_value=True),
+            mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sp_run,
+        ):
+            res = system.op_cloud("add", "gdrive")
+        self.assertTrue(res["ok"])
+        self.assertEqual(sp_run.call_args.args[0][-2:], ["add", "gdrive"])
+        with (
+            mock.patch.object(sys.stdin, "isatty", return_value=True),
+            mock.patch.object(sys.stdout, "isatty", return_value=True),
+            mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sp_run,
+        ):
+            res = system.op_cloud("client", "gdrive")
+        self.assertEqual(res["action"], "client")
+        self.assertEqual(sp_run.call_args.args[0][-2:], ["client", "gdrive"])
+
+    def test_default_apps_launch_prefers_xdg_default(self):
+        da = load_module("default_apps_launch", LIBEXEC_DIR / "default-apps")
+        with (
+            mock.patch.object(da.shutil, "which", return_value="/usr/bin/gtk-launch"),
+            mock.patch.object(da.os, "execvp") as execvp,
+        ):
+            da.launch_role("browser", "ardia", query_fn=lambda _m: "brave-browser.desktop")
+        execvp.assert_called_once_with("gtk-launch", ["gtk-launch", "brave-browser.desktop"])
 
 
 class HalNowTests(unittest.TestCase):

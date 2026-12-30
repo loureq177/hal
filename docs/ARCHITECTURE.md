@@ -25,18 +25,18 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 - **State singletons**: `Theme.qml`, `Prefs.qml`, `Panels.qml`, `Hypr.qml`, `Audio.qml`, `Battery.qml`, `Brightness.qml`, `Modes.qml`, `Notifications.qml`, `Settings.qml`, `Commands.qml`, `Keybinds.qml`, `System.qml`, `Weather.qml`.
 - **IPC seam**: `HalIpc.qml` (`IpcHandler { target: "hal" }`) is the single JSON RPC surface between external callers (`hal`) and Quickshell state/actions.
 - **Primitives**: `widgets/` (`CommandRunner`, `JsonStore`, `Drawer`, `OverlayPanel`, `PillBar`, `Scrollable`, `ScrubSlider`, `AppIcon`, `SectionDivider`, `SelectList`, `LineIcon`, `StyledText`, etc.) — views must compose from these rather than hand-rolling controls or raw `Process` mutations.
-- **Views**: `views/` (`Bar`, `ActionsDrawer`, `LockScreen`, `Screensaver`, `LookView`, `NotificationCenter`, `NotificationToasts`, `Osd`, `PowerView`, `RecordOverlay`, `SpecialOverlay`, `WeatherView`, `launcher/*`, `actionmenu/*`).
+- **Views**: `views/` (`Bar`, `ActionsDrawer`, `LockScreen`, `Screensaver`, `LookView`, `NotificationCenter`, `NotificationToasts`, `Osd`, `PowerView`, `RecordOverlay`, `SpecialOverlay`, `WeatherView`, `WhichKey`, `launcher/*`, `actionmenu/*`).
 
 ### 3. CLI, MCP & User Scripts (`home/.local/bin/`, `home/.local/lib/`, `home/.local/libexec/hal/`)
 - `home/.local/bin/`: only `hal` (thin bash dispatcher) and `prime-run` (GPU launch wrapper) sit on `PATH`.
 - `home/.local/lib/hal/`: modular Python CLI package (`ipc`, `health`, `hooks`, `hypr`, `now`, `sandbox`, `shell`, `system`, `fmt`, `help`, `cli`) plus decoupled, self-steering FastMCP stdio server (`mcp_server`, run via pinned `uv` venv at `~/.local/share/hal/mcp-venv`).
 - `home/.local/libexec/hal/`: 24 standalone tools and session helpers dispatched by `hal <cmd>` or invoked directly by Quickshell (`Commands.libexec`), Hyprland, and systemd (`apply-ui`, `apply-apps`, `screenshot`, `record-screen`, `dictation`, `ocr`, `clipboard`, `timer`, `wallpaper`, `network`, `wifi`, `cloud-drive`, `default-apps`, `shell-debug`, `sysupdate`, `sysclean`, `lock-screen`, `screensaver`, `awake-toggle`, `battery-care`, `check-updates`, `appimage-sync`, `bt-agent`, `oom-notify`).
-- `home/.local/lib/dotfiles/`: shared shell/Python helpers (`common.sh`, `tasks.sh`, `capture.sh`, `pkgbuilds.sh`, `hal-update.sh`, `audio-devices.py`, `dictation-model.py`, `sandbox-peek.py`, `webcam-overlay.py`).
+- `home/.local/lib/dotfiles/`: shared shell/Python helpers (`common.sh`, `tasks.sh`, `capture.sh`, `pkgbuilds.sh`, `hal-update.sh`, `audio-devices.py`, `audio-spectrum.py`, `dictation-model.py`, `sandbox-peek.py`, `webcam-overlay.py`).
 
 ### 4. Single Sources of Truth
 | Source | Renderer | Rendered outputs |
 | --- | --- | --- |
-| `home/.config/ui/ui.toml` + `themes/*.toml` | `apply-ui` | `quickshell/ui.json`, `hypr/ui.lua`, `ui/ui.sh`, `gtk-{3,4}.0/gtk.css`, `qt6ct/*`, `ghostty/ui.conf`, `git/delta-ui.conf`, `nvim/after/plugin/ui.lua`, `hypr/hyprtoolkit.conf`, `btop/themes/hal.theme`, `vimium-c.json` |
+| `home/.config/ui/ui.toml` + `themes/*.toml` | `apply-ui` | Generated at install/runtime (untracked in git): `quickshell/ui.json`, `hypr/ui.lua`, `ui/ui.sh`, `gtk-{3,4}.0/gtk.css`, `qt6ct/*`, `ghostty/ui.conf`, `git/delta-ui.conf`, `nvim/after/plugin/ui.lua`, `hypr/hyprtoolkit.conf`, `btop/themes/hal.theme` |
 | `home/.config/apps/catalog.toml` + `~/.config/apps/apps.toml` | `apply-apps` | `~/.config/apps/apps.lua`, `~/.config/apps/apps.json`, `~/.config/hyprland-mimeapps.list` |
 | `~/.config/quickshell/prefs.json` | `Prefs.qml` | Bar/UI preferences |
 
