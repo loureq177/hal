@@ -51,7 +51,7 @@ show_plan() {
     printf '\n%s  Up to you:\n' "$dim"
     printf '    · browser and special workspaces: edit ~/.config/apps/apps.toml and run apply-apps\n'
     printf '    · .files: zsh, Ghostty, nvim and the terminal tools (--no-dotfiles leaves it out)\n'
-    printf '    · the speech model for dictation, about 150 MB, if the download works\n%s' "$nc"
+    printf '    · the speech model for dictation (0.5–1.4 GB depending on hardware), if the download works\n%s' "$nc"
     printf '\n  Enter starts, Ctrl+C stops.'
     read -r _
 }

@@ -21,6 +21,7 @@ FocusScope {
 	property bool showError: true
 	property bool hasAbove: false
 	property bool listActive: true
+	property bool direct: false
 	// Optional trailing row action: { icon, key, canShow(item), run(item) }
 	property var extraAction: null
 
@@ -137,8 +138,11 @@ FocusScope {
 		var key = event.key;
 		if (root.hasAbove && (key === Qt.Key_Backtab || key === Qt.Key_Tab || ((!root.radioOn || root.items.length === 0) && (key === Qt.Key_Up || key === Qt.Key_K)))) {
 			root.escapeTop();
-		} else if (key === Qt.Key_Space || key === root.radioKey || (!root.radioOn && (key === Qt.Key_Return || key === Qt.Key_Enter))) {
+		} else if (key === root.radioKey || (!root.radioOn && (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space))) {
 			event.isAutoRepeat || root.radioToggled();
+		} else if (key === Qt.Key_Space) {
+			if (!event.isAutoRepeat && root.currentItem)
+				root.toggleConnection(root.currentItem);
 		} else if (key === Qt.Key_X || key === Qt.Key_Delete) {
 			if (!event.isAutoRepeat && root.currentItem && (root.currentItem.saved || root.currentItem.connected))
 				root.forget(root.currentItem);
@@ -146,6 +150,8 @@ FocusScope {
 			if (!event.isAutoRepeat && root.currentItem && root.extraAction.canShow(root.currentItem))
 				root.extraAction.run(root.currentItem);
 		} else if (ListNav.back(event)) {
+			if (root.direct && (key === Qt.Key_Escape || key === Qt.Key_Q))
+				return;
 			root.backRequested();
 		} else {
 			return;

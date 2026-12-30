@@ -5,6 +5,8 @@ import configparser
 import json
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -167,17 +169,33 @@ def set_role(role, desktop_id, mimeapps_path=None, hypr_mimeapps_path=None):
         _sync_apps_toml_browser(desktop_id)
 
 
+def launch_role(role, fallback="", query_fn=query_default):
+    if role not in ROLES:
+        sys.exit(f"default-apps: unknown role {role!r} (expected: {', '.join(ROLES)})")
+    desktop_id = query_fn(ROLES[role]["mimes"][0])
+    if desktop_id and shutil.which("gtk-launch"):
+        os.execvp("gtk-launch", ["gtk-launch", desktop_id])
+        return
+    if fallback:
+        parts = shlex.split(fallback)
+        os.execvp(parts[0], parts)
+        return
+    sys.exit(f"default-apps: no default application configured for {role}")
+
+
 def main():
     args = sys.argv[1:]
     if not args or args[0] in ("-h", "--help"):
-        print("usage: default-apps dump | set <role> <app.desktop>")
+        print("usage: default-apps dump | set <role> <app.desktop> | launch <role> [fallback]")
         return
     if args[0] == "dump":
         print(json.dumps(dump_roles()))
     elif args[0] == "set" and len(args) >= 3:
         set_role(args[1], args[2])
+    elif args[0] == "launch" and len(args) >= 2:
+        launch_role(args[1], args[2] if len(args) >= 3 else "")
     else:
-        sys.exit("usage: default-apps dump | set <role> <app.desktop>")
+        sys.exit("usage: default-apps dump | set <role> <app.desktop> | launch <role> [fallback]")
 
 
 if __name__ == "__main__":

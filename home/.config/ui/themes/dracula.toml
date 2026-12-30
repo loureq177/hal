@@ -1,6 +1,6 @@
 # Dracula Official dark palette.
 name = "Dracula"
-wallpaper = "neutron-star"
+wallpaper = "dracula"
 accent = "purple"
 
 [colors]

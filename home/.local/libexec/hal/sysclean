@@ -6,21 +6,26 @@ SELF="$(readlink -f "$0")"
 source "${SELF%/*}/../../lib/dotfiles/common.sh"
 
 AUTO=0
+ALL=0
 ROOT=0
-case "${1:-}" in
--h | --help)
-    echo "usage: sysclean [--auto]"
-    echo "Clean package caches, orphaned packages, Flatpak unused runtimes, old logs, clipboard history, and trash."
-    exit 0
-    ;;
---auto) AUTO=1 ;;
---root) ROOT=1 ;;
-"") ;;
-*)
-    echo "usage: sysclean [--auto]" >&2
-    exit 2
-    ;;
-esac
+while (($#)); do
+    case "$1" in
+    -h | --help)
+        echo "usage: sysclean [--auto] [--all]"
+        echo "Clean package caches, orphans, unused Flatpak runtimes, logs, clipboard, and trash."
+        echo "Pass --all to also prune container images/build cache and unused ~/.var/app data."
+        exit 0
+        ;;
+    --auto) AUTO=1 ;;
+    --all) ALL=1 ;;
+    --root) ROOT=1 ;;
+    *)
+        echo "usage: sysclean [--auto] [--all]" >&2
+        exit 2
+        ;;
+    esac
+    shift
+done
 
 avail_bytes() {
     df -B1 --output=source,avail "$@" 2>/dev/null |
@@ -143,14 +148,14 @@ step_flatpak() {
             app="${dir##*/}"
             [[ -n "${installed[$app]:-}" ]] && continue
             leftovers+=("$app")
-            if ((!AUTO)); then
+            if ((!AUTO && ALL)); then
                 rm -rf -- "$dir"
                 flatpak permission-reset -- "$app" >/dev/null 2>&1 || true
             fi
         done
     fi
-    if ((${#leftovers[@]} && AUTO)); then
-        echo "⚠ ${#leftovers[@]} removed app data left: ${leftovers[*]}"
+    if ((${#leftovers[@]} && (AUTO || !ALL))); then
+        echo "⚠ ${#leftovers[@]} removed app data left (pass --all): ${leftovers[*]}"
     elif ((${#leftovers[@]})); then
         echo "Runtimes + ${#leftovers[@]} app data removed"
     else
@@ -195,7 +200,7 @@ command -v cliphist >/dev/null 2>&1 && [[ -x "${SELF%/*}/clipboard" ]] && task "
 command -v flatpak >/dev/null 2>&1 && task "Flatpak" step_flatpak
 ((AUTO)) || ! command -v gio >/dev/null 2>&1 || task "Trash" step_trash
 task "Dev caches" step_dev
-if ((!AUTO)) && (command -v podman >/dev/null 2>&1 || command -v docker >/dev/null 2>&1); then
+if ((!AUTO && ALL)) && (command -v podman >/dev/null 2>&1 || command -v docker >/dev/null 2>&1); then
     task "Containers" step_containers
 fi
 run_tasks "Cleaning"
