@@ -23,6 +23,7 @@ Singleton {
 
 	property var allMonitors: []
 	readonly property var monitors: allMonitors.length > 0 ? allMonitors : Hyprland.monitors.values.map(m => m?.lastIpcObject).filter(m => m && m.name && m.name !== "FALLBACK")
+	readonly property var monitorTabs: M.monitorTabs(monitors)
 	property var savedDisplays: ({})
 
 	// Left out: ui.toml-managed look.lua options, Xwayland (xwayland-satellite),
@@ -37,15 +38,15 @@ Singleton {
 
 	readonly property var pages: [
 		{ key: "displays", label: "Displays", icon: "monitor", keywords: "monitors screens arrangement", desc: "Resolution, refresh rate, scale, rotation and brightness" },
-		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
-		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock sound audio media focus record debug error watcher", desc: "Bar layout and position, quick actions, clock, weather, sound, warm light, focus, recording and error watcher", subs: ["Bar", "Quick actions", "Clock", "Weather", "Sound", "Warm light", "Focus", "Recording", "Error watcher"] },
+		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper fonts", desc: "Theme, wallpaper, window borders, gaps, blur, fonts and cursor", subs: ["Theme", "Windows", "Effects", "Text", "Pointer"] },
+		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock weather sound audio media focus record", desc: "Bar layout, clock, weather, quick actions, warm light, focus, recording and sound", subs: ["Bar", "Clock & weather", "Quick actions", "Warm light", "Focus", "Recording", "Sound"] },
 		{ key: "apps", label: "Default Apps", icon: "package", keywords: "apps default handlers mime browser editor pdf files image video audio hidden", desc: "Default apps that open links and file types, plus hidden launcher entries", subs: ["Default apps", "Launcher"] },
 		{ key: "quickapps", label: "Quick Apps", icon: "zap", keywords: "special workspaces scratchpad shortcuts hotkeys apps pin", desc: "Scratchpad apps toggled anywhere with SUPER+SHIFT shortcuts", subs: ["Configured", "Add"] },
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
 		{ key: "mouse", label: "Mouse & touchpad", icon: "mouse", desc: "Pointer speed, acceleration, scrolling and touchpad", subs: ["Mouse", "Touchpad", "Pointer"] },
 		{ key: "idle", label: "Idle & sleep", icon: "hourglass", keywords: "battery power profile suspend lock screensaver", desc: "Lock screen, screen off, sleep timeouts, power profile and battery care", subs: ["Lock screen", "Timeouts", "Power", "Battery"] },
-		{ key: "advanced", label: "Advanced", icon: "code", keywords: "hyprland options", desc: "Theme colors and every Hyprland option" }
+		{ key: "advanced", label: "Advanced", icon: "code", keywords: "hyprland options colors accent gtk icon debug error watcher bar", desc: "Theme colors, accents, low-level UI, diagnostics and every Hyprland option" }
 	]
 
 	function page(key: string): var {
@@ -70,7 +71,6 @@ Singleton {
 		"general:resize_on_border": { section: "windows", label: "Resize from the edges", icon: "maximize-2", desc: "Drag a window's border, or the gap beside it" },
 		"misc:focus_on_activate": { section: "windows", label: "Bring forward what asks for it", icon: "app-window", desc: "An app that asks to be seen (a link opened in the browser) comes to the front" },
 		"decoration:dim_inactive": { section: "appearance", sub: "Windows", label: "Dim inactive windows", icon: "contrast", desc: "All but the focused window a little darker" },
-		"decoration:dim_strength": { section: "appearance", sub: "Windows", label: "How much they dim", icon: "contrast", unit: "%", desc: "Focus dims them more, even with dimming off" },
 		"decoration:shadow:enabled": { section: "appearance", sub: "Effects", label: "Window shadows", icon: "square" },
 		"decoration:blur:enabled": { section: "appearance", sub: "Effects", label: "Blur", icon: "sparkles", desc: "Frosted glass behind the panels and see-through windows" },
 		"animations:enabled": { section: "appearance", sub: "Effects", label: "Animations", icon: "activity", desc: "Windows and workspaces move instead of jumping" },
@@ -106,8 +106,8 @@ Singleton {
 	})
 
 	readonly property var uiMeta: ({
-		"colors.accent_blue": { section: "appearance", sub: "Colors", label: "Accent", icon: "palette", desc: "What is on or picked, and one end of the windows' border", presets: true },
-		"colors.accent_purple": { section: "appearance", sub: "Colors", label: "Second accent", icon: "palette", desc: "The other end of the windows' border", presets: true },
+		"colors.accent_blue": { sub: "Theme colors", label: "Accent", icon: "palette", desc: "Inferred from Theme; override primary highlight and active border", presets: true },
+		"colors.accent_purple": { sub: "Theme colors", label: "Second accent", icon: "palette", desc: "Inferred from Theme; override the other end of the active border", presets: true },
 		"rounding.window": { section: "appearance", sub: "Windows", label: "Corner rounding", icon: "rounded-corner", min: 0, max: 24, unit: "px", desc: "How round the corners of windows and panels are" },
 		"border.size": { section: "appearance", sub: "Windows", label: "Border width", icon: "square", min: 0, max: 8, unit: "px", desc: "The colored edge of the focused window" },
 		"spacing.gaps_in": { section: "appearance", sub: "Windows", label: "Gaps between windows", icon: "move", min: 0, max: 40, unit: "px" },
@@ -115,17 +115,17 @@ Singleton {
 		"spacing.gaps_out": { section: "appearance", sub: "Windows", label: "Screen edge gap size", icon: "move", min: 4, max: 60, unit: "px", keywords: "outer gaps margin edge distance", desc: "Distance from screen edges for windows, bar, drawers and overlays" },
 		"spacing.fill_single": { section: "appearance", sub: "Windows", label: "A lone window fills the screen", icon: "panel-top", desc: "Lone window fills the screen to the edges (ignores edge gaps while alone)" },
 		"opacity.inactive": { section: "appearance", sub: "Windows", label: "Inactive window opacity", icon: "contrast", min: 0.5, max: 1, step: 0.05, unit: "%" },
-		"opacity.dim_special": { section: "appearance", sub: "Windows", label: "Backdrop dim", icon: "contrast", min: 0, max: 0.7, step: 0.05, unit: "%", keywords: "dim special overlay scrim dark", desc: "How dark the desktop gets behind panels, the power menu and special workspaces" },
+		"opacity.dim_special": { sub: "Windows", label: "Backdrop dim", icon: "contrast", min: 0, max: 0.7, step: 0.05, unit: "%", keywords: "dim special overlay scrim dark", desc: "How dark the desktop gets behind panels, the power menu and special workspaces" },
 		"animation.duration": { section: "appearance", sub: "Effects", label: "Animation speed", icon: "activity", min: 100, max: 600, step: 10, unit: "ms", keywords: "animation speed duration ms snappy slow fast", desc: "Base duration for window, workspace and panel animations" },
 		"font.family": { section: "appearance", sub: "Text", label: "Shell font", icon: "type", desc: "The bar, the panels and the lock screen" },
 		"font.size": { section: "appearance", sub: "Text", label: "Shell font size", icon: "type", min: 10, max: 22, step: 1, unit: "px", keywords: "font size text scale", desc: "Base text size for the bar, launcher and drawers" },
 		"font.mono": { section: "appearance", sub: "Text", label: "Monospace font", icon: "type", desc: "Terminals, clipboard snippets and hex values" },
-		"font.ui": { section: "appearance", sub: "Text", label: "App font", icon: "type", desc: "GTK and Qt apps: the family and its size, as \"Adwaita Sans 12\"" },
-		"theme.name": { section: "appearance", sub: "Colors", label: "Theme", icon: "palette", keywords: "colors palette appearance style", desc: "The desktop's colours, apps, terminal and Neovim too" },
+		"font.ui": { sub: "Text", label: "App font", icon: "type", desc: "GTK and Qt apps: the family and its size, as \"Adwaita Sans 12\"" },
+		"theme.name": { section: "appearance", sub: "Theme", label: "Theme", icon: "palette", keywords: "colors palette accents appearance style", desc: "Sets desktop colors, accents, apps, terminal and Neovim together" },
 		"theme.cursor": { section: "appearance", sub: "Pointer", label: "Cursor theme", icon: "mouse-pointer-2" },
 		"font.size_cursor": { section: "appearance", sub: "Pointer", label: "Cursor size", icon: "mouse-pointer-2", sizes: [16, 20, 24, 32, 40, 48, 64] },
-		"theme.icon": { section: "appearance", sub: "Apps", label: "Icon theme", icon: "palette" },
-		"theme.gtk": { section: "appearance", sub: "Apps", label: "App theme", icon: "app-window", desc: "How GTK apps look" },
+		"theme.icon": { sub: "Theme", label: "Icon theme", icon: "palette" },
+		"theme.gtk": { sub: "Theme", label: "App theme", icon: "app-window", desc: "How GTK apps look" },
 		"rounding.power": { sub: "Windows", label: "Corner shape", min: 1, max: 10, step: 0.5, desc: "2 is a circle's arc, higher is squarer, as on a phone" },
 		"opacity.active": { sub: "Windows", label: "Active window opacity", min: 0.5, max: 1, step: 0.05, unit: "%" },
 		"colors.bg_main": { sub: "Theme colors", label: "Background" },
@@ -235,6 +235,7 @@ Singleton {
 			label: meta.label, unit: meta.unit, desc: meta.desc, keywords: meta.keywords,
 			kind: choices ? "enum" : v.kind === "str" ? "text" : v.kind,
 			stepless: choices !== null && !meta.sizes,
+			slider: !!meta.sizes,
 			value: v.value, before: v.before,
 			min: meta.min ?? null, max: meta.max ?? null, step: meta.step ?? 1, choices: choices,
 			presets: !!meta.presets,
@@ -308,7 +309,7 @@ Singleton {
 	// Separated from displayEntries so brightness key/slider ticks do not recompute scales(m).
 	readonly property var brightnessEntry: Brightness.percent < 0 ? [] : [{
 		id: "display:brightness", source: "display", keywords: "monitors screens backlight",
-		section: "displays", sub: "Built-in display",
+		section: "displays", sub: "",
 		label: "Brightness", desc: "The built-in display's backlight",
 		kind: "int", unit: "%", value: Brightness.percent, min: 0, max: 100, step: 5, icon: "sun",
 		apply: v => Brightness.setPercent(v)
@@ -366,7 +367,7 @@ Singleton {
 			var sub = M.displayName(m);
 			var saved = root.savedDisplays[output] ?? {};
 			var item = (extra, fields) => Object.assign({
-				source: "display", keywords: "monitors screens", output: output, section: "displays", sub: sub,
+				source: "display", keywords: "monitors screens", output: output, monitorName: m.name, section: "displays", sub: sub,
 				desc: m.name + (m.description ? " · " + m.description : ""),
 				kind: "enum", stepless: true,
 				isChanged: () => root.displayChanged(output, fields),
@@ -380,8 +381,7 @@ Singleton {
 			}, ["disabled"]);
 			if (m.disabled)
 				return list.concat([enabledRow]);
-			return list.concat([
-				enabledRow,
+			var rows = [
 				item({
 					id: "display:" + m.name + ":mode", name: m.name + " mode", label: "Resolution and refresh",
 					value: modeNow, icon: "monitor",
@@ -417,41 +417,45 @@ Singleton {
 					choices: [{ label: "Off", value: 0 }, { label: "On", value: 1 }, { label: "In fullscreen", value: 2 }],
 					apply: v => root.setDisplay(m, { vrr: v })
 				}, ["vrr"])
-			]);
+			];
+			if (root.monitors.length > 1)
+				rows.push(enabledRow);
+			return list.concat(rows);
 		}, arrangementEntry);
 	}
 
 	readonly property var prefEntries: {
 		var entry = (key, sub, label, desc, icon, extra) => _prefEntry(key, "desktop", sub, label, desc, icon, extra);
+		var adv = (key, sub, label, desc, icon, extra) => _prefEntry(key, "advanced", sub, label, desc, icon, extra);
 		return [
 			entry("barPosition", "Bar", "Bar position", "Place the bar at the top or bottom edge of each screen", "panel-top", {
 				kind: "enum", keywords: "top bottom edge dock bar position",
 				choices: [{ label: "Top", value: "top" }, { label: "Bottom", value: "bottom" }]
 			}),
-			entry("barLauncher", "Bar", "Launcher button", "Show the search button at the start of the bar", "search",
+			adv("barLauncher", "Bar", "Launcher button", "Show the search button at the start of the bar", "search",
 				{ keywords: "bar search finder launcher icon" }),
-			entry("barWorkspaces", "Bar", "Workspaces", "Show workspace dots on the bar", "layout-grid",
+			adv("barWorkspaces", "Bar", "Workspaces", "Show workspace dots on the bar", "layout-grid",
 				{ keywords: "bar workspaces dots pager" }),
-			entry("barSpecials", "Bar", "Special workspace icons", "Show open special workspace app indicators on the bar", "sparkles",
+			adv("barSpecials", "Bar", "Special workspace icons", "Show open special workspace app indicators on the bar", "sparkles",
 				{ keywords: "bar specials apps indicators" }),
-			entry("barTray", "Bar", "System tray", "Show active tray icons on the bar", "package",
+			adv("barTray", "Bar", "System tray", "Show active tray icons on the bar", "package",
 				{ keywords: "bar system tray icons" }),
-			entry("barAudio", "Bar", "Audio indicator", "Show playing media and audio controls on the bar", "audio-lines",
+			adv("barAudio", "Bar", "Audio indicator", "Show playing media and audio controls on the bar", "audio-lines",
 				{ keywords: "bar audio sound media playing music player" }),
-			entry("barBluetooth", "Bar", "Bluetooth indicator", "Show a Bluetooth icon on the bar while devices are connected", "bluetooth",
+			adv("barBluetooth", "Bar", "Bluetooth indicator", "Show a Bluetooth icon on the bar while devices are connected", "bluetooth",
 				{ keywords: "bar bluetooth connected icon" })
 		].concat(Battery.present ? [
 			entry("batteryIcon", "Bar", "Battery icon", "On the bar; turning off switches to percentage (with a bolt while charging)", "battery-medium"),
 			entry("batteryPercent", "Bar", "Battery percentage", "Show the percentage on the bar, not only when Actions opens", "battery-medium")
 		] : [], [
 			entry("weather", "Bar", "Weather", "The temperature and the sky, a click for the forecast", "cloud-sun"),
-			entry("clockSeconds", "Clock", "Seconds", "In the time on the bar", "clock"),
-			entry("clockDate", "Clock", "Date", "Before the time on the bar", "calendar", {
+			entry("clockSeconds", "Clock & weather", "Clock seconds", "Show seconds in the time on the bar", "clock"),
+			entry("clockDate", "Clock & weather", "Clock date", "Before the time on the bar", "calendar", {
 				kind: "enum", keywords: "weekday day calendar",
 				choices: [{ label: "Off", value: "off" }, { label: "4 Nov", value: "short" }, { label: "Wed 4 Nov", value: "full" }]
 			}),
-			entry("weatherCity", "Weather", "Location", "A town or a city; empty finds it from the network", "map-pin",
-				{ kind: "text", emptyLabel: "Automatic", keywords: "city place forecast" }),
+			entry("weatherCity", "Clock & weather", "Weather location", "A town or a city; empty finds it from the network", "map-pin",
+				{ kind: "text", emptyLabel: "Automatic", keywords: "city place forecast weather" }),
 			entry("autoPauseMedia", "Sound", "Auto-pause other media", "Pause playing media automatically when another app starts playback", "pause",
 				{ keywords: "sound audio media singleton pause music background" }),
 			entry("focusWallpaper", "Focus", "Plain wallpaper", "Switch to a solid dark backdrop while Focus mode is on", "bell-off",
@@ -514,7 +518,7 @@ Singleton {
 				Modes.dayStart, Modes.defaultDayStart, nightDesc, nightKw,
 				v => Modes.setSchedule(Modes.nightStart, v), () => Modes.setSchedule(Modes.nightStart, Modes.defaultDayStart), { key: "off" })
 		].concat(bedtimeEntries, [{
-			id: "debug:mode", source: "debug", section: "desktop", sub: "Error watcher",
+			id: "debug:mode", source: "debug", section: "advanced", sub: "Diagnostics",
 			label: "Error watcher", icon: "bug", kind: "bool", value: Modes.debug, keywords: "debug error watcher errors warnings log diagnostics watch",
 			desc: "Watch Quickshell, Hyprland, and session logs for runtime errors, notify, and write ~/.local/state/shell-debug/errors.jsonl",
 			apply: v => Modes.setDebug(v),
@@ -546,7 +550,7 @@ Singleton {
 	}
 
 	readonly property var wallpaperEntries: Theme.wallpapers.length === 0 ? [] : [{
-		id: "wallpaper", source: "wallpaper", section: "appearance", sub: "Wallpaper",
+		id: "wallpaper", source: "wallpaper", section: "appearance", sub: "Theme",
 		label: "Wallpaper", icon: "image", kind: "enum", value: Theme.wallpaperPath, keywords: "background picture",
 		desc: "Your own go in ~/Pictures/Wallpapers",
 		choices: Theme.wallpapers.map(p => ({ label: Theme.wallpaperStem(p).replace(/[-_]/g, " "), value: p, thumb: Theme.wallpaperThumbUrl(p) })),

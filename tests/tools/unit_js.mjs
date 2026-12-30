@@ -433,6 +433,15 @@ test("SettingsModel parses idle.conf, XKB layouts, and display 1/120 scales", ()
 	}
 	assert.equal(SettingsModel.displayName({ name: "eDP-1", make: "BOE", model: "X" }), "Built-in display");
 	assert.equal(SettingsModel.displayName({ name: "DP-1", make: "LG", model: "UltraFine" }), "LG UltraFine");
+	same(SettingsModel.monitorTabs([
+		{ name: "eDP-1", make: "BOE", model: "X", disabled: false },
+		{ name: "DP-1", make: "Dell", model: "U2723QE", disabled: false },
+		{ name: "DP-2", make: "Dell", model: "U2723QE", disabled: true },
+	]), [
+		{ key: "eDP-1", label: "Built-in display", icon: "monitor" },
+		{ key: "DP-1", label: "Dell U2723QE (DP-1)", icon: "monitor" },
+		{ key: "DP-2", label: "Dell U2723QE (DP-2) (Off)", icon: "eye-off" },
+	]);
 });
 
 test("SettingsModel formats, parses, clamps, steps, and describes settings entries", () => {
@@ -501,6 +510,22 @@ test("SettingsModel formats, parses, clamps, steps, and describes settings entri
 	assert.equal(SettingsModel.hasSlider({ kind: "enum", slider: true, value: 1, choices: scaleChoices }), true);
 	assert.equal(SettingsModel.hasSlider({ kind: "int", min: null, max: null, step: 1, value: 5 }), false);
 	assert.equal(SettingsModel.hasSlider({ kind: "int", readOnly: true, min: 0, max: 10, value: 5 }), false);
+
+	// Enum sliders format, describe range, and parse consistently with numeric sliders.
+	const cursorSlider = {
+		kind: "enum", slider: true, value: 24,
+		choices: [{ label: "16 px", value: 16 }, { label: "24 px", value: 24 }, { label: "32 px", value: 32 }, { label: "64 px", value: 64 }],
+	};
+	assert.equal(SettingsModel.inputText(cursorSlider), "24 px");
+	assert.equal(SettingsModel.range(cursorSlider), " (16 px–64 px)");
+	assert.equal(SettingsModel.parse(cursorSlider, "32 px"), 32);
+	assert.equal(SettingsModel.parse(cursorSlider, "30"), 32);
+	assert.equal(SettingsModel.parse(cursorSlider, "10"), undefined);
+	assert.equal(SettingsModel.parse(cursorSlider, "abc"), undefined);
+	const customScale = { kind: "enum", slider: true, value: 1, choices: scaleChoices, custom: t => t === "125%" ? 1.25 : undefined };
+	assert.equal(SettingsModel.inputText(customScale), "100%");
+	assert.equal(SettingsModel.range(customScale), " (50%–300%)");
+	assert.equal(SettingsModel.parse(customScale, "125%"), 1.25);
 });
 
 test("SettingsModel handles 2D monitor arrangement overlap, touching, gaps, stops, magnetic snapping, and normalization", () => {
