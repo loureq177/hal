@@ -39,20 +39,23 @@ def compute_bands(samples: array.array) -> list[float]:
     return bands
 
 
+PW_CAT_CMD = (
+    "pw-cat", "--record", "--raw", "--rate", str(SAMPLE_RATE), "--channels", "1",
+    "--format", "s16", "-P", "stream.capture.sink=true", "-",
+)
+
+
 def main() -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
-    cmd = [
-        "pw-cat", "--record", "--rate", str(SAMPLE_RATE), "--channels", "1",
-        "--format", "s16", "--stream-properties", "stream.capture.sink=true", "-",
-    ]
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen(PW_CAT_CMD, stdout=subprocess.PIPE)
     except OSError:
         return 1
     assert proc.stdout is not None
     smooth = [0.0] * len(BAND_FREQS)
     hop_bytes = HOP_SAMPLES * 2
+    broken_pipe = False
     try:
         while True:
             raw = proc.stdout.read(hop_bytes)
@@ -65,12 +68,13 @@ def main() -> int:
             sys.stdout.write(" ".join(f"{v:.2f}" for v in smooth) + "\n")
             sys.stdout.flush()
     except BrokenPipeError:
-        pass
+        broken_pipe = True
     finally:
-        with contextlib.suppress(OSError):
-            proc.terminate()
-            proc.wait(timeout=1.0)
-    return 0
+        if proc.poll() is None:
+            with contextlib.suppress(OSError):
+                proc.terminate()
+                proc.wait(timeout=1.0)
+    return 0 if broken_pipe else (proc.returncode or 0)
 
 
 if __name__ == "__main__":
