@@ -22,7 +22,7 @@ cmd_join() {
     [[ -n "$password" ]] || { echo "wifi: no password" >&2; exit 2; }
     [[ -f "$ca" && -r "$ca" ]] || { echo "wifi: cannot read the certificate $ca" >&2; exit 2; }
 
-    # Outside $HOME, which iwd cannot read (install/system.sh creates the folder).
+    # Outside $HOME, which iwd cannot read (install.sh --system creates the folder).
     certs="/var/lib/wifi-certs/$(id -un)"
     [[ -d "$certs" && -w "$certs" ]] || { echo "wifi: $certs is missing: sudo install -d -o $(id -un) $certs" >&2; exit 2; }
     kept="$certs/$(sha256sum "$ca" | cut -c1-16).pem"

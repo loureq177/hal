@@ -312,7 +312,7 @@ def _exec_mcp(rest: list[str]) -> int:
         mcp_python = Path(os.environ.get("HAL_MCP_PYTHON") or data_home / "hal/mcp-venv/bin/python")
         if mcp_python.is_file() and os.access(mcp_python, os.X_OK):
             os.execv(str(mcp_python), [str(mcp_python), "-m", "hal.mcp_server", *rest])
-        raise HalError("HAL MCP runtime not installed (run install/user.sh or 'hal mcp')") from exc
+        raise HalError("HAL MCP runtime not installed (run install.sh --only mcp or 'hal mcp')") from exc
     run_mcp_stdio()
     return 0
 
