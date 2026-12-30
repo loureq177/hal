@@ -317,7 +317,7 @@ Singleton {
 		{ id: "bluetooth", group: "connections", name: "Bluetooth", icon: "bluetooth", keywords: "headphones", run: () => open("actions", "bluetooth") },
 		{ id: "cloud", group: "connections", name: "Cloud drive", desc: "Mount cloud storage as a folder in ~", icon: "cloud", keywords: "rclone google drive onedrive dropbox nextcloud proton sync", run: () => terminal("cloud-drive add") },
 
-		{ id: "theme", group: "appearance", name: "Theme", desc: "Switch color scheme and matching wallpaper", icon: "palette", keywords: "colors palette dark look appearance", run: () => open("look", "theme") },
+		{ id: "theme", group: "appearance", bind: "System: Theme & wallpaper", name: "Theme", desc: "Switch color scheme and matching wallpaper", icon: "palette", keywords: "colors palette dark look appearance", run: () => open("look", "theme") },
 		{ id: "wallpaper", group: "appearance", name: "Wallpaper", desc: "Pick a desktop background", icon: "image", keywords: "background picture image look", run: () => open("look", "wallpaper") },
 		{ id: "accent", group: "appearance", name: "Accent", desc: "Change the highlight color", icon: "droplet", keywords: "accent color highlight tint look", run: () => open("look", "accent") },
 
