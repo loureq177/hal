@@ -25,7 +25,7 @@ IDLE = 60
 # Voice-band Goertzel params (used by fallback VAD) and scrolling waveform timeline length.
 SAMPLE_RATE = 16000
 SPECTRUM_WINDOW = 512
-WAVE_SAMPLES = 16
+WAVE_SAMPLES = 28
 BAND_FREQS = (130, 190, 270, 380, 530, 740, 1020, 1400, 1900, 2550, 3350, 4300, 5400)
 _HANN = tuple(0.5 * (1.0 - math.cos(2.0 * math.pi * i / (SPECTRUM_WINDOW - 1))) for i in range(SPECTRUM_WINDOW))
 _GOERTZEL_COEFFS = tuple(2.0 * math.cos(2.0 * math.pi * f / SAMPLE_RATE) for f in BAND_FREQS)
@@ -128,12 +128,31 @@ def serve() -> None:
         sock.close()
 
 
-def ask(path: str) -> int:
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        # Loading takes 2 s; a long recording's transcription a few more.
-        sock.settimeout(120)
+def _connect(timeout: float = 2.0) -> socket.socket | None:
+    deadline = time.monotonic() + timeout
+    while True:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
+            # Loading takes 2 s; a long recording's transcription a few more.
+            sock.settimeout(120)
             sock.connect(SOCKET)
+            return sock
+        except (FileNotFoundError, ConnectionRefusedError):
+            sock.close()
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(0.05)
+        except OSError:
+            sock.close()
+            return None
+
+
+def ask(path: str, connect_timeout: float = 2.0) -> int:
+    sock = _connect(connect_timeout)
+    if sock is None:
+        return 1
+    with sock:
+        try:
             sock.sendall((os.path.abspath(path) + "\n").encode())
             sock.shutdown(socket.SHUT_WR)
             reply = b""
@@ -322,7 +341,7 @@ def _finish_watch(me: str, pid: str, spoke: bool) -> None:
 def watch(wav: str, pidfile: str, pid: str, quiet: float, me: str) -> None:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     pos: int | None = None
-    frame_bytes = 1600  # 800 s16 samples = 50 ms at 16 kHz
+    frame_bytes = 2240  # 1120 s16 samples = 70 ms at 16 kHz (calmer, wider scroll cadence)
     vad = _make_vad()
     history = [0.0] * WAVE_SAMPLES
     seq, spoke, still = 0, False, 0.0

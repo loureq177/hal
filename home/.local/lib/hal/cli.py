@@ -380,6 +380,9 @@ def main(argv: list[str]) -> int:
     if (meta_rc := _handle_meta(positional, parsed.options, color_mode, want_help)) is not None:
         return meta_rc
 
+    if not positional and not parsed.as_json:
+        return _print_help(None, color_mode)
+
     raw_cmd = positional[0] if positional else "state"
     cmd, rest = resolve_command(raw_cmd), positional[1:]
     if raw_cmd.lower() == "bluetooth":

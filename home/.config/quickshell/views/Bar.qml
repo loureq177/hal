@@ -7,7 +7,6 @@ import Quickshell.Services.SystemTray
 import Quickshell.Wayland
 import Quickshell.Widgets
 import QtQuick
-import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Shapes
 
@@ -145,13 +144,48 @@ PanelWindow {
 		values: bar.specialsKey !== "" ? bar.specialsKey.split("\n") : []
 	}
 
+	Confirm {
+		id: specialCloseConfirm
+	}
+
+	function specialTitle(name: string): string {
+		if (name === "sandbox")
+			return "Agent sandbox";
+		return Prefs.findSpecial(name)?.title ?? (name === "activity" ? "Activity Monitor" : name);
+	}
+
+	function requestCloseSpecial(name: string): void {
+		if (specialCloseConfirm.ask(name, true))
+			Hypr.closeSpecial(name);
+	}
+
+	Connections {
+		target: Hypr
+		function onSpecialsChanged() {
+			if (specialCloseConfirm.armed !== "" && specialCloseConfirm.armed !== "sandbox" && !Hypr.specials.includes(specialCloseConfirm.armed))
+				specialCloseConfirm.reset();
+		}
+	}
+
+	Connections {
+		target: Modes
+		function onSandboxChanged() {
+			if (specialCloseConfirm.armed === "sandbox" && !Modes.sandbox)
+				specialCloseConfirm.reset();
+		}
+	}
+
 	// The name of the special under the pointer, beside the row: said in the row, it would
 	// push the next icon from under the pointer.
+	readonly property bool specialCloseArmed: specialCloseConfirm.armed !== ""
+	readonly property string shownSpecialHint: specialCloseArmed
+		? ("Right-click again to close " + specialTitle(specialCloseConfirm.armed))
+		: specialHint
 	property string specialHint: ""
 	property string lastSpecialHint: ""
-	onSpecialHintChanged: {
-		if (specialHint !== "")
-			lastSpecialHint = specialHint;
+	onShownSpecialHintChanged: {
+		if (shownSpecialHint !== "")
+			lastSpecialHint = shownSpecialHint;
 	}
 
 	// Colours: blue is on screen or wants attention, green running, dim off; readouts
@@ -312,10 +346,10 @@ PanelWindow {
 			? Qt.size(Math.ceil(actualSize * ratio), Math.ceil(actualSize * ratio))
 			: Qt.size(0, 0)
 		layer.enabled: !colored
-		layer.effect: MultiEffect {
-			saturation: -1.0
-			colorization: 1.0
-			colorizationColor: monoRoot.tint
+		layer.samplerName: "source"
+		layer.effect: ShaderEffect {
+			property color tint: monoRoot.tint
+			fragmentShader: Qt.resolvedUrl("../shaders/mono.frag.qsb")
 		}
 	}
 
@@ -741,14 +775,19 @@ PanelWindow {
 				Layout.alignment: Qt.AlignVCenter
 
 				Pill {
+					readonly property bool armed: specialCloseConfirm.armed === "activity"
 					shown: Prefs.values.barSpecials && Hypr.specials.includes("activity")
 					edgeLeft: !Prefs.values.barLauncher && !Prefs.values.barWorkspaces
 					interactive: Prefs.findSpecial("activity") !== null
 					icon: "activity"
-					isActive: bar.visibleSpecial === "activity"
-					textColor: isActive ? Theme.accentBlue : Theme.textDim
-					onReleased: Hypr.toggleSpecial("activity", bar.screenName)
-					onRightClicked: Hypr.closeSpecial("activity")
+					tone: armed ? Theme.critical : Theme.accentBlue
+					isActive: armed || bar.visibleSpecial === "activity"
+					textColor: armed ? Theme.critical : isActive ? Theme.accentBlue : Theme.textDim
+					onReleased: {
+						specialCloseConfirm.reset();
+						Hypr.toggleSpecial("activity", bar.screenName);
+					}
+					onRightClicked: bar.requestCloseSpecial("activity")
 					hoverHint: Prefs.findSpecial("activity")?.title ?? "Activity Monitor"
 				}
 
@@ -763,6 +802,7 @@ PanelWindow {
 						required property string modelData
 						readonly property var special: Prefs.findSpecial(modelData)
 						readonly property var player: special?.player ? bar.playerFor(special.player) : null
+						readonly property bool armed: specialCloseConfirm.armed === modelData
 
 						readonly property string themeIcon: icon === "" && special?.appIcon !== "" ? Quickshell.iconPath(special?.appIcon ?? "", true) : ""
 
@@ -770,31 +810,40 @@ PanelWindow {
 						custom: themeIcon !== ""
 						shown: specialIcons.values.includes(modelData)
 						value: icon === "" && themeIcon === "" ? modelData.charAt(0).toUpperCase() : ""
-						isActive: modelData === bar.visibleSpecial
-						textColor: isActive ? Theme.accentBlue : (player?.isPlaying ? Theme.accentGreen : Theme.textDim)
+						tone: armed ? Theme.critical : Theme.accentBlue
+						isActive: armed || modelData === bar.visibleSpecial
+						textColor: armed ? Theme.critical : isActive ? Theme.accentBlue : (player?.isPlaying ? Theme.accentGreen : Theme.textDim)
 						hoverHint: player?.trackTitle ? [player.trackArtist, player.trackTitle].filter(t => t).join(" – ") : special?.title ?? modelData
-						onReleased: Hypr.toggleSpecial(modelData, bar.screenName)
-						onRightClicked: Hypr.closeSpecial(modelData)
+						onReleased: {
+							specialCloseConfirm.reset();
+							Hypr.toggleSpecial(modelData, bar.screenName);
+						}
+						onRightClicked: bar.requestCloseSpecial(modelData)
 
 						MonoIcon {
 							visible: specialPill.themeIcon !== ""
 							source: specialPill.themeIcon
 							tint: specialPill.textColor
-							colored: specialPill.hovered || specialPill.isActive
+							colored: !specialPill.armed && (specialPill.hovered || specialPill.isActive)
 						}
 					}
 				}
 
 				Pill {
 					id: sandboxPill
+					readonly property bool armed: specialCloseConfirm.armed === "sandbox"
 					shown: Modes.sandbox
 					edgeLeft: !Prefs.values.barLauncher && !Prefs.values.barWorkspaces && (!Prefs.values.barSpecials || (!Hypr.specials.includes("activity") && specialIcons.shown.length === 0))
 					icon: "bot"
-					isActive: bar.visibleSpecial === "sandbox"
-					textColor: isActive ? Theme.accentBlue : Theme.accentPurple
+					tone: armed ? Theme.critical : Theme.accentBlue
+					isActive: armed || bar.visibleSpecial === "sandbox"
+					textColor: armed ? Theme.critical : isActive ? Theme.accentBlue : Theme.accentPurple
 					hoverHint: "Agent sandbox"
-					onReleased: Hypr.toggleSpecial("sandbox", bar.screenName)
-					onRightClicked: Hypr.closeSpecial("sandbox")
+					onReleased: {
+						specialCloseConfirm.reset();
+						Hypr.toggleSpecial("sandbox", bar.screenName);
+					}
+					onRightClicked: bar.requestCloseSpecial("sandbox")
 				}
 			}
 
@@ -805,7 +854,7 @@ PanelWindow {
 				Layout.preferredWidth: Math.min(hintText.implicitWidth, 360)
 				Layout.preferredHeight: hintText.implicitHeight
 				visible: opacity > 0
-				opacity: bar.specialHint !== "" ? 1 : 0
+				opacity: bar.shownSpecialHint !== "" ? 1 : 0
 				transform: Translate {
 					x: (hintWrap.opacity - 1) * 6
 				}
@@ -825,7 +874,7 @@ PanelWindow {
 					text: bar.lastSpecialHint
 					font.pixelSize: Theme.fontSizeBar
 					font.bold: true
-					color: Theme.textMain
+					color: bar.specialCloseArmed ? Theme.critical : Theme.textMain
 					elide: Text.ElideRight
 				}
 			}
@@ -931,14 +980,19 @@ PanelWindow {
 			readonly property bool listening: Modes.dictation === "recording"
 
 			anchors.centerIn: parent
-			shown: Modes.dictation !== "" && Panels.osdScreen !== bar.screenName
+			shown: Modes.dictation !== ""
 			custom: true
 			inset: 14
 			textColor: listening ? Theme.critical : Theme.textMain
 			tone: listening ? Theme.critical : Theme.accentBlue
 			isActive: true
-			interactive: listening
-			onActivated: Commands.script("dictation stop")
+			interactive: true
+			tipEnabled: shown
+			tipText: listening ? "Dictation · click to stop · right-click to cancel" : "Transcribing · right-click to cancel"
+			onActivated: {
+				if (listening)
+					Commands.script("dictation stop");
+			}
 			onRightClicked: Commands.script("dictation cancel")
 
 			Item {
@@ -948,7 +1002,7 @@ PanelWindow {
 
 				Item {
 					id: listeningWave
-					readonly property int visibleBars: 15
+					readonly property int visibleBars: 26
 					readonly property real barW: 2.5
 					readonly property real barGap: 2.5
 					readonly property real pitch: barW + barGap
@@ -978,7 +1032,7 @@ PanelWindow {
 						property: "scrollX"
 						from: 0
 						to: -listeningWave.pitch
-						duration: 50
+						duration: 70
 						easing.type: Easing.Linear
 					}
 
@@ -1222,7 +1276,7 @@ PanelWindow {
 				onRightClicked: Audio.togglePrimaryPlayback()
 
 				NumberAnimation on idlePhase {
-					running: audioPill.shown && !Audio.muted && bar.shown > 0
+					running: audioPill.shown && !Audio.muted && !Audio.spectrumActive && bar.shown > 0
 					from: 0
 					to: Math.PI * 2
 					duration: 1350
@@ -1271,7 +1325,7 @@ PanelWindow {
 						color: audioPill.textColor
 					}
 
-					// Wider 5-bar reactive green equalizer inside fixed 15px height so Lit's FBO stays steady.
+					// 9-band live frequency spectrum (bass -> treble on X, amplitude on Y).
 					Row {
 						anchors.verticalCenter: parent.verticalCenter
 						height: 15
@@ -1279,22 +1333,26 @@ PanelWindow {
 						spacing: 2.2
 
 						Repeater {
-							model: 5
+							model: 9
 
 							Rectangle {
 								required property int index
-								readonly property var shape: [0.55, 0.88, 1.0, 0.84, 0.58]
-								readonly property real env: shape[index]
-								readonly property real breath: 0.5 + 0.5 * Math.sin(audioPill.idlePhase + index * 1.15)
-								readonly property real baseH: 3 + env * 2.5
-								readonly property real reach: 3.5 + env * 5
-								readonly property real energy: Math.max(breath * 0.34, audioPill.smoothLevel * (0.68 + 0.32 * breath) * env)
+								readonly property var bands: Audio.spectrum
+								readonly property real bandVal: index < bands.length ? Number(bands[index]) || 0 : 0
+								readonly property real breath: 0.5 + 0.5 * Math.sin(audioPill.idlePhase + index * 0.85)
+								readonly property real level: Audio.spectrumActive
+									? bandVal
+									: Math.max(breath * 0.28, audioPill.smoothLevel * (0.65 + 0.35 * breath))
 
 								anchors.verticalCenter: parent.verticalCenter
-								width: 2.8
-								height: Math.max(3, Math.min(14, baseH + reach * energy))
-								radius: 1.4
+								width: 2.6
+								height: Math.max(3, Math.min(14, 3 + 11 * level))
+								radius: 1.3
 								color: audioPill.textColor
+
+								Behavior on height {
+									NumberAnimation { duration: 60; easing.type: Easing.OutCubic }
+								}
 
 								Behavior on color {
 									ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
