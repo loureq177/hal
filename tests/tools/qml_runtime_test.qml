@@ -226,18 +226,26 @@ ShellRoot {
 				Theme, Prefs, Panels, Hypr, Audio, Battery, Brightness,
 				Modes, Notifications, Settings, Commands, Keybinds, System, Weather
 			];
-			// Regression check (HAL-277): fullscreenOn follows the visible special workspace.
+			// Regression check (HAL-277 / HAL-360): fullscreenOn follows the visible special workspace,
+			// while regularFullscreenOn tracks the underlying fullscreen workspace for Quick App bar bands.
 			var scr = Quickshell.screens[0] ?? null;
 			var monName = scr?.name ?? "";
 			var origActive = Hypr.activeSpecials;
 			var origFs = Hypr.specialFullscreen;
+			var origWs = Hypr.workspaces;
 			Hypr.activeSpecials = { [monName]: "special:terminal" };
 			Hypr.specialFullscreen = { "terminal": true };
 			var specialFsOn = Hypr.fullscreenOn(scr);
 			Hypr.activeSpecials = { [monName]: "" };
 			var specialFsHidden = Hypr.fullscreenOn(scr);
+			var fakeMon = { name: "DP-1", lastIpcObject: null, activeWorkspace: { id: 42 } };
+			Hypr.workspaces = [{ id: 42, monitor: "DP-1", hasFullscreen: true, tiled: 1 }];
+			Hypr.activeSpecials = { "DP-1": "special:files" };
+			Hypr.specialFullscreen = {};
+			var specialOverRegularFs = !Hypr.fullscreenOn(fakeMon) && Hypr.regularFullscreenOn(fakeMon);
 			Hypr.activeSpecials = origActive;
 			Hypr.specialFullscreen = origFs;
+			Hypr.workspaces = origWs;
 			// Regression checks (HAL-285): night-light midnight slot anchor + accel_profile has no invalid "".
 			var beforeMid = Modes._nightSlot(new Date(2026, 11, 28, 23, 30, 0));
 			var afterMid = Modes._nightSlot(new Date(2026, 11, 29, 0, 15, 0));
@@ -343,6 +351,7 @@ ShellRoot {
 				widgetCount: widgetStage.children.length,
 				specialFsOn: specialFsOn,
 				specialFsHidden: specialFsHidden,
+				specialOverRegularFs: specialOverRegularFs,
 				nightSlotSameAcrossMidnight: beforeMid.inNight && afterMid.inNight && beforeMid.key === afterMid.key,
 				accelHasEmpty: accelChoices.some(c => c[0] === ""),
 				pillLabelWidths: pillLabelWidths,

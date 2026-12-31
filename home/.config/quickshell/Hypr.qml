@@ -30,14 +30,19 @@ Singleton {
 		return String(raw).replace(/^special:/, "");
 	}
 
+	// A fullscreen window on that screen's underlying regular workspace.
+	function regularFullscreenOn(screen): bool {
+		// Quickshell's own id of the focused one is right, and at once.
+		var id = screen?.activeWorkspace?.id ?? Hyprland.monitorFor(screen)?.activeWorkspace?.id ?? -1;
+		return workspaces.find(w => w.id === id)?.hasFullscreen ?? false;
+	}
+
 	// A fullscreen window on that screen's active (special or regular) workspace.
 	function fullscreenOn(screen): bool {
 		var sp = visibleSpecialOn(screen);
 		if (sp !== "")
 			return !!specialFullscreen[sp];
-		// Quickshell's own id of the focused one is right, and at once.
-		var id = Hyprland.monitorFor(screen)?.activeWorkspace?.id ?? -1;
-		return workspaces.find(w => w.id === id)?.hasFullscreen ?? false;
+		return regularFullscreenOn(screen);
 	}
 
 	// One tiled window alone on that screen's workspace, fullscreen or not: look.lua's fill_single rule.

@@ -105,7 +105,8 @@ _G.hl = {
 	get_config = function() return false end,
 	env = noop,
 	exec_cmd = noop,
-	bind = function(spec, _, opts)
+	bind = function(spec, action, opts)
+		local entry
 		if type(spec) == "string" then
 			local mods = {}
 			for part in spec:gmatch("[^+]+") do
@@ -114,9 +115,11 @@ _G.hl = {
 			end
 			local key = table.remove(mods)
 			opts = type(opts) == "table" and opts or {}
-			table.insert(state.binds, {
+			entry = {
 				mods = mods,
 				key = key,
+				fn = type(action) == "function" and action or nil,
+				enabled = true,
 				desc = opts.description,
 				submap = opts.submap,
 				release = opts.release,
@@ -127,10 +130,15 @@ _G.hl = {
 				transparent = opts.transparent,
 				non_consuming = opts.non_consuming,
 				ignore_mods = opts.ignore_mods,
-			})
+			}
+			function entry:set_enabled(v) self.enabled = not not v end
+			function entry:is_enabled() return self.enabled end
+			table.insert(state.binds, entry)
 		else
+			entry = spec
 			table.insert(state.binds, spec)
 		end
+		return entry
 	end,
 	define_submap = noop,
 	window_rule = function(spec) table.insert(state.window_rules, spec) end,
@@ -176,6 +184,7 @@ _G.hl = {
 	get_layers = function() return {} end,
 	get_cursor_pos = function() return { x = 100, y = 100 } end,
 	get_current_submap = function() return "" end,
+	is_key_down = function() return false end,
 }
 
 local t_load_start = os.clock()
@@ -1366,14 +1375,19 @@ do
 	require("hyprland.quickapps").toggle("sandbox")
 	expect(#state.dispatches == disp_sb, "quickapps.toggle('sandbox') unexpectedly dispatched when no sandbox marker exists")
 
-	-- Regression test (HAL-277): bar-peek timer triggers when cursor rests at bar edge over a fullscreen special workspace.
+	-- Regression test (HAL-277 / HAL-360): bar-peek timer emits exact cursor monitor over fullscreen
+	-- special or regular workspaces, survives multi-monitor hover transitions, and re-arms on workspace events.
 	local fs_special = { name = "special:terminal", special = true, has_fullscreen = true }
 	local normal_ws = { id = 1, name = "1", special = false, has_fullscreen = false }
+	local fs_ws2 = { id = 2, name = "2", special = false, has_fullscreen = true }
 	local mon = { name = "DP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, active_workspace = normal_ws, active_special_workspace = fs_special }
-	local orig_cursor, orig_mon_cur, orig_workspaces = hl.get_cursor_pos, hl.get_monitor_at_cursor, hl.get_workspaces
-	hl.get_cursor_pos = function() return { x = 500, y = 0 } end
-	hl.get_monitor_at_cursor = function() return mon end
-	hl.get_workspaces = function() return { normal_ws, fs_special } end
+	local mon2 = { name = "DP-2", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, active_workspace = fs_ws2 }
+	local orig_cursor, orig_mon_cur, orig_workspaces =
+		hl.get_cursor_pos, hl.get_monitor_at_cursor, hl.get_workspaces
+	local cur_pos, cur_mon = { x = 500, y = 0 }, mon
+	hl.get_cursor_pos = function() return cur_pos end
+	hl.get_monitor_at_cursor = function() return cur_mon end
+	hl.get_workspaces = function() return { normal_ws, fs_special, fs_ws2 } end
 	local peek_before = #state.dispatches
 	for _, t in ipairs(state.timers) do t.enabled = false end
 	for _, fn in ipairs(state.events["window.fullscreen"] or {}) do fn() end
@@ -1381,10 +1395,22 @@ do
 	expect(watch_timer ~= nil, "HAL-277: window.fullscreen did not enable bar-peek timer")
 	watch_timer.fn()
 	watch_timer.fn()
-	hl.get_cursor_pos, hl.get_monitor_at_cursor, hl.get_workspaces = orig_cursor, orig_mon_cur, orig_workspaces
 	local last_disp = state.dispatches[#state.dispatches]
-	expect(#state.dispatches == peek_before + 1 and type(last_disp) == "table" and last_disp.kind == "global" and last_disp.args[1] == "shell:bar-peek",
-		"HAL-277: bar-peek did not trigger over a fullscreen special workspace")
+	expect(#state.dispatches == peek_before + 1 and type(last_disp) == "table" and last_disp.kind == "event" and last_disp.args[1] == "bar-peek:DP-1",
+		"HAL-277: bar-peek did not emit exact monitor over a fullscreen special workspace")
+	-- Sliding directly along the top edge onto a second fullscreen monitor resets dwell and peeks DP-2.
+	cur_pos, cur_mon = { x = 2200, y = 0 }, mon2
+	watch_timer.fn()
+	expect(#state.dispatches == peek_before + 1, "HAL-360: sliding onto second monitor should dwell before peeking")
+	watch_timer.fn()
+	last_disp = state.dispatches[#state.dispatches]
+	expect(#state.dispatches == peek_before + 2 and type(last_disp) == "table" and last_disp.kind == "event" and last_disp.args[1] == "bar-peek:DP-2",
+		"HAL-360: bar-peek did not emit bar-peek:DP-2 on second fullscreen monitor")
+	-- Workspace activation re-arms the watch timer when a fullscreen window already exists.
+	watch_timer.enabled = false
+	for _, fn in ipairs(state.events["workspace.active"] or {}) do fn(fs_ws2) end
+	expect(watch_timer.enabled, "HAL-360: workspace.active did not re-enable bar-peek timer while fullscreen exists")
+	hl.get_cursor_pos, hl.get_monitor_at_cursor, hl.get_workspaces = orig_cursor, orig_mon_cur, orig_workspaces
 
 	-- Regression test (HAL-281): close_special('sandbox') invokes `hal sandbox stop` even when no peek window is open.
 	local execs = {}
