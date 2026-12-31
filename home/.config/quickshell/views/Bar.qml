@@ -47,8 +47,11 @@ PanelWindow {
 
 	// Quickshell's own id of the focused one is right, and at once.
 	readonly property int activeWorkspaceId: Hyprland.monitorFor(modelData)?.activeWorkspace?.id ?? -1
+	readonly property string visibleSpecial: Hypr.visibleSpecialOn(modelData)
 	// Over a fullscreen window only while Panels.peekScreen brings it; it slides down from the edge.
 	readonly property bool overFullscreen: Hypr.fullscreenOn(modelData)
+	// A Quick App open over a fullscreen regular window shows the bar on a solid dark band.
+	readonly property bool specialOverFullscreen: visibleSpecial !== "" && !overFullscreen && Hypr.regularFullscreenOn(modelData)
 	readonly property bool peeking: overFullscreen && Panels.peekScreen === screenName
 	// The bar slides up off the screen and back, as Hyprland moves the window (windows, easeOutQuint).
 	property real shown: !overFullscreen || peeking ? 1 : 0
@@ -82,6 +85,10 @@ PanelWindow {
 		if (shown === 0)
 			peekBand = false;
 	}
+	onSpecialOverFullscreenChanged: {
+		if (!specialOverFullscreen && Hypr.fullscreenOn(modelData))
+			peekBand = true;
+	}
 	onOverFullscreenChanged: {
 		if (!overFullscreen && Panels.peekScreen === screenName)
 			Panels.peekScreen = "";
@@ -101,7 +108,8 @@ PanelWindow {
 	// Only the strip takes input. Over a fullscreen or lone window the margin below too, for the
 	// band, and the band's rounded corners into the lone window.
 	readonly property int cornerExtent: Math.ceil(Theme.roundingShown)
-	implicitHeight: Theme.barMarginY * (overFullscreen || lone ? 2 : 1) + Theme.barHeight + (lone ? cornerExtent : 0)
+	readonly property bool showLoneCorners: lone && !specialOverFullscreen
+	implicitHeight: Theme.barMarginY * (overFullscreen || specialOverFullscreen || lone ? 2 : 1) + Theme.barHeight + (showLoneCorners ? cornerExtent : 0)
 	mask: Region {
 		item: strip
 
@@ -116,7 +124,6 @@ PanelWindow {
 	exclusionMode: ExclusionMode.Normal
 	exclusiveZone: Theme.barMarginY + Theme.barHeight - Theme.barGapTrim
 
-	readonly property string visibleSpecial: Hypr.visibleSpecialOn(modelData)
 	// Joined first so the list only changes when the set of specials does.
 	readonly property string specialsKey: Hypr.specials
 		.filter(n => n !== "sandbox" && Prefs.findSpecial(n)?.inBar !== false)
@@ -581,9 +588,9 @@ PanelWindow {
 		text: bar.lastTipText
 	}
 
-	// The bar on a solid band, as much above it as below: joined to a lone window in Focus, and
-	// over a fullscreen one, where a bright video hides it otherwise. Solid while it slides.
-	property real bandFade: lone ? 1 : 0
+	// The bar on a solid band, as much above it as below: joined to a lone window in Focus, over a
+	// fullscreen one, or when a Quick App opens over a fullscreen window. Solid while it slides.
+	property real bandFade: lone || specialOverFullscreen ? 1 : 0
 	Behavior on bandFade {
 		NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
 	}
@@ -600,12 +607,12 @@ PanelWindow {
 	Item {
 		width: parent.width
 		height: bar.bandHeight + bar.cornerExtent
-		y: bar.overFullscreen ? (bar.bottom ? 1 : -1) * (1 - bar.shown) * bar.bandHeight : 0
-		opacity: bar.peekBand ? 1 : bar.bandFade
+		y: (bar.overFullscreen || bar.specialOverFullscreen) ? (bar.bottom ? 1 : -1) * (1 - bar.shown) * bar.bandHeight : 0
+		opacity: bar.peekBand || bar.specialOverFullscreen ? 1 : bar.bandFade
 		visible: opacity > 0
 
 		Rectangle {
-			y: bar.bottom ? bar.cornerExtent : 0
+			y: bar.bottom && bar.showLoneCorners ? bar.cornerExtent : 0
 			width: parent.width
 			height: bar.bandHeight
 			color: bar.bandColor
@@ -613,7 +620,7 @@ PanelWindow {
 
 		// Concave squircle corners matching Hyprland's outer window border (roundingShown + power).
 		Repeater {
-			model: bar.lone && !bar.peekBand && Theme.roundingShown > 0 ? 2 : 0
+			model: bar.showLoneCorners && !bar.peekBand && Theme.roundingShown > 0 ? 2 : 0
 
 			Shape {
 				id: corner

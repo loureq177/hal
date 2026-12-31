@@ -126,7 +126,7 @@ d = json.loads(sys.argv[1])
 assert d["ok"] is True, d
 assert d["singletonCount"] == 14, d
 assert d["widgetCount"] >= 13, d
-assert d["specialFsOn"] is True and d["specialFsHidden"] is False, d
+assert d["specialFsOn"] is True and d["specialFsHidden"] is False and d["specialOverRegularFs"] is True, d
 assert d["nightSlotSameAcrossMidnight"] is True, d
 assert d["accelHasEmpty"] is False, d
 assert len(d["pillLabelWidths"]) == 2 and all(w > 10 for w in d["pillLabelWidths"]), d

@@ -198,15 +198,25 @@ do
 	end
 end
 
+local function monitor_fullscreen(m)
+	local ws = m and (m.active_special_workspace or m.active_workspace)
+	return ws ~= nil and ws.has_fullscreen == true
+end
+
+local function any_workspace_fullscreen()
+	for _, w in ipairs(hl.get_workspaces()) do
+		if w.has_fullscreen then
+			return true
+		end
+	end
+	return false
+end
+
 -- Over a fullscreen window the bar hides; the pointer resting 0.2 s at the bar's edge brings
 -- it back (Panels.qml). Asked here: a strip of the shell's there would take the edge from the app.
 -- Only while some window is fullscreen: the timer stops itself once none is left.
 do
-	local function monitor_fullscreen(m)
-		local ws = m and (m.active_special_workspace or m.active_workspace)
-		return ws ~= nil and ws.has_fullscreen == true
-	end
-	local rested = 0
+	local rested, rested_mon = 0, nil
 	local watch
 	watch = hl.timer(function()
 		local c, m = hl.get_cursor_pos(), hl.get_monitor_at_cursor()
@@ -219,25 +229,34 @@ do
 				at_edge = c.y - m.y < 2
 			end
 		end
-		if not (monitor_fullscreen(m) and at_edge) then
-			rested = 0
-			for _, w in ipairs(hl.get_workspaces()) do
-				if w.has_fullscreen then
-					return
-				end
+		if not (m and monitor_fullscreen(m) and at_edge) then
+			rested, rested_mon = 0, nil
+			if any_workspace_fullscreen() then
+				return
 			end
 			watch:set_enabled(false)
 			return
 		end
+		if rested_mon ~= m.name then
+			rested, rested_mon = 0, m.name
+		end
 		rested = rested + 1
 		if rested == 2 then
-			hl.dispatch(panel("bar-peek"))
+			hl.dispatch(hl.dsp.event("bar-peek:" .. m.name))
 		end
 	end, { timeout = 100, type = "repeat" })
-	watch:set_enabled(false)
+	local function sync_watch()
+		if any_workspace_fullscreen() then
+			watch:set_enabled(true)
+		end
+	end
+	watch:set_enabled(any_workspace_fullscreen())
 	hl.on("window.fullscreen", function()
 		watch:set_enabled(true)
 	end)
+	for _, ev in ipairs({ "window.open", "workspace.active", "workspace.special_active" }) do
+		hl.on(ev, sync_watch)
+	end
 end
 
 return M

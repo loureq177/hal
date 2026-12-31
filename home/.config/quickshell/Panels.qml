@@ -173,6 +173,13 @@ Singleton {
 			} else if (ev.name === "workspacev2" || ev.name === "activespecial" || ev.name === "focusedmon") {
 				root.clearWhichKey();
 				root.close();
+			} else if (ev.name === "custom") {
+				var custom = String(ev.data ?? "");
+				if (custom.startsWith("bar-peek:")) {
+					var target = custom.slice(9);
+					if (target !== "")
+						root.peekScreen = target;
+				}
 			} else if (ev.name === "openwindow" && root.active !== "") {
 				// Hyprland withholds the focus from a window opened under a panel: the panel goes, the window gets it.
 				var parts = String(ev.data ?? "").split(",");
@@ -189,16 +196,14 @@ Singleton {
 
 	// What Hyprland's binds press (hl.dsp.global): `qs ipc` would start a process each time, 45 ms.
 	Variants {
-		model: ["launcher-apps", "launcher-emoji", "launcher-clipboard", "launcher-keys", "launcher-settings", "look-theme", "power", "lock", "actions", "actions-sound", "actions-bluetooth", "actions-network", "actions-focus", "weather", "notifications", "bar-peek"]
+		model: ["launcher-apps", "launcher-emoji", "launcher-clipboard", "launcher-keys", "launcher-settings", "look-theme", "power", "lock", "actions", "actions-sound", "actions-bluetooth", "actions-network", "actions-focus", "weather", "notifications"]
 
 		GlobalShortcut {
 			required property string modelData
 			appid: "shell"
 			name: modelData
 			onPressed: {
-				if (modelData === "bar-peek")
-					root.peekScreen = Hyprland.focusedMonitor?.name ?? "";
-				else if (modelData === "lock")
+				if (modelData === "lock")
 					root.lockScreen();
 				else
 					root.toggle(...modelData.split("-"));
