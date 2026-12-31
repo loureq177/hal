@@ -63,6 +63,7 @@ function M.apply_ui(u)
 			active_opacity = u.opacity.active,
 			inactive_opacity = u.opacity.inactive,
 			dim_special = u.opacity.dim_special,
+			dim_around = u.opacity.dim_special,
 			shadow = { color = u.colors.shadow },
 		},
 		misc = { background_color = u.colors.shadow },
@@ -113,14 +114,29 @@ M.apply_ui(ui)
 for _, rule in ipairs({
 	{ name = "no-anim-capture", match = { namespace = "^(hyprpicker|selection)$" }, no_anim = true },
 	{ name = "no-anim-wallpaper", match = { namespace = "^wallpaper$" }, no_anim = true },
-	-- Shell animates its own panels; ignore_alpha (0.72) sits above backdrop dim (<=0.70) and below frosted glass (0.78).
+	-- Shell animates its own panel-sized surfaces (never fullscreen blurred layers, which halve
+	-- refresh rate on cross-GPU outputs); ignore_alpha (0.72) stays below frosted glass (0.78).
 	{
 		name = "blur-shell-panels",
-		match = { namespace = "^quickshell$" },
+		match = { namespace = "^quickshell(-panel)?$" },
 		blur = true,
 		blur_popups = true,
 		no_anim = true,
 		ignore_alpha = 0.72,
+	},
+	{
+		name = "blur-shell-dim",
+		match = { namespace = "^quickshell-dim$" },
+		blur = true,
+		blur_popups = true,
+		dim_around = true,
+		no_anim = true,
+		ignore_alpha = 0.72,
+	},
+	{
+		name = "no-anim-shell-overlay",
+		match = { namespace = "^quickshell-noblur$" },
+		no_anim = true,
 	},
 }) do
 	hl.layer_rule(rule)

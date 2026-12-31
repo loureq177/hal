@@ -38,6 +38,10 @@ OverlayPanel {
 	panelName: "power"
 	dimBackdrop: true
 
+	anchors { top: false; bottom: false; left: false; right: false }
+	surfaceWidth: Math.min(root.fullWidth, Math.max(tileRow.implicitWidth, statusCol.implicitWidth) + 120)
+	surfaceHeight: Math.min(root.fullHeight, 340)
+
 	readonly property string hintsTitle: "Power"
 	readonly property var hints: [["←→ / HL", "Select"], ["↵", "Run"]].concat(
 		Commands.sleepBlocked && !root.hasPendingPower ? [["W", "When done"]] : [],
@@ -129,8 +133,8 @@ OverlayPanel {
 	// Floating row of 5 sculptural Squircle tiles — no enclosing box.
 	Row {
 			id: tileRow
-			anchors.centerIn: parent
-			anchors.verticalCenterOffset: Math.round((1 - root.progress) * 24)
+			anchors.horizontalCenter: parent.horizontalCenter
+			y: 56 + Math.round((1 - root.progress) * 24)
 			spacing: 16
 			scale: 0.92 + 0.08 * root.progress
 
@@ -275,6 +279,7 @@ OverlayPanel {
 
 		// Quiet status/mode banner and Halo confirmation prompt below the tile row.
 		Column {
+			id: statusCol
 			anchors.horizontalCenter: parent.horizontalCenter
 			y: tileRow.y + tileRow.height + 24
 			spacing: 12

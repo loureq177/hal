@@ -185,6 +185,35 @@ def _run_qmllint(qs: Path, qmllint: str) -> list[str]:
     return problems
 
 
+def _check_surface_perf_guards(repo: Path, qs: Path, qml: dict[Path, str]) -> list[str]:
+    problems: list[str] = []
+    blurred_ns = {"quickshell", "quickshell-panel", "quickshell-dim"}
+    for path, text in qml.items():
+        rel = path.relative_to(qs).as_posix()
+        ns_match = re.search(r'WlrLayershell\.namespace\s*:\s*"([^"]+)"', text)
+        if ns_match and ns_match.group(1) in blurred_ns:
+            for m in re.finditer(r"\banchors\s*\{", text):
+                block = _brace_block(text, m.end())
+                if all(re.search(rf"\b{edge}\s*:\s*true\b", block) for edge in ("top", "bottom", "left", "right")):
+                    problems.append(
+                        f"{rel}: blurred layer '{ns_match.group(1)}' must not anchor all 4 edges "
+                        "(fullscreen blurred surfaces halve FPS on cross-GPU outputs)"
+                    )
+        if re.search(r"\bfullscreenSurface\s*:\s*true\b", text) and ns_match and ns_match.group(1) in blurred_ns:
+            problems.append(f"{rel}: fullscreenSurface: true must use unblurred namespace 'quickshell-noblur'")
+    svc = repo / "home/.config/systemd/user/quickshell.service"
+    if svc.is_file() and "QSG_USE_SIMPLE_ANIMATION_DRIVER" in svc.read_text(encoding="utf-8"):
+        problems.append("quickshell.service: QSG_USE_SIMPLE_ANIMATION_DRIVER breaks Qt vsync frame pacing")
+    look = repo / "home/.config/hypr/hyprland/look.lua"
+    if look.is_file():
+        look_txt = look.read_text(encoding="utf-8")
+        if not re.search(r"\bxray\s*=\s*true\b", look_txt):
+            problems.append("look.lua: blur must keep xray = true (non-xray halves FPS on cross-GPU outputs)")
+        if not re.search(r"quickshell-dim", look_txt) or not re.search(r"\bdim_around\s*=\s*true\b", look_txt):
+            problems.append("look.lua: missing dim_around = true layer rule for quickshell-dim")
+    return problems
+
+
 def check_lint(repo: Path) -> list[str]:
     qs = repo / "home/.config/quickshell"
     qml, js = load_qs(qs)
@@ -192,6 +221,7 @@ def check_lint(repo: Path) -> list[str]:
     shell_txt = qml.get(qs / "shell.qml", "")
     if shell_txt and not re.search(r"^\s*settings\.watchFiles\s*:\s*false\b", shell_txt, re.M):
         problems.append("shell.qml: must set settings.watchFiles: false (in-process hot-reload destroys active WlSessionLock)")
+    problems.extend(_check_surface_perf_guards(repo, qs, qml))
     qmllint = find_qmllint()
     if not qmllint:
         _require_tool(problems, "qmllint")

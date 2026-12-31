@@ -118,6 +118,7 @@ OverlayPanel {
 	}
 
 	shown: active
+	fullscreenSurface: true
 	closeOnLock: false
 	holdPointer: false
 	syncScreen: false

@@ -61,6 +61,14 @@ OverlayPanel {
 	autoDismiss: false
 	onBackdropPressed: cancelAndClose()
 
+	anchors { top: false; bottom: true; left: false; right: false }
+	surfaceWidth: root.isAccent
+		? Math.min(root.fullWidth, accentCapsule.width + 80)
+		: Math.min(root.fullWidth, Math.max(strip.width, microPill.width) + 64)
+	surfaceHeight: root.isAccent
+		? (58 + Theme.panelMargin + 12 + 64)
+		: (root.stripH + root.pillH + root.pillBottomMargin + 40)
+
 	readonly property string hintsTitle: ({ accent2: "Second accent", accent: "Accent", wallpaper: "Wallpaper" })[root.mode] ?? "Theme"
 	readonly property var hints: root.editingHex ? [["↵", "Apply hex"], ["Esc", "Cancel"]]
 		: [["←→ / HL", "Preview"]].concat(root.isAccent ? [["#", "Custom hex"]] : [], [["↵", "Apply"], ["Esc", "Cancel"]])
@@ -141,12 +149,14 @@ OverlayPanel {
 	function originForIndex(idx: int): void {
 		if (root.fullWidth <= 0 || root.fullHeight <= 0)
 			return;
+		var ox = (root.fullWidth - root.width) * 0.5;
+		var oy = root.fullHeight - root.height;
 		var del = strip.itemAtIndex(idx);
 		if (del) {
 			var pt = del.mapToItem(root.stage, del.width * 0.5, root.cardTopPad + root.cardH * 0.5);
-			setRevealOrigin(pt.x / root.fullWidth, pt.y / root.fullHeight);
+			setRevealOrigin((ox + pt.x) / root.fullWidth, (oy + pt.y) / root.fullHeight);
 		} else {
-			setRevealOrigin(0.5, (strip.y + root.cardTopPad + root.cardH * 0.5) / root.fullHeight);
+			setRevealOrigin(0.5, (oy + strip.y + root.cardTopPad + root.cardH * 0.5) / root.fullHeight);
 		}
 	}
 
@@ -646,7 +656,7 @@ OverlayPanel {
 			visible: root.isAccent
 			anchors.horizontalCenter: parent.horizontalCenter
 			y: parent.height - height - Theme.panelMargin - 12 + (1 - root.progress) * 20
-			width: Math.min(parent.width - Theme.panelMargin * 2, accentRow.implicitWidth + 20)
+			width: Math.min(root.fullWidth - Theme.panelMargin * 2, accentRow.implicitWidth + 20)
 			height: 58
 			scale: 0.94 + 0.06 * root.progress
 			transformOrigin: Item.Bottom
