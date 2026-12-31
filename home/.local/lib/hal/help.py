@@ -75,11 +75,12 @@ ALIAS_MAP: dict[str, str] = {
     **{alias: cmd.name for cmd in COMMANDS for alias in (cmd.name, *cmd.aliases)},
 }
 MODE_SHORTHANDS = {"focus", "dnd", "nightlight", "awake", "battery-care", "timer", "record", "dictation"}
+LOOK_SHORTHANDS = {"theme", "accent"}
 
 
 def resolve_command(raw: str) -> str:
     low = raw.lower()
-    if low in MODE_SHORTHANDS or low in {"lock", "help", "_complete"}:
+    if low in MODE_SHORTHANDS or low in LOOK_SHORTHANDS or low in {"lock", "help", "_complete"}:
         return low
     return ALIAS_MAP.get(low, low)
 
@@ -89,6 +90,7 @@ def _command_entries() -> list[tuple[str, str]]:
     entries.extend((name, desc) for name, (_s, desc, _a) in LIBEXEC_PASSTHROUGH.items() if name not in COMMAND_BY_NAME)
     entries.append(("help", "Show help for a command"))
     entries.extend((mode, f"Shorthand for mode {mode}") for mode in sorted(MODE_SHORTHANDS))
+    entries.extend((sub, f"Shorthand for look {sub}") for sub in sorted(LOOK_SHORTHANDS))
     entries.append(("lock", "Shorthand for power lock"))
     return entries
 
@@ -153,7 +155,7 @@ def render_target_help(raw: str, style: Style) -> str | None:
     target = resolve_command(raw)
     if target == "help":
         return render_main_help(style)
-    target = "mode" if target in MODE_SHORTHANDS else ("power" if target == "lock" else target)
+    target = "mode" if target in MODE_SHORTHANDS else ("look" if target in LOOK_SHORTHANDS else ("power" if target == "lock" else target))
     if cmd := COMMAND_BY_NAME.get(target):
         lines = [cmd.summary, "", f"{style.header}Usage:{style.reset} {cmd.usage}"]
         if cmd.aliases:
@@ -170,7 +172,7 @@ def render_list(style: Style) -> str:
     lines = [f"{style.header}Commands:{style.reset}", *_format_command_rows(style)]
     if direct := [key for key in LIBEXEC_PASSTHROUGH if key not in COMMAND_BY_NAME]:
         lines.append(f"\n{style.header}Direct Tools:{style.reset} {', '.join(direct)}")
-    lines.append(f"{style.header}Shorthands:{style.reset} {', '.join(sorted(MODE_SHORTHANDS))}, lock")
+    lines.append(f"{style.header}Shorthands:{style.reset} {', '.join(sorted(MODE_SHORTHANDS | LOOK_SHORTHANDS))}, lock")
     return "\n".join(lines) + "\n"
 
 

@@ -26,7 +26,7 @@ compromise on functionality.
   calendar, change music…): configured in `~/.config/apps/apps.toml` (from the catalog
   in `home/.config/apps/catalog.toml`) and rendered with `hal apply-apps` (browser too)
 - **Quickshell**:
-    - Launcher (apps, `/commands`, clipboard, emoji, keys, settings): the
+    - Launcher (apps, `/commands` unified with `hal` CLI, clipboard, emoji, keys, settings): the
       most used first; typing also finds every command, settings and files in
       your home folder, by name with `fd`; `Delete` twice hides an app
     - Lock screen under `SUPER + Escape` and power menu under `SUPER + SHIFT + Escape`
@@ -41,7 +41,7 @@ compromise on functionality.
   windows, workspaces, panels, modes, audio, notifications, themes, displays, and
   shell health (`hal --help`, `hal health`, `hal state`, `hal mcp` for AI agents),
   with live zsh completions
-- **Theme switcher** in Settings (search "Theme" or `/Settings` in the
+- **Theme switcher** in Settings (search "Theme" or `/theme` in the
   launcher): instant live switching across `~/.config/ui/themes/*.toml` (GitHub,
   Catppuccin, Tokyo Night, Gruvbox, Kanagawa, Nord, Everforest, Matte Black)
   with matching wallpapers via `hal apply-ui`: the shell, Hyprland, the lock
@@ -56,13 +56,13 @@ compromise on functionality.
   a time you pick (counted down on the bar), the wallpaper off and other windows dimmed
   (both can be toggled in Actions › Focus); notifications also held while the screen
   is shared
-- **Settings** (via `/Settings` in the launcher): displays (saved per monitor set),
+- **Settings** (via `/settings` in the launcher): displays (saved per monitor set),
   the look (wallpaper, theme, accent, gaps, fonts), the bar, keyboard, mouse and
   touchpad, sleep, default apps; every other Hyprland option in Advanced; searchable,
   changed on the spot, each change undone in one place
 - **LocalSend** for files to and from the phone: started from the launcher, in
   the tray while it runs
-- **Cloud drive** (`hal cloud add`, or `/Cloud drive` in the launcher): mounts
+- **Cloud drive** (`hal cloud add`, or `/cloud` in the launcher): mounts
   Google Drive, OneDrive, Dropbox, Nextcloud/WebDAV, Proton Drive, or any
   `rclone` remote as `~/Folder` via `cloud-drive@.service`, with a guided
   personal OAuth walkthrough for Google Drive

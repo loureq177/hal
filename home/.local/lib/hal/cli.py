@@ -16,6 +16,7 @@ from hal.fmt import Style, print_alerts, print_result
 from hal.help import (
     COMMAND_BY_NAME,
     LIBEXEC_PASSTHROUGH,
+    LOOK_SHORTHANDS,
     MODE_SHORTHANDS,
     complete_topic,
     read_zsh_completion,
@@ -286,6 +287,8 @@ def _dispatch(cmd: str, rest: list[str], *, confirm: bool, options: dict[str, st
         ),
         "keys": lambda: shell.op_keys(" ".join(rest)),
         "now": lambda: _dispatch_now(rest, options),
+        "theme": lambda: shell.op_look("theme", rest[0]) if rest else shell.op_look("themes"),
+        "accent": lambda: shell.op_look("accent", _arg(rest, 0)),
         "power": lambda: system.op_power(_arg(rest, 0, "status"), confirm=confirm, when_done="when-done" in options, lock="no-lock" not in options),
         "lock": lambda: system.op_power("lock"),
         "eval": lambda: _dispatch_eval(rest),
@@ -349,7 +352,7 @@ def _run_dispatched(cmd: str, rest: list[str], parsed: ParsedArgs, raw_cmd: str,
     cursor = health.AlertCursor(from_end=True) if (not is_reload and cmd not in _ALERT_SKIP_COMMANDS) else None
     matched, result = _dispatch(cmd, rest, confirm=parsed.confirm, options=parsed.options)
     if not matched:
-        candidates = list(COMMAND_BY_NAME) + list(LIBEXEC_PASSTHROUGH) + sorted(MODE_SHORTHANDS)
+        candidates = list(COMMAND_BY_NAME) + list(LIBEXEC_PASSTHROUGH) + sorted(MODE_SHORTHANDS | LOOK_SHORTHANDS)
         close = difflib.get_close_matches(raw_cmd.lower(), candidates, n=1, cutoff=0.6)
         tip = f"a similar command exists: '{close[0]}'" if close else "run 'hal --help' to see available commands"
         raise HalError(f"unknown command '{raw_cmd}'", code=2, tip=tip)

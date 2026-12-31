@@ -138,7 +138,7 @@ Drawer {
 		id: "batterycare", key: "C", title: "Battery care", page: "",
 		icon: "battery-medium", subtitle: Modes.batteryCare ? "Limit active" : "",
 		active: Modes.batteryCare, tint: Theme.accentGreen,
-		toggle: () => Commands.script("battery-care")
+		toggle: () => Commands.run("battery-care")
 	}] : [], Settings.powerProfiles.length > 1 ? [{
 		id: "power", key: "M", title: "Power mode", page: "",
 		icon: "gauge", subtitle: Settings.powerProfileLabel,

@@ -219,10 +219,10 @@ function appScore(entry, q) {
 	], q);
 }
 
-// A special workspace or a command, on appScore's scale: its name, then its
+// A special workspace or a command, on appScore's scale: its name/CLI id, then its
 // description and its keywords.
 function itemScore(item, q) {
-	return matchScore([[item.label, 0], [item.subtitle, 3], [item.keywords, 6]], q);
+	return matchScore([[item.label, 0], [item.cmd || "", 0], [item.subtitle, 3], [item.keywords, 6]], q);
 }
 
 // A setting: every word typed matches somewhere ("blur passes"), the best fields first;
@@ -347,6 +347,60 @@ function focusSeconds(raw) {
 function spokenDuration(secs) {
 	var h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60, s = secs % 60;
 	return [h ? h + " h" : "", m ? m + " min" : "", s ? s + " s" : ""].filter(x => x).join(" ");
+}
+
+var NOW_SUBCOMMANDS = {
+	status: 1, set: 1, done: 1, clear: 1, add: 1, next: 1, drop: 1, pull: 1
+};
+var SLASH_TERMINAL_COMMANDS = { update: 1, cleanup: 1, clean: 1, health: 1, state: 1, help: 1 };
+var SLASH_AFTER_CLOSE_COMMANDS = { screenshot: 1, ocr: 1, capture: 1 };
+var DESTRUCTIVE_POWER = { suspend: 1, logout: 1, reboot: 1, poweroff: 1 };
+var SLASH_TOKEN_RE = /"((?:\\.|[^"\\])*)"|'([^']*)'|((?:\\.|[^\s"'\\])+)/g;
+
+function isNowSubcommand(word) {
+	return !!(word && NOW_SUBCOMMANDS[String(word).toLowerCase()]);
+}
+
+function tokenizeSlash(text) {
+	var tokens = [], m;
+	SLASH_TOKEN_RE.lastIndex = 0;
+	while ((m = SLASH_TOKEN_RE.exec(text)) !== null)
+		tokens.push(m[2] !== undefined ? m[2] : (m[1] !== undefined ? m[1] : m[3]).replace(/\\(.)/g, "$1"));
+	return tokens;
+}
+
+// Parses a launcher "/<cmd> [args...]" query against the CLI command map from `hal _complete commands`.
+function parseSlashCommand(raw, cliCommands) {
+	var trimmed = (raw || "").trim();
+	if (!trimmed.startsWith("/"))
+		return null;
+	var tokens = tokenizeSlash(trimmed.slice(1));
+	if (tokens.length === 0)
+		return null;
+	var cmd = tokens[0].toLowerCase();
+	if (!cliCommands || !cliCommands[cmd])
+		return null;
+	var args = tokens.slice(1);
+	var sub = args.length > 0 ? args[0].toLowerCase() : "";
+	var terminal = !!SLASH_TERMINAL_COMMANDS[cmd]
+		|| (cmd === "debug" && (sub === "log" || sub === "scan"))
+		|| (cmd === "cloud" && (sub === "add" || sub === "client"))
+		|| (cmd === "sys" && sub !== "reload");
+	var powerAction = cmd === "power" && args.length === 1 && (sub === "lock" || !!DESTRUCTIVE_POWER[sub]) ? sub : "";
+	var confirm = cmd === "power" && DESTRUCTIVE_POWER[sub] ? sub : "";
+	var argv = [cmd].concat(args);
+	if (confirm !== "" && powerAction === "" && argv.indexOf("--confirm") === -1)
+		argv.push("--confirm");
+	return {
+		cmd: cmd,
+		args: args,
+		argv: argv,
+		terminal: terminal,
+		afterClose: !!SLASH_AFTER_CLOSE_COMMANDS[cmd],
+		powerAction: powerAction,
+		confirm: confirm,
+		display: "hal " + [cmd].concat(args).join(" ")
+	};
 }
 
 // Builds `fd` argv for home file search: respects .gitignore, stays off hidden paths

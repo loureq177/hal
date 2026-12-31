@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from _common import HAL_LIB_DIR, LIBEXEC_DIR, REPO, _mcp_python, load_module
@@ -192,6 +193,8 @@ class TestHal(unittest.TestCase):
         for argv, expected in (
             (["help", "lock"], "Usage: hal power"),
             (["--help", "lock"], "Usage: hal power"),
+            (["help", "theme"], "Usage: hal look"),
+            (["help", "accent"], "Usage: hal look"),
             (["help", "battery-care"], "Usage: hal mode"),
             (["help", "record"], "Usage: hal mode"),
             (["help", "audio"], "Aliases: a"),
@@ -212,7 +215,7 @@ class TestHal(unittest.TestCase):
         rc, listed, _ = self._run_cli(["_complete", "commands"])
         self.assertEqual(rc, 0)
         cmd_names = {ln.split(":", 1)[0] for ln in listed.splitlines() if ln.strip()}
-        self.assertTrue({"window", "workspace", "panel", "mode", "audio", "mcp", "update", "cleanup", "lock", "help"} <= cmd_names)
+        self.assertTrue({"window", "workspace", "panel", "mode", "audio", "mcp", "update", "cleanup", "theme", "accent", "lock", "help"} <= cmd_names)
         for name in cmd_names:
             self.assertIn(f"    '{name}:", comp_out)
 
@@ -248,6 +251,17 @@ class TestHal(unittest.TestCase):
             rc, out, _ = self._run_cli(["health", "--json"])
             self.assertEqual(rc, 1)
             self.assertFalse(json.loads(out)["healthy"])
+
+    def test_cli_shorthands_theme_accent_and_focus_duration(self):
+        look_calls: list[tuple[str, str]] = []
+        ipc_calls: list[tuple[Any, ...]] = []
+        with mock.patch.object(self.shell, "op_look", side_effect=lambda a, v="": (look_calls.append((a, v)), {"ok": True})[1]), \
+             mock.patch.object(self.ipc, "qs_hal", side_effect=lambda *args, **_kw: (ipc_calls.append(args), {"focus": True})[1]):
+            for argv in (["theme"], ["theme", "catppuccin"], ["accent", "reset"], ["focus", "25m"], ["focus", "1h", "30"]):
+                rc, _, err = self._run_cli(argv)
+                self.assertEqual(rc, 0, (argv, err))
+        self.assertEqual(look_calls, [("themes", ""), ("theme", "catppuccin"), ("accent", "reset")])
+        self.assertEqual(ipc_calls, [("mode", "focus", "on", "25"), ("mode", "focus", "on", "90")])
 
     _NORMAL_MON = {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0, "solitaryBlockedBy": ["WINDOWED", "CANDIDATE"]}
     _NORMAL_BINDS = [

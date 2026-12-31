@@ -197,6 +197,48 @@ test("Search.timerSeconds, focusSeconds, and spokenDuration parse durations cons
 	assert.equal(Search.spokenDuration(5400), "1 h 30 min");
 });
 
+test("Search.parseSlashCommand unifies launcher / commands with hal CLI", () => {
+	const cli = { theme: 1, update: 1, debug: 1, screenshot: 1, clipboard: 1, power: 1 };
+	assert.equal(Search.parseSlashCommand("theme catppuccin", cli), null);
+	assert.equal(Search.parseSlashCommand("/notacommand foo", cli), null);
+
+	same(Search.parseSlashCommand("/theme catppuccin", cli), {
+		cmd: "theme", args: ["catppuccin"], argv: ["theme", "catppuccin"],
+		terminal: false, afterClose: false, powerAction: "", confirm: "", display: "hal theme catppuccin",
+	});
+	same(Search.parseSlashCommand("/update --self", cli), {
+		cmd: "update", args: ["--self"], argv: ["update", "--self"],
+		terminal: true, afterClose: false, powerAction: "", confirm: "", display: "hal update --self",
+	});
+	same(Search.parseSlashCommand("/debug log", cli), {
+		cmd: "debug", args: ["log"], argv: ["debug", "log"],
+		terminal: true, afterClose: false, powerAction: "", confirm: "", display: "hal debug log",
+	});
+	same(Search.parseSlashCommand("/debug clear", cli), {
+		cmd: "debug", args: ["clear"], argv: ["debug", "clear"],
+		terminal: false, afterClose: false, powerAction: "", confirm: "", display: "hal debug clear",
+	});
+	same(Search.parseSlashCommand("/screenshot fullscreen", cli), {
+		cmd: "screenshot", args: ["fullscreen"], argv: ["screenshot", "fullscreen"],
+		terminal: false, afterClose: true, powerAction: "", confirm: "", display: "hal screenshot fullscreen",
+	});
+	same(Search.parseSlashCommand('/clipboard copy "hello world"', cli), {
+		cmd: "clipboard", args: ["copy", "hello world"], argv: ["clipboard", "copy", "hello world"],
+		terminal: false, afterClose: false, powerAction: "", confirm: "", display: "hal clipboard copy hello world",
+	});
+	same(Search.parseSlashCommand("/power reboot", cli), {
+		cmd: "power", args: ["reboot"], argv: ["power", "reboot"],
+		terminal: false, afterClose: false, powerAction: "reboot", confirm: "reboot", display: "hal power reboot",
+	});
+	same(Search.parseSlashCommand("/power reboot --when-done", cli), {
+		cmd: "power", args: ["reboot", "--when-done"], argv: ["power", "reboot", "--when-done", "--confirm"],
+		terminal: false, afterClose: false, powerAction: "", confirm: "reboot", display: "hal power reboot --when-done",
+	});
+	assert.equal(Search.isNowSubcommand("done"), true);
+	assert.equal(Search.isNowSubcommand("Pay"), false);
+	assert.equal(Search.itemScore({ label: "Warm light", cmd: "nightlight", subtitle: "/nightlight", keywords: "" }, "nightlight"), 0);
+});
+
 test("Search.fdArgs respects .gitignore by default, enables --hidden only for dot tokens, and chains multi-word --and", () => {
 	same(Search.fdArgs([], "/home/u", [".git"]), []);
 	const plain = Search.fdArgs(["hal", "readme"], "/home/u", [".git", "node_modules"]);

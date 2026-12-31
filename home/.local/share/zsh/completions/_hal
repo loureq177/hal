@@ -64,6 +64,7 @@ _hal() {
     'apply-ui:Render theme and ui.toml tokens across apps'
     'apply-apps:Render apps.toml browser and special workspace configs'
     'help:Show help for a specific command'
+    'accent:Shorthand for look accent'
     'awake:Shorthand for mode awake'
     'battery-care:Shorthand for mode battery-care'
     'dictation:Shorthand for mode dictation'
@@ -71,6 +72,7 @@ _hal() {
     'focus:Shorthand for mode focus'
     'nightlight:Shorthand for mode nightlight'
     'record:Shorthand for mode record'
+    'theme:Shorthand for look theme'
     'timer:Shorthand for mode timer'
     'lock:Shorthand for power lock'
   )
@@ -107,6 +109,10 @@ _hal() {
     focus|dnd|nightlight|awake|battery-care|timer|record|dictation)
       pos=(mode "$cmd" "${pos[@]:1}")
       cmd=mode
+      ;;
+    theme|accent)
+      pos=(look "$cmd" "${pos[@]:1}")
+      cmd=look
       ;;
   esac
   sub="${pos[2]:-}"
