@@ -50,6 +50,7 @@ function M.logical_size(m)
 end
 
 local bar_is_bottom = nil
+local bar_band_h = 32
 
 -- Whether the shell bar sits on the bottom edge (persisted in quickshell/prefs.json).
 function M.bar_bottom()
@@ -66,6 +67,11 @@ function M.bar_bottom()
 	return bar_is_bottom
 end
 
+-- Height of the top/bottom bar hit band (matching Bar.qml's wheelZone).
+function M.bar_band_height()
+	return bar_band_h
+end
+
 function M.file_exists(path)
 	local f = io.open(path)
 	if f == nil then
@@ -78,6 +84,9 @@ end
 -- Applies bar-edge outer gaps and single-window fill rule for the current bar position.
 function M.apply_bar_gaps(ui)
 	local bottom = M.bar_bottom()
+	if type(ui.bar) == "table" then
+		bar_band_h = (ui.bar.height or 30) + (ui.bar.margin_y or 2)
+	end
 	local g, top_gap = ui.spacing.gaps_out, ui.bar.top_gap
 	local edge = g + top_gap
 	hl.config({

@@ -1412,6 +1412,46 @@ do
 	expect(watch_timer.enabled, "HAL-360: workspace.active did not re-enable bar-peek timer while fullscreen exists")
 	hl.get_cursor_pos, hl.get_monitor_at_cursor, hl.get_workspaces = orig_cursor, orig_mon_cur, orig_workspaces
 
+	-- Regression test (HAL-363): LMB drag from outside bar arms bar-band wheel stepping without double-stepping on Super.
+	local function find_bind(key, rel)
+		for _, b in ipairs(state.binds) do
+			if b.key == key and b.non_consuming and b.ignore_mods and (not not b.release) == rel then return b end
+		end
+	end
+	local lmb_down, lmb_up, drag_down = find_bind("mouse:272", false), find_bind("mouse:272", true), find_bind("mouse_down", false)
+	expect(lmb_down and lmb_up and drag_down and not drag_down.enabled, "HAL-363: drag-scroll binds must start disabled")
+	local ws1, ws2 = mk_ws(1, mon, { has_fullscreen = false, windows = 1 }), mk_ws(2, mon, { has_fullscreen = false, windows = 1 })
+	mon.active_workspace, mon.active_special_workspace = ws1, nil
+	local cur_pos = { x = 500, y = 10 }
+	local orig_mons, orig_kd = hl.get_monitors, hl.is_key_down
+	hl.get_cursor_pos = function() return cur_pos end
+	hl.get_monitor_at_cursor = function() return mon end
+	hl.get_workspaces = function() return { ws1, ws2 } end
+	hl.get_monitors = function() return { mon } end
+	hl.get_monitor = function(n) return n == mon.name and mon or nil end
+	hl.get_workspace = function(id) return id == 1 and ws1 or id == 2 and ws2 or nil end
+	lmb_down.fn()
+	expect(not drag_down.enabled, "HAL-363: LMB press inside bar must not arm drag-scroll")
+	cur_pos = { x = 500, y = 400 }
+	lmb_down.fn()
+	expect(drag_down.enabled, "HAL-363: LMB press outside bar did not arm drag-scroll")
+	local before = #state.dispatches
+	drag_down.fn()
+	expect(#state.dispatches == before, "HAL-363: wheel outside bar band stepped unexpectedly")
+	cur_pos = { x = 500, y = 12 }
+	drag_down.fn()
+	expect(#state.dispatches == before + 1 and state.dispatches[#state.dispatches].args[1].workspace == 2,
+		"HAL-363: wheel over bar band did not step workspace right")
+	hl.is_key_down = function(k) return k == "Super_L" end
+	drag_down.fn()
+	expect(#state.dispatches == before + 1, "HAL-363: drag-scroll double-stepped while Super held")
+	lmb_up.fn()
+	expect(not drag_down.enabled, "HAL-363: LMB release did not disable drag-scroll")
+	hl.get_cursor_pos, hl.get_monitor_at_cursor, hl.get_workspaces, hl.get_monitors, hl.is_key_down =
+		orig_cursor, orig_mon_cur, orig_workspaces, orig_mons, orig_kd
+	hl.get_monitor = function(n) return lookup_by(mock_monitors, "name", n) end
+	hl.get_workspace = function(id) return lookup_by(mock_workspaces, "id", id) end
+
 	-- Regression test (HAL-281): close_special('sandbox') invokes `hal sandbox stop` even when no peek window is open.
 	local execs = {}
 	local orig_exec = hl.exec_cmd
