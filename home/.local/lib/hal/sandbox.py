@@ -813,6 +813,7 @@ _SMOKE_PANELS: tuple[tuple[str, str], ...] = (
     ("launcher", "emoji"),
     ("launcher", "clipboard"),
     ("launcher", "settings"),
+    ("launcher", "keys"),
     ("actions", ""),
     ("actions", "network"),
     ("actions", "bluetooth"),
@@ -820,7 +821,9 @@ _SMOKE_PANELS: tuple[tuple[str, str], ...] = (
     ("actions", "record"),
     ("notifications", ""),
     ("weather", ""),
+    ("agents", ""),
     ("look", ""),
+    ("power", ""),
 )
 
 

@@ -63,6 +63,7 @@ _hal() {
     'wifi:Join, share, or inspect Wi-Fi networks'
     'apply-ui:Render theme and ui.toml tokens across apps'
     'apply-apps:Render apps.toml browser and special workspace configs'
+    'bench-anim:Measure Quickshell panel animation frame pacing per monitor'
     'help:Show help for a specific command'
     'accent:Shorthand for look accent'
     'awake:Shorthand for mode awake'

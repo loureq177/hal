@@ -214,6 +214,43 @@ def _check_surface_perf_guards(repo: Path, qs: Path, qml: dict[Path, str]) -> li
     return problems
 
 
+def _type_has_prop(type_name: str, prop: str, type_files: dict[str, str], seen: set[str]) -> bool:
+    if not type_name or type_name in seen or type_name not in type_files:
+        return False
+    seen.add(type_name)
+    txt = type_files[type_name]
+    if re.search(rf"^\s*(?:readonly\s+|required\s+)?property\s+\S+\s+{re.escape(prop)}\b", txt, re.M):
+        return True
+    base = re.search(r"^\s*([A-Z]\w*)\s*\{", txt, re.M)
+    return _type_has_prop(base.group(1), prop, type_files, seen) if base else False
+
+
+def _check_whichkey_sources(qml: dict[Path, str], shell_txt: str) -> list[str]:
+    wk = re.search(r"\bWhichKey\s*\{", shell_txt)
+    if not wk:
+        return []
+    wk_block = _brace_block(shell_txt, wk.end())
+    req_props = sorted(set(re.findall(r"\bactiveSource\.(\w+)\b", wk_block)))
+    if not req_props:
+        return []
+    source_ids: set[str] = set()
+    if ps := re.search(r"\bpanelSources\s*:\s*\(\{([^}]*)\}\)", wk_block, re.S):
+        source_ids.update(re.findall(r"\b\w+\s*:\s*(\w+)", ps.group(1)))
+    source_ids.update(m.group(1) for m in re.finditer(r"\b(\w+)\.active\s*\?\s*\1\b", wk_block))
+    id_to_type = {ident: typ for typ, ident in re.findall(r"\b([A-Z]\w*)\s*\{[^{}]*\bid\s*:\s*(\w+)\b", shell_txt)}
+    type_files = {p.stem: txt for p, txt in qml.items()}
+    problems: list[str] = []
+    for src_id in sorted(source_ids):
+        typ = id_to_type.get(src_id, "")
+        for prop in req_props:
+            if typ and not _type_has_prop(typ, prop, type_files, set()):
+                problems.append(
+                    f"shell.qml: WhichKey source '{src_id}' ({typ}.qml) lacks property '{prop}' "
+                    f"read by activeSource.{prop}"
+                )
+    return problems
+
+
 def check_lint(repo: Path) -> list[str]:
     qs = repo / "home/.config/quickshell"
     qml, js = load_qs(qs)
@@ -222,11 +259,27 @@ def check_lint(repo: Path) -> list[str]:
     if shell_txt and not re.search(r"^\s*settings\.watchFiles\s*:\s*false\b", shell_txt, re.M):
         problems.append("shell.qml: must set settings.watchFiles: false (in-process hot-reload destroys active WlSessionLock)")
     problems.extend(_check_surface_perf_guards(repo, qs, qml))
+    problems.extend(_check_whichkey_sources(qml, shell_txt))
     qmllint = find_qmllint()
     if not qmllint:
         _require_tool(problems, "qmllint")
         return problems
     return problems + _run_qmllint(qs, qmllint)
+
+
+def check_hygiene_files(repo: Path, rel_paths: list[str]) -> list[str]:
+    qs = repo / "home/.config/quickshell"
+    problems: list[str] = []
+    for rel in rel_paths:
+        path = (repo / rel).resolve()
+        if not path.is_file() or not path.is_relative_to(qs):
+            continue
+        txt = strip_comments(path.read_text(encoding="utf-8"))
+        problems.extend(_check_file_hygiene(path, path.relative_to(qs).as_posix(), txt))
+    if any(Path(r).name in {"shell.qml", "Drawer.qml", "OverlayPanel.qml"} for r in rel_paths):
+        qml, _ = load_qs(qs)
+        problems.extend(_check_whichkey_sources(qml, qml.get(qs / "shell.qml", "")))
+    return problems
 
 
 # --- seam (Hyprland <-> Quickshell control plane) ----------------------------
@@ -351,8 +404,13 @@ CHECKS = {"lint": check_lint, "seam": check_seam}
 
 
 def main() -> int:
+    if len(sys.argv) >= 3 and sys.argv[1] == "hygiene":
+        problems = check_hygiene_files(Path(sys.argv[2]).resolve(), sys.argv[3:])
+        if problems:
+            sys.exit("\n".join(sorted(set(problems))))
+        return 0
     if len(sys.argv) != 3 or sys.argv[1] not in CHECKS:
-        sys.exit("usage: qml_check.py <lint|seam> REPO")
+        sys.exit("usage: qml_check.py <lint|seam|hygiene> REPO [FILES...]")
     if problems := CHECKS[sys.argv[1]](Path(sys.argv[2]).resolve()):
         sys.exit("\n".join(sorted(set(problems))))
     return 0
