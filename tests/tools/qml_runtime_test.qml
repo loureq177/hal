@@ -3,6 +3,7 @@ import Quickshell.Io
 import QtQuick
 import QtTest
 import "widgets"
+import "views/actionmenu"
 import "views/launcher"
 
 // Headless QML runtime harness executed under QT_QPA_PLATFORM=offscreen by tests/qml_runtime.bats.
@@ -27,7 +28,7 @@ ShellRoot {
 		id: behaviorWindow
 		visible: true
 		width: 480
-		height: 520
+		height: 600
 
 		TestCase {
 			id: uiEvents
@@ -137,6 +138,30 @@ ShellRoot {
 			actions: [{ identifier: "copy", text: "Copy" }]
 			time: 1700000000000
 			urgency: 1
+		}
+
+		// Regression guard (HAL-358): long connected SSID + Disconnect/QR/trash must elide inside row width.
+		DeviceList {
+			id: sampleDeviceList
+			x: 0
+			y: 440
+			width: Theme.drawerWidth - Theme.paddingCard * 2
+			height: 120
+			title: "Wi-Fi"
+			radioOn: true
+			extraAction: ({ icon: "qr-code", key: Qt.Key_S, canShow: item => item.share === true, run: () => {} })
+			items: [
+				{
+					key: "long", name: "Orange_Swiatlowod_C0C0_Extra_Long_SSID",
+					icon: "wifi", iconBase: "wifi", connected: true, saved: true,
+					detail: "Saved", level: "69%", dim: false, share: true, secured: true, battery: -1
+				},
+				{
+					key: "short", name: "Home",
+					icon: "wifi", iconBase: "wifi", connected: false, saved: false,
+					detail: "", level: "", dim: false, share: false, secured: true, battery: -1
+				}
+			]
 		}
 	}
 
@@ -398,6 +423,29 @@ ShellRoot {
 			sampleSelectList.model = ["one", "two", "three"];
 			sampleSelectList.forceLayout();
 
+			// 6. Regression check (HAL-358): DeviceList long connected row elides SSID so trailing icons never overflow.
+			function findItems(node, pred, out) {
+				if (!node)
+					return;
+				if (pred(node))
+					out.push(node);
+				for (var i = 0; i < (node.children?.length ?? 0); i++)
+					findItems(node.children[i], pred, out);
+			}
+			var devViews = [];
+			findItems(sampleDeviceList, n => n.rowWidth !== undefined, devViews);
+			if (devViews[0])
+				devViews[0].forceLayout();
+			var texts = [];
+			findItems(sampleDeviceList, n => typeof n.text === "string" && n.truncated !== undefined, texts);
+			var longText = texts.find(t => t.text === "Orange_Swiatlowod_C0C0_Extra_Long_SSID");
+			var shortText = texts.find(t => t.text === "Home");
+			var leafItems = [];
+			findItems(sampleDeviceList, n => n.visible && (n.children?.length ?? 0) === 0 && n.width > 0, leafItems);
+			var devRowFits = leafItems.length > 0 && leafItems.every(n => n.mapToItem(sampleDeviceList, n.width, 0).x <= sampleDeviceList.width + 1);
+			var devLongTruncated = !!(longText && longText.truncated);
+			var devShortNotTruncated = !!(shortText && !shortText.truncated && shortText.width > 0);
+
 			return JSON.stringify({
 				sliderHits: sliderHits,
 				sliderStoleScroll: sliderStoleScroll,
@@ -407,6 +455,9 @@ ShellRoot {
 				idxDown: idxDown,
 				idxK: idxK,
 				activatedIndex: activatedIdx,
+				devRowFits: devRowFits,
+				devLongTruncated: devLongTruncated,
+				devShortNotTruncated: devShortNotTruncated,
 			});
 		}
 

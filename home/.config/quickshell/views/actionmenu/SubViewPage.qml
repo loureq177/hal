@@ -81,25 +81,27 @@ FocusScope {
 			}
 
 			ColumnLayout {
+				Layout.fillWidth: true
+				Layout.minimumWidth: 0
 				spacing: 0
 
 				StyledText {
+					Layout.fillWidth: true
 					text: page.title
 					font.pixelSize: Theme.fontSizeLarge
 					font.bold: true
+					elide: Text.ElideRight
 				}
 
 				StyledText {
 					visible: page.subtitle !== ""
+					Layout.fillWidth: true
 					text: page.subtitle
 					tabular: true
 					font.pixelSize: Theme.fontSizeTiny
 					color: page.isScanning ? Theme.accentBlue : Theme.textDim
+					elide: Text.ElideRight
 				}
-			}
-
-			Item {
-				Layout.fillWidth: true
 			}
 
 			HotkeyHint {

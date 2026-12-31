@@ -229,6 +229,7 @@ assert d["sliderHits"] == 1 and d["sliderStoleScroll"] is False, d
 assert d["rowInnerHits"] == 1 and d["rowHitWheelScroll"] is True, d
 assert d["pickedKey"] == "b", d
 assert d["idxDown"] == 1 and d["idxK"] == 0 and d["activatedIndex"] == 1, d
+assert d["devRowFits"] is True and d["devLongTruncated"] is True and d["devShortNotTruncated"] is True, d
 EOF
     local scrolled=""
     for _ in $(seq 1 20); do

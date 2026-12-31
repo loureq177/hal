@@ -505,12 +505,11 @@ SubViewPage {
 						color: root.extraRow === 0 ? Theme.textStrong : Theme.textMain
 					}
 
-					Item {
-						Layout.fillWidth: true
-					}
-
 					StyledText {
 						readonly property var servers: root.netStatus?.dns?.servers ?? []
+						Layout.fillWidth: true
+						Layout.minimumWidth: 0
+						horizontalAlignment: Text.AlignRight
 						text: !System.online ? "Offline" : servers.length > 0 ? servers.slice(0, 2).join(" · ") : "Auto"
 						tabular: true
 						font.pixelSize: Theme.fontSizeTiny
@@ -593,6 +592,7 @@ SubViewPage {
 
 				ColumnLayout {
 					Layout.fillWidth: true
+					Layout.minimumWidth: 0
 					spacing: 0
 
 					StyledText {
@@ -688,6 +688,7 @@ SubViewPage {
 
 					ColumnLayout {
 						Layout.fillWidth: true
+						Layout.minimumWidth: 0
 						spacing: 0
 
 						StyledText {
@@ -699,10 +700,12 @@ SubViewPage {
 						}
 
 						StyledText {
+							Layout.fillWidth: true
 							text: vpnRow.busy ? (vpnRow.modelData.active ? "Disconnecting…" : "Connecting…")
 								: vpnRow.modelData.type + (vpnRow.modelData.source === "external" ? " · active" : vpnRow.modelData.active ? " · connected" : "")
 							font.pixelSize: Theme.fontSizeTiny
 							color: vpnRow.busy ? Theme.warning : (vpnRow.modelData.active ? Theme.accentGreen : Theme.textDim)
+							elide: Text.ElideRight
 						}
 					}
 
