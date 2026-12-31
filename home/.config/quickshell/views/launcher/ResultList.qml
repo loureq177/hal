@@ -461,15 +461,19 @@ SelectList {
 			ColumnLayout {
 				visible: list.stackedDesc
 				Layout.fillWidth: true
+				Layout.minimumWidth: 0
 				Layout.alignment: Qt.AlignVCenter
 				spacing: 2
 
 				RowLayout {
 					Layout.fillWidth: true
+					Layout.minimumWidth: 0
 					spacing: 8
 
 					StyledText {
-						Layout.fillWidth: (row.modelData.subtitle ?? "") === ""
+						Layout.fillWidth: true
+						Layout.minimumWidth: 0
+						Layout.maximumWidth: (row.modelData.subtitle ?? "") === "" ? Infinity : Math.ceil(implicitWidth)
 						font.bold: row.isEditing || (row.modelData.accent ?? false)
 						color: row.isEditing ? Theme.textStrong : row.modelData.accent ? Theme.accentBlue : Theme.textMain
 						elide: Text.ElideRight

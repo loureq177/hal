@@ -262,15 +262,18 @@ FocusScope {
 
 					ColumnLayout {
 						Layout.fillWidth: true
+						Layout.minimumWidth: 0
 						spacing: 1
 
 						RowLayout {
 							Layout.fillWidth: true
+							Layout.minimumWidth: 0
 							spacing: 6
 
 							StyledText {
+								Layout.fillWidth: true
 								Layout.minimumWidth: 0
-								Layout.preferredWidth: implicitWidth
+								Layout.maximumWidth: Math.ceil(implicitWidth)
 								text: row.modelData.name
 								font.bold: row.connected
 								color: row.connected ? Theme.accentBlue : Theme.textMain
@@ -286,19 +289,26 @@ FocusScope {
 
 							Item {
 								Layout.fillWidth: true
+								Layout.minimumWidth: 0
 							}
 						}
 
 						RowLayout {
 							visible: status.text !== "" || battery.visible
+							Layout.fillWidth: true
+							Layout.minimumWidth: 0
 							spacing: 6
 
 							StyledText {
 								id: status
 								visible: text !== ""
+								Layout.fillWidth: true
+								Layout.minimumWidth: 0
+								Layout.maximumWidth: Math.ceil(implicitWidth)
 								text: row.busy ? root.pendingStatus : [row.connected ? "Connected" : row.modelData.detail, row.modelData.level ?? ""].filter(t => t !== "").join(" · ")
 								font.pixelSize: Theme.fontSizeTiny
 								color: row.busy ? Theme.warning : (row.connected ? Theme.accentBlue : Theme.textDim)
+								elide: Text.ElideRight
 							}
 
 							Row {
@@ -330,6 +340,11 @@ FocusScope {
 									font.pixelSize: Theme.fontSizeTiny
 									color: battery.tint
 								}
+							}
+
+							Item {
+								Layout.fillWidth: true
+								Layout.minimumWidth: 0
 							}
 						}
 					}
