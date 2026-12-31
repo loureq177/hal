@@ -21,13 +21,6 @@ Singleton {
 	property var holders: ({})
 	readonly property bool adjusting: Object.keys(holders).length > 0
 
-	onAdjustingChanged: {
-		if (System.sandbox)
-			return;
-		var dim = adjusting ? 0 : (Theme.ui?.opacity?.dim_special ?? 0.55);
-		Quickshell.execDetached(["hyprctl", "eval", "hl.config({ decoration = { dim_around = " + dim + " } })"]);
-	}
-
 	function _setKey(map: var, key: string, active: bool): var {
 		var next = Object.assign({}, map);
 		if (active)

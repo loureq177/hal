@@ -187,7 +187,7 @@ def _run_qmllint(qs: Path, qmllint: str) -> list[str]:
 
 def _check_surface_perf_guards(repo: Path, qs: Path, qml: dict[Path, str]) -> list[str]:
     problems: list[str] = []
-    blurred_ns = {"quickshell", "quickshell-panel", "quickshell-dim"}
+    blurred_ns = {"quickshell", "quickshell-panel"}
     for path, text in qml.items():
         rel = path.relative_to(qs).as_posix()
         ns_match = re.search(r'WlrLayershell\.namespace\s*:\s*"([^"]+)"', text)
@@ -209,8 +209,8 @@ def _check_surface_perf_guards(repo: Path, qs: Path, qml: dict[Path, str]) -> li
         look_txt = look.read_text(encoding="utf-8")
         if not re.search(r"\bxray\s*=\s*true\b", look_txt):
             problems.append("look.lua: blur must keep xray = true (non-xray halves FPS on cross-GPU outputs)")
-        if not re.search(r"quickshell-dim", look_txt) or not re.search(r"\bdim_around\s*=\s*true\b", look_txt):
-            problems.append("look.lua: missing dim_around = true layer rule for quickshell-dim")
+        if not re.search(r"quickshell-scrim", look_txt) or not re.search(r"\bdim_around\s*=\s*true\b", look_txt):
+            problems.append("look.lua: missing dim_around = true layer rule for quickshell-scrim")
     return problems
 
 

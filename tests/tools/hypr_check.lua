@@ -1448,14 +1448,17 @@ do
 	lmb_up.fn()
 	expect(not drag_down.enabled, "HAL-363: LMB release did not disable drag-scroll")
 
-	-- Regression test (HAL-379): panel-sized dimmed/overlay surfaces dismiss on outside clicks
-	-- without dismissing on clicks inside the panel or in the bar band, and layer rules keep blur+dim_around.
-	local dim_rule = lookup_by(state.layer_rules, "name", "blur-shell-dim")
-	expect(dim_rule ~= nil and dim_rule.blur == true and dim_rule.dim_around == true and dim_rule.no_anim == true,
-		"HAL-379: blur-shell-dim layer rule must enable blur, dim_around, and no_anim")
+	-- Regression test (HAL-379): smooth dim_around scrim animates via fade (no no_anim), panels sit at order=1,
+	-- and outside clicks dismiss open quickshell-panel layers without dismissing clicks inside the panel or bar.
+	local scrim_rule = lookup_by(state.layer_rules, "name", "dim-shell-scrim")
+	expect(scrim_rule ~= nil and scrim_rule.dim_around == true and scrim_rule.blur == false and not scrim_rule.no_anim,
+		"HAL-379: dim-shell-scrim must enable dim_around, disable blur, and keep fade animation (no no_anim)")
+	local panel_rule = lookup_by(state.layer_rules, "name", "blur-shell-panels")
+	expect(panel_rule ~= nil and panel_rule.blur == true and panel_rule.no_anim == true and panel_rule.order == 1,
+		"HAL-379: blur-shell-panels must keep blur, no_anim, and order=1 below bar")
 	local orig_layers = hl.get_layers
 	hl.get_layers = function()
-		return { { namespace = "quickshell-dim", mapped = true, x = 1368, y = 0, w = 552, h = 1080, monitor = mon } }
+		return { { namespace = "quickshell-panel", mapped = true, x = 1368, y = 0, w = 552, h = 1080, monitor = mon } }
 	end
 	local disp_before = #state.dispatches
 	cur_pos = { x = 1500, y = 300 } -- inside panel

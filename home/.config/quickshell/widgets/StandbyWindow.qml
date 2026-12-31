@@ -29,8 +29,8 @@ PanelWindow {
 			comeBack.restart();
 	}
 	visible: unmapWhenClosed ? open : (open || !away)
-	// Under the bar, so it stays what the pointer is on; over a fullscreen window the bar is gone.
-	WlrLayershell.layer: covered ? WlrLayer.Overlay : WlrLayer.Top
+	// Overlay with order=1 (look.lua): stays below Bar/OSD/Toasts (order=0) and above scrim (Top / order=2).
+	WlrLayershell.layer: WlrLayer.Overlay
 	color: "transparent"
 	exclusionMode: ExclusionMode.Ignore
 	exclusiveZone: 0

@@ -18,6 +18,31 @@ ShellRoot {
 		Bar {}
 	}
 
+	// 1x1 unblurred compositor dim_around scrim: Hyprland fades it smoothly via fadeLayersIn/Out
+	// below Overlay panels (order=1) and Bar (order=0), and lifts it while adjusting brightness.
+	PanelWindow {
+		id: scrimWindow
+
+		readonly property bool active: !Panels.locked && !Brightness.adjusting
+			&& Panels.active !== "" && Panels.active !== "look"
+
+		visible: active
+		screen: Panels.screen
+		onVisibleChanged: {
+			if (visible)
+				screen = Panels.screen;
+		}
+		WlrLayershell.layer: Hypr.fullscreenOn(Panels.screen) ? WlrLayer.Overlay : WlrLayer.Top
+		WlrLayershell.namespace: "quickshell-scrim"
+		WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+		color: "transparent"
+		exclusionMode: ExclusionMode.Ignore
+		exclusiveZone: 0
+		implicitWidth: 1
+		implicitHeight: 1
+		mask: Region {}
+	}
+
 	// The drawers under the bar (Actions, Notifications, Weather, Agents) in one right-edge window.
 	StandbyWindow {
 		id: drawerWindow
@@ -30,7 +55,7 @@ ShellRoot {
 		open: !Panels.locked && (shown || level > 0)
 		onBackdropPressed: Panels.close()
 		WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-		WlrLayershell.namespace: "quickshell-dim"
+		WlrLayershell.namespace: "quickshell-panel"
 		anchors { top: true; right: true; bottom: true; left: false }
 		surfaceWidth: Math.min(fullWidth, activeCardWidth + Theme.panelMargin + 40)
 		onShownChanged: {
