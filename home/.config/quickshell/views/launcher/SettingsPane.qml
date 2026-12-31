@@ -5,9 +5,10 @@ import QtQuick
 import QtQuick.Layouts
 
 // Fixed 2-column master-detail Settings: left category rail previews the selected category's
-// settings live on the right. ← / Ctrl+H always returns from column 2 to categories (even on
-// sliders/toggles), while Enter / → / Ctrl+L activates or lights up inline slider adjustment
-// (←/→, ↑/↓, Ctrl+H/J/K/L live step, or type exact value), Ctrl+R resets, and typing searches all.
+// settings live on the right. Opens in browse mode (bare H/J/K/L or arrows navigate; / searches
+// all settings; Esc leaves search back to browse). H / ← returns from column 2 to categories,
+// L / → / Enter activates or lights up inline slider adjustment (H/J/K/L, arrows, or exact digits),
+// and Ctrl+R resets.
 LauncherPane {
 	id: pane
 
@@ -122,43 +123,50 @@ LauncherPane {
 			return [];
 		var reset = current !== null && Settings.changed(current) && mode !== "arrange" && mode !== "bind" && !railFocused ? [["Ctrl+R", "Reset"]] : [];
 		if (mode === "arrange")
-			return [["Arrows", "Move screen"], ["Tab", "Next screen"], ["↵", "Apply"], ["Esc", "Cancel"]];
+			return [["HJKL", "Move screen"], ["Tab", "Next screen"], ["↵", "Apply"], ["Esc", "Cancel"]];
 		if (mode === "bind")
 			return [["A–Z", "Assign shortcut"], ["Esc", "Cancel"]];
-		if (mode === "choose")
-			return [["↑↓", "Select"], ["↵", "Pick"], ["Esc", "Back"]].concat(reset);
+		if (mode === "choose") {
+			if (searchMode)
+				return [["↑↓", "Select"], ["↵", "Pick"], ["Esc", "Browse"]].concat(reset);
+			return [["J / K", "Select"], ["↵ / L", "Pick"], ["/", "Filter"], ["H / Esc", "Back"]].concat(reset);
+		}
 		if (mode === "type") {
 			if (Settings.hasSlider(liveEditing))
-				return [["←→ / ↑↓", "Adjust"], ["↵ / Esc", "Done"]].concat(reset);
-			return (Settings.canStep(liveEditing) ? [["↑↓", "Step value"]] : []).concat([["↵", "Apply"], ["Esc", "Cancel"]], reset);
+				return [["HJKL", "Adjust"], ["↵ / Esc", "Done"]].concat(reset);
+			return (Settings.canStep(liveEditing) ? [["J / K", "Step value"]] : []).concat([["↵", "Apply"], ["Esc", "Cancel"]], reset);
+		}
+		if (searchMode) {
+			var searchVerb = current?.kind === "bool" ? "Toggle" : "Open";
+			var stepHint = current && Settings.canStep(current)
+				? (rowFocused ? [["←→", "Adjust"]] : [["↓", "Focus to adjust"]])
+				: [];
+			return [["↑↓", "Browse"], ["↵", searchVerb]].concat(stepHint, reset, [["Esc", "Browse"]]);
 		}
 		if (railFocused)
-			return [["→ / ↵", "Open section"], ["↑↓", "Browse"], ["Tab", "Switch column"]];
-		var out = showRail ? [["←", "Categories"]] : [];
+			return [["J / K", "Categories"], ["L / ↵", "Open section"], ["/", "Search"]];
+		var out = showRail ? [["H", "Categories"]] : [];
 		if (showMonitorTabs)
 			out = out.concat([["Tab", "Next display"]]);
 		if (!current)
-			return currentRow ? out.concat([["↵", "Open"]]) : out;
+			return (currentRow ? out.concat([["↵", "Open"]]) : out).concat([["/", "Search"]]);
 		if (current.kind === "shortcut")
-			return out.concat(current.readOnly ? [] : [["↵", "Rebind"]], current.stepCustom ? [["Ctrl+E", "Switch app"]] : [], current.remove ? [["Del×2", "Remove"]] : []);
+			return out.concat(current.readOnly ? [] : [["↵", "Rebind"]], current.stepCustom ? [["Ctrl+E", "Switch app"]] : [], current.remove ? [["Del×2", "Remove"]] : [], [["/", "Search"]]);
 		var verb = current.kind === "bool" ? "Toggle"
 			: Settings.hasSlider(current) ? "Adjust"
 			: current.kind === "arrange" ? "Arrange"
 			: Settings.canStep(current) ? (current.kind === "enum" ? "List" : "Edit")
 			: "Edit";
-		var stepHint = !showRail && Settings.canStep(current)
-			? (rowFocused ? [["←→", "Adjust"]] : [["↓", "Focus to adjust"]])
-			: [];
-		return out.concat([["↵", verb]], stepHint, reset);
+		return out.concat([["J / K", "Navigate"], ["L / ↵", verb]], reset, [["/", "Search"]]);
 	}
 
 	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : mode === "bind" ? "keyboard" : "pencil"
 	grid: mode === "arrange" ? true
 		: mode === "bind" || mode === "type" ? false
-		: q === "" ? true
+		: !searchMode && q === "" ? true
 		: mode === "browse" && rowFocused && Settings.canStep(current)
-	editable: mode !== "arrange" && mode !== "bind"
-	searchable: mode === "browse"
+	searchable: mode === "browse" || mode === "choose"
+	editable: mode === "type" || (searchable && searchMode)
 	placeholder: mode === "arrange" ? "Arrange the screens"
 		: mode === "bind" ? "Press A–Z for " + (editing?.label ?? "shortcut")
 		: mode === "choose" ? "Filter " + (editing?.label ?? "").toLowerCase() + (editing?.customHint ? ", " + editing.customHint : "") + "…"
@@ -169,7 +177,7 @@ LauncherPane {
 		: mode === "arrange" ? 380
 		: Math.min(Theme.listHeight, list.preferredHeight + layout.footerHeight)
 	error: Settings.lastError
-	canGoBack: mode !== "browse" || q !== "" || layout.focusPane === "list" || Panels.returnTo !== null
+	canGoBack: mode !== "browse" || searchMode || q !== "" || layout.focusPane === "list" || Panels.returnTo !== null
 
 	function score(e: var): int {
 		return Search.settingScore(e, filterQuery, true);
@@ -178,6 +186,7 @@ LauncherPane {
 	function selectSection(key: string): void {
 		var wasSub = mode !== "browse";
 		rowFocused = false;
+		searchMode = false;
 		removal.reset();
 		Settings.clearError();
 		mode = "browse";
@@ -290,6 +299,8 @@ LauncherPane {
 			leave();
 			return;
 		}
+		if (mode === "browse")
+			leaveEmptySearch();
 		if (railFocused) {
 			layout.focusList();
 			return;
@@ -298,10 +309,12 @@ LauncherPane {
 	}
 
 	function back(): bool {
-		if (mode !== "browse") {
+		if (mode === "choose" && searchMode) {
+			exitSearch();
+		} else if (mode !== "browse") {
 			leave();
-		} else if (q !== "") {
-			pane.queryRequested("");
+		} else if (exitSearch()) {
+			return true;
 		} else if (Panels.returnTo && section === returnSection) {
 			returnSection = "";
 			return Panels.goBack();
@@ -317,11 +330,12 @@ LauncherPane {
 	}
 
 	function home(): bool {
-		if (mode === "browse" && q === "" && layout.focusPane === "rail")
+		if (mode === "browse" && !searchMode && q === "" && layout.focusPane === "rail")
 			return false;
 		mode = "browse";
 		editing = null;
 		browseQuery = "";
+		searchMode = false;
 		layout.focusRail();
 		if (query !== "")
 			pane.queryRequested("");
@@ -392,6 +406,7 @@ LauncherPane {
 		editing = null;
 		browseQuery = "";
 		returnSection = "";
+		searchMode = false;
 		Settings.clearError();
 		Settings.refresh();
 		Brightness.read();
@@ -406,8 +421,12 @@ LauncherPane {
 				section = firstSection;
 				layout.reset();
 			}
-			if (params?.query)
+			if (params?.query) {
+				searchMode = true;
 				pane.queryRequested(String(params.query));
+			} else if (query !== "") {
+				searchMode = true;
+			}
 		}
 	}
 
@@ -415,6 +434,7 @@ LauncherPane {
 		active = false;
 		rowFocused = false;
 		sliderTyped = false;
+		searchMode = false;
 		mode = "browse";
 		editing = null;
 		browseQuery = "";
@@ -423,7 +443,7 @@ LauncherPane {
 	}
 
 	function captureKey(event): bool {
-		if (mode === "browse" && showMonitorTabs
+		if (mode === "browse" && !searchMode && showMonitorTabs
 			&& !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
 			if (event.key === Qt.Key_BracketLeft) {
 				if (!event.isAutoRepeat)
@@ -444,6 +464,7 @@ LauncherPane {
 			if (Settings.canStep(liveEditing)) {
 				if (event.key === Qt.Key_Up || (ctrl && (event.key === Qt.Key_K || event.key === Qt.Key_L))
 					|| (!ctrl && (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal))
+					|| (plain && (event.key === Qt.Key_K || event.key === Qt.Key_L))
 					|| (plain && !sliderTyped && event.key === Qt.Key_Right)) {
 					stepEditing(1);
 					return true;
@@ -451,6 +472,7 @@ LauncherPane {
 				var allowMinusStep = liveEditing.kind === "enum" || liveEditing.min === null || liveEditing.min >= 0;
 				if (event.key === Qt.Key_Down || (ctrl && (event.key === Qt.Key_J || event.key === Qt.Key_H))
 					|| (!ctrl && allowMinusStep && event.key === Qt.Key_Minus)
+					|| (plain && (event.key === Qt.Key_J || event.key === Qt.Key_H))
 					|| (plain && !sliderTyped && event.key === Qt.Key_Left)) {
 					stepEditing(-1);
 					return true;
@@ -491,6 +513,7 @@ LauncherPane {
 		browseIndex = list.currentIndex;
 		editing = e;
 		sliderTyped = false;
+		searchMode = false;
 		if (nextMode === "arrange")
 			arrangement.load();
 		mode = nextMode;
@@ -554,6 +577,7 @@ LauncherPane {
 		mode = "browse";
 		editing = null;
 		browseQuery = "";
+		searchMode = restoreQuery !== "";
 		if (query !== restoreQuery)
 			pane.queryRequested(restoreQuery);
 		Qt.callLater(() => list.currentIndex = list.count > 0 ? Math.max(0, Math.min(index, list.count - 1)) : 0);
@@ -726,6 +750,7 @@ LauncherPane {
 			onEditDismissed: pane.leave()
 			onCurrentIndexChanged: removal.reset()
 			onPointerPicked: {
+				pane.leaveEmptySearch();
 				if (pane.mode === "browse" && pane.railFocused)
 					layout.focusList();
 			}

@@ -3,7 +3,7 @@ import "../../Search.js" as Search
 import QtQuick
 
 // Fixed 2-column cheatsheet of Hyprland binds and shell keys (SUPER + /):
-// left category rail previews each group's chords live on the right; typing searches all.
+// left category rail previews each group's chords live on the right; bare H/J/K/L browse, / searches all.
 LauncherPane {
 	id: pane
 
@@ -14,8 +14,10 @@ LauncherPane {
 
 	icon: "keyboard"
 	placeholder: "Search shortcuts…"
-	grid: showRail
-	canGoBack: q !== "" || layout.focusPane === "list" || Panels.returnTo !== null
+	searchable: true
+	editable: searchMode
+	grid: showRail && !searchMode
+	canGoBack: searchMode || q !== "" || layout.focusPane === "list" || Panels.returnTo !== null
 	preferredHeight: showRail ? Theme.listHeight : Math.min(Theme.listHeight, list.preferredHeight + layout.footerHeight)
 
 	readonly property var categoryIcons: ({
@@ -90,6 +92,7 @@ LauncherPane {
 	function stepColumn(delta: int, repeat: bool): void { layout.stepColumn(delta, repeat); }
 	function tab(delta: int, repeat: bool): void { layout.tab(delta, repeat); }
 	function activate(): void {
+		leaveEmptySearch();
 		if (layout.railFocused)
 			layout.focusList();
 		else
@@ -97,16 +100,15 @@ LauncherPane {
 	}
 
 	function back(): bool {
-		if (q !== "") {
-			pane.queryRequested("");
+		if (exitSearch())
 			return true;
-		}
 		return layout.backToRail() || Panels.goBack();
 	}
 
 	function home(): bool {
-		if (q === "" && layout.focusPane === "rail")
+		if (!searchMode && q === "" && layout.focusPane === "rail")
 			return false;
+		searchMode = false;
 		layout.focusRail();
 		if (query !== "")
 			pane.queryRequested("");
@@ -114,8 +116,13 @@ LauncherPane {
 	}
 
 	function opened(params): void {
+		syncSearchMode(params);
 		section = railItems[0]?.key ?? "";
 		layout.reset();
+	}
+
+	function closed(): void {
+		searchMode = false;
 	}
 
 	onActiveCategoryChanged: list.rewind()
@@ -133,6 +140,7 @@ LauncherPane {
 			: list.count + (list.count === 1 ? " match" : " matches")
 		onPicked: key => {
 			pane.section = key;
+			pane.searchMode = false;
 			layout.focusRail();
 		}
 
@@ -141,6 +149,7 @@ LauncherPane {
 			anchors.fill: parent
 			focused: !layout.railFocused
 			onPointerPicked: {
+				pane.leaveEmptySearch();
 				if (layout.railFocused)
 					layout.focusList();
 			}

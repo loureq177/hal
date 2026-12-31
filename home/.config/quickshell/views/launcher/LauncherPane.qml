@@ -12,6 +12,7 @@ Item {
 	property bool canGoBack: false
 	property bool editable: true
 	property bool searchable: editable
+	property bool searchMode: false
 	property bool rowFocused: false
 	property string error: ""
 	property bool grid: false
@@ -44,11 +45,31 @@ Item {
 		return false;
 	}
 
-	function home(): bool {
-		if (query === "")
+	function enterSearch(): void {
+		if (searchable)
+			searchMode = true;
+	}
+
+	function syncSearchMode(params): void {
+		searchMode = query !== "" || !!params?.query;
+	}
+
+	function leaveEmptySearch(): void {
+		if (searchMode && query.trim() === "")
+			searchMode = false;
+	}
+
+	function exitSearch(): bool {
+		if (!searchMode && query === "")
 			return false;
-		queryRequested("");
+		searchMode = false;
+		if (query !== "")
+			queryRequested("");
 		return true;
+	}
+
+	function home(): bool {
+		return exitSearch();
 	}
 
 	function resetValue(): void {

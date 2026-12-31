@@ -173,6 +173,24 @@ ShellRoot {
 			width: 820
 			height: 460
 		}
+		KeysPane {
+			id: sampleKeysPane
+			visible: false
+			width: 820
+			height: 460
+		}
+		ClipboardPane {
+			id: sampleClipboardPane
+			visible: false
+			width: 820
+			height: 460
+		}
+		AppsPane {
+			id: sampleAppsPane
+			visible: false
+			width: 820
+			height: 460
+		}
 	}
 
 	IpcHandler {
@@ -449,7 +467,51 @@ ShellRoot {
 			Settings.allMonitors = [Settings.allMonitors[0]];
 			var singleTabsHidden = !sampleSettingsPane.showMonitorTabs
 				&& !Settings.displayEntries.some(e => e.id === "display:eDP-1:enabled");
+			// Regression check (HAL-365): browse-first (/ to search, bare HJKL) on Settings/Keys/Clipboard; Apps stays type-to-search.
+			sampleSettingsPane.visible = true;
+			sampleSettingsPane.query = "";
+			sampleSettingsPane.opened({});
+			var settingsBrowseInit = !sampleSettingsPane.editable && sampleSettingsPane.searchable && sampleSettingsPane.grid
+				&& sampleSettingsPane.hints.some(h => h[0] === "/" && h[1] === "Search");
+			sampleSettingsPane.enterSearch();
+			var settingsSearchOn = sampleSettingsPane.searchMode && sampleSettingsPane.editable && !sampleSettingsPane.grid
+				&& sampleSettingsPane.hints.some(h => h[0] === "Esc" && h[1] === "Browse");
+			var settingsEscExitsSearch = sampleSettingsPane.back() && !sampleSettingsPane.searchMode && !sampleSettingsPane.editable;
+			var settingsSecondEscCloses = !sampleSettingsPane.back();
+			var sliderStepCaptured = false;
+			if (scaleEntry) {
+				sampleSettingsPane.enter(scaleEntry);
+				sliderStepCaptured = sampleSettingsPane.captureKey({ key: Qt.Key_L, modifiers: 0, text: "l", isAutoRepeat: false })
+					&& sampleSettingsPane.hints.some(h => h[0] === "HJKL");
+				sampleSettingsPane.leave();
+			}
 			sampleSettingsPane.visible = false;
+
+			sampleKeysPane.visible = true;
+			sampleKeysPane.query = "";
+			sampleKeysPane.opened({});
+			var keysBrowseInit = !sampleKeysPane.editable && sampleKeysPane.searchable;
+			sampleKeysPane.enterSearch();
+			var keysSearchToggle = sampleKeysPane.editable && sampleKeysPane.back() && !sampleKeysPane.editable && !sampleKeysPane.back();
+			sampleKeysPane.visible = false;
+
+			sampleClipboardPane.visible = true;
+			sampleClipboardPane.loaded = true;
+			sampleClipboardPane.entries = [{ id: "1", preview: "hello world" }];
+			sampleClipboardPane.searchMode = false;
+			sampleClipboardPane.expanded = false;
+			var clipBrowseInit = !sampleClipboardPane.editable && sampleClipboardPane.searchable && sampleClipboardPane.grid;
+			sampleClipboardPane.stepColumn(1, false);
+			var clipExpandToggle = sampleClipboardPane.expanded && !sampleClipboardPane.searchable;
+			sampleClipboardPane.stepColumn(-1, false);
+			var clipCollapseOk = !sampleClipboardPane.expanded && sampleClipboardPane.searchable;
+			sampleClipboardPane.enterSearch();
+			var clipSearchToggle = sampleClipboardPane.editable && !sampleClipboardPane.grid && sampleClipboardPane.back() && !sampleClipboardPane.editable;
+			sampleClipboardPane.entries = [];
+			sampleClipboardPane.visible = false;
+
+			var appsTypeToSearch = sampleAppsPane.editable && sampleAppsPane.searchable;
+
 			Settings.allMonitors = origMons;
 			return JSON.stringify({
 				ok: true,
@@ -466,6 +528,9 @@ ShellRoot {
 				sliderInlineOk: sliderInlineOk,
 				cycledToDp1: cycledToDp1,
 				singleTabsHidden: singleTabsHidden,
+				browseNavOk: settingsBrowseInit && settingsSearchOn && settingsEscExitsSearch && settingsSecondEscCloses
+					&& sliderStepCaptured && keysBrowseInit && keysSearchToggle
+					&& clipBrowseInit && clipExpandToggle && clipCollapseOk && clipSearchToggle && appsTypeToSearch,
 			});
 		}
 	}

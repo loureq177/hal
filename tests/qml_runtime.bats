@@ -263,6 +263,7 @@ assert d["quickRowCount"] > 0 and d["quickRowHintsOk"] is True, d
 assert d["prunedOk"] is True, d
 assert d["multiTabsVisible"] is True and d["cycledToDp1"] is True and d["singleTabsHidden"] is True, d
 assert d["sliderInlineOk"] is True, d
+assert d["browseNavOk"] is True, d
 EOF
 
     # 4. Run real apply-ui theme switch and verify Theme.qml updates live without warnings.
