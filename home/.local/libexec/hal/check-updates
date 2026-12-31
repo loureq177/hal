@@ -31,8 +31,8 @@ if (( official_count > 0 || pacnew_count > 0 )); then
         body="New versions (.pacnew) wait to be merged"
     fi
     # Waits for the answer: the card or its button starts the upgrade.
-    action=$(notify-send --app-name "System update" -i archlinux \
-        -A "default=Update system" -A "update=Update system" \
+    action=$(notify-send --app-name "Update" -i archlinux \
+        -A "default=Update" -A "update=Update" \
         "$summary" "$body" 2>/dev/null || true)
     if [[ "$action" == default || "$action" == update ]]; then
         # The window stays on the shell after it, as if typed there.

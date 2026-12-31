@@ -1,4 +1,4 @@
--- Special workspaces, one app each, started when opened empty; `key` toggles it
+-- Quick Apps (special workspaces), one app each, started when opened empty; `key` toggles it
 -- with SUPER + SHIFT. Chosen with apply-apps (apps/apps.lua via hyprland/util.lua).
 
 local util = require("hyprland.util")

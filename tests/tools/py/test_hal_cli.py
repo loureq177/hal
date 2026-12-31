@@ -196,6 +196,8 @@ class TestHal(unittest.TestCase):
             (["help", "record"], "Usage: hal mode"),
             (["help", "audio"], "Aliases: a"),
             (["help", "update"], "Usage: hal update"),
+            (["help", "cleanup"], "Usage: hal cleanup"),
+            (["help", "clean"], "Usage: hal cleanup"),
             (["help", "screenshot"], "libexec/hal/screenshot"),
             (["help", "help"], "Common:"),
         ):
@@ -210,7 +212,7 @@ class TestHal(unittest.TestCase):
         rc, listed, _ = self._run_cli(["_complete", "commands"])
         self.assertEqual(rc, 0)
         cmd_names = {ln.split(":", 1)[0] for ln in listed.splitlines() if ln.strip()}
-        self.assertTrue({"window", "workspace", "panel", "mode", "audio", "mcp", "update", "clean", "lock", "help"} <= cmd_names)
+        self.assertTrue({"window", "workspace", "panel", "mode", "audio", "mcp", "update", "cleanup", "lock", "help"} <= cmd_names)
         for name in cmd_names:
             self.assertIn(f"    '{name}:", comp_out)
 

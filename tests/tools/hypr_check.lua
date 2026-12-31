@@ -464,7 +464,7 @@ end
 
 if mode == "--bench" then
 	local budget_ms = tonumber(arg[3]) or 20
-	local specials_mod = require("hyprland.specials")
+	local quickapps_mod = require("hyprland.quickapps")
 	local res = { top = 30, right = 0, bottom = 0, left = 0 }
 	local edp = mk_mon({ reserved = res, focused = true })
 	local ext = mk_mon({ id = 1, name = "DP-1", x = 1920, width = 2560, height = 1440, reserved = res, focused = false })
@@ -485,7 +485,7 @@ if mode == "--bench" then
 	eng.send_nth(2)
 	eng.throw("right")
 	eng.compact()
-	specials_mod.toggle("messages")
+	quickapps_mod.toggle("messages")
 	local nav_ms = (os.clock() - t_nav) * 1000
 	local total_ms = load_ms + nav_ms
 	expect(total_ms < budget_ms, string.format("latency budget exceeded: load=%.2fms nav=%.2fms total=%.2fms >= %.2fms", load_ms, nav_ms, total_ms, budget_ms))
@@ -1147,23 +1147,23 @@ end
 
 -- Toggling a special workspace whose app window was moved onto a regular workspace focuses it.
 do
-	local specials_mod = require("hyprland.specials")
+	local quickapps_mod = require("hyprland.quickapps")
 	local regular_ws = mk_ws(2, nil)
 	local moved_win = mk_win("0xdead", regular_ws, { class = "com.example.AppA", title = "AppA" })
 	local recorded = {}
 
-	with_fields(specials_mod.list, { ai = { id = "ai", key = "A", desc = "AI", exe = "app-a", class = "com\\.example\\.AppA" } }, function()
+	with_fields(quickapps_mod.list, { ai = { id = "ai", key = "A", desc = "AI", exe = "app-a", class = "com\\.example\\.AppA" } }, function()
 		with_hl({
 			get_windows = function(opts) return (type(opts) == "table" and opts.workspace == "special:ai") and {} or { moved_win } end,
 			get_active_special_workspace = function() return { name = "special:music", special = true } end,
 			get_layers = function() return {} end,
 			dispatch = function(cmd) table.insert(recorded, cmd) end,
-		}, function() specials_mod.toggle("ai") end)
+		}, function() quickapps_mod.toggle("ai") end)
 	end)
 
 	expect(#recorded == 2 and recorded[1].kind == "workspace.toggle_special" and recorded[1].args[1] == "music"
 		and recorded[2].kind == "focus" and recorded[2].args[1].window == moved_win,
-		"specials.toggle did not hide open special and focus moved regular window")
+		"quickapps.toggle did not hide open special and focus moved regular window")
 end
 
 -- Regression tests (HAL-173, HAL-212): cross-monitor quick-app animation behavior.
@@ -1171,7 +1171,7 @@ end
 -- already-visible special moving to another monitor keeps `windowsMove` animated; rapid toggles
 -- across monitors never leave `no_anim` stuck or prematurely unset a newer suppression.
 do
-	local specials_mod = require("hyprland.specials")
+	local quickapps_mod = require("hyprland.quickapps")
 	local mon_a = mk_mon({ id = 0, name = "DP-4" })
 	local mon_b = mk_mon({ id = 1, name = "DP-5" })
 	local mon_c = mk_mon({ id = 2, name = "eDP-1" })
@@ -1201,7 +1201,7 @@ do
 		-- (a) HAL-173: Hidden special on DP-4 opening on DP-5 suppresses window move anim, then unsets it.
 		mon_a.active_special_workspace, mon_b.active_special_workspace, mon_c.active_special_workspace = nil, nil, nil
 		cal_win.monitor, active_ws, active_special, recorded, timers = mon_a, ws_b, nil, {}, {}
-		specials_mod.toggle("calendar")
+		quickapps_mod.toggle("calendar")
 		expect(#recorded == 2 and recorded[1].kind == "window.set_prop" and recorded[1].args[1].prop == "no_anim"
 			and recorded[1].args[1].value == "1" and recorded[2].kind == "workspace.toggle_special" and recorded[2].args[1] == "calendar",
 			"HAL-173: hidden special cross-monitor open did not set no_anim=1 before toggle_special")
@@ -1212,14 +1212,14 @@ do
 		-- (b) HAL-212: Already-visible special on DP-4 moving to DP-5 must NOT set no_anim=1.
 		mon_a.active_special_workspace, mon_b.active_special_workspace = cal_ws, nil
 		cal_win.monitor, active_ws, active_special, recorded, timers = mon_a, ws_b, nil, {}, {}
-		specials_mod.toggle("calendar")
+		quickapps_mod.toggle("calendar")
 		expect(#recorded == 1 and recorded[1].kind == "workspace.toggle_special" and recorded[1].args[1] == "calendar",
 			"HAL-212: already-visible special moving to another monitor unexpectedly suppressed window animation")
 		expect(#timers == 0, "HAL-212: already-visible special move should not schedule no_anim timer")
 
 		-- (b2) HAL-212: Same when another special (tasks) is currently showing on target monitor DP-5.
 		mon_a.active_special_workspace, mon_b.active_special_workspace, active_special, recorded, timers = cal_ws, tasks_ws, tasks_ws, {}, {}
-		specials_mod.toggle("calendar")
+		quickapps_mod.toggle("calendar")
 		expect(#recorded == 1 and recorded[1].kind == "workspace.toggle_special",
 			"HAL-212: already-visible special replacing another special on target monitor suppressed animation")
 
@@ -1227,16 +1227,16 @@ do
 		--     and moving the now-visible special immediately clears any pending suppression.
 		mon_a.active_special_workspace, mon_b.active_special_workspace, mon_c.active_special_workspace = nil, nil, nil
 		active_special, recorded, timers, cal_win.monitor, active_ws = nil, {}, {}, mon_a, ws_b
-		specials_mod.toggle("calendar") -- hidden A -> B (gen 1, timer 1)
+		quickapps_mod.toggle("calendar") -- hidden A -> B (gen 1, timer 1)
 		local t1 = timers[#timers]
 		cal_win.monitor, active_ws = mon_b, ws_c
-		specials_mod.toggle("calendar") -- hidden B -> C before t1 fires (gen 2, timer 2)
+		quickapps_mod.toggle("calendar") -- hidden B -> C before t1 fires (gen 2, timer 2)
 		local t2 = timers[#timers]
 		t1.fn()
 		expect(no_anim_state["0xca1"] == "1", "HAL-212: stale timer from earlier cross-monitor open prematurely cleared no_anim")
 		-- Now calendar is visible on C; user moves it to B before t2 fires.
 		mon_c.active_special_workspace, cal_win.monitor, active_ws, recorded = cal_ws, mon_c, ws_b, {}
-		specials_mod.toggle("calendar")
+		quickapps_mod.toggle("calendar")
 		expect(#recorded == 2 and recorded[1].kind == "window.set_prop" and recorded[1].args[1].value == "unset"
 			and recorded[2].kind == "workspace.toggle_special",
 			"HAL-212: moving already-visible special while prior suppression timer pending did not clear no_anim first")
@@ -1255,7 +1255,7 @@ do
 			mon_a.active_special_workspace, mon_b.active_special_workspace, mon_c.active_special_workspace = nil, nil, nil
 			if i % 2 == 0 then src.active_special_workspace = cal_ws end
 			cal_win.monitor, active_ws, active_special = src, wss[(i % 3) + 1], nil
-			specials_mod.toggle("calendar")
+			quickapps_mod.toggle("calendar")
 		end
 		for _, t in ipairs(timers) do t.fn() end
 		expect(no_anim_state["0xca1"] == "unset", "HAL-212: rapid cross-monitor toggles left no_anim stuck at " .. tostring(no_anim_state["0xca1"]))
@@ -1267,7 +1267,7 @@ end
 -- startup race), while leaving the matching webapp window, floating dialogs, and
 -- class-less terminal specials untouched.
 do
-	local specials_mod = require("hyprland.specials")
+	local quickapps_mod = require("hyprland.quickapps")
 	local mon = mk_mon()
 	local regular_ws = mk_ws(3, mon, { windows = 0 })
 	local tasks_ws = mk_ws(-98, mon, { name = "special:tasks", special = true, is_empty = true })
@@ -1279,7 +1279,7 @@ do
 		for _, fn in ipairs(state.events[ev] or {}) do fn(payload) end
 	end
 
-	with_fields(specials_mod.list, {
+	with_fields(quickapps_mod.list, {
 		tasks = { id = "tasks", key = "T", desc = "Tasks", exe = "webapp chromium ardia https://tasks.example.ts.net", class = ".*-tasks\\.example\\.ts\\.net_.*" },
 		activity = { id = "activity", key = "R", desc = "Activity Monitor", exe = "ghostty +new-window -e btop" },
 	}, function()
@@ -1363,8 +1363,8 @@ do
 	expect(nested_rule.workspace == "special:sandbox-init silent" and nested_rule.no_anim and nested_rule.no_initial_focus,
 		"sandbox-nested-hyprland must route silently with no_anim and no_initial_focus")
 	local disp_sb = #state.dispatches
-	require("hyprland.specials").toggle("sandbox")
-	expect(#state.dispatches == disp_sb, "specials.toggle('sandbox') unexpectedly dispatched when no sandbox marker exists")
+	require("hyprland.quickapps").toggle("sandbox")
+	expect(#state.dispatches == disp_sb, "quickapps.toggle('sandbox') unexpectedly dispatched when no sandbox marker exists")
 
 	-- Regression test (HAL-277): bar-peek timer triggers when cursor rests at bar edge over a fullscreen special workspace.
 	local fs_special = { name = "special:terminal", special = true, has_fullscreen = true }

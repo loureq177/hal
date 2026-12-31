@@ -1,6 +1,6 @@
 local util = require("hyprland.util")
 local apps = util.apps
-local specials = require("hyprland.specials")
+local quickapps = require("hyprland.quickapps")
 local workspaces = require("hyprland.workspaces")
 
 local M = {}
@@ -115,10 +115,10 @@ end
 do
 	-- In the order of their keys.
 	local bind = section("Quick Apps")
-	bind("SUPER + TAB", "Toggle quick app", specials.toggle_last)
-	bind("SUPER + SHIFT + A", "Agent sandbox", calls(specials.toggle, "sandbox"))
+	bind("SUPER + TAB", "Toggle quick app", quickapps.toggle_last)
+	bind("SUPER + SHIFT + A", "Agent sandbox", calls(quickapps.toggle, "sandbox"))
 	local keyed = {}
-	for name, app in pairs(specials.list) do
+	for name, app in pairs(quickapps.list) do
 		if app.key then
 			table.insert(keyed, { name = name, app = app })
 		end
@@ -127,7 +127,7 @@ do
 		return x.app.key < y.app.key
 	end)
 	for _, sp in ipairs(keyed) do
-		bind("SUPER + SHIFT + " .. sp.app.key, sp.app.desc, calls(specials.toggle, sp.name))
+		bind("SUPER + SHIFT + " .. sp.app.key, sp.app.desc, calls(quickapps.toggle, sp.name))
 	end
 end
 

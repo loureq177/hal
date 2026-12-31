@@ -14,7 +14,7 @@ update | sysupdate)
     shift
     exec "$LIBEXEC/sysupdate" "$@"
     ;;
-clean | sysclean)
+cleanup | clean | sysclean)
     shift
     exec "$LIBEXEC/sysclean" "$@"
     ;;

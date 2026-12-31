@@ -1,5 +1,5 @@
 -- Hyprland configuration entry point: env, autostart, input, modules, and user overrides.
--- Order matters: env & autostart before specials, binds after the rest, settings.lua last.
+-- Order matters: env & autostart before quick apps, binds after the rest, settings.lua last.
 
 local cfg_home = os.getenv("XDG_CONFIG_HOME") or ((os.getenv("HOME") or "") .. "/.config")
 package.path = cfg_home .. "/hypr/?.lua;" .. package.path
@@ -170,7 +170,7 @@ hl.on("hyprland.start", function()
 	end
 end)
 
--- --- Monitors, input, look, specials, binds ----------------------------------
+-- --- Monitors, input, look, quick apps, binds ------------------------------
 
 require("hyprland.workspaces")
 
@@ -201,7 +201,7 @@ hl.config({
 hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
 
 require("hyprland.look")
-require("hyprland.specials")
+require("hyprland.quickapps")
 require("hyprland.binds")
 
 -- --- User overrides (~/.config/hypr/settings.lua) ----------------------------

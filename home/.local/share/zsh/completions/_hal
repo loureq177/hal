@@ -49,7 +49,7 @@ _hal() {
     'power:Inspect blockers, cancel deferred power, or lock/suspend/reboot/poweroff'
     'run:Run a command while holding a sleep inhibitor'
     'update:Update hal, Arch, Flatpak, firmware, Neovim, uv, and zsh'
-    'clean:Clean package caches, orphans, logs, clipboard, and trash'
+    'cleanup:Clean package caches, orphans, logs, clipboard, and trash'
     'events:Stream live Hyprland socket2 events as NDJSON'
     'eval:Evaluate a Lua expression inside running Hyprland'
     'sandbox:Manage isolated headless Hyprland + Quickshell agent sandbox'
@@ -103,7 +103,7 @@ _hal() {
     bri|b) cmd=brightness ;; w) cmd=window ;; ws) cmd=workspace ;; m) cmd=monitor ;;
     n|notifications) cmd=notif ;; l) cmd=look ;; bluetooth) cmd=net ;; c) cmd=capture ;;
     cb) cmd=clipboard ;; ag) cmd=agents ;; k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;;
-    sb) cmd=sandbox ;; sysupdate) cmd=update ;; sysclean) cmd=clean ;;
+    sb) cmd=sandbox ;; sysupdate) cmd=update ;; clean|sysclean) cmd=cleanup ;;
     focus|dnd|nightlight|awake|battery-care|timer|record|dictation)
       pos=(mode "$cmd" "${pos[@]:1}")
       cmd=mode
@@ -326,7 +326,7 @@ _hal() {
       (( ${#pos} == 2 )) && [[ "$sub" == "set" ]] && _hal_dyn wallpapers 'wallpaper'
       ;;
     update) compadd -- --self -h --help ;;
-    clean) compadd -- --auto -h --help ;;
+    cleanup) compadd -- --auto --all -h --help ;;
     completions) (( ${#pos} == 1 )) && compadd zsh ;;
     hook) (( ${#pos} == 1 )) && compadd pre-invocation stop install ;;
     sandbox)

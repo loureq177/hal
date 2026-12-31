@@ -126,7 +126,7 @@ for _, rule in ipairs({
 	hl.layer_rule(rule)
 end
 
--- Window rules (specials live in specials.lua). Catch-all rules MUST come first so specific rules override cleanly.
+-- Window rules (quick apps live in quickapps.lua). Catch-all rules MUST come first so specific rules override cleanly.
 local gap = ui.spacing.gaps_out
 local pad = 2 * (gap + ui.border.size)
 for _, rule in ipairs({

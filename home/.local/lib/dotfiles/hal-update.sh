@@ -116,6 +116,7 @@ hal_restow_home() {
         name=$(basename "$moved")
         [[ -L "$HOME/.local/bin/$name" && ! -e "$HOME/.local/bin/$name" ]] && rm -f "$HOME/.local/bin/$name"
     done
+    [[ -L "$cfg_dir/hypr/hyprland/specials.lua" && ! -e "$cfg_dir/hypr/hyprland/specials.lua" ]] && rm -f "$cfg_dir/hypr/hyprland/specials.lua"
     # Simulate first via Stow (honoring .stowrc ignores and conflict checks), then reconcile
     # symlinks atomically in place so live configs never vanish mid-session.
     if ! plan=$(cd "$repo" && stow --simulate --verbose=2 --restow --target "$HOME" home 2>&1); then

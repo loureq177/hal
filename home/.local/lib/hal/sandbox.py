@@ -690,7 +690,7 @@ def _peek_script_path() -> Path:
 
 def _host_special_call(fn: str, host_env: dict[str, str]) -> None:
     with contextlib.suppress(HalError):
-        ipc.hypr_dispatch(f'function() require("hyprland.specials").{fn}("{SPECIAL_NAME}") end', env=host_env)
+        ipc.hypr_dispatch(f'function() require("hyprland.quickapps").{fn}("{SPECIAL_NAME}") end', env=host_env)
 
 
 def _has_mapped_peek(host_env: dict[str, str]) -> bool:
