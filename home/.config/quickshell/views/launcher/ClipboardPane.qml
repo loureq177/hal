@@ -5,7 +5,7 @@ import Quickshell
 import QtQuick
 
 // Clipboard history (cliphist), newest first: multi-line text snippets or image
-// thumbnails. Tab opens the picked entry whole (image or text) in place of the list;
+// thumbnails. Opens in browse mode (J/K navigate, L/Tab preview, H/Esc back, / searches);
 // Ctrl+E or Edit edits an open text (Esc, Ctrl+S or leaving saves it in place of the old one);
 // Ctrl+P or Copy path decodes an image to disk and copies its path;
 // Enter pastes, Delete or X removes one entry, Clear all wipes history.
@@ -23,15 +23,18 @@ LauncherPane {
 	placeholder: editing ? "Editing snippet…"
 		: expanded ? (whole.isImage ? "Image preview" : "Snippet preview")
 		: "Search the clipboard…"
-	canGoBack: expanded
-	editable: !expanded
+	canGoBack: expanded || searchMode || query !== ""
+	searchable: !expanded
+	editable: !expanded && searchMode
+	grid: !editable
 	preferredHeight: Theme.listHeight * 2
 	hintsTitle: editing ? "Clipboard · Edit" : expanded ? "Clipboard · Preview" : "Clipboard"
 	hints: !pane.visible ? []
 		: editing ? [["Ctrl+↵", "Paste"], ["Ctrl+S", "Save"], ["Esc", "Save & back"]]
-		: expanded ? [["↵", "Paste"], whole.isImage ? ["Ctrl+P", "Copy path"] : ["Ctrl+E", "Edit"], ["Del×2", "Delete"], ["Tab / Esc", "Back"]]
+		: expanded ? [["↵", "Paste"], ["J / K", "Prev / next"], whole.isImage ? ["Ctrl+P", "Copy path"] : ["Ctrl+E", "Edit"], ["Del×2", "Delete"], ["H / Esc", "Back"]]
+		: searchMode ? [["↑↓", "Browse"], ["↵", "Paste"], ["Tab", "Preview"], ["Esc", "Browse"]]
 		: !current ? [["Esc", "Close"]]
-		: [["↵", "Paste"], ["Tab", "Preview"], imageInfo(current.preview) ? ["Ctrl+P", "Copy path"] : ["Ctrl+E", "Edit"], ["Del×2", "Delete"]]
+		: [["J / K", "Navigate"], ["↵", "Paste"], ["L / Tab", "Preview"], ["/", "Search"], imageInfo(current.preview) ? ["Ctrl+P", "Copy path"] : ["Ctrl+E", "Edit"], ["Del×2", "Delete"]]
 
 	readonly property var items: {
 		var q = query.trim();
@@ -96,7 +99,8 @@ LauncherPane {
 		listProc.run();
 	}
 
-	function opened(): void {
+	function opened(params): void {
+		syncSearchMode(params);
 		failed = false;
 		refreshList();
 	}
@@ -112,6 +116,7 @@ LauncherPane {
 		decodedId = "";
 		wantEdit = false;
 		expanded = false;
+		searchMode = false;
 		list.currentIndex = 0;
 		var texts = {};
 		for (const id in snippets)
@@ -121,17 +126,27 @@ LauncherPane {
 		Quickshell.execDetached(["rm", "-rf", previewPath, thumbDir]);
 	}
 
+	function stepColumn(delta: int, repeat: bool): void {
+		if (repeat)
+			return;
+		if (delta > 0 && !expanded && current)
+			expanded = true;
+		else if (delta < 0 && expanded)
+			expanded = false;
+	}
+
 	function tab(delta: int, repeat: bool): void {
 		if (!repeat && current)
 			expanded = !expanded;
 	}
 
 	function back(): bool {
-		if (!expanded)
-			return false;
-		wantEdit = false;
-		expanded = false;
-		return true;
+		if (expanded) {
+			wantEdit = false;
+			expanded = false;
+			return true;
+		}
+		return exitSearch();
 	}
 
 	function activate(): void {

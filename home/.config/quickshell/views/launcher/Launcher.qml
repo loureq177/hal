@@ -163,6 +163,12 @@ OverlayPanel {
 						input.focus = true;
 						input.forceActiveFocus();
 					}
+					function startSearch(): void {
+						root.pane.rowFocused = false;
+						if (!search.editable && root.pane.searchable)
+							root.pane.enterSearch();
+						search.focusInput();
+					}
 					function clear(): void { input.text = ""; }
 					function selectAll(): void { input.selectAll(); }
 
@@ -172,11 +178,8 @@ OverlayPanel {
 
 					MouseArea {
 						anchors.fill: parent
-						cursorShape: search.editable ? Qt.IBeamCursor : Qt.ArrowCursor
-						onClicked: {
-							root.pane.rowFocused = false;
-							search.focusInput();
-						}
+						cursorShape: (search.editable || root.pane.searchable) ? Qt.IBeamCursor : Qt.ArrowCursor
+						onClicked: search.startSearch()
 					}
 
 					RowLayout {
@@ -213,16 +216,32 @@ OverlayPanel {
 							clip: true
 							onCursorPositionChanged: root.pane.rowFocused = false
 
+							MouseArea {
+								anchors.fill: parent
+								visible: !search.editable && root.pane.searchable
+								cursorShape: Qt.IBeamCursor
+								onClicked: search.startSearch()
+							}
+
 							Keys.onPressed: event => {
 								if (root.pane.captureKey(event)) {
 									event.accepted = true;
 									return;
 								}
-								var ctrl = event.modifiers & Qt.ControlModifier;
-								var vim = ctrl ? [Qt.Key_H, Qt.Key_J, Qt.Key_K, Qt.Key_L].indexOf(event.key) : -1;
+								var ctrl = !!(event.modifiers & Qt.ControlModifier);
+								var noMods = !(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier));
+								var noCmdMods = !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier));
+								if (!search.editable && noCmdMods && event.key === Qt.Key_Slash && root.pane.searchable) {
+									if (!event.isAutoRepeat)
+										root.pane.enterSearch();
+									event.accepted = true;
+									return;
+								}
+								var vim = (ctrl || (!search.editable && noMods))
+									? [Qt.Key_H, Qt.Key_J, Qt.Key_K, Qt.Key_L].indexOf(event.key) : -1;
 								var key = vim < 0 ? event.key : [Qt.Key_Left, Qt.Key_Down, Qt.Key_Up, Qt.Key_Right][vim];
 								var held = event.isAutoRepeat;
-								var plainOrVim = vim >= 0 || !(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier));
+								var plainOrVim = vim >= 0 || noMods;
 								if (key === Qt.Key_Down)
 									root.pane.step(1, held);
 								else if (key === Qt.Key_Up)
@@ -231,8 +250,10 @@ OverlayPanel {
 									root.pane.stepColumn(-1, held);
 								else if (search.leftRightNavigate && plainOrVim && key === Qt.Key_Right)
 									root.pane.stepColumn(1, held);
-								else if (vim >= 0)
-									input.cursorPosition = Math.max(0, Math.min(input.text.length, input.cursorPosition + (key === Qt.Key_Right ? 1 : -1)));
+								else if (vim >= 0) {
+									if (search.editable)
+										input.cursorPosition = Math.max(0, Math.min(input.text.length, input.cursorPosition + (key === Qt.Key_Right ? 1 : -1)));
+								}
 								else if (key === Qt.Key_Tab || key === Qt.Key_Backtab)
 									root.pane.tab(event.modifiers & Qt.ShiftModifier || key === Qt.Key_Backtab ? -1 : 1, held);
 								else if (key === Qt.Key_Backspace && input.text === "") {
@@ -283,6 +304,31 @@ OverlayPanel {
 									id: fontMetrics
 									font: input.font
 								}
+							}
+						}
+
+						Rectangle {
+							visible: !search.editable && root.pane.searchable
+							Layout.alignment: Qt.AlignVCenter
+							implicitWidth: 22
+							implicitHeight: 22
+							radius: Math.min(4, Theme.roundingSubtle)
+							color: slashArea.containsMouse ? Theme.raisedBg : Theme.hoverBg
+							border.color: Theme.tileBorder
+							border.width: Theme.hairline
+
+							HotkeyHint {
+								anchors.centerIn: parent
+								key: "/"
+								lit: slashArea.containsMouse
+							}
+
+							MouseArea {
+								id: slashArea
+								anchors.fill: parent
+								hoverEnabled: true
+								cursorShape: Qt.PointingHandCursor
+								onClicked: search.startSearch()
 							}
 						}
 
