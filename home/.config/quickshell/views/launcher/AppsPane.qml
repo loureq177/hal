@@ -35,10 +35,10 @@ LauncherPane {
 			currentRow?.entry ? [["Del×2", "Hide app"]] : [])
 	// Whole rows of tiles, as many as the launcher has room for: none cut at the bottom.
 	preferredHeight: q === "" ? Math.min(list.preferredHeight, tileRoom.rows * list.tileHeight) : list.preferredHeight
-	// What a command accepts after its name ("/timer ", "focus "): its hint after the text.
+	// What a command accepts after its name ("/timer ", "/theme "): its hint after the text.
 	hint: {
 		var typed = pane.q.toLowerCase().replace(/^\//, "");
-		var c = Commands.all.find(c => c.hint && (c.query ? c.query.trim().replace(/^\//, "") : c.name.toLowerCase()) === typed);
+		var c = Commands.all.find(c => c.hint && ((c.query ? c.query.trim().replace(/^\//, "") : c.id) === typed || c.name.toLowerCase() === typed));
 		return c?.hint ?? "";
 	}
 
@@ -163,26 +163,31 @@ LauncherPane {
 	})))
 
 	// Not per key: the headings come in rows, for "/" alone.
-	readonly property var commands: Commands.all.map(c => ({
-		id: c.id,
-		label: Commands.label(c),
-		lineIcon: c.icon,
-		group: c.group,
-		usage: "cmd:" + c.id,
-		desc: c.desc ?? "",
-		argument: c.argument ?? "",
-		keywords: [typeof c.desc === "string" ? c.desc : "", c.keywords].filter(k => k).join(" "),
-		confirm: c.confirm,
-		chord: c.bind ? Keybinds.chordFor(c.bind) : "",
-		run: c.query ? () => {
-			if (c.queryOptional && pane.q.toLowerCase() === c.query.trim().toLowerCase()) {
-				c.run();
-				return true;
-			}
-			pane.queryRequested(c.query);
-			return false;
-		} : c.run
-	}))
+	readonly property var commands: Commands.all.map(c => {
+		var title = Commands.label(c);
+		return {
+			id: c.id,
+			cmd: c.id,
+			label: title,
+			subtitle: c.id !== title.toLowerCase() ? "/" + c.id : "",
+			lineIcon: c.icon,
+			group: c.group,
+			usage: "cmd:" + c.id,
+			desc: c.desc ?? "",
+			argument: c.argument ?? "",
+			keywords: [typeof c.desc === "string" ? c.desc : "", c.keywords].filter(k => k).join(" "),
+			confirm: c.confirm,
+			chord: c.bind ? Keybinds.chordFor(c.bind) : "",
+			run: c.query ? () => {
+				if (c.queryOptional && pane.q.toLowerCase() === c.query.trim().toLowerCase()) {
+					c.run();
+					return true;
+				}
+				pane.queryRequested(c.query);
+				return false;
+			} : c.run
+		};
+	})
 
 	// The settings' pages, ranked with the apps: "appearance" finds the page, but a direct
 	// setting match (like "wallpaper") is not buried behind a keyword-only page match.
@@ -396,7 +401,7 @@ LauncherPane {
 			subtitle: Modes.timerLeft > 0 ? "Replaces the " + Modes.timerText(Modes.timerLeft) + " left" : "",
 			lineIcon: "timer",
 			accent: true,
-			run: () => Commands.script("timer " + timerSecs + "s")
+			run: () => Commands.hal(["timer", timerSecs + "s"])
 		}] : [];
 		var focusSecs = Search.focusSeconds(pane.q);
 		var focus = focusSecs > 0 ? [{
@@ -407,12 +412,14 @@ LauncherPane {
 			run: () => Modes.focusFor(focusSecs / 60, 0)
 		}] : [];
 		var nowMatch = /^\/?now\s+(.+)$/i.exec(pane.q);
-		var nowRow = nowMatch && nowMatch[1].trim() !== "" ? [{
-			label: "Now: " + nowMatch[1].trim(),
+		var nowArg = nowMatch ? nowMatch[1].trim() : "";
+		var nowHead = nowArg.split(/\s+/)[0] || "";
+		var nowRow = nowArg !== "" && !Search.isNowSubcommand(nowHead) ? [{
+			label: "Now: " + nowArg,
 			subtitle: Modes.nowText !== "" ? "Replaces " + Modes.nowText : "Pin in the top bar",
 			lineIcon: "target",
 			accent: true,
-			run: () => Modes.setNow(nowMatch[1].trim())
+			run: () => Modes.setNow(nowArg)
 		}] : [];
 		var nextMatch = /^\/?next\s+(.+)$/i.exec(pane.q);
 		var nextRow = nextMatch && nextMatch[1].trim() !== "" ? [{
@@ -425,8 +432,26 @@ LauncherPane {
 		var synthetic = timer.concat(focus, nowRow, nextRow);
 		if (pane.q === "/")
 			return pane.commands.map(c => Object.assign({ heading: c.group }, c));
-		if (pane.commandsOnly)
-			return synthetic.concat(Search.rank(pane.commands, it => Search.itemScore(it, pane.q.substring(1).trim())));
+		if (pane.commandsOnly) {
+			var slash = synthetic.length === 0 ? Search.parseSlashCommand(pane.q, Commands.cliCommands) : null;
+			var slashRow = [];
+			if (slash && (slash.args.length > 0 || !Commands.get(slash.cmd))) {
+				var powerCmd = slash.powerAction !== "" ? Commands.get(slash.powerAction) : null;
+				var matchedCmd = powerCmd ?? Commands.get(slash.cmd);
+				slashRow = [{
+					label: slash.display,
+					subtitle: powerCmd ? Commands.label(powerCmd) : (slash.terminal ? "Run in terminal" : "Run command"),
+					lineIcon: matchedCmd?.icon ?? "terminal",
+					confirm: powerCmd ? powerCmd.confirm : slash.confirm,
+					accent: true,
+					run: powerCmd ? powerCmd.run
+						: slash.terminal ? () => Commands.halTerminal(slash.argv)
+						: slash.afterClose ? () => Commands.afterClose([Commands.localBin + "hal"].concat(slash.argv))
+						: () => Commands.hal(slash.argv)
+				}];
+			}
+			return synthetic.concat(slashRow, Search.rank(pane.commands, it => Search.itemScore(it, pane.q.substring(1).trim())));
+		}
 		var calc = Search.calculate(pane.q);
 		var byName = (a, b) => a.label.localeCompare(b.label);
 		// With nothing typed, all apps in a fixed alphabetical grid.

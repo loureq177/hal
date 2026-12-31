@@ -22,7 +22,7 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 
 ### 2. Shell UI (`home/.config/quickshell/`)
 - `shell.qml`: root loader assembling views and singletons.
-- **State singletons**: `Theme.qml`, `Prefs.qml`, `Panels.qml`, `Hypr.qml`, `Audio.qml`, `Battery.qml`, `Brightness.qml`, `Modes.qml`, `Notifications.qml`, `Settings.qml`, `Commands.qml`, `Keybinds.qml`, `System.qml`, `Weather.qml`.
+- **State singletons**: `Theme.qml`, `Prefs.qml`, `Panels.qml`, `Hypr.qml`, `Audio.qml`, `Battery.qml`, `Brightness.qml`, `Modes.qml`, `Notifications.qml`, `Settings.qml`, `Commands.qml` (aligned with `hal` CLI subcommands for launcher `/` execution), `Keybinds.qml`, `System.qml`, `Weather.qml`.
 - **IPC seam**: `HalIpc.qml` (`IpcHandler { target: "hal" }`) is the single JSON RPC surface between external callers (`hal`) and Quickshell state/actions.
 - **Primitives**: `widgets/` (`CommandRunner`, `JsonStore`, `Drawer`, `OverlayPanel`, `PillBar`, `Scrollable`, `ScrubSlider`, `AppIcon`, `SectionDivider`, `SelectList`, `LineIcon`, `StyledText`, etc.) — views must compose from these rather than hand-rolling controls or raw `Process` mutations.
 - **Views**: `views/` (`Bar`, `ActionsDrawer`, `LockScreen`, `LookView`, `NotificationCenter`, `NotificationToasts`, `Osd`, `PowerView`, `RecordOverlay`, `WeatherView`, `WhichKey`, `launcher/*`, `actionmenu/*`).

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import re
 import subprocess
 import threading
 from typing import Any
@@ -9,6 +11,8 @@ from typing import Any
 from hal import HalError, health, ipc
 
 _LOCKED_MEDIA_BLOCKED = frozenset({"play", "toggle", "play-pause", "next", "prev", "previous", "seek"})
+_DURATION_UNITS = {"h": 3600, "hr": 3600, "hrs": 3600, "m": 60, "min": 60, "mins": 60, "s": 1, "sec": 1, "secs": 1}
+_DURATION_PART_RE = re.compile(r"(\d+)\s*([a-z]*)")
 
 
 def op_panel(action: str = "status", name: str = "", mode: str = "") -> Any:
@@ -83,8 +87,35 @@ def _mode_dictation(act: str) -> dict[str, Any]:
     return {"action": act}
 
 
+def _parse_focus_minutes(raw: str) -> int | None:
+    spec = raw.strip().lower()
+    if not spec:
+        return None
+    secs, prev_unit, pos = 0, 0, 0
+    for match in _DURATION_PART_RE.finditer(spec):
+        if spec[pos : match.start()].strip():
+            return None
+        pos = match.end()
+        num, unit = int(match.group(1)), match.group(2)
+        if unit:
+            mult = _DURATION_UNITS.get(unit)
+            if mult is None:
+                return None
+        else:
+            if spec[pos:].strip() or prev_unit == 1:
+                return None
+            mult = 1 if prev_unit == 60 else 60
+        secs += num * mult
+        prev_unit = mult
+    if pos != len(spec) or secs <= 0:
+        return None
+    return max(1, math.ceil(secs / 60))
+
+
 def op_mode(domain: str = "status", action: str = "status", value: str = "") -> Any:
     dom, act = domain.lower(), action.lower()
+    if dom in {"focus", "dnd"} and (mins := _parse_focus_minutes(f"{action} {value}".strip())) is not None:
+        return ipc.qs_hal("mode", "focus", "on", str(mins))
     if dom in {"status", "focus", "dnd", "nightlight", "record", "recording"}:
         return ipc.qs_hal("mode", dom, act, value)
     handlers = {

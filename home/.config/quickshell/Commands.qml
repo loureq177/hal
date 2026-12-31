@@ -25,6 +25,38 @@ Singleton {
 		Hypr.exec(["ghostty", "+new-window", "-e", "sh", "-c", root.libexec + name + '; exec "$SHELL"']);
 	}
 
+	// Single source of truth for CLI subcommands accepted by launcher `/` execution.
+	property var cliCommands: ({})
+	readonly property var _cliExcluded: ({ mcp: 1, hook: 1, completions: 1, run: 1 })
+
+	CommandRunner {
+		id: cliList
+		command: [root.localBin + "hal", "_complete", "commands"]
+		onFinished: (code, out) => {
+			if (code !== 0)
+				return;
+			var cmds = {};
+			for (const line of out.split("\n")) {
+				var name = line.split(":", 1)[0].trim();
+				if (name && !root._cliExcluded[name])
+					cmds[name] = 1;
+			}
+			root.cliCommands = cmds;
+		}
+	}
+
+	Component.onCompleted: cliList.run()
+
+	// Runs `hal <args...>` directly (shared CLI contract for launcher `/` commands).
+	function hal(args: var): void {
+		Hypr.exec([root.localBin + "hal"].concat(args));
+	}
+
+	// Runs `hal <args...>` inside a terminal that stays open on the shell afterwards.
+	function halTerminal(args: var): void {
+		Hypr.exec(["ghostty", "+new-window", "-e", "sh", "-c", '"$@"; exec "$SHELL"', "sh", root.localBin + "hal"].concat(args));
+	}
+
 	// Resolves a data: URI, bundled shell icon ("icons/..."), or freedesktop theme icon name.
 	function iconSource(name: string): string {
 		if (!name)
@@ -283,42 +315,39 @@ Singleton {
 	}
 
 	// The most used first: the "/" list shows them in this order, and a name
-	// that matches two of them picks the first.
+	// that matches two of them picks the first. IDs align with `hal` CLI subcommands.
 	readonly property var all: (Modes.recording ? [
-		{ id: "record", group: "capture", name: "Stop recording", icon: "circle-stop", alert: true, run: () => Modes.stopRecording() },
-		{ id: "record-controls", group: "capture", name: "Recording controls", desc: "Computer audio, microphone, webcam", icon: "video", keywords: "webcam camera mic audio", run: () => open("actions", "record") }
+		{ id: "record", group: "capture", name: "Stop recording", icon: "circle-stop", alert: true, run: () => Modes.stopRecording() }
 	] : [
 		{ id: "record", group: "capture", name: "Record screen", desc: "Computer audio, microphone, webcam", icon: "video", keywords: "video audio mic microphone webcam camera", run: () => open("actions", "record") }
 	]).concat([
-		{ id: "screenshot", group: "capture", bind: "Capture: Screenshot", name: "Screenshot", desc: "An area, a window or a click for the screen", icon: "camera", run: () => afterClose([libexec + "screenshot", "region"]) },
-		{ id: "dictation", group: "capture", bind: "Capture: Dictation", name: "Dictation", desc: "Types what you say", icon: "audio-lines", active: Modes.dictation !== "", keywords: "speech voice", run: () => script("dictation") },
+		{ id: "screenshot", group: "capture", bind: "Capture: Screenshot", name: "Screenshot", desc: "An area, a window or a click for the screen", icon: "camera", run: () => afterClose([localBin + "hal", "screenshot", "region"]) },
+		{ id: "dictation", group: "capture", bind: "Capture: Dictation", name: "Dictation", desc: "Types what you say", icon: "audio-lines", active: Modes.dictation !== "", keywords: "speech voice", run: () => hal(["dictation", "toggle"]) },
 		{ id: "picker", group: "capture", name: "Color picker", desc: "Copies the hex value", icon: "pipette", run: () => afterClose(["hyprpicker", "-a", "--notify"]) },
-		{ id: "ocr", group: "capture", name: "OCR", desc: "Copies text from the screen", icon: "scan-text", run: () => afterClose([libexec + "ocr"]) },
+		{ id: "ocr", group: "capture", name: "OCR", desc: "Copies text from the screen", icon: "scan-text", run: () => afterClose([localBin + "hal", "ocr"]) },
 
-		{ id: "dnd", group: "modes", bind: "System: Focus", name: "Focus", desc: Modes.focusUntil > 0 ? () => Modes.timerText(Modes.focusLeft) + " left" : "Silences notifications", icon: "bell-off", active: Modes.focus, tint: Theme.warning, keywords: "dnd do not disturb silence", query: Modes.focus ? "" : "/focus ", queryOptional: true, argument: Modes.focus ? "" : "duration", hint: "25, 1h 30, 90s", run: () => { Modes.focus = !Modes.focus; } },
-		{ id: "now", group: "modes", name: "Now", desc: Modes.nowText !== "" ? () => Modes.nowText : "Pin your current goal in the top bar", icon: "target", keywords: "goal intent task focus anchor", query: "/now ", argument: "goal", hint: "Pay bills", run: () => open("actions", "focus") },
+		{ id: "focus", group: "modes", bind: "System: Focus", name: "Focus", desc: Modes.focusUntil > 0 ? () => Modes.timerText(Modes.focusLeft) + " left" : "Silences notifications", icon: "bell-off", active: Modes.focus, tint: Theme.warning, keywords: "dnd do not disturb silence", query: Modes.focus ? "" : "/focus ", queryOptional: true, argument: Modes.focus ? "" : "duration", hint: "25, 1h 30, 90s", run: () => { Modes.focus = !Modes.focus; } },
+		{ id: "now", group: "modes", name: "Now", desc: Modes.nowText !== "" ? () => Modes.nowText : "Pin your current goal in the top bar", icon: "target", keywords: "goal intent task focus anchor", query: "/now ", argument: "goal", hint: "Pay bills, done, clear", run: () => open("actions", "focus") },
 		{ id: "nightlight", group: "modes", name: "Warm light", desc: "Turns on at " + Modes.nightStart, icon: "moon", active: Modes.nightLight, tint: Theme.warning, keywords: "night light blue light warmth redshift", run: () => Modes.toggleNightLight() },
 		Modes.timerActive
-			? { id: "timer", group: "modes", name: "Stop timer", desc: () => Modes.timerText(Modes.timerLeft) + " left", icon: "timer", keywords: "countdown alarm", run: () => script("timer stop") }
-			: { id: "timer", group: "modes", name: "Timer", icon: "timer", keywords: "countdown alarm", query: "/timer ", argument: "duration", hint: "25, 1h 30, 90s", run: () => script("timer") },
-		{ id: "awake", group: "modes", name: "Keep awake", icon: "coffee", active: Modes.awake, keywords: "caffeine", run: () => script("awake-toggle") }
-	].concat(Modes.nowText !== "" ? [
-		{ id: "now-done", group: "modes", name: "Done", desc: () => Modes.nowText, icon: "check", tint: Theme.accentGreen, keywords: "complete finish goal now", run: () => { Modes.doneNow(false); return open("actions", "focus"); } }
-	] : [], Modes.batteryCareSupported ? [
-		{ id: "batterycare", group: "modes", name: "Battery care", desc: "Stops charging short of full to preserve battery health", icon: "battery-medium", active: Modes.batteryCare, tint: Theme.accentGreen, keywords: "battery charge limit threshold conservation care", run: () => script("battery-care") }
+			? { id: "timer", group: "modes", name: "Stop timer", desc: () => Modes.timerText(Modes.timerLeft) + " left", icon: "timer", keywords: "countdown alarm", run: () => hal(["timer", "stop"]) }
+			: { id: "timer", group: "modes", name: "Timer", icon: "timer", keywords: "countdown alarm", query: "/timer ", argument: "duration", hint: "25, 1h 30, 90s", run: () => hal(["timer"]) },
+		{ id: "awake", group: "modes", name: "Keep awake", icon: "coffee", active: Modes.awake, keywords: "caffeine", run: () => hal(["awake", "toggle"]) }
+	].concat(Modes.batteryCareSupported ? [
+		{ id: "battery-care", group: "modes", name: "Battery care", desc: "Stops charging short of full to preserve battery health", icon: "battery-medium", active: Modes.batteryCare, tint: Theme.accentGreen, keywords: "battery charge limit threshold conservation care", run: () => hal(["battery-care", "toggle"]) }
 	] : [], Settings.powerProfiles.length > 1 ? [
 		{ id: "power-profile", group: "modes", name: "Cycle power profile", desc: () => Settings.powerProfileLabel, icon: "gauge", keywords: "power profile performance balanced saver battery cpu tdp", run: () => Settings.cyclePowerProfile() }
 	] : [], [
 
 		{ id: "sound", group: "connections", bind: "System: Sound", name: "Sound", desc: "Output, microphone", icon: "volume-2", keywords: "audio speakers headphones input", run: () => open("actions", "sound") },
 		{ id: "mic", group: "connections", bind: "Media: Microphone mute", name: Audio.inputMuted ? "Unmute microphone" : "Mute microphone", icon: Audio.inputMuted ? "mic" : "mic-off", keywords: "mic", run: () => Audio.toggleInputMute() },
-		{ id: "network", group: "connections", bind: "System: Network", name: "Network", icon: "wifi", keywords: "wifi wireless internet network dns vpn tailscale", run: () => open("actions", "network") },
-		{ id: "bluetooth", group: "connections", bind: "System: Bluetooth", name: "Bluetooth", icon: "bluetooth", keywords: "headphones", run: () => open("actions", "bluetooth") },
-		{ id: "cloud", group: "connections", name: "Cloud drive", desc: "Mount cloud storage as a folder in ~", icon: "cloud", keywords: "rclone google drive onedrive dropbox nextcloud proton sync", run: () => terminal("cloud-drive add") },
+		{ id: "network", group: "connections", bind: "System: Network", name: "Network", icon: "wifi", keywords: "wifi wireless internet net dns vpn tailscale", run: () => open("actions", "network") },
+		{ id: "bluetooth", group: "connections", bind: "System: Bluetooth", name: "Bluetooth", icon: "bluetooth", keywords: "headphones bt", run: () => open("actions", "bluetooth") },
+		{ id: "cloud", group: "connections", name: "Cloud drive", desc: "Mount cloud storage as a folder in ~", icon: "cloud", keywords: "rclone google drive onedrive dropbox nextcloud proton sync", run: () => halTerminal(["cloud", "add"]) },
 
-		{ id: "theme", group: "appearance", bind: "System: Theme & wallpaper", name: "Theme", desc: "Switch color scheme and matching wallpaper", icon: "palette", keywords: "colors palette dark look appearance", run: () => open("look", "theme") },
+		{ id: "theme", group: "appearance", bind: "System: Theme & wallpaper", name: "Theme", desc: "Switch color scheme and matching wallpaper", icon: "palette", hint: "catppuccin, gruvbox, nord…", keywords: "colors palette dark look appearance", run: () => open("look", "theme") },
 		{ id: "wallpaper", group: "appearance", name: "Wallpaper", desc: "Pick a desktop background", icon: "image", keywords: "background picture image look", run: () => open("look", "wallpaper") },
-		{ id: "accent", group: "appearance", name: "Accent", desc: "Change the highlight color", icon: "droplet", keywords: "accent color highlight tint look", run: () => open("look", "accent") },
+		{ id: "accent", group: "appearance", name: "Accent", desc: "Change the highlight color", icon: "droplet", hint: "reset, #hex", keywords: "accent color highlight tint look", run: () => open("look", "accent") },
 
 		{ id: "settings", group: "system", bind: "System: Settings", name: "Settings", icon: "settings", keywords: "config preferences", run: () => open("launcher", "settings") },
 		{ id: "clipboard", group: "system", bind: "Apps & Launcher: Clipboard", name: "Clipboard", icon: "clipboard", keywords: "history paste", run: () => open("launcher", "clipboard") },
@@ -326,14 +355,13 @@ Singleton {
 		{ id: "keys", group: "system", bind: "Apps & Launcher: Shortcuts", name: "Shortcuts", icon: "keyboard", keywords: "shortcuts hotkeys binds", run: () => open("launcher", "keys") },
 		{ id: "actions", group: "system", bind: "System: Actions", name: "Actions", desc: "Volume, brightness and the switches", icon: "sliders-horizontal", keywords: "quick settings", run: () => open("actions", "") },
 		{ id: "weather", group: "system", bind: "System: Weather", name: "Weather", icon: "cloud-sun", run: () => open("weather", "") },
-		{ id: "notifications", group: "system", bind: "System: Toggle notification center", name: "Notifications", icon: "bell", run: () => open("notifications", "") },
-		{ id: "update", group: "system", name: "Update", desc: "Packages, apps, firmware and hal", icon: "package", keywords: "sysupdate system upgrade", run: () => terminal("sysupdate") },
-		{ id: "cleanup", group: "system", name: "Cleanup", desc: "Caches, orphaned packages, the trash", icon: "trash", keywords: "sysclean clean system", run: () => terminal("sysclean") },
-		{ id: "debug", group: "system", name: "Error watcher", desc: "Watch shell and system runtime errors", icon: "bug", active: Modes.debug, tint: Modes.debugErrors > 0 ? Theme.critical : Theme.warning, keywords: "debug error watcher errors warnings log diagnostics", run: () => Modes.toggleDebug() },
-		{ id: "debug-log", group: "system", name: "Error log", desc: "View recorded shell and system errors", icon: "terminal", keywords: "debug error watcher errors warnings log journal", run: () => Modes.openDebugLog() },
-		{ id: "debug-clear", group: "system", name: "Clear error log", desc: "Reset recorded runtime errors", icon: "trash", keywords: "debug error watcher clear reset log", run: () => Modes.clearDebugLog() }
+		{ id: "notifications", group: "system", bind: "System: Toggle notification center", name: "Notifications", icon: "bell", keywords: "notif", run: () => open("notifications", "") },
+		{ id: "update", group: "system", name: "Update", desc: "Packages, apps, firmware and hal", icon: "package", keywords: "sysupdate system upgrade", run: () => halTerminal(["update"]) },
+		{ id: "cleanup", group: "system", name: "Cleanup", desc: "Caches, orphaned packages, the trash", icon: "trash", keywords: "sysclean clean system", run: () => halTerminal(["cleanup"]) },
+		{ id: "reload", group: "system", name: "Reload", desc: "Reload Quickshell or Hyprland", icon: "refresh-cw", hint: "quickshell, hyprland, all", keywords: "restart refresh shell", run: () => hal(["reload", "all"]) },
+		{ id: "debug", group: "system", name: "Error watcher", desc: "Watch shell and system runtime errors", icon: "bug", active: Modes.debug, tint: Modes.debugErrors > 0 ? Theme.critical : Theme.warning, hint: "on, off, log, clear", keywords: "debug error watcher errors warnings log diagnostics", run: () => Modes.toggleDebug() }
 	], Modes.sandbox ? [
-		{ id: "sandbox-peek", group: "system", bind: "Quick Apps: Agent sandbox", name: "Agent sandbox", desc: "Peek at the running agent sandbox", icon: "bot", tint: Theme.accentPurple, keywords: "sandbox agent headless peek preview", run: () => Hypr.toggleSpecial("sandbox", "") }
+		{ id: "sandbox", group: "system", bind: "Quick Apps: Agent sandbox", name: "Agent sandbox", desc: "Peek at the running agent sandbox", icon: "bot", tint: Theme.accentPurple, keywords: "sandbox agent headless peek preview", run: () => Hypr.toggleSpecial("sandbox", "") }
 	] : [], [
 
 		{ id: "power", group: "session", bind: "System: Power menu", name: "Power menu", icon: "power", keywords: "shutdown session", run: () => open("power", "") },
