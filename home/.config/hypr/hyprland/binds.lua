@@ -314,8 +314,7 @@ do
 		end
 		local panel_open = false
 		for _, l in ipairs(hl.get_layers()) do
-			local ns = l.namespace
-			if (ns == "quickshell-dim" or ns == "quickshell-panel") and l.mapped and l.w > 1 and l.h > 1 then
+			if l.namespace == "quickshell-panel" and l.mapped and l.w > 1 and l.h > 1 then
 				panel_open = true
 				if c.x >= l.x and c.x < l.x + l.w and c.y >= l.y and c.y < l.y + l.h then
 					return false

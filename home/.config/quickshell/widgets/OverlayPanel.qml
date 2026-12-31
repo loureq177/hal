@@ -34,7 +34,7 @@ StandbyWindow {
 			Panels.close(panelName);
 	}
 	WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-	WlrLayershell.namespace: fullscreenSurface ? "quickshell-noblur" : (dimBackdrop ? "quickshell-dim" : "quickshell-panel")
+	WlrLayershell.namespace: fullscreenSurface ? "quickshell-noblur" : "quickshell-panel"
 
 	function focusStage(): void {
 		stageScope.forceActiveFocus();

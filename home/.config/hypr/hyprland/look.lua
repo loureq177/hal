@@ -19,8 +19,8 @@ local ANIMATIONS = {
 	{ leaf = "fade", speed = 4, bezier = "default" },
 	{ leaf = "layersIn", speed = 1.79, bezier = "almostLinear", style = "fade" },
 	{ leaf = "layersOut", speed = 1.39, bezier = "almostLinear", style = "fade" },
-	{ leaf = "fadeLayersIn", speed = 1.79, bezier = "almostLinear" },
-	{ leaf = "fadeLayersOut", speed = 1.39, bezier = "almostLinear" },
+	{ leaf = "fadeLayersIn", speed = 3, bezier = "easeOutQuint" },
+	{ leaf = "fadeLayersOut", speed = 1.8, bezier = "almostLinear" },
 	{ leaf = "workspacesIn", speed = 3, bezier = "easeOutQuint" },
 	{ leaf = "workspacesOut", speed = 3, bezier = "easeOutQuint" },
 	{ leaf = "zoomFactor", speed = 7, bezier = "quick" },
@@ -114,24 +114,33 @@ M.apply_ui(ui)
 for _, rule in ipairs({
 	{ name = "no-anim-capture", match = { namespace = "^(hyprpicker|selection)$" }, no_anim = true },
 	{ name = "no-anim-wallpaper", match = { namespace = "^wallpaper$" }, no_anim = true },
-	-- Shell animates its own panel-sized surfaces (never fullscreen blurred layers, which halve
-	-- refresh rate on cross-GPU outputs); ignore_alpha (0.72) stays below frosted glass (0.78).
+	-- Bar, OSD, toasts, WhichKey sit on Overlay at default order=0 (always above panels).
 	{
-		name = "blur-shell-panels",
-		match = { namespace = "^quickshell(-panel)?$" },
+		name = "blur-shell-bar",
+		match = { namespace = "^quickshell$" },
 		blur = true,
 		blur_popups = true,
 		no_anim = true,
 		ignore_alpha = 0.72,
 	},
+	-- Panel-sized surfaces (never fullscreen blur) sit on Overlay at order=1 (below bar, above scrim).
 	{
-		name = "blur-shell-dim",
-		match = { namespace = "^quickshell-dim$" },
+		name = "blur-shell-panels",
+		match = { namespace = "^quickshell-panel$" },
 		blur = true,
 		blur_popups = true,
-		dim_around = true,
 		no_anim = true,
 		ignore_alpha = 0.72,
+		order = 1,
+	},
+	-- 1x1 unblurred compositor dim_around scrim: animates smoothly via fadeLayersIn/fadeLayersOut.
+	{
+		name = "dim-shell-scrim",
+		match = { namespace = "^quickshell-scrim$" },
+		dim_around = true,
+		blur = false,
+		animation = "fade",
+		order = 2,
 	},
 	{
 		name = "no-anim-shell-overlay",
