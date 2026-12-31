@@ -201,12 +201,8 @@ def _emergency_monitor_alerts() -> list[dict[str, Any]]:
     ]
 
 
-def _only_errors(alerts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [alert for alert in alerts if alert.get("severity") == "error"]
-
-
 def _collect_new_errors(state: dict[str, Any], *, baseline_only: bool) -> list[dict[str, Any]]:
-    hypr_errors = _only_errors(health.collect_alerts(None, include_hypr=True))
+    hypr_alerts = health.collect_alerts(None, include_hypr=True)
     emergency_errors = _emergency_monitor_alerts()
 
     if baseline_only or "offset" not in state:
@@ -217,7 +213,7 @@ def _collect_new_errors(state: dict[str, Any], *, baseline_only: bool) -> list[d
             {
                 "offset": offset,
                 "ino": ino,
-                "hypr_seen": [_alert_key(alert) for alert in hypr_errors],
+                "hypr_seen": [_alert_key(alert) for alert in hypr_alerts],
                 "reported": reported,
             }
         )
@@ -225,14 +221,14 @@ def _collect_new_errors(state: dict[str, Any], *, baseline_only: bool) -> list[d
 
     cursor = health.AlertCursor(from_end=False)
     cursor.restore(_as_int(state.get("offset"), default=0), state.get("ino"))
-    runtime_errors = _only_errors(cursor.read_new())
+    runtime_alerts = cursor.read_new()
     offset, ino = cursor.snapshot()
 
     prev_hypr = set(state.get("hypr_seen") or [])
-    new_hypr = [alert for alert in hypr_errors if _alert_key(alert) not in prev_hypr]
+    new_hypr = [alert for alert in hypr_alerts if _alert_key(alert) not in prev_hypr]
     reported_set = set(state.get("reported") or [])
 
-    combined = health.merge_alerts(emergency_errors, new_hypr, runtime_errors)
+    combined = health.merge_alerts(emergency_errors, new_hypr, runtime_alerts)
     fresh = [alert for alert in combined if _alert_key(alert) not in reported_set]
     for alert in fresh:
         reported_set.add(_alert_key(alert))
@@ -241,7 +237,7 @@ def _collect_new_errors(state: dict[str, Any], *, baseline_only: bool) -> list[d
         {
             "offset": offset,
             "ino": ino,
-            "hypr_seen": [_alert_key(alert) for alert in hypr_errors],
+            "hypr_seen": [_alert_key(alert) for alert in hypr_alerts],
             "reported": sorted(reported_set),
         }
     )
@@ -255,7 +251,7 @@ def _format_alert_message(alerts: list[dict[str, Any]]) -> str:
     extra = len(alerts) - len(shown)
     if extra > 0:
         lines.append(f"- ... and {extra} more (run `hal health` for full details)")
-    lines.append("Resolve these live desktop errors and confirm `hal health` is clean before finishing.")
+    lines.append("Resolve these live desktop errors/warnings and confirm `hal health` is clean before finishing.")
     return "\n".join(lines)
 
 

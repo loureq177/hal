@@ -6,6 +6,7 @@ import difflib
 import json
 import os
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,8 @@ from hal.help import (
 
 _VALUE_FLAGS = {"--geom", "--monitor", "--output", "--lang", "--count", "--color", "--name", "--target"}
 _ALERT_SKIP_COMMANDS = {"health", "debug", "state", "reload", "hook"}
+_CLI_READ_ACTIONS = frozenset({"", "status", "list", "active", "info", "get", "layout", "log", "scan", "defaults", "hidden-apps", "battery", "updates"})
+ALERT_SETTLE_SEC = 0.15
 
 # Declarative positional command dispatch: cmd -> (module, op_attr, arg_defaults).
 _POS_DISPATCH: dict[str, tuple[Any, str, tuple[str, ...]]] = {
@@ -351,6 +354,8 @@ def _run_dispatched(cmd: str, rest: list[str], parsed: ParsedArgs, raw_cmd: str,
         tip = f"a similar command exists: '{close[0]}'" if close else "run 'hal --help' to see available commands"
         raise HalError(f"unknown command '{raw_cmd}'", code=2, tip=tip)
 
+    if cursor is not None and cmd != "sandbox" and _arg(rest, 0).lower() not in _CLI_READ_ACTIONS and ALERT_SETTLE_SEC > 0:
+        time.sleep(ALERT_SETTLE_SEC)
     alerts = health.collect_alerts(cursor) if cursor is not None else []
     if isinstance(result, dict) and isinstance(result.get("alerts"), list):
         alerts = health.merge_alerts(result["alerts"], alerts)
