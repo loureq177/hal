@@ -308,9 +308,32 @@ do
 		end, { non_consuming = true, ignore_mods = true })
 		table.insert(drag_scroll_binds, b)
 	end
+	local function dismiss_panel_if_outside(c, m)
+		if not c then
+			return false
+		end
+		local panel_open = false
+		for _, l in ipairs(hl.get_layers()) do
+			local ns = l.namespace
+			if (ns == "quickshell-dim" or ns == "quickshell-panel") and l.mapped and l.w > 1 and l.h > 1 then
+				panel_open = true
+				if c.x >= l.x and c.x < l.x + l.w and c.y >= l.y and c.y < l.y + l.h then
+					return false
+				end
+			end
+		end
+		if not panel_open or in_bar_band(c, m) then
+			return false
+		end
+		hl.dispatch(hl.dsp.event("panel-dismiss"))
+		return true
+	end
 	set_drag_scroll(false)
 	hl.bind("mouse:272", function()
 		local c, m = hl.get_cursor_pos(), hl.get_monitor_at_cursor()
+		if dismiss_panel_if_outside(c, m) then
+			return
+		end
 		if not in_bar_band(c, m) then
 			set_drag_scroll(true)
 		end

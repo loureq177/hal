@@ -1447,6 +1447,30 @@ do
 	expect(#state.dispatches == before + 1, "HAL-363: drag-scroll double-stepped while Super held")
 	lmb_up.fn()
 	expect(not drag_down.enabled, "HAL-363: LMB release did not disable drag-scroll")
+
+	-- Regression test (HAL-379): panel-sized dimmed/overlay surfaces dismiss on outside clicks
+	-- without dismissing on clicks inside the panel or in the bar band, and layer rules keep blur+dim_around.
+	local dim_rule = lookup_by(state.layer_rules, "name", "blur-shell-dim")
+	expect(dim_rule ~= nil and dim_rule.blur == true and dim_rule.dim_around == true and dim_rule.no_anim == true,
+		"HAL-379: blur-shell-dim layer rule must enable blur, dim_around, and no_anim")
+	local orig_layers = hl.get_layers
+	hl.get_layers = function()
+		return { { namespace = "quickshell-dim", mapped = true, x = 1368, y = 0, w = 552, h = 1080, monitor = mon } }
+	end
+	local disp_before = #state.dispatches
+	cur_pos = { x = 1500, y = 300 } -- inside panel
+	lmb_down.fn()
+	expect(#state.dispatches == disp_before, "HAL-379: click inside open panel must not dismiss it")
+	cur_pos = { x = 500, y = 10 } -- inside bar band
+	lmb_down.fn()
+	expect(#state.dispatches == disp_before, "HAL-379: click inside bar band must not emit panel-dismiss")
+	cur_pos = { x = 500, y = 400 } -- outside panel and outside bar
+	lmb_down.fn()
+	local d_last = state.dispatches[#state.dispatches]
+	expect(#state.dispatches == disp_before + 1 and type(d_last) == "table" and d_last.kind == "event" and d_last.args[1] == "panel-dismiss",
+		"HAL-379: click outside panel must dispatch event('panel-dismiss')")
+	lmb_up.fn()
+	hl.get_layers = orig_layers
 	hl.get_cursor_pos, hl.get_monitor_at_cursor, hl.get_workspaces, hl.get_monitors, hl.is_key_down =
 		orig_cursor, orig_mon_cur, orig_workspaces, orig_mons, orig_kd
 	hl.get_monitor = function(n) return lookup_by(mock_monitors, "name", n) end

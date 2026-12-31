@@ -59,12 +59,13 @@ PanelWindow {
 		}
 	}
 
+	// Right-edge strip sized to toast width + slide/shadow headroom (never fullscreen blur).
 	anchors {
 		top: true
 		bottom: true
-		left: true
 		right: true
 	}
+	implicitWidth: Theme.toastWidth + Theme.panelMargin + 64
 
 	mask: Region {
 		item: win.shown ? stack : null

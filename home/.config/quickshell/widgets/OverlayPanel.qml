@@ -3,7 +3,7 @@ import "Input.js" as Pointer
 import Quickshell.Wayland
 import QtQuick
 
-// Fullscreen modal overlay window extending StandbyWindow: handles shown/progress fade,
+// Panel-sized modal overlay window extending StandbyWindow: handles shown/progress fade,
 // exclusive keyboard focus, pointer-hold on open, GPU boost, lock dismissal, and FocusScope stage.
 StandbyWindow {
 	id: root
@@ -29,14 +29,12 @@ StandbyWindow {
 	signal keyPressed(var event)
 
 	open: (!closeOnLock || !Panels.locked) && (shown || progress > 0)
-	backdropOpacity: dimBackdrop ? progress : 0
-	backdropEnabled: panelName !== "" && shown
 	onBackdropPressed: {
 		if (autoDismiss && panelName !== "")
 			Panels.close(panelName);
 	}
 	WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-	WlrLayershell.namespace: "quickshell"
+	WlrLayershell.namespace: fullscreenSurface ? "quickshell-noblur" : (dimBackdrop ? "quickshell-dim" : "quickshell-panel")
 
 	function focusStage(): void {
 		stageScope.forceActiveFocus();
@@ -84,12 +82,15 @@ StandbyWindow {
 			if (root.panelName !== "" && name === root.panelName)
 				root.opened(mode, params);
 		}
+		function onDismissRequested() {
+			if (root.shown)
+				root.backdropPressed();
+		}
 	}
 
 	FocusScope {
 		id: stageScope
-		width: root.fullWidth
-		height: root.fullHeight
+		anchors.fill: parent
 		visible: root.open
 		focus: true
 		opacity: root.progress

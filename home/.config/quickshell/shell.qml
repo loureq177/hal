@@ -18,19 +18,21 @@ ShellRoot {
 		Bar {}
 	}
 
-	// The drawers under the bar (Actions, Notifications, Weather) in one standby window.
+	// The drawers under the bar (Actions, Notifications, Weather, Agents) in one right-edge window.
 	StandbyWindow {
 		id: drawerWindow
 
 		readonly property bool shown: Panels.drawers.includes(Panels.active)
 		readonly property real level: Math.max(actions.progress, notifications.progress, weather.progress, agents.progress)
+		readonly property int activeCardWidth: (Panels.active === "weather" || weather.visible)
+			? Math.min(576, fullWidth - 32) : Theme.drawerWidth
 
 		open: !Panels.locked && (shown || level > 0)
-		backdropOpacity: level
-		backdropEnabled: shown
 		onBackdropPressed: Panels.close()
 		WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-		WlrLayershell.namespace: "quickshell"
+		WlrLayershell.namespace: "quickshell-dim"
+		anchors { top: true; right: true; bottom: true; left: false }
+		surfaceWidth: Math.min(fullWidth, activeCardWidth + Theme.panelMargin + 40)
 		onShownChanged: {
 			if (shown)
 				screen = Panels.screen;
@@ -41,11 +43,14 @@ ShellRoot {
 				if (drawerWindow.shown)
 					drawerWindow.screen = Panels.screen;
 			}
+			function onDismissRequested() {
+				if (drawerWindow.shown)
+					Panels.close();
+			}
 		}
 
 		Item {
-			width: drawerWindow.fullWidth
-			height: drawerWindow.fullHeight
+			anchors.fill: parent
 
 			ActionsDrawer { id: actions }
 			NotificationCenter { id: notifications }

@@ -115,6 +115,8 @@ Singleton {
 
 	// Also emitted for the panel already open, when it is opened on a new mode.
 	signal opened(string name, string mode, var params)
+	// Emitted when a click lands outside the open panel-sized surface (hyprland/binds.lua).
+	signal dismissRequested()
 
 	function open(name: string, newMode, opts): void {
 		if (!root.validPanels.includes(name))
@@ -179,6 +181,8 @@ Singleton {
 					var target = custom.slice(9);
 					if (target !== "")
 						root.peekScreen = target;
+				} else if (custom === "panel-dismiss" && root.active !== "") {
+					root.dismissRequested();
 				}
 			} else if (ev.name === "openwindow" && root.active !== "") {
 				// Hyprland withholds the focus from a window opened under a panel: the panel goes, the window gets it.

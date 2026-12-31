@@ -18,6 +18,22 @@ OverlayPanel {
 	boostKey: "modal"
 	dimBackdrop: true
 
+	readonly property int shadowPad: 36
+	readonly property int cardWidth: Math.min(Theme.windowWidth, root.fullWidth - Theme.panelMargin * 2)
+	readonly property int topMin: Prefs.values.barPosition === "bottom" ? Theme.panelMargin : Theme.panelTop
+	readonly property int bottomReserve: Prefs.values.barPosition === "bottom" ? Theme.panelTop : Theme.panelMargin
+	readonly property int chromeHeight: search.implicitHeight + column.spacing * 2 + Theme.paddingCard * 2 + 12
+		+ (errorBanner.visible ? errorBanner.implicitHeight + column.spacing : 0)
+	readonly property int maxListHeight: Math.min(Theme.listHeight, Math.max(Theme.rowHeight * 3, root.fullHeight - topMin - bottomReserve - chromeHeight))
+	readonly property int idealY: Math.round((root.fullHeight - maxListHeight - chromeHeight) / 2)
+	readonly property int cardTopY: Math.max(topMin, Math.min(idealY, root.fullHeight - bottomReserve - (maxListHeight + chromeHeight)))
+	readonly property int topMargin: Math.max(0, cardTopY - shadowPad)
+
+	anchors { top: true; left: false; right: false; bottom: false }
+	margins { top: root.topMargin }
+	surfaceWidth: Math.min(root.fullWidth, cardWidth + shadowPad * 2)
+	surfaceHeight: Math.min(root.fullHeight - topMargin, maxListHeight + chromeHeight + shadowPad * 2 + 24)
+
 	Component.onDestruction: System.boostGpu("modal-h", false)
 
 	onShownChanged: {
@@ -102,21 +118,15 @@ OverlayPanel {
 
 	Item {
 		id: cardRect
-		readonly property int topMin: Prefs.values.barPosition === "bottom" ? Theme.panelMargin : Theme.panelTop
-		readonly property int bottomReserve: Prefs.values.barPosition === "bottom" ? Theme.panelTop : Theme.panelMargin
-		readonly property int chromeHeight: search.implicitHeight + column.spacing * 2 + Theme.paddingCard * 2 + 12
-			+ (errorBanner.visible ? errorBanner.implicitHeight + column.spacing : 0)
-		readonly property int maxListHeight: Math.min(Theme.listHeight, Math.max(Theme.rowHeight * 3, parent.height - topMin - bottomReserve - chromeHeight))
-		readonly property int idealY: Math.round((parent.height - maxListHeight - chromeHeight) / 2)
 
 		anchors.horizontalCenter: parent.horizontalCenter
 		// The top stays put as the list grows, clamped clear of the bar and screen edges;
 		// glides subtly upward via Translate to avoid integer stepping and shadow re-layout.
-		y: Math.max(topMin, Math.min(idealY, parent.height - bottomReserve - height))
+		y: root.cardTopY - root.topMargin
 		transform: Translate { y: (1 - root.progress) * 20 }
 		transformOrigin: Item.Center
 		scale: 0.97 + 0.03 * root.progress
-		width: Math.min(Theme.windowWidth, parent.width - Theme.panelMargin * 2)
+		width: root.cardWidth
 		height: column.implicitHeight + Theme.paddingCard * 2
 
 		Squircle {
@@ -377,7 +387,7 @@ OverlayPanel {
 					id: content
 					Layout.fillWidth: true
 					Layout.fillHeight: true
-					Layout.preferredHeight: Math.min(root.pane.preferredHeight, cardRect.maxListHeight)
+					Layout.preferredHeight: Math.min(root.pane.preferredHeight, root.maxListHeight)
 
 					AppsPane {
 						id: apps
