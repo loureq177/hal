@@ -19,6 +19,8 @@ StandbyWindow {
 	property int openDuration: Theme.animNormal
 	property int closeDuration: Theme.animFast
 	property real progress: 0
+	// Bottom gap for WhichKey hints when this panel owns the bottom edge; 0 uses the bar margin.
+	property int hintBottomOffset: 0
 	readonly property bool animating: fadeAnim.running
 	readonly property alias stage: stageScope
 	default property alias content: stageScope.data

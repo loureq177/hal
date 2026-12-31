@@ -54,6 +54,8 @@ OverlayPanel {
 	readonly property int stripH: cardTopPad + cardH + cardBottomPad
 	readonly property int pillH: Theme.barHeight
 	readonly property int pillBottomMargin: Theme.panelMargin + 6
+	// Lift WhichKey above the card ribbon and micro-pill in theme/wallpaper modes.
+	hintBottomOffset: root.isAccent ? 0 : pillBottomMargin + pillH + 4 + stripH + Theme.panelMargin
 
 	panelName: "look"
 	autoDismiss: false
