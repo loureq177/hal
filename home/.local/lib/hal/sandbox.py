@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from hal import HalError, ipc, system
+from hal import HalError, health, ipc, system
 
 DEFAULT_MONITORS = "1920x1080"
 DEFAULT_THEME = "catppuccin"
@@ -364,6 +364,7 @@ def _base_env(paths: SandboxPaths) -> dict[str, str]:
         "XDG_SESSION_TYPE": "wayland",
         "QT_QPA_PLATFORM": "wayland",
         "HAL_SANDBOX": "1",
+        "HAL_SANDBOX_LOG_DIR": str(paths.logs),
         "HYPRLAND_NO_SD_NOTIFY": "1",
         "HYPRLAND_NO_CRASHREPORTER": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
@@ -616,8 +617,17 @@ def _stop_sandbox() -> dict[str, Any]:
     with _sandbox_lock(host_runtime):
         state = read_state(host_runtime)
         was_running = state is not None and _is_state_live(state)
+        alerts: list[dict[str, Any]] = []
+        if state is not None and state.root:
+            log_dir = Path(state.root) / "logs"
+            if log_dir.is_dir():
+                rt = health._scan_runtime_errors(False, log_dir=str(log_dir))
+                alerts = list(rt.get("recent") or [])
         _cleanup_state(state, host_runtime)
-        return {"stopped": True, "wasRunning": was_running}
+        payload: dict[str, Any] = {"stopped": True, "wasRunning": was_running}
+        if alerts:
+            payload["alerts"] = alerts
+        return payload
 
 
 def _status_payload(state: SandboxState | None, host_runtime: Path) -> dict[str, Any]:

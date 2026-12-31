@@ -909,7 +909,7 @@ def _scan_journal_events(since: str) -> list[dict[str, Any]]:
         _journal_cmd("quickshell", "--since", since, "--no-pager"),
         capture_output=True, text=True, errors="replace", check=False,
     )
-    qs_assembler = QuickshellLogAssembler()
+    qs_assembler = QuickshellLogAssembler(teardown_grace_sec=0.0)
     for line in qs.stdout.splitlines():
         emitted, _ = qs_assembler.feed(line)
         events.extend(emitted)
@@ -943,15 +943,37 @@ def _scan_failed_units() -> list[dict[str, Any]]:
     return events
 
 
-def cmd_scan(since: str, as_json: bool, record: bool, fail_on_error: bool) -> int:
-    events = _scan_journal_events(since)
-    if hlog := find_hyprland_log():
+def _scan_sandbox_logs(log_dir: Path) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    qs_log = log_dir / "quickshell.log"
+    if qs_log.is_file():
+        qs_assembler = QuickshellLogAssembler(teardown_grace_sec=0.0)
         with contextlib.suppress(OSError):
-            for line in hlog.read_text(encoding="utf-8", errors="replace").splitlines()[-2000:]:
+            for line in qs_log.read_text(encoding="utf-8", errors="replace").splitlines():
+                emitted, _ = qs_assembler.feed(line)
+                events.extend(emitted)
+        events.extend(qs_assembler.flush(force=True))
+    hypr_log = log_dir / "hyprland.log"
+    if hypr_log.is_file():
+        with contextlib.suppress(OSError):
+            for line in hypr_log.read_text(encoding="utf-8", errors="replace").splitlines()[-2000:]:
                 if ev := parse_hyprland_line(line):
                     events.append(ev)
-    events.extend(check_hypr_configerrors())
-    events.extend(_scan_failed_units())
+    return events
+
+
+def cmd_scan(since: str, as_json: bool, record: bool, fail_on_error: bool, log_dir: str = "") -> int:
+    if log_dir:
+        events = _scan_sandbox_logs(Path(log_dir))
+    else:
+        events = _scan_journal_events(since)
+        if hlog := find_hyprland_log():
+            with contextlib.suppress(OSError):
+                for line in hlog.read_text(encoding="utf-8", errors="replace").splitlines()[-2000:]:
+                    if ev := parse_hyprland_line(line):
+                        events.append(ev)
+        events.extend(check_hypr_configerrors())
+        events.extend(_scan_failed_units())
 
     if record and events:
         store = EventStore(state_dir())
@@ -1135,6 +1157,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sc = sub.add_parser("scan", help="One-shot scan of recent Quickshell/Hyprland/systemd errors")
     sc.add_argument("--since", default="24 hours ago", help="journalctl --since window")
+    sc.add_argument("--log-dir", default="", help="Scan sandbox quickshell.log/hyprland.log instead of host journal")
     sc.add_argument("--json", action="store_true", help="Output JSON")
     sc.add_argument("--record", action="store_true", help="Write matches to errors.jsonl")
     sc.add_argument("--fail-on-error", action="store_true", help="Exit 1 if any error is found")
@@ -1154,7 +1177,7 @@ def main(argv: list[str] | None = None) -> int:
         return _LogWatcher(args.no_notify).run()
     if args.cmd == "log":
         return cmd_log(args.limit, args.raw, args.json)
-    return cmd_scan(args.since, args.json, args.record, args.fail_on_error)
+    return cmd_scan(args.since, args.json, args.record, args.fail_on_error, args.log_dir)
 
 
 if __name__ == "__main__":

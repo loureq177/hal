@@ -786,6 +786,7 @@ asyncio.run(run())
 
             with mock.patch.object(self.ipc, "state_dir", return_value=Path(td)), \
                  mock.patch.object(self.ipc, "hypr_socket_query", return_value=None), \
+                 mock.patch.object(self.cli, "ALERT_SETTLE_SEC", 0), \
                  mock.patch.object(self.shell, "op_panel", side_effect=panel_with_error):
                 rc, out, err = self._run_cli(["--color=never", "--json", "panel", "open", "launcher"])
             self.assertEqual(rc, 0)
@@ -806,10 +807,12 @@ asyncio.run(run())
             )
             runner = (
                 "import sys; from unittest import mock; sys.path.insert(0, sys.argv[1]); "
-                "from hal import ipc, mcp_server, shell; "
+                "from hal import health, ipc, mcp_server, shell; "
+                "mcp_server.ALERT_SETTLE_SEC = 0; "
                 "p1 = mock.patch.object(shell, 'op_panel', return_value={'active': 'launcher'}); "
                 "p2 = mock.patch.object(ipc, 'hypr_socket_query', return_value=None); "
-                "p1.start(); p2.start(); mcp_server.run_mcp_stdio()"
+                "p3 = mock.patch.object(health, 'op_state', return_value={'shell': {}, 'hyprland': {}}); "
+                "p1.start(); p2.start(); p3.start(); mcp_server.run_mcp_stdio()"
             )
             env = {**os.environ, "XDG_STATE_HOME": str(state_dir)}
             env.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
@@ -849,23 +852,35 @@ asyncio.run(run())
                 self.assertEqual(json.loads(r1["result"]["content"][0]["text"]), {"active": "launcher"})
                 self.assertEqual(n1, [])
 
+                # Call 2: warning alert surfaced on a READ-ONLY tool (`hal_state`) with warning notification!
+                warn_ev = {"fingerprint": "live_warn", "source": "quickshell", "severity": "warn", "location": "shell.qml:77", "message": "Unable to assign [undefined] to int"}
+                with log_path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(warn_ev) + "\n")
+                send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "hal_state", "arguments": {}}})
+                r_warn, n_warn = recv_until_id(3)
+                p_warn = json.loads(r_warn["result"]["content"][0]["text"])
+                self.assertEqual(len(p_warn["alerts"]), 1)
+                self.assertEqual(p_warn["alerts"][0]["severity"], "warning")
+                self.assertEqual(p_warn["alerts"][0]["location"], "shell.qml:77")
+                self.assertTrue(any(n.get("method") == "notifications/message" and n["params"]["level"] == "warning" for n in n_warn), n_warn)
+
                 # Inject a new live error into errors.jsonl.
                 live_ev = {"fingerprint": "live1", "source": "quickshell", "severity": "error", "location": "Bar.qml:77", "message": "TypeError: undefined"}
                 with log_path.open("a", encoding="utf-8") as fh:
                     fh.write(json.dumps(live_ev) + "\n")
 
-                # Call 2: alerts automatically surfaced in tool response AND MCP log notification.
-                send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "hal_panel", "arguments": {"action": "close"}}})
-                r2, n2 = recv_until_id(3)
+                # Call 3: alerts automatically surfaced in tool response AND MCP log notification.
+                send({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "hal_panel", "arguments": {"action": "close"}}})
+                r2, n2 = recv_until_id(4)
                 p2 = json.loads(r2["result"]["content"][0]["text"])
                 self.assertEqual(p2["active"], "launcher")
                 self.assertEqual(len(p2["alerts"]), 1)
                 self.assertEqual(p2["alerts"][0]["location"], "Bar.qml:77")
                 self.assertTrue(any(n.get("method") == "notifications/message" and n["params"]["level"] == "error" for n in n2), n2)
 
-                # Call 3 (no new errors): alerts omitted again.
-                send({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "hal_panel", "arguments": {"action": "status"}}})
-                r3, n3 = recv_until_id(4)
+                # Call 4 (no new errors): alerts omitted again.
+                send({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "hal_panel", "arguments": {"action": "status"}}})
+                r3, n3 = recv_until_id(5)
                 self.assertNotIn("alerts", json.loads(r3["result"]["content"][0]["text"]))
                 self.assertEqual(n3, [])
             finally:
@@ -907,10 +922,13 @@ asyncio.run(run())
                 res0 = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "PreInvocation", "invocationNum": 0}))
                 self.assertEqual(res0, {})
 
-                # 2. Warnings are ignored (zero spam); errors trigger one-shot systemMessage injection.
-                warn_ev = {"fingerprint": "w1", "source": "quickshell", "severity": "warn", "location": "Bar.qml:2", "message": "minor"}
+                # 2. Both warnings and errors trigger one-shot systemMessage injection (never repeated).
+                warn_ev = {"fingerprint": "w1", "source": "quickshell", "severity": "warn", "location": "shell.qml:77", "message": "Unable to assign [undefined] to int"}
                 with log_path.open("a", encoding="utf-8") as fh:
                     fh.write(json.dumps(warn_ev) + "\n")
+                res1 = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "PreInvocation", "invocationNum": 1}))
+                msg1 = res1["injectSteps"][0]["systemMessage"]["systemMessage"]
+                self.assertIn("shell.qml:77", msg1)
                 self.assertEqual(
                     hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "PreInvocation", "invocationNum": 1})),
                     {},
@@ -970,6 +988,37 @@ asyncio.run(run())
             self.assertEqual((t3_cfg / "hooks.json").resolve(), (gemini_cfg / "hooks.json").resolve())
             # Idempotent second install.
             self.assertTrue(hooks.install_hooks(home=fake_home)["ok"])
+
+    def test_sandbox_health_scans_sandbox_quickshell_log_instead_of_host_journal(self):
+        from hal import sandbox
+
+        with tempfile.TemporaryDirectory(prefix="test-hal-sandbox-logs-") as td:
+            root = Path(td)
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            (log_dir / "quickshell.log").write_text(
+                "  INFO: Configuration Loaded\n"
+                "  WARN scene: @shell.qml[77:3]: Unable to assign [undefined] to int\n",
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {"HAL_SANDBOX_LOG_DIR": str(log_dir)}):
+                _, rt = self.health._collect_runtime_errors()
+            self.assertEqual(rt["source"], "sandbox")
+            self.assertEqual(rt["warnings"], 1)
+            self.assertEqual(rt["recent"][0]["location"], "shell.qml:77")
+
+            fake_state = sandbox.SandboxState(
+                hyprland_pid=999999, quickshell_pid=None, dbus_pid=None, peek_pid=None,
+                wayland_display="", hyprland_signature="", runtime_dir="", root=str(root),
+                repo="", monitors=[], started_at=0.0, env={},
+            )
+            with mock.patch.object(self.ipc, "runtime_dir", return_value=root), \
+                 mock.patch.object(sandbox, "read_state", return_value=fake_state), \
+                 mock.patch.object(sandbox, "_is_state_live", return_value=False), \
+                 mock.patch.object(sandbox, "_cleanup_state"):
+                stopped = sandbox._stop_sandbox()
+            self.assertEqual(len(stopped.get("alerts", [])), 1)
+            self.assertEqual(stopped["alerts"][0]["location"], "shell.qml:77")
 
 
 

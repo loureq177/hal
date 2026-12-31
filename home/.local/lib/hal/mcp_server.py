@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import threading
@@ -26,7 +27,7 @@ Workflow:
 - Read-only live snapshots are also exposed as resources: `hal://state` and `hal://health`.
 
 Live Error Feedback:
-- Every mutating `hal_*` tool automatically checks for active Hyprland config/Lua errors and newly
+- Every `hal_*` tool automatically checks for active Hyprland config/Lua errors and newly
   emitted `shell-debug` runtime errors/warnings, attaching an `alerts` list to the response (and
   sending MCP error/warning log notifications) whenever issues appear.
 - When any tool response includes `alerts`, resolve those live errors before concluding your task.
@@ -49,6 +50,7 @@ _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempoten
 _MUTATING = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
 _DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
 _SYSTEM_READ_ACTIONS = frozenset({"status", "list", "info", "get", "defaults", "hidden-apps", "log", "scan", "battery", "updates"})
+ALERT_SETTLE_SEC = 0.15
 
 mcp = FastMCP(name="hal", instructions=MCP_INSTRUCTIONS, version=VERSION)
 _alert_lock = threading.Lock()
@@ -82,8 +84,9 @@ async def _emit_mcp_alerts(ctx: Context | None, alerts: list[dict[str, Any]]) ->
 
 async def _dispatch_tool(ctx: Context | None, mutating: bool, fn: Any, *args: Any, **kwargs: Any) -> Any:
     result = _call(fn, *args, **kwargs)
-    if not mutating:
-        return result
+    if mutating and ALERT_SETTLE_SEC > 0:
+        # Give Quickshell -> journald -> shell-debug a brief window to flush new runtime alerts.
+        await asyncio.sleep(ALERT_SETTLE_SEC)
     with _alert_lock:
         alerts = health.collect_alerts(_alert_cursor)
     existing = result.get("alerts") if isinstance(result, dict) else None
@@ -108,15 +111,27 @@ def resource_health() -> str:
 
 
 @mcp.tool(annotations=_READ_ONLY)
-def hal_state() -> dict[str, Any]:
+async def hal_state(ctx: Context | None = None) -> Any:
     """Return a unified live JSON snapshot of Quickshell (panel, modes, audio, media, brightness, battery, net, notifs, theme, weather) and Hyprland (monitors, workspaces, active window)."""
-    return _call(health.op_state)
+    return await _dispatch_tool(ctx, False, health.op_state)
 
 
 @mcp.tool(annotations=_READ_ONLY)
-def hal_health() -> dict[str, Any]:
+async def hal_health(ctx: Context | None = None) -> dict[str, Any]:
     """Run a one-shot health diagnostic across Hyprland config/Lua errors, monitor layout validity, Quickshell IPC, failed user systemd units, and live shell-debug QML/JS runtime errors."""
-    return _call(health.op_health)
+    report = _call(health.op_health)
+    issues = report.get("issues") or []
+    if issues and ctx is not None and ctx.request_context is not None:
+        has_err = any(not str(i).startswith(("runtime warn", "deprecated:")) for i in issues)
+        summary = "; ".join(str(i) for i in issues[:5])
+        try:
+            if has_err:
+                await ctx.error(f"HAL health error(s): {summary}")
+            else:
+                await ctx.warning(f"HAL health warning(s): {summary}")
+        except (RuntimeError, ValueError, OSError) as exc:
+            print(f"hal mcp: failed to emit health notification: {exc}", file=sys.stderr)
+    return report
 
 
 @mcp.tool(annotations=_MUTATING)

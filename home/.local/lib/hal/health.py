@@ -241,12 +241,17 @@ def _read_daemon_errors(state_root: Path) -> tuple[dict[str, Any] | None, list[d
     return summary, _select_recent_runtime_items(_dedup_alerts(_parse_jsonl(lines), default_severity="error", by_fingerprint=True))
 
 
-def _scan_runtime_errors(watcher_active: bool) -> dict[str, Any]:
+def _scan_runtime_errors(watcher_active: bool, *, log_dir: str = "") -> dict[str, Any]:
     def fail(msg: str) -> dict[str, Any]:
         return {"watcherActive": watcher_active, "source": "error", "error": f"shell-debug scan failed: {msg}", "errors": 0, "warnings": 0, "recent": []}
 
+    argv = (
+        [ipc.libexec("shell-debug"), "scan", "--log-dir", log_dir, "--json"]
+        if log_dir
+        else [ipc.libexec("shell-debug"), "scan", "--since", HEALTH_SCAN_SINCE, "--json"]
+    )
     try:
-        proc = ipc.run([ipc.libexec("shell-debug"), "scan", "--since", HEALTH_SCAN_SINCE, "--json"], timeout=4.0)
+        proc = ipc.run(argv, timeout=4.0)
         if proc.returncode != 0 or not proc.stdout.strip():
             return fail((proc.stderr or proc.stdout).decode(errors="replace").strip() or f"exit {proc.returncode}")
         scanned = json.loads(proc.stdout.decode(errors="replace"))
@@ -257,8 +262,8 @@ def _scan_runtime_errors(watcher_active: bool) -> dict[str, Any]:
     normalized = [_normalize_alert(row, default_severity="error") for row in (raw_items or []) if isinstance(row, dict)]
     return {
         "watcherActive": watcher_active,
-        "source": "scan",
-        "since": HEALTH_SCAN_SINCE,
+        "source": "sandbox" if log_dir else "scan",
+        "since": "sandbox" if log_dir else HEALTH_SCAN_SINCE,
         "errors": sum(row["count"] for row in normalized if row["severity"] == "error"),
         "warnings": sum(row["count"] for row in normalized if row["severity"] == "warning"),
         "recent": _select_recent_runtime_items(normalized),
@@ -273,7 +278,9 @@ def _watcher_active() -> bool:
 
 
 def _collect_runtime_errors() -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    """Collect live shell-debug errors from the active daemon or a bounded one-shot scan."""
+    """Collect live shell-debug errors from sandbox logs, the active daemon, or a bounded scan."""
+    if sandbox_log_dir := os.environ.get("HAL_SANDBOX_LOG_DIR", "").strip():
+        return None, _scan_runtime_errors(False, log_dir=sandbox_log_dir)
     active = _watcher_active()
     summary, daemon_recent = _read_daemon_errors(ipc.state_dir())
     if active and summary is not None:
