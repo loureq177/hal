@@ -18,6 +18,8 @@ FocusScope {
 	property bool handoff: false
 	// From the card at rest until it is gone: for what would stutter the slide.
 	readonly property bool settled: shown ? progress >= 1 && !anim.running : visible
+	// Bottom gap for WhichKey hints when this panel owns the bottom edge; 0 uses the bar margin.
+	property int hintBottomOffset: 0
 	default property alias body: bodySlot.data
 
 	// Also when it is opened again on another mode.
