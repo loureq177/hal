@@ -211,46 +211,6 @@ PanelWindow {
 		}
 	}
 
-	component Lit: Item {
-		id: litRoot
-		property bool lit: false
-		property color rest: Theme.textMain
-		property color towards: Theme.textMain
-		property bool halo: false
-		property real level: lit ? 1 : 0
-		default property alias content: holder.data
-		readonly property bool dim: Qt.colorEqual(rest, Theme.textDim)
-		width: holder.width + 4
-		height: holder.height + 4
-		Behavior on level { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
-		// Paint Halo behind litLayer from the unlayered inner holder so rest rendering stays
-		// direct to the framebuffer and hover-toggling litLayer.layer.enabled never glitches MultiEffect.
-		Halo {
-			anchors.fill: litLayer
-			source: holder
-			active: litRoot.halo
-		}
-		Item {
-			id: litLayer
-			x: 2
-			y: 2
-			width: holder.width
-			height: holder.height
-			layer.enabled: litRoot.level > 0
-			layer.samplerName: "source"
-			layer.effect: ShaderEffect {
-				property real lift: litRoot.level * (litRoot.dim ? 1 : 0.35)
-				property color towards: litRoot.dim ? litRoot.towards : Theme.textStrong
-				fragmentShader: Qt.resolvedUrl("../shaders/lit.frag.qsb")
-			}
-			Item {
-				id: holder
-				width: Math.ceil(childrenRect.width)
-				height: Math.ceil(childrenRect.height)
-			}
-		}
-	}
-
 	component BatteryIcon: Image {
 		id: batRoot
 		property color color: Battery.color
@@ -384,6 +344,16 @@ PanelWindow {
 		property string icon: ""
 		property string value: ""
 		property color textColor: Theme.textMain
+		// Hover lifts the ink directly instead of routing the pill through an FBO shader;
+		// the layer resampled glyphs at fractional display scales and broke subpixel AA.
+		property real lit: hovered ? 1 : 0
+		readonly property color liftTo: Qt.colorEqual(textColor, Theme.textDim) ? Theme.textMain : Theme.textStrong
+		function ink(c) {
+			var q = Qt.color(c);
+			var t = Qt.color(liftTo);
+			var k = lit * (Qt.colorEqual(textColor, Theme.textDim) ? 1 : 0.35);
+			return Qt.rgba(q.r + (t.r - q.r) * k, q.g + (t.g - q.g) * k, q.b + (t.b - q.b) * k, q.a);
+		}
 		property bool isActive: false
 		property color tone: Theme.accentBlue
 		property string panel: ""
@@ -446,27 +416,34 @@ PanelWindow {
 
 		Behavior on revealed { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
 		Behavior on color { ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+		Behavior on lit { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
 
 		Press {
 			id: pillPress
 			target: pillFace
 		}
 
-		Lit {
+		Item {
 			id: pillFace
 			anchors.centerIn: parent
-			halo: true
-			lit: pill.hovered
-			rest: pill.textColor
+			width: pillRow.implicitWidth + 4
+			height: pillRow.implicitHeight + 4
+
+			Halo {
+				anchors.fill: pillRow
+				source: pillRow
+			}
 
 			Row {
 				id: pillRow
+				x: 2
+				y: 2
 				spacing: pill.custom ? 10 : 6
 
 				LineIcon {
 					anchors.verticalCenter: parent.verticalCenter
 					name: pill.icon
-					color: pill.textColor
+					color: pill.ink(pill.textColor)
 				}
 
 				StyledText {
@@ -476,7 +453,7 @@ PanelWindow {
 					tabular: true
 					font.pixelSize: Theme.fontSizeBar
 					font.bold: true
-					color: pill.textColor
+					color: pill.ink(pill.textColor)
 				}
 			}
 		}
@@ -823,7 +800,7 @@ PanelWindow {
 						MonoIcon {
 							visible: specialPill.themeIcon !== ""
 							source: specialPill.themeIcon
-							tint: specialPill.textColor
+							tint: specialPill.ink(specialPill.textColor)
 							colored: !specialPill.armed && (specialPill.hovered || specialPill.isActive)
 						}
 					}
@@ -949,7 +926,7 @@ PanelWindow {
 				anchors.verticalCenter: parent.verticalCenter
 				name: "target"
 				size: 15
-				color: Modes.focus ? Theme.warning : Theme.accentBlue
+				color: nowPill.ink(Modes.focus ? Theme.warning : Theme.accentBlue)
 			}
 
 			StyledText {
@@ -958,7 +935,7 @@ PanelWindow {
 				text: Modes.nowText
 				font.pixelSize: Theme.fontSizeBar
 				font.bold: true
-				color: Theme.textMain
+				color: nowPill.ink(Theme.textMain)
 				elide: Text.ElideRight
 			}
 
@@ -969,7 +946,7 @@ PanelWindow {
 				tabular: true
 				font.pixelSize: Theme.fontSizeBar
 				font.bold: Modes.focusLeft <= 60
-				color: Modes.focusLeft <= 60 ? Theme.warning : Theme.textDim
+				color: nowPill.ink(Modes.focusLeft <= 60 ? Theme.warning : Theme.textDim)
 			}
 		}
 
@@ -1058,7 +1035,7 @@ PanelWindow {
 								height: Math.max(3, Math.min(16, 3 + 13 * sampleVal))
 								radius: width / 2
 								opacity: edgeAlpha
-								color: dictationPill.textColor
+								color: dictationPill.ink(dictationPill.textColor)
 							}
 						}
 					}
@@ -1117,7 +1094,7 @@ PanelWindow {
 							radius: width / 2
 							visible: tail === 0 || e >= 0.6
 							opacity: tail === 0 ? 1 : 0.45 - tail * 0.1
-							color: writing.mix(writing.start, writing.mix(writing.blue, writing.purple, sweep), e)
+							color: dictationPill.ink(writing.mix(writing.start, writing.mix(writing.blue, writing.purple, sweep), e))
 						}
 					}
 				}
@@ -1178,7 +1155,7 @@ PanelWindow {
 					width: 7
 					height: 7
 					radius: 3.5
-					color: Theme.critical
+					color: recPill.ink(Theme.critical)
 
 					SequentialAnimation on opacity {
 						running: Modes.recording && bar.shown > 0
@@ -1193,7 +1170,7 @@ PanelWindow {
 					text: "REC"
 					font.pixelSize: Theme.fontSizeBar
 					font.bold: true
-					color: Theme.critical
+					color: recPill.ink(Theme.critical)
 				}
 			}
 
@@ -1229,21 +1206,21 @@ PanelWindow {
 					anchors.verticalCenter: parent.verticalCenter
 					visible: Audio.micInUse
 					name: Audio.inputMuted ? "mic-off" : "mic"
-					color: callPill.live ? Theme.critical : Theme.textDim
+					color: callPill.ink(callPill.live ? Theme.critical : Theme.textDim)
 				}
 
 				LineIcon {
 					anchors.verticalCenter: parent.verticalCenter
 					visible: Modes.camera
 					name: "webcam"
-					color: Theme.accentPurple
+					color: callPill.ink(Theme.accentPurple)
 				}
 
 				LineIcon {
 					anchors.verticalCenter: parent.verticalCenter
 					visible: Modes.sharing
 					name: "screen-share"
-					color: Theme.accentPurple
+					color: callPill.ink(Theme.accentPurple)
 				}
 			}
 
@@ -1301,7 +1278,7 @@ PanelWindow {
 								lineIcon: "music"
 								iconSize: 15
 								lineSize: 14
-								color: audioPill.textColor
+								color: audioPill.ink(audioPill.textColor)
 								hiDpi: true
 							}
 						}
@@ -1313,7 +1290,7 @@ PanelWindow {
 							tabular: true
 							font.pixelSize: Theme.fontSizeTiny
 							font.bold: true
-							color: Theme.textDim
+							color: audioPill.ink(Theme.textDim)
 						}
 					}
 
@@ -1322,7 +1299,7 @@ PanelWindow {
 						visible: Audio.muted
 						name: "volume-x"
 						size: 15
-						color: audioPill.textColor
+						color: audioPill.ink(audioPill.textColor)
 					}
 
 					// 9-band live frequency spectrum (bass -> treble on X, amplitude on Y).
@@ -1348,7 +1325,7 @@ PanelWindow {
 								width: 2.6
 								height: Math.max(3, Math.min(14, 3 + 11 * level))
 								radius: 1.3
-								color: audioPill.textColor
+								color: audioPill.ink(audioPill.textColor)
 
 								Behavior on height {
 									enabled: Audio.spectrumActive
@@ -1478,7 +1455,7 @@ PanelWindow {
 					anchors.verticalCenter: parent.verticalCenter
 					visible: !System.online || !system.showBattery
 					name: System.netIcon
-					color: System.online ? Theme.textMain : Theme.textDim
+					color: system.ink(System.online ? Theme.textMain : Theme.textDim)
 				}
 
 				Row {
@@ -1495,7 +1472,7 @@ PanelWindow {
 							readonly property bool careHeld: Modes.batteryCare && !Battery.charging
 							name: careHeld ? "shield" : "zap"
 							size: 14
-							color: batteryRow.tint
+							color: system.ink(batteryRow.tint)
 						}
 					}
 
@@ -1509,7 +1486,7 @@ PanelWindow {
 							tabular: true
 							font.pixelSize: Theme.fontSizeBar
 							font.bold: true
-							color: batteryRow.tint
+							color: system.ink(batteryRow.tint)
 						}
 					}
 
@@ -1518,7 +1495,7 @@ PanelWindow {
 						shown: system.showBatteryIcon
 
 						BatteryIcon {
-							color: batteryRow.tint
+							color: system.ink(batteryRow.tint)
 						}
 					}
 				}
@@ -1560,6 +1537,7 @@ PanelWindow {
 							text: Panels.now.toLocaleDateString(Qt.locale(), "ddd")
 							font.bold: true
 							font.pixelSize: Theme.fontSizeBar
+							color: clock.ink(Theme.textMain)
 						}
 					}
 
@@ -1571,6 +1549,7 @@ PanelWindow {
 							text: Panels.now.toLocaleDateString(Qt.locale(), "d MMM")
 							font.bold: true
 							font.pixelSize: Theme.fontSizeBar
+							color: clock.ink(Theme.textMain)
 						}
 					}
 
@@ -1581,6 +1560,7 @@ PanelWindow {
 						tabular: true
 						font.bold: true
 						font.pixelSize: Theme.fontSizeBar
+						color: clock.ink(Theme.textMain)
 					}
 				}
 
