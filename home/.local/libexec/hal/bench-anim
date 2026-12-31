@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Measure real Quickshell panel animation frame pacing on live Hyprland monitors.
+
+Spawns an isolated temporary `quickshell-panel` surface (never disturbs quickshell.service),
+animates a 440x600 panel slide for 600 ms, and reports Qt FrameAnimation p50/p95/max ms.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import subprocess
+import sys
+import tempfile
+
+QML_TEMPLATE = """import Quickshell
+import Quickshell.Wayland
+import QtQuick
+
+ShellRoot {
+    settings.watchFiles: false
+    PanelWindow {
+        id: win
+        readonly property string targetName: __TARGET__
+        screen: {
+            for (var i = 0; i < Quickshell.screens.length; i++)
+                if (Quickshell.screens[i].name === targetName) return Quickshell.screens[i];
+            return Quickshell.screens[0];
+        }
+        visible: true
+        color: "transparent"
+        exclusionMode: ExclusionMode.Ignore
+        exclusiveZone: 0
+        WlrLayershell.namespace: "quickshell-panel"
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+        anchors { top: true; right: true; bottom: false; left: false }
+        implicitWidth: 440
+        implicitHeight: 600
+        property var deltas: []
+        FrameAnimation {
+            running: true
+            onTriggered: if (frameTime > 0.001) win.deltas.push(Math.round(frameTime * 10000) / 10)
+        }
+        Rectangle {
+            width: 400
+            height: 560
+            x: 400
+            y: 20
+            radius: 14
+            color: "#e611161d"
+            NumberAnimation on x {
+                from: 400
+                to: 20
+                duration: __DURATION__
+                running: true
+                easing.type: Easing.OutCubic
+                onFinished: {
+                    console.log("BENCH_DELTAS:" + JSON.stringify(win.deltas));
+                    Qt.quit();
+                }
+            }
+        }
+    }
+}
+"""
+
+
+def _monitors(filter_name: str | None) -> list[dict[str, object]]:
+    res = subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True, check=True, timeout=5)
+    mons = [m for m in json.loads(res.stdout) if not m.get("disabled")]
+    if filter_name:
+        mons = [m for m in mons if m.get("name") == filter_name]
+    return mons
+
+
+def _percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, max(0, math.ceil(pct / 100.0 * len(ordered)) - 1))
+    return ordered[idx]
+
+
+def _measure_monitor(name: str, refresh_hz: float, duration_ms: int, budget_override: float | None) -> dict[str, object]:
+    qml = QML_TEMPLATE.replace("__TARGET__", json.dumps(name)).replace("__DURATION__", str(duration_ms))
+    with tempfile.NamedTemporaryFile("w", suffix=".qml", prefix="hal-bench-", delete=True) as fh:
+        fh.write(qml)
+        fh.flush()
+        res = subprocess.run(
+            ["qs", "-p", fh.name], capture_output=True, text=True, timeout=max(5.0, duration_ms / 1000.0 + 4.0)
+        )
+    deltas: list[float] = []
+    for line in (res.stdout + "\n" + res.stderr).splitlines():
+        if "BENCH_DELTAS:" in line:
+            deltas = json.loads(line.split("BENCH_DELTAS:", 1)[1].strip())
+            break
+    frame_ms = 1000.0 / refresh_hz if refresh_hz > 0 else 16.67
+    budget = budget_override if budget_override is not None else round(frame_ms * 1.25 + 1.0, 1)
+    p50, p95, worst = _percentile(deltas, 50), _percentile(deltas, 95), max(deltas, default=0.0)
+    dropped = sum(1 for d in deltas if d > frame_ms * 1.5)
+    ok = len(deltas) >= 5 and p95 <= budget
+    return {
+        "monitor": name,
+        "refreshHz": round(refresh_hz, 1),
+        "frames": len(deltas),
+        "p50Ms": round(p50, 1),
+        "p95Ms": round(p95, 1),
+        "maxMs": round(worst, 1),
+        "droppedFrames": dropped,
+        "budgetMs": budget,
+        "ok": ok,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Benchmark Quickshell panel animation frame pacing per monitor.")
+    parser.add_argument("--monitor", default=None, help="Specific Hyprland monitor name (default: all active)")
+    parser.add_argument("--duration-ms", type=int, default=600, help="Animation duration in ms (default: 600)")
+    parser.add_argument("--budget-ms", type=float, default=None, help="Override p95 frametime budget in ms")
+    parser.add_argument("--json", action="store_true", help="Output raw JSON")
+    args = parser.parse_args()
+
+    mons = _monitors(args.monitor)
+    if not mons:
+        print(f"bench-anim: no matching active monitors ({args.monitor or 'any'})", file=sys.stderr)
+        return 1
+    results = [
+        _measure_monitor(str(m["name"]), float(m.get("refreshRate") or 60.0), args.duration_ms, args.budget_ms)
+        for m in mons
+    ]
+    all_ok = all(bool(r["ok"]) for r in results)
+    if args.json:
+        print(json.dumps({"ok": all_ok, "results": results}, indent=2))
+    else:
+        for r in results:
+            tag = "OK" if r["ok"] else "FAIL"
+            print(
+                f"[{tag:4s}] {r['monitor']} ({r['refreshHz']} Hz): "
+                f"p50={r['p50Ms']}ms p95={r['p95Ms']}ms max={r['maxMs']}ms "
+                f"dropped={r['droppedFrames']}/{r['frames']} (budget<={r['budgetMs']}ms)"
+            )
+    return 0 if all_ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

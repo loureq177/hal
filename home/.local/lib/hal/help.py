@@ -27,6 +27,7 @@ LIBEXEC_PASSTHROUGH: dict[str, tuple[str, str, list[str]]] = {
     "wifi": ("wifi", "Join, share, or inspect Wi-Fi networks", []),
     "apply-ui": ("apply-ui", "Render theme and ui.toml tokens across apps", []),
     "apply-apps": ("apply-apps", "Render apps.toml browser and special workspace configs", []),
+    "bench-anim": ("bench-anim", "Measure Quickshell panel animation frame pacing per monitor", []),
 }
 
 COMMANDS: tuple[CmdSpec, ...] = (
