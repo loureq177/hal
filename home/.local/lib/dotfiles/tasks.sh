@@ -17,6 +17,9 @@ _T_SWEEP=()
 _T_CL=""
 [[ -t 1 ]] && _T_CL=$'\e[2K'
 
+# Bash-only sleep: the UI loop keeps running while pacman swaps glibc, so it must not exec.
+_tasks_nap() { read -rt "$1" <> <(:) || true; }
+
 _tasks_cleanup() { rm -rf -- "$TASKS_DIR"; }
 trap _tasks_cleanup EXIT
 
@@ -26,7 +29,8 @@ task() {
 }
 
 task_status() {
-    printf '%s' "$1" >"$_TASK_STATUS.new" && mv -f -- "$_TASK_STATUS.new" "$_TASK_STATUS"
+    # Builtin-only: this runs while pacman replaces glibc, so it must not exec.
+    printf '%s' "$1" >"$_TASK_STATUS"
 }
 
 task_detail() {
@@ -155,7 +159,7 @@ run_tasks() {
             done
             if ((finished == n)); then break; fi
             frame=$((frame + 1))
-            sleep 0.08
+            _tasks_nap 0.08
         done
         printf '\e[?25h'
         trap - INT TERM HUP
