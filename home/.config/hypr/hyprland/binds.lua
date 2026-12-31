@@ -240,4 +240,65 @@ do
 	end)
 end
 
+-- Wayland DND (dragging a file or browser tab) clears pointer focus so wheel events never
+-- reach Quickshell's bar. While LMB is held from outside the bar, step workspaces directly
+-- from compositor wheel binds when the pointer is over the bar band.
+do
+	local function in_bar_band(c, m)
+		if not (c and m) then
+			return false
+		end
+		local h = util.bar_band_height()
+		if util.bar_bottom() then
+			local _, mh = util.logical_size(m)
+			return m.y + mh - c.y <= h
+		end
+		return c.y - m.y < h
+	end
+	local function monitor_fullscreen(m)
+		local ws = m and (m.active_special_workspace or m.active_workspace)
+		return ws ~= nil and ws.has_fullscreen == true
+	end
+	local drag_scroll_binds = {}
+	local function set_drag_scroll(on)
+		for _, b in ipairs(drag_scroll_binds) do
+			if b then
+				b:set_enabled(on)
+			end
+		end
+	end
+	local function drag_step(dir)
+		if hl.is_key_down("Super_L") or hl.is_key_down("Super_R") then
+			return
+		end
+		local c, m = hl.get_cursor_pos(), hl.get_monitor_at_cursor()
+		if not (m and in_bar_band(c, m) and not monitor_fullscreen(m)) then
+			return
+		end
+		local was = hl.get_config("cursor.warp_on_change_workspace")
+		hl.config({ cursor = { warp_on_change_workspace = 0 } })
+		local ok, err = pcall(workspaces.step, dir, m.name)
+		hl.config({ cursor = { warp_on_change_workspace = was } })
+		if not ok then
+			error(err)
+		end
+	end
+	for _, spec in ipairs({ { "mouse_up", "left" }, { "mouse_down", "right" } }) do
+		local b = hl.bind(spec[1], function()
+			drag_step(spec[2])
+		end, { non_consuming = true, ignore_mods = true })
+		table.insert(drag_scroll_binds, b)
+	end
+	set_drag_scroll(false)
+	hl.bind("mouse:272", function()
+		local c, m = hl.get_cursor_pos(), hl.get_monitor_at_cursor()
+		if not in_bar_band(c, m) then
+			set_drag_scroll(true)
+		end
+	end, { non_consuming = true, ignore_mods = true })
+	hl.bind("mouse:272", function()
+		set_drag_scroll(false)
+	end, { release = true, non_consuming = true, ignore_mods = true })
+end
+
 return M
