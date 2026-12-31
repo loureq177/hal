@@ -13,6 +13,7 @@ PanelWindow {
 
 	property var panelHints: []
 	property string panelTitle: ""
+	property int panelBottomOffset: 0
 	readonly property bool inPanel: Panels.active !== "" || Panels.recordOverlayActive
 	readonly property bool barBottom: Prefs.values.barPosition === "bottom"
 	readonly property string excludedDesktopBind: "Apps & Launcher: Shortcuts"
@@ -89,7 +90,7 @@ PanelWindow {
 	property real progress: 0
 	readonly property bool open: !Panels.locked && (shown || progress > 0)
 	readonly property bool covered: Hypr.fullscreenOn(Panels.screen)
-	readonly property int bottomOffset: win.barBottom ? Theme.panelTop : Theme.panelMargin
+	readonly property int bottomOffset: win.panelBottomOffset > 0 ? win.panelBottomOffset : (win.barBottom ? Theme.panelTop : Theme.panelMargin)
 	readonly property int shadowPad: 24
 	readonly property var shownColumns: balanceGroups(shownGroups)
 	readonly property int rowFontSize: Theme.fontSizeSmall

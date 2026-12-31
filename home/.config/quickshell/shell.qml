@@ -74,6 +74,7 @@ ShellRoot {
 		readonly property var activeSource: record.active ? record : (panelSources[Panels.active] ?? null)
 		panelHints: activeSource ? activeSource.hints : []
 		panelTitle: activeSource ? activeSource.hintsTitle : ""
+		panelBottomOffset: activeSource ? activeSource.hintBottomOffset : 0
 	}
 
 	LockScreen {}
