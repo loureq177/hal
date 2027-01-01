@@ -28,11 +28,7 @@ LauncherPane {
 	hintsTitle: "Launcher"
 	hints: !pane.visible ? []
 		: pane.q === "" ? [["↵", "Launch"], ["/", "Commands"], ["=", "Calculate"], ["Del×2", "Hide app"]]
-		: [["↵", currentSetting?.kind === "bool" ? "Toggle" : "Open"]].concat(
-			currentRow?.path ? [["Ctrl+P", "Copy path"], ["Ctrl+↵", "Open in terminal"]] : [],
-			Settings.canStep(currentSetting) ? (rowFocused ? [["←→", "Adjust"]] : [["↓", "Focus to adjust"]]) : [],
-			currentSetting && Settings.changed(currentSetting) ? [["Ctrl+R", "Reset"]] : [],
-			currentRow?.entry ? [["Del×2", "Hide app"]] : [])
+		: [["↑↓", "Select"], ["↵", "Open / toggle"], ["←→", "Adjust"], ["Ctrl+P", "Copy path"]]
 	// Whole rows of tiles, as many as the launcher has room for: none cut at the bottom.
 	preferredHeight: q === "" ? Math.min(list.preferredHeight, tileRoom.rows * list.tileHeight) : list.preferredHeight
 	// What a command accepts after its name ("/timer ", "/theme "): its hint after the text.

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Network controls CLI: DNS presets, Tailscale, and provider-agnostic VPNs (NetworkManager)."""
 
+import ipaddress
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -91,10 +93,51 @@ def list_connections():
     return parse_connections(r.stdout) if r.returncode == 0 else []
 
 
+_LAN_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"))
+
+
+def describe_dns_server(ip):
+    """Map a DNS resolver IP to a concise human label (provider name or Router for LAN)."""
+    clean = ip.split("#", 1)[0].split("%", 1)[0].strip()
+    if not clean:
+        return ""
+    for key, spec in DNS_PRESETS.items():
+        if key == "auto":
+            continue
+        if clean in spec["v4"].split() or clean in spec["v6"].split():
+            return f"{spec['label']} ({clean})"
+    if clean == "100.100.100.100":
+        return f"Tailscale ({clean})"
+    try:
+        addr = ipaddress.ip_address(clean)
+        if any(addr in net for net in _LAN_NETS):
+            return f"Router ({clean})"
+    except ValueError:
+        pass
+    return clean
+
+
+def _resolvectl_dns(device):
+    if shutil.which("resolvectl") is None:
+        return []
+    argv = ["resolvectl", "dns", device] if device else ["resolvectl", "dns"]
+    r = _run(argv, timeout=5)
+    if r.returncode != 0:
+        return []
+    servers = []
+    for line in r.stdout.splitlines():
+        rhs = line.partition(":")[2].strip()
+        for tok in rhs.split():
+            ip = tok.split("#", 1)[0].split("%", 1)[0].strip()
+            if ip and re.match(r"^[0-9a-fA-F:.]+$", ip) and ip not in servers:
+                servers.append(ip)
+    return servers
+
+
 def dns_status(conns=None):
     primary = active_primary_connection(list_connections() if conns is None else conns)
     if primary is None:
-        return {"connection": "", "uuid": "", "device": "", "preset": "auto", "servers": []}
+        return {"connection": "", "uuid": "", "device": "", "preset": "auto", "servers": [], "display": ""}
 
     uuid, device = primary["uuid"], primary["device"]
     r_cfg = _run(["nmcli", "-g", "ipv4.ignore-auto-dns,ipv4.dns", "connection", "show", uuid])
@@ -104,16 +147,22 @@ def dns_status(conns=None):
 
     servers = []
     if device:
-        r_dev = _run(["nmcli", "-t", "-f", "IP4.DNS", "device", "show", device])
+        r_dev = _run(["nmcli", "-t", "-f", "IP4.DNS,IP6.DNS", "device", "show", device])
         if r_dev.returncode == 0:
-            servers = [val for line in r_dev.stdout.splitlines() if (val := line.partition(":")[2].strip())]
+            for line in r_dev.stdout.splitlines():
+                if (val := line.partition(":")[2].strip()) and val not in servers:
+                    servers.append(val)
+    if not servers:
+        servers = _resolvectl_dns(device)
 
+    display = describe_dns_server(servers[0]) if servers else ""
     return {
         "connection": primary["name"],
         "uuid": uuid,
         "device": device,
         "preset": detect_dns_preset(ignore_auto, cfg_v4),
         "servers": servers,
+        "display": display,
     }
 
 

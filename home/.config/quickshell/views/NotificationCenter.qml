@@ -44,11 +44,11 @@ Drawer {
 	readonly property bool showing: groupsModel.count > 0
 	contentHeight: showing ? Math.max(1, targetContentHeight) : closeWhenCleared ? closingHeight : 140
 
-	readonly property int selectedActionCount: notifById[selectedNid]?.actions?.length ?? 0
+	readonly property bool hasAnyActions: Object.values(notifById).some(n => (n?.actions?.length ?? 0) > 0)
 	readonly property string hintsTitle: "Notifications"
 	readonly property var hints: !win.showing ? []
 		: [["JK", "Select"], ["↵", "Open"]]
-			.concat(selectedActionCount > 0 ? [[selectedActionCount === 1 ? "1" : "1–" + Math.min(9, selectedActionCount), "Action"]] : [])
+			.concat(hasAnyActions ? [["1–9", "Action"]] : [])
 			.concat([["X", "Dismiss"], ["Space", "Expand card"], ["Tab", "Expand group"], ["C", "Clear all"]])
 
 	ListModel {

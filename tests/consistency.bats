@@ -553,6 +553,10 @@ EOF
     assert_status 0
 }
 
+@test "launcher lock command matches /screensaver keyword (HAL-390)" {
+    grep -qE 'id: "lock".*keywords: "[^"]*\bscreensaver\b' "$REPO/home/.config/quickshell/Commands.qml"
+}
+
 @test "IPC/CLI/Help/MCP/Completion contract schema agrees across all 5 surfaces" {
     run python3 -B -m unittest discover -s "$BATS_TEST_DIRNAME/tools/py" -p 'test_contract_fuzz.py'
     assert_status 0

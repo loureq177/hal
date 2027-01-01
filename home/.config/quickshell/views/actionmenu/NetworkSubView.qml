@@ -62,9 +62,11 @@ SubViewPage {
 		return rows;
 	}
 	readonly property string activeDnsLabel: {
-		var p = netStatus?.dns?.preset ?? "auto";
+		var dns = netStatus?.dns ?? ({});
+		var p = dns.preset ?? "auto";
+		var display = String(dns.display || (dns.servers?.[0] ?? ""));
 		if (p === "auto")
-			return "";
+			return display !== "" ? ("DNS · " + display) : "";
 		var found = dnsPresets.find(x => x.key === p);
 		return (found ? found.label : "Custom") + " DNS";
 	}
@@ -504,11 +506,16 @@ SubViewPage {
 					}
 
 					StyledText {
-						readonly property var servers: root.netStatus?.dns?.servers ?? []
+						readonly property var dns: root.netStatus?.dns ?? ({})
+						readonly property var servers: dns.servers ?? []
+						readonly property string display: String(dns.display || (servers.length > 0 ? servers.slice(0, 2).join(" · ") : ""))
+						readonly property bool isAuto: (dns.preset ?? "auto") === "auto"
 						Layout.fillWidth: true
 						Layout.minimumWidth: 0
 						horizontalAlignment: Text.AlignRight
-						text: !System.online ? "Offline" : servers.length > 0 ? servers.slice(0, 2).join(" · ") : "Auto"
+						text: !System.online ? "Offline"
+							: display !== "" ? (isAuto ? "Auto · " + display : display)
+							: "Auto"
 						tabular: true
 						font.pixelSize: Theme.fontSizeTiny
 						color: Theme.textDim

@@ -365,7 +365,7 @@ Singleton {
 	] : [], [
 
 		{ id: "power", group: "session", bind: "System: Power menu", name: "Power menu", icon: "power", keywords: "shutdown session", run: () => open("power", "") },
-		{ id: "lock", group: "session", bind: "System: Lock screen", name: "Lock", icon: "lock", run: () => Panels.lockScreen() },
+		{ id: "lock", group: "session", bind: "System: Lock screen", name: "Lock", icon: "lock", keywords: "screensaver idle", run: () => Panels.lockScreen() },
 		{ id: "suspend", group: "session", name: "Suspend", icon: "bed", run: () => root.suspend() },
 		{ id: "logout", group: "session", name: "Log out", icon: "log-out", confirm: "log out", keywords: "logout exit", run: () => shutdown("", "Logging out…") },
 		{ id: "reboot", group: "session", name: "Reboot", icon: "rotate-cw", confirm: "reboot", run: () => shutdown("systemctl reboot --no-wall", "Rebooting…") },
