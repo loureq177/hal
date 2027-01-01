@@ -1023,10 +1023,9 @@ EOF
     git -C "$live" config core.hooksPath /dev/null
     (cd "$live" && stow --target "$fakehome" home)
 
-    mkdir -p "$fakehome/.local/share/hal/mcp-venv/bin" "$fakehome/.local/share/hal/dictation-venv/bin"
-    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakehome/.local/share/hal/mcp-venv/bin/python"
+    mkdir -p "$fakehome/.local/share/hal/dictation-venv/bin"
     printf '#!/usr/bin/env bash\nexit 0\n' >"$fakehome/.local/share/hal/dictation-venv/bin/python"
-    chmod +x "$fakehome/.local/share/hal/mcp-venv/bin/python" "$fakehome/.local/share/hal/dictation-venv/bin/python"
+    chmod +x "$fakehome/.local/share/hal/dictation-venv/bin/python"
 
     make_stub "$fakebin" sudo '[[ "$1" == "-n" ]] && shift; [[ "$1" == "true" ]] && exit 0; [[ "$1" == "env" ]] && shift; while [[ "${1:-}" == *=* ]]; do export "$1"; shift; done; exec "$@"'
     make_stub "$fakebin" pacman '[[ "$1" == "-T" ]] && exit 0; exit 1'
@@ -1545,12 +1544,11 @@ STUB
     local fakehome="$BATS_TEST_TMPDIR/home" fakebin="$BATS_TEST_TMPDIR/bin" sysroot="$BATS_TEST_TMPDIR/sysroot"
     local rundir="$BATS_TEST_TMPDIR/run" statedir="$BATS_TEST_TMPDIR/state" calls="$BATS_TEST_TMPDIR/calls.log"
     local sudo_flag="$BATS_TEST_TMPDIR/sudo.ok"
-    mkdir -p "$fakehome/.local/share/hal/mcp-venv/bin" "$fakehome/.local/share/hal/dictation-venv/bin" \
+    mkdir -p "$fakehome/.local/share/hal/dictation-venv/bin" \
         "$fakebin" "$sysroot/etc" "$rundir" "$statedir"
     : >"$calls"
-    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakehome/.local/share/hal/mcp-venv/bin/python"
     printf '#!/usr/bin/env bash\nexit 0\n' >"$fakehome/.local/share/hal/dictation-venv/bin/python"
-    chmod +x "$fakehome/.local/share/hal/mcp-venv/bin/python" "$fakehome/.local/share/hal/dictation-venv/bin/python"
+    chmod +x "$fakehome/.local/share/hal/dictation-venv/bin/python"
 
     git init --bare --initial-branch=main "$origin" >/dev/null
     git clone -q "$origin" "$work"
@@ -1656,8 +1654,8 @@ EOF
     [[ -L "$fakehome/.config/quickshell/pulled.qml" ]] || fail "manual pull file not stowed"
     grep -q "install.sh --only pkgbuilds" "$calls" || fail "pkgbuilds sync skipped after manual pull"
 
-    # 4. Same-HEAD drift (missing stow link, missing mcp-venv, drifted etc/) + interactive TTY sudo -v prompt.
-    rm -f "$fakehome/.config/quickshell/pulled.qml" "$fakehome/.local/share/hal/mcp-venv/bin/python" "$sudo_flag"
+    # 4. Same-HEAD drift (missing stow link, missing dictation-venv, drifted etc/) + interactive TTY sudo -v prompt.
+    rm -f "$fakehome/.config/quickshell/pulled.qml" "$fakehome/.local/share/hal/dictation-venv/bin/python" "$sudo_flag"
     printf 'drifted\n' >"$sysroot/etc/hal-test.conf"
     : >"$calls"
     run env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" \
@@ -1669,7 +1667,7 @@ EOF
     [[ -L "$fakehome/.config/quickshell/pulled.qml" ]] || fail "missing stow link not repaired"
     grep -q "sudo -v" "$calls" || fail "interactive TTY did not prompt sudo -v for drifted etc/"
     grep -q "install.sh --system" "$calls" || fail "drifted etc/ did not trigger system sync"
-    grep -q "install.sh --only mcp" "$calls" || fail "missing mcp-venv did not trigger mcp sync"
+    grep -q "install.sh --only dictation" "$calls" || fail "missing dictation-venv did not trigger dictation sync"
 }
 
 @test "sysupdate updates outdated pkgbuilds, handles offline checks, and surfaces hal health issues" {

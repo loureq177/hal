@@ -8,10 +8,9 @@ import os
 import sys
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
-from hal import VERSION, HalError, agents, health, hooks, hypr, ipc, now, sandbox, shell, system
+from hal import VERSION, HalError, agents, health, hypr, ipc, now, sandbox, shell, system
 from hal.fmt import Style, print_alerts, print_result
 from hal.help import (
     COMMAND_BY_NAME,
@@ -27,7 +26,7 @@ from hal.help import (
 )
 
 _VALUE_FLAGS = {"--geom", "--monitor", "--output", "--lang", "--count", "--color", "--name", "--target"}
-_ALERT_SKIP_COMMANDS = {"health", "debug", "state", "reload", "hook"}
+_ALERT_SKIP_COMMANDS = {"health", "debug", "state", "reload"}
 _CLI_READ_ACTIONS = frozenset({"", "status", "list", "active", "info", "get", "layout", "log", "scan", "defaults", "hidden-apps", "battery", "updates"})
 ALERT_SETTLE_SEC = 0.15
 
@@ -309,25 +308,7 @@ def _handle_meta(positional: list[str], options: dict[str, str], color_mode: str
     return None
 
 
-def _exec_mcp(rest: list[str]) -> int:
-    try:
-        from hal.mcp_server import run_mcp_stdio
-    except ModuleNotFoundError as exc:
-        data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-        mcp_python = Path(os.environ.get("HAL_MCP_PYTHON") or data_home / "hal/mcp-venv/bin/python")
-        if mcp_python.is_file() and os.access(mcp_python, os.X_OK):
-            os.execv(str(mcp_python), [str(mcp_python), "-m", "hal.mcp_server", *rest])
-        raise HalError("HAL MCP runtime not installed (run install.sh --only mcp or 'hal mcp')") from exc
-    run_mcp_stdio()
-    return 0
-
-
 def _handle_special(cmd: str, rest: list[str], options: dict[str, str]) -> int | None:
-    if cmd == "mcp":
-        return _exec_mcp(rest)
-    if cmd == "hook":
-        print(json.dumps(hooks.run_hook(_arg(rest, 0))))
-        return 0
     if cmd in LIBEXEC_PASSTHROUGH:
         script = ipc.libexec(LIBEXEC_PASSTHROUGH[cmd][0])
         os.execv(script, [script, *rest])

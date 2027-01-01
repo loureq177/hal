@@ -1,4 +1,4 @@
-"""Single-schema IPC/CLI/Help/MCP/Completion contract checks and deterministic property-based fuzzer."""
+"""Single-schema IPC/CLI/Help/Completion contract checks and deterministic property-based fuzzer."""
 
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ CONTRACT_PATH = REPO / "tests/ipc_contract.json"
 HAL_IPC_QML = REPO / "home/.config/quickshell/HalIpc.qml"
 HAL_COMPLETION = REPO / "home/.local/share/zsh/completions/_hal"
 HAL_LIB_DIR = REPO / "home/.local/lib/hal"
-MCP_SERVER_PY = HAL_LIB_DIR / "mcp_server.py"
 APPLY_UI = REPO / "home/.local/libexec/hal/apply-ui"
 
 
@@ -42,30 +41,6 @@ def _parse_hal_ipc_handlers() -> dict[str, list[str]]:
     return handlers
 
 
-def _parse_mcp_tool_literals() -> dict[str, dict[str, list[str]]]:
-    tree = ast.parse(MCP_SERVER_PY.read_text(encoding="utf-8"))
-    tools: dict[str, dict[str, list[str]]] = {}
-    for node in tree.body:
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        is_tool = any(
-            isinstance(d, ast.Call)
-            and isinstance(d.func, ast.Attribute)
-            and d.func.attr == "tool"
-            for d in node.decorator_list
-        )
-        if not is_tool:
-            continue
-        lits: dict[str, list[str]] = {}
-        for arg in node.args.args:
-            ann = arg.annotation
-            if isinstance(ann, ast.Subscript) and isinstance(ann.value, ast.Name) and ann.value.id == "Literal":
-                elts = ann.slice.elts if isinstance(ann.slice, ast.Tuple) else [ann.slice]
-                lits[arg.arg] = [str(e.value) for e in elts if isinstance(e, ast.Constant)]
-        tools[node.name] = lits
-    return tools
-
-
 def _parse_qs_hal_calls() -> list[tuple[str, int, str, int]]:
     calls: list[tuple[str, int, str, int]] = []
     for path in sorted(HAL_LIB_DIR.glob("*.py")):
@@ -82,7 +57,7 @@ def _parse_qs_hal_calls() -> list[tuple[str, int, str, int]]:
 
 
 class TestIpcCliContract(unittest.TestCase):
-    """Verify HalIpc.qml <-> cli.py <-> help.py <-> mcp_server.py <-> _hal agree with tests/ipc_contract.json."""
+    """Verify HalIpc.qml <-> cli.py <-> help.py <-> _hal agree with tests/ipc_contract.json."""
 
     def test_hal_ipc_qml_matches_schema_and_all_python_callers(self):
         schema = _load_contract()["hal_ipc_handlers"]
@@ -122,7 +97,7 @@ class TestIpcCliContract(unittest.TestCase):
             set(cli._POS_DISPATCH)
             | {"audio", "capture", "clipboard", "agents", "keys", "now", "theme", "accent", "power", "lock", "eval"}
             | set(hal_help.LIBEXEC_PASSTHROUGH)
-            | {"mcp", "hook", "completions", "events", "run", "sandbox"}
+            | {"completions", "events", "run", "sandbox"}
         )
         missing_dispatch = set(expected_cmds) - handled
         self.assertEqual(missing_dispatch, set(), f"COMMANDS not wired in cli.py: {sorted(missing_dispatch)}")
@@ -139,23 +114,6 @@ class TestIpcCliContract(unittest.TestCase):
             | {"help"}
         )
         self.assertEqual(comp_cmds, required_comp, "zsh _hal commands drifted from contract schema")
-
-    def test_mcp_server_tools_and_enums_match_contract_schema(self):
-        contract = _load_contract()
-        actual_tools = _parse_mcp_tool_literals()
-        expected_tools = contract["mcp_tools"]
-        self.assertEqual(set(actual_tools), set(expected_tools), "mcp_server.py tools drifted from ipc_contract.json")
-        for tool_name, expected_lits in expected_tools.items():
-            self.assertEqual(actual_tools[tool_name], expected_lits, f"MCP tool {tool_name} Literal enums drifted")
-
-        # Cross-check shared enums between CLI commands and MCP tools.
-        self.assertEqual(expected_tools["hal_window"]["action"], contract["cli_commands"]["window"]["actions"])
-        self.assertEqual(expected_tools["hal_panel"]["action"], contract["cli_commands"]["panel"]["actions"])
-        self.assertEqual(expected_tools["hal_mode"]["domain"], contract["cli_commands"]["mode"]["domains"])
-        self.assertEqual(expected_tools["hal_now"]["action"], contract["cli_commands"]["now"]["actions"])
-        self.assertEqual(expected_tools["hal_notifications"]["action"], contract["cli_commands"]["notif"]["actions"])
-        self.assertEqual(expected_tools["hal_power"]["action"], contract["cli_commands"]["power"]["actions"])
-        self.assertEqual(expected_tools["hal_capture"]["kind"], contract["cli_commands"]["capture"]["kinds"])
 
 
 class TestDeterministicPropertyFuzzer(unittest.TestCase):
@@ -220,7 +178,7 @@ class TestDeterministicPropertyFuzzer(unittest.TestCase):
         ):
             for case_idx in range(180):
                 cmd = rng.choice(cmds)
-                if cmd in {"mcp", "update", "cleanup", "events", "run", "sandbox", "hook", "completions"}:
+                if cmd in {"update", "cleanup", "events", "run", "sandbox", "completions"}:
                     continue
                 use_json = rng.random() < 0.5
                 argv = (["--json"] if use_json else []) + [cmd] + [rng.choice(tokens) for _ in range(rng.randint(0, 3))]

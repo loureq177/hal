@@ -77,8 +77,8 @@ sys.path.insert(0, str(repo / "home/.local/lib"))
 from hal.help import LIBEXEC_PASSTHROUGH
 
 dispatcher = (repo / "home/.local/bin/hal").read_text(encoding="utf-8")
-# Extract every case label before `mcp)`.
-body = dispatcher.split('case "${1:-}" in', 1)[1].split("mcp)", 1)[0]
+# Extract every fast-path case label inside the dispatcher's case block.
+body = dispatcher.split('case "${1:-}" in', 1)[1].split("esac", 1)[0]
 fast_cmds = set()
 for m in re.finditer(r"^\s*([a-z0-9_| -]+)\)\s*$", body, re.M):
     for tok in m.group(1).split("|"):
@@ -557,7 +557,7 @@ EOF
     grep -qE 'id: "lock".*keywords: "[^"]*\bscreensaver\b' "$REPO/home/.config/quickshell/Commands.qml"
 }
 
-@test "IPC/CLI/Help/MCP/Completion contract schema agrees across all 5 surfaces" {
+@test "IPC/CLI/Help/Completion contract schema agrees across all 4 surfaces" {
     run python3 -B -m unittest discover -s "$BATS_TEST_DIRNAME/tools/py" -p 'test_contract_fuzz.py'
     assert_status 0
 }

@@ -252,12 +252,6 @@ _hal_sync_runtimes() {
     local repo=$1 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
     [[ -x "$repo/install.sh" ]] && command -v uv >/dev/null 2>&1 || return 0
 
-    if [[ ! -x "$data_home/hal/mcp-venv/bin/python" ]] || _hal_need mcp '^(install\.sh|home/[.]local/lib/hal/mcp_server[.]py|home/[.]local/bin/hal)$'; then
-        _HAL_DID_WORK=1; task_status "Syncing MCP runtime"
-        "$repo/install.sh" --only mcp ||
-            _hal_fail_step mcp "MCP runtime sync failed — run: $repo/install.sh --only mcp"
-    fi
-
     if [[ -d "$data_home/parakeet" || ! -x "$data_home/hal/dictation-venv/bin/python" ]] || _hal_need dictation '^(install\.sh|home/[.]local/libexec/hal/dictation|home/[.]local/lib/dotfiles/dictation-model[.]py)$'; then
         _HAL_DID_WORK=1; task_status "Syncing dictation runtime"
         "$repo/install.sh" --only dictation ||

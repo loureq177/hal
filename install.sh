@@ -23,7 +23,7 @@ Usage: install.sh [OPTIONS] [PACKAGE...]
   --system          run root system setup only (packages, /etc, autologin)
   --account NAME    target login user for --system (default: $SUDO_USER)
   --user            run user setup only (flatpaks, pkgbuilds, links, runtimes, units)
-  --only STEP       run one user step: dictation, mcp, links, units, flatpak, pkgbuilds, dotfiles
+  --only STEP       run one user step: dictation, links, units, flatpak, pkgbuilds, dotfiles
   --no-upgrade      skip pacman -Syu before installing packages
   --defaults        reset apps.toml to the standard set, skip confirmation
   --no-dotfiles     leave out .files (zsh, Ghostty, nvim and terminal tools)
@@ -295,18 +295,6 @@ setup_links() {
     "$HOME/.local/libexec/hal/apply-ui" --no-reload || _log_warn "Failed to apply UI styles."
 }
 
-setup_mcp() {
-    local mcp_venv="${XDG_DATA_HOME:-$HOME/.local/share}/hal/mcp-venv"
-    _log_info "Installing HAL MCP runtime (FastMCP)..."
-    if uv venv --allow-existing --managed-python --python 3.14 "$mcp_venv" &&
-        uv pip install --python "$mcp_venv/bin/python" 'fastmcp==3.4.17'; then
-        _log_ok "HAL MCP runtime ready."
-    else
-        _log_warn "Could not install FastMCP - 'hal mcp' stays unavailable until installed."
-        return 1
-    fi
-}
-
 setup_dictation() {
     local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
     local dictation_venv="$data_home/hal/dictation-venv"
@@ -367,7 +355,6 @@ setup_user() {
     setup_pkgbuilds
     setup_dotfiles
     setup_links
-    setup_mcp || true
     setup_dictation || true
     setup_units
 }
@@ -382,11 +369,10 @@ run_only() {
     pkgbuilds) setup_pkgbuilds ;;
     dotfiles) setup_dotfiles ;;
     links) setup_links ;;
-    mcp) setup_mcp ;;
     dictation) setup_dictation ;;
     units) setup_units ;;
     *)
-        _log_error "Unknown --only step: $ONLY (expected: dictation, mcp, links, units, flatpak, pkgbuilds, dotfiles)"
+        _log_error "Unknown --only step: $ONLY (expected: dictation, links, units, flatpak, pkgbuilds, dotfiles)"
         exit 2
         ;;
     esac

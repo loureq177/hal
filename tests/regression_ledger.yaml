@@ -287,19 +287,17 @@ classes:
       - "14c71315 (#114)"
       - "94f75e0d (#143)"
       - "7d3dc973 (#106)"
-    summary: FastMCP schema/dispatch hardening, numeric validation, Lua window swap/logout dispatch, alert cursor delta on CLI/MCP/reload, and numeric string prefs
+    summary: CLI/IPC contract hardening, numeric validation, Lua window swap/logout dispatch, alert cursor delta on CLI/reload, and numeric string prefs
     test_ids:
-      - "tests/consistency.bats::IPC/CLI/Help/MCP/Completion contract schema agrees across all 5 surfaces"
+      - "tests/consistency.bats::IPC/CLI/Help/Completion contract schema agrees across all 4 surfaces"
       - "tests/tools/py/test_contract_fuzz.py::TestDeterministicPropertyFuzzer.test_fuzz_cli_main_never_crashes_and_preserves_json_error_envelope"
       - "tests/tools/py/test_contract_fuzz.py::TestDeterministicPropertyFuzzer.test_fuzz_lua_quote_is_always_valid_lua_literal"
-      - "tests/tools/py/test_hal_cli.py::TestHal.test_fastmcp_server_instructions_schemas_annotations_and_dispatch"
       - "tests/tools/py/test_hal_cli.py::TestHal.test_numeric_arg_validation"
       - "tests/tools/py/test_hal_cli.py::TestHal.test_window_swap_dispatches_lua_direction_key"
       - "tests/tools/py/test_hal_cli.py::TestHal.test_power_logout_dispatches_lua_exit"
       - "tests/tools/py/test_hal_cli.py::TestHal.test_alert_cursor_delta_reads_truncation_rotation_and_corrupt_lines"
       - "tests/tools/py/test_hal_cli.py::TestHal.test_reload_surfaces_config_and_runtime_errors_with_nonzero_exit"
       - "tests/tools/py/test_hal_cli.py::TestHal.test_cli_mutating_command_surfaces_new_alerts_in_stderr_and_json"
-      - "tests/tools/py/test_hal_cli.py::TestHal.test_mcp_stdio_automatically_surfaces_new_alerts_and_omits_when_clean"
       - "tests/tools/py/test_hal_cli.py::Hal286RegressionTests.test_cli_window_move_braces_bluetooth_alias_vpn_and_completions"
       - "tests/consistency.bats::hyprland and quickshell control seam agrees (GlobalShortcut, bind IDs, Lua eval)"
 
