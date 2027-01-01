@@ -58,12 +58,15 @@ def _row(style: Style, label: str, text: str) -> str:
 
 
 def _active_mode_labels(modes: dict[str, Any]) -> list[str]:
+    focus_goal = str(modes.get("focusGoal") or "").strip()
+    timer_name = str(modes.get("timerName") or "").strip()
+    timer_detail = f"{timer_name}, {modes.get('timerLeft')}s" if timer_name else f"{modes.get('timerLeft')}s"
     entries = (
-        (modes.get("focus"), "focus"),
+        (modes.get("focus"), f"focus({focus_goal})" if focus_goal else "focus"),
         (modes.get("nightLight"), f"nightlight({modes.get('nightLightKelvin')}K)"),
         (modes.get("awake"), "awake"),
         (modes.get("batteryCare"), "battery-care"),
-        (modes.get("timerActive"), f"timer({modes.get('timerLeft')}s)"),
+        (modes.get("timerActive"), f"timer({timer_detail})"),
         (modes.get("recording"), "recording"),
         (modes.get("dictation"), f"dictation({modes.get('dictation')})"),
         (modes.get("debug"), "debug"),

@@ -184,19 +184,30 @@ test("Search.calculate evaluates arithmetic, units, functions, and rejects inval
 	assert.equal(Search.calculate("1,2,3"), null);
 });
 
-test("Search.timerSeconds, focusSeconds, and spokenDuration parse durations consistently", () => {
+test("Search.parseTimer, parseFocus, and spokenDuration parse durations and optional labels consistently", () => {
 	for (const [input, want] of [
 		["timer 25", 1500], ["timer 15 min", 900], ["/timer 1h 30", 5400], ["timer 90s", 90],
-		["timer 2m30", 150], ["timer 2min30", 150], ["timer 0", 0], ["timer abc", 0],
+		["timer 2m30", 150], ["timer 2min30", 150], ["timer 10m Pasta", 600], ["timer 0", 0], ["timer abc", 0],
 	]) assert.equal(Search.timerSeconds(input), want);
+
+	same(Search.parseTimer("timer 25m Pasta"), { secs: 1500, name: "Pasta" });
+	same(Search.parseTimer("/timer 1h 30 Roast chicken"), { secs: 5400, name: "Roast chicken" });
+	same(Search.parseTimer("timer 90s Steep tea"), { secs: 90, name: "Steep tea" });
+	assert.equal(Search.parseTimer("timer stop"), null);
 
 	for (const [input, want] of [
 		["focus 15 min", 900], ["focus 15 mins", 900], ["focus 15 minute", 900], ["focus 15 minutes", 900],
 		["/focus 1h 30m", 5400], ["focus 1h 30", 5400], ["focus 1 hour", 3600], ["focus 2 hours", 7200],
 		["focus 90s", 90], ["focus 90 sec", 90], ["focus 25", 1500], ["focus 2 min 30", 150],
-		["focus 0", 0], ["focus", 0], ["focus abc", 0], ["focus 15 30", 0],
-		["focus 15 foo", 0], ["focus 30s 15", 0], ["timer 15 min", 0],
+		["focus 15 foo", 900], ["focus 0", 0], ["focus", 0], ["focus abc", 0], ["focus 15 30", 0],
+		["focus 30s 15", 0], ["timer 15 min", 0],
 	]) assert.equal(Search.focusSeconds(input), want);
+
+	same(Search.parseFocus("/focus 25m Ship PR"), { secs: 1500, goal: "Ship PR" });
+	same(Search.parseFocus("focus Write docs"), { secs: 0, goal: "Write docs" });
+	same(Search.parseFocus("focus 2nd draft"), { secs: 0, goal: "2nd draft" });
+	assert.equal(Search.parseFocus("focus off"), null);
+	assert.equal(Search.parseFocus("focus 15 30"), null);
 
 	assert.equal(Search.spokenDuration(150), "2 min 30 s");
 	assert.equal(Search.spokenDuration(5400), "1 h 30 min");
@@ -239,8 +250,6 @@ test("Search.parseSlashCommand unifies launcher / commands with hal CLI", () => 
 		cmd: "power", args: ["reboot", "--when-done"], argv: ["power", "reboot", "--when-done", "--confirm"],
 		terminal: false, afterClose: false, powerAction: "", confirm: "reboot", display: "hal power reboot --when-done",
 	});
-	assert.equal(Search.isNowSubcommand("done"), true);
-	assert.equal(Search.isNowSubcommand("Pay"), false);
 	assert.equal(Search.itemScore({ label: "Warm light", cmd: "nightlight", subtitle: "/nightlight", keywords: "" }, "nightlight"), 0);
 });
 

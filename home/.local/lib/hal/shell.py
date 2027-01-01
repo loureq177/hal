@@ -11,8 +11,14 @@ from typing import Any
 from hal import HalError, health, ipc
 
 _LOCKED_MEDIA_BLOCKED = frozenset({"play", "toggle", "play-pause", "next", "prev", "previous", "seek"})
-_DURATION_UNITS = {"h": 3600, "hr": 3600, "hrs": 3600, "m": 60, "min": 60, "mins": 60, "s": 1, "sec": 1, "secs": 1}
-_DURATION_PART_RE = re.compile(r"(\d+)\s*([a-z]*)")
+_DURATION_UNITS = {
+    "h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600,
+    "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60,
+    "s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1,
+}
+_TOKEN_RE = re.compile(r"\S+")
+_CHUNK_RE = re.compile(r"(\d+)([a-z]*)")
+_FOCUS_ACTIONS = frozenset({"status", "off", "toggle", "dim", "wallpaper", "blocked"})
 
 
 def op_panel(action: str = "status", name: str = "", mode: str = "") -> Any:
@@ -51,23 +57,112 @@ def _mode_battery_care(act: str) -> dict[str, Any]:
     return {"batteryCare": want}
 
 
-def _mode_timer(act: str, raw_action: str, value: str) -> dict[str, Any]:
+def _parse_duration_chunk(low: str, prev_unit: int) -> tuple[int, int, bool] | None:
+    if not re.fullmatch(r"(?:\d+[a-z]+)+(?:\d+)?", low):
+        return None
+    secs, unit, had_bare = 0, prev_unit, False
+    for match in _CHUNK_RE.finditer(low):
+        num, raw_unit = int(match.group(1)), match.group(2)
+        if raw_unit:
+            mult = _DURATION_UNITS.get(raw_unit)
+            if mult is None:
+                return None
+        else:
+            if unit == 1:
+                return None
+            mult = 1 if unit == 60 else 60
+            had_bare = True
+        secs += num * mult
+        unit = mult
+    return secs, unit, had_bare
+
+
+def _consume_duration_token(
+    tokens: list[re.Match[str]], idx: int, prev_unit: int, had_bare: bool
+) -> tuple[str, int, int, bool, int]:
+    """Return (status, added_secs, next_unit, next_bare, next_idx); status in {'next', 'stop', 'invalid', 'done'}."""
+    low = tokens[idx].group(0).lower()
+    if low.isdigit():
+        if idx + 1 < len(tokens) and (mult := _DURATION_UNITS.get(tokens[idx + 1].group(0).lower())) is not None:
+            return "next", int(low) * mult, mult, had_bare, idx + 2
+        if had_bare or prev_unit == 1:
+            return "invalid", 0, prev_unit, had_bare, idx
+        mult = 1 if prev_unit == 60 else 60
+        nxt = idx + 1
+        if nxt < len(tokens) and tokens[nxt].group(0).isdigit():
+            return "invalid", 0, mult, True, nxt
+        return "stop", int(low) * mult, mult, True, nxt
+    if (chunk := _parse_duration_chunk(low, prev_unit)) is None:
+        return "done", 0, prev_unit, had_bare, idx
+    c_secs, next_unit, next_bare = chunk
+    nxt = idx + 1
+    if next_bare and nxt < len(tokens) and tokens[nxt].group(0).isdigit():
+        return "invalid", 0, next_unit, True, nxt
+    return ("stop" if next_bare else "next"), c_secs, next_unit, next_bare, nxt
+
+
+def parse_duration_prefix(raw: str) -> tuple[int, str, bool]:
+    """Parse leading duration tokens and return (seconds, trailing_label, valid)."""
+    text = (raw or "").strip()
+    if not text:
+        return 0, "", True
+    tokens = list(_TOKEN_RE.finditer(text))
+    secs, prev_unit, had_bare, i = 0, 0, False, 0
+    while i < len(tokens):
+        status, delta, prev_unit, had_bare, i = _consume_duration_token(tokens, i, prev_unit, had_bare)
+        if status == "invalid":
+            return 0, "", False
+        secs += delta
+        if status in {"stop", "done"}:
+            break
+    if i > 0 and secs <= 0:
+        return 0, "", False
+    rest = text[tokens[i].start() :].strip() if i < len(tokens) else ""
+    return secs, rest, True
+
+
+def _mode_timer(act: str, raw_action: str, value: str, *, name: str = "") -> dict[str, Any]:
     state_file = ipc.runtime_dir() / "timer"
     if act == "status":
         cur = ipc.qs_hal("mode", "status", "", "")
+        raw = state_file.read_text().strip() if state_file.is_file() else ""
+        lines = raw.splitlines()
+        file_name = lines[1].strip() if len(lines) > 1 else ""
         return {
             "active": bool(cur.get("timerActive")),
             "secondsLeft": int(cur.get("timerLeft") or 0),
-            "raw": state_file.read_text().strip() if state_file.is_file() else "",
+            "name": str(cur.get("timerName") or file_name),
+            "raw": raw,
         }
-    if act == "stop":
+    if act in {"stop", "off"}:
         ipc.run([ipc.libexec("timer"), "stop"], check=True)
         return {"active": False}
-    spec = value if act == "set" else raw_action
-    if not spec:
-        raise HalError("timer duration required (e.g. 25m, 90s, 1h30m)")
-    ipc.run([ipc.libexec("timer"), spec], check=True)
-    return {"active": True, "spec": spec}
+    raw_spec = value if act == "set" else f"{raw_action} {value}".strip()
+    secs, trailing, ok = parse_duration_prefix(raw_spec)
+    if not ok or secs <= 0:
+        raise HalError("timer duration required (e.g. 25m, 90s Tea, 1h30m Roast)", code=2)
+    label = (name or trailing).strip()
+    argv = [ipc.libexec("timer"), f"{secs}s", *(["--name", label] if label else [])]
+    ipc.run(argv, check=True)
+    return {"active": True, "seconds": secs, "spec": f"{secs}s", **({"name": label} if label else {})}
+
+
+def _mode_focus(act: str, raw_action: str, value: str, *, goal: str = "") -> Any:
+    if act in _FOCUS_ACTIONS:
+        return ipc.qs_hal("mode", "focus", act, value)
+    if act == "goal":
+        clean = (goal or value).strip()
+        if clean.lower() in {"clear", "off", "none"}:
+            clean = ""
+        return ipc.qs_hal("mode", "focus", "goal", clean)
+    raw_spec = value.strip() if act == "on" else f"{raw_action} {value}".strip()
+    secs, trailing, ok = parse_duration_prefix(raw_spec)
+    if not ok:
+        raise HalError(f"invalid focus duration or goal: {raw_spec}", code=2)
+    final_goal = (goal or trailing).strip()
+    mins = max(1, math.ceil(secs / 60)) if secs > 0 else 0
+    payload = f"{mins}\t{final_goal}" if final_goal else (str(mins) if mins > 0 else "")
+    return ipc.qs_hal("mode", "focus", "on", payload)
 
 
 def _mode_dictation(act: str) -> dict[str, Any]:
@@ -87,42 +182,19 @@ def _mode_dictation(act: str) -> dict[str, Any]:
     return {"action": act}
 
 
-def _parse_focus_minutes(raw: str) -> int | None:
-    spec = raw.strip().lower()
-    if not spec:
-        return None
-    secs, prev_unit, pos = 0, 0, 0
-    for match in _DURATION_PART_RE.finditer(spec):
-        if spec[pos : match.start()].strip():
-            return None
-        pos = match.end()
-        num, unit = int(match.group(1)), match.group(2)
-        if unit:
-            mult = _DURATION_UNITS.get(unit)
-            if mult is None:
-                return None
-        else:
-            if spec[pos:].strip() or prev_unit == 1:
-                return None
-            mult = 1 if prev_unit == 60 else 60
-        secs += num * mult
-        prev_unit = mult
-    if pos != len(spec) or secs <= 0:
-        return None
-    return max(1, math.ceil(secs / 60))
-
-
-def op_mode(domain: str = "status", action: str = "status", value: str = "") -> Any:
+def op_mode(domain: str = "status", action: str = "status", value: str = "", *, name: str = "", goal: str = "") -> Any:
     dom, act = domain.lower(), action.lower()
-    if dom in {"focus", "dnd"} and (mins := _parse_focus_minutes(f"{action} {value}".strip())) is not None:
-        return ipc.qs_hal("mode", "focus", "on", str(mins))
-    if dom in {"status", "focus", "dnd", "nightlight", "record", "recording"}:
+    if dom in {"focus", "dnd"}:
+        if act == "status" and goal:
+            return _mode_focus("on", "on", "", goal=goal)
+        return _mode_focus(act, action, value, goal=goal)
+    if dom in {"status", "nightlight", "record", "recording"}:
         return ipc.qs_hal("mode", dom, act, value)
     handlers = {
         "debug": lambda: health.op_debug(act),
         "awake": lambda: _mode_awake(act),
         "battery-care": lambda: _mode_battery_care(act),
-        "timer": lambda: _mode_timer(act, action, value),
+        "timer": lambda: _mode_timer(act, action, value, name=name),
         "dictation": lambda: _mode_dictation(act),
     }
     if (handler := handlers.get(dom)) is not None:

@@ -95,7 +95,7 @@ class TestIpcCliContract(unittest.TestCase):
         # Every non-special CLI command in help.COMMANDS must be handled by cli.py dispatch or passthrough.
         handled = (
             set(cli._POS_DISPATCH)
-            | {"audio", "capture", "clipboard", "agents", "keys", "now", "theme", "accent", "power", "lock", "eval"}
+            | {"mode", "audio", "capture", "clipboard", "agents", "keys", "theme", "accent", "power", "lock", "eval"}
             | set(hal_help.LIBEXEC_PASSTHROUGH)
             | {"completions", "events", "run", "sandbox"}
         )
@@ -212,9 +212,12 @@ class TestDeterministicPropertyFuzzer(unittest.TestCase):
             except sb.HalError:
                 pass
 
-            # _parse_focus_minutes: must return None or positive int.
-            mins = shell._parse_focus_minutes(s)
-            self.assertTrue(mins is None or (isinstance(mins, int) and mins >= 1))
+            # parse_duration_prefix: must return (non-neg int, str, bool) and never crash.
+            secs, rest, ok = shell.parse_duration_prefix(s)
+            self.assertIsInstance(secs, int)
+            self.assertGreaterEqual(secs, 0)
+            self.assertIsInstance(rest, str)
+            self.assertIsInstance(ok, bool)
 
         # Destructive power actions MUST raise HalError whenever confirm=False (zero accidental execution).
         for act in ("suspend", "logout", "reboot", "poweroff"):

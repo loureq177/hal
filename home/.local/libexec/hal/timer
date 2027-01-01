@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# timer 25 | 25m | 90s | 1h30m | stop: a countdown in the bar's middle; at its end an alarm
-# that rings until its notification is closed.
+# timer 25 [NAME] | 25m [NAME] | 90s [NAME] | 1h30m [NAME] | stop: a countdown in the bar's
+# middle; at its end an alarm that rings until its notification is closed.
 set -euo pipefail
 
 UNIT="timer-alarm"
@@ -42,10 +42,19 @@ say() {
     else echo "$s s"; fi
 }
 
+unit_mult() {
+    case "$1" in
+    h | hr | hrs | hour | hours) echo 3600 ;;
+    m | min | mins | minute | minutes) echo 60 ;;
+    s | sec | secs | second | seconds) echo 1 ;;
+    *) return 1 ;;
+    esac
+}
+
 case "${1:-}" in
 -h | --help)
-    echo "Usage: timer [DURATION... | stop | off]"
-    echo "Start a countdown timer (e.g. 25, 90s, 1h30m) or stop the active timer."
+    echo "Usage: timer [DURATION [NAME...] [--name NAME] | stop | off]"
+    echo "Start a countdown timer (e.g. 25, 90s Tea, 1h30m Roast) or stop the active timer."
     exit 0
     ;;
 "" | stop | off)
@@ -55,6 +64,9 @@ case "${1:-}" in
     ;;
 --ring)
     secs="${2:-0}"
+    label="${3:-}"
+    label="${label//$'\r'/ }"
+    label="${label//$'\n'/ }"
     rm -f "$STATE"
     loop=""
     if [[ -f "$SOUND" ]]; then
@@ -71,6 +83,12 @@ case "${1:-}" in
     trap stop_loop EXIT INT TERM HUP
     # Critical: it stays and comes through Do not disturb; a click or Stop closes it, Repeat
     # starts the same countdown again. Its id first, then the chosen action (if any).
+    title="Time is up"
+    body="The $(say "$secs") timer"
+    if [[ -n "$label" ]]; then
+        title="$label"
+        body="$(say "$secs") timer finished"
+    fi
     action=""
     {
         if read -r id; then
@@ -79,49 +97,152 @@ case "${1:-}" in
         read -r action || true
     } < <(notify-send -a Timer -i org.gnome.clocks -u critical -h string:suppress-sound:true \
         -A repeat=Repeat -A stop=Stop -p --wait \
-        "Time is up" "The $(say "$secs") timer")
+        "$title" "$body")
     stop_loop
     if [[ "$action" == repeat && "$secs" =~ ^[0-9]+$ ]] && ((secs > 0)); then
         # Spawn outside timer-alarm.service so stop() can tear down this unit cleanly.
-        systemd-run --user --quiet --collect --no-block -- "$(readlink -f "$0")" "${secs}s"
+        repeat_args=("${secs}s")
+        [[ -n "$label" ]] && repeat_args+=(--name "$label")
+        systemd-run --user --quiet --collect --no-block -- "$(readlink -f "$0")" "${repeat_args[@]}"
     fi
     exit 0
     ;;
 esac
 
-# A bare number ("25") or hours + minutes ("1h 30") defaults to minutes; after m/min it is seconds.
-spec="${*,,}"
-spec="${spec// /}"
-if [[ "$spec" =~ ^([0-9]+(m|min))([0-9]+)$ ]]; then
-    spec+="s"
-elif [[ "$spec" =~ [0-9]$ ]]; then
-    spec+="m"
-fi
-[[ "$spec" =~ ^([0-9]+(h|m|min|s))+$ ]] || {
-    echo "timer: 25, 90s, 1h30m or stop" >&2
-    exit 1
-}
-secs=0
-while [[ "$spec" =~ ^([0-9]+)(h|min|m|s)(.*)$ ]]; do
-    n=$((10#${BASH_REMATCH[1]}))
-    case "${BASH_REMATCH[2]}" in
-    h) secs=$((secs + n * 3600)) ;;
-    s) secs=$((secs + n)) ;;
-    *) secs=$((secs + n * 60)) ;;
+# Extract optional --name flag and split positional args into leading duration + optional trailing name.
+explicit_name=""
+pos=()
+while (($# > 0)); do
+    case "$1" in
+    --name)
+        shift
+        (($# > 0)) || {
+            echo "timer: --name requires a value" >&2
+            exit 2
+        }
+        explicit_name="$1"
+        shift
+        ;;
+    --name=*)
+        explicit_name="${1#--name=}"
+        shift
+        ;;
+    *)
+        pos+=("$1")
+        shift
+        ;;
     esac
-    spec="${BASH_REMATCH[3]}"
 done
-((secs > 0)) || {
-    echo "timer: nothing to count" >&2
+
+secs=0
+prev_unit=0
+had_bare=0
+invalid=0
+i=0
+n_pos=${#pos[@]}
+while ((i < n_pos)); do
+    tok="${pos[i]}"
+    low="${tok,,}"
+    if [[ "$low" =~ ^[0-9]+$ ]]; then
+        if ((i + 1 < n_pos)) && mult=$(unit_mult "${pos[i + 1],,}"); then
+            secs=$((secs + 10#$low * mult))
+            prev_unit=$mult
+            i=$((i + 2))
+            continue
+        fi
+        if ((had_bare || prev_unit == 1)); then
+            invalid=1
+            break
+        fi
+        mult=$((prev_unit == 60 ? 1 : 60))
+        secs=$((secs + 10#$low * mult))
+        prev_unit=$mult
+        had_bare=1
+        i=$((i + 1))
+        if ((i < n_pos)) && [[ "${pos[i]}" =~ ^[0-9]+$ ]]; then
+            invalid=1
+        fi
+        break
+    elif [[ "$low" =~ ^([0-9]+[a-z]+)+([0-9]+)?$ ]]; then
+        rem="$low"
+        chunk_secs=0
+        chunk_unit=$prev_unit
+        chunk_bare=0
+        chunk_ok=1
+        while [[ -n "$rem" ]]; do
+            if [[ "$rem" =~ ^([0-9]+)([a-z]+)(.*)$ ]]; then
+                num=$((10#${BASH_REMATCH[1]}))
+                unit="${BASH_REMATCH[2]}"
+                rem="${BASH_REMATCH[3]}"
+                if mult=$(unit_mult "$unit"); then
+                    chunk_secs=$((chunk_secs + num * mult))
+                    chunk_unit=$mult
+                else
+                    chunk_ok=0
+                    break
+                fi
+            elif [[ "$rem" =~ ^([0-9]+)$ ]]; then
+                if ((chunk_unit == 1)); then
+                    chunk_ok=0
+                    break
+                fi
+                num=$((10#${BASH_REMATCH[1]}))
+                mult=$((chunk_unit == 60 ? 1 : 60))
+                chunk_secs=$((chunk_secs + num * mult))
+                chunk_unit=$mult
+                chunk_bare=1
+                rem=""
+            else
+                chunk_ok=0
+                break
+            fi
+        done
+        if ((chunk_ok)); then
+            secs=$((secs + chunk_secs))
+            prev_unit=$chunk_unit
+            had_bare=$chunk_bare
+            i=$((i + 1))
+            if ((had_bare)); then
+                if ((i < n_pos)) && [[ "${pos[i]}" =~ ^[0-9]+$ ]]; then
+                    invalid=1
+                fi
+                break
+            fi
+            continue
+        fi
+        break
+    else
+        break
+    fi
+done
+
+if ((invalid || secs <= 0)); then
+    echo "timer: 25, 90s [name], 1h30m [name] or stop" >&2
     exit 1
-}
+fi
+
+trailing=""
+if ((i < n_pos)); then
+    trailing="${pos[*]:i}"
+fi
+label="${explicit_name:-$trailing}"
+label="${label//$'\r'/ }"
+label="${label//$'\n'/ }"
+label="${label#"${label%%[![:space:]]*}"}"
+label="${label%"${label##*[![:space:]]}"}"
 
 lock_timer
 stop
 systemctl --user reset-failed "$UNIT.service" "$UNIT.timer" 2>/dev/null || true
 now=$(date +%s)
+ring_args=(--ring "$secs")
+[[ -n "$label" ]] && ring_args+=("$label")
 systemd-run --user --quiet --collect --unit="$UNIT" --on-active="${secs}s" \
-    --timer-property=AccuracySec=100ms "$(readlink -f "$0")" --ring "$secs" 200>&-
+    --timer-property=AccuracySec=100ms "$(readlink -f "$0")" "${ring_args[@]}" 200>&-
 tmp_state=$(mktemp "$STATE.XXXXXX")
-printf '%s %s\n' "$now" "$((now + secs))" >"$tmp_state"
+if [[ -n "$label" ]]; then
+    printf '%s %s\n%s\n' "$now" "$((now + secs))" "$label" >"$tmp_state"
+else
+    printf '%s %s\n' "$now" "$((now + secs))" >"$tmp_state"
+fi
 mv -f "$tmp_state" "$STATE"

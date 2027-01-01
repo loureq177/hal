@@ -944,74 +944,69 @@ class Hal286RegressionTests(unittest.TestCase):
         execvp.assert_called_once_with("gtk-launch", ["gtk-launch", "brave-browser.desktop"])
 
 
-class HalNowTests(unittest.TestCase):
+class HalFocusAndTimerTests(unittest.TestCase):
     def setUp(self):
-        from hal import cli, now
+        from hal import cli, shell
 
         self.cli = cli
-        self.now = now
-        self.td = tempfile.TemporaryDirectory(prefix="test-hal-now-")
-        self.addCleanup(self.td.cleanup)
-        self.env = {
-            "XDG_STATE_HOME": str(Path(self.td.name) / "state"),
-            "XDG_CONFIG_HOME": str(Path(self.td.name) / "cfg"),
-            "HAL_NOW_NO_SYNC": "1",
-        }
+        self.shell = shell
 
-    def test_now_queue_done_rollover_and_cli_shorthand(self):
-        with mock.patch.dict(os.environ, self.env):
-            s = self.now.op_now("set", "Fix login bug")
-            self.assertEqual(s["now"], "Fix login bug")
-            self.assertEqual(s["doneToday"], 0)
-            self.now.op_now("add", "Pay bills")
-            self.now.op_now("add", "Review PR")
-            s = self.now.op_now("next", "2")
-            self.assertEqual(s["now"], "Review PR")
-            self.assertEqual(s["next"], ["Fix login bug", "Pay bills"])
-            s = self.now.op_now("done", promote_next=True)
-            self.assertEqual(s["completed"], "Review PR")
-            self.assertEqual(s["doneToday"], 1)
-            self.assertEqual(s["now"], "Fix login bug")
-            self.assertEqual(s["next"], ["Pay bills"])
-            s = self.now.op_now("drop", "1")
-            self.assertEqual(s["dropped"], "Pay bills")
-            self.assertEqual(s["next"], [])
-            # Daily rollover resets doneToday when doneDate is from a previous day.
-            raw = json.loads(self.now.state_path().read_text(encoding="utf-8"))
-            raw["doneDate"] = "2000-01-01"
-            self.now.state_path().write_text(json.dumps(raw), encoding="utf-8")
-            self.assertEqual(self.now.op_now("status")["doneToday"], 0)
-            # CLI shorthand `hal now <free text>` sets current goal.
-            rc = self.cli.main(["now", "Ship", "HAL-307"])
-            self.assertEqual(rc, 0)
-            self.assertEqual(self.now.op_now("status")["now"], "Ship HAL-307")
+    def test_focus_goal_and_duration_parsing_and_dispatch(self):
+        self.assertEqual(self.shell.parse_duration_prefix("25m Ship PR"), (1500, "Ship PR", True))
+        self.assertEqual(self.shell.parse_duration_prefix("1h 30 Roast"), (5400, "Roast", True))
+        self.assertEqual(self.shell.parse_duration_prefix("Write docs"), (0, "Write docs", True))
+        self.assertEqual(self.shell.parse_duration_prefix("2nd draft"), (0, "2nd draft", True))
+        self.assertEqual(self.shell.parse_duration_prefix("15 30")[2], False)
+        self.assertEqual(self.shell.parse_duration_prefix("0m")[2], False)
 
-    def test_now_pluggable_hooks_set_done_and_pull(self):
-        import time
+        calls: list[tuple[str, ...]] = []
 
-        hdir = Path(self.env["XDG_CONFIG_HOME"]) / "hal/now-hooks"
-        hdir.mkdir(parents=True, exist_ok=True)
-        log_file = Path(self.td.name) / "events.log"
-        for name in ("on-set", "on-done"):
-            p = hdir / name
-            p.write_text(f'#!/usr/bin/env sh\nprintf "%s:%s\\n" "$HAL_NOW_EVENT" "$HAL_NOW_TEXT" >> "{log_file}"\n', encoding="utf-8")
-            p.chmod(0o755)
-        pull = hdir / "pull"
-        pull.write_text('#!/usr/bin/env sh\nprintf \'{"now":"Pulled task","next":["Chore A","Chore B"]}\\n\'\n', encoding="utf-8")
-        pull.chmod(0o755)
+        def fake_qs(*args, **_kw):
+            calls.append(tuple(args))
+            return {"focus": True, "focusGoal": "Ship PR"}
 
-        with mock.patch.dict(os.environ, self.env):
-            res = self.now.op_now("pull")
-            self.assertEqual(res["now"], "Pulled task")
-            self.assertEqual(res["next"], ["Chore A", "Chore B"])
-            self.assertEqual(res["hooks"], ["on-set", "on-done", "pull"])
-            self.now.op_now("done", promote_next=True)
-            for _ in range(40):
-                if log_file.is_file() and len(log_file.read_text(encoding="utf-8").splitlines()) >= 2:
-                    break
-                time.sleep(0.05)
-            lines = log_file.read_text(encoding="utf-8").splitlines()
-            self.assertIn("done:Pulled task", lines)
-            self.assertIn("set:Chore A", lines)
+        with mock.patch("hal.ipc.qs_hal", side_effect=fake_qs), mock.patch("hal.health.collect_alerts", return_value=[]):
+            self.assertEqual(self.cli.main(["focus", "25m", "Ship", "PR"]), 0)
+            self.assertEqual(self.cli.main(["focus", "Write", "docs"]), 0)
+            self.assertEqual(self.cli.main(["focus", "--goal", "Deep work"]), 0)
+            self.assertEqual(self.cli.main(["focus", "goal", "clear"]), 0)
+            self.assertNotEqual(self.cli.main(["now", "status"]), 0)
+
+        self.assertEqual(
+            calls,
+            [
+                ("mode", "focus", "on", "25\tShip PR"),
+                ("mode", "focus", "on", "0\tWrite docs"),
+                ("mode", "focus", "on", "0\tDeep work"),
+                ("mode", "focus", "goal", ""),
+            ],
+        )
+
+    def test_timer_optional_name_parsing_dispatch_and_status(self):
+        ran: list[list[str]] = []
+
+        def fake_run(argv, **_kw):
+            ran.append(list(argv))
+            return mock.Mock(returncode=0, stdout=b"", stderr=b"")
+
+        with tempfile.TemporaryDirectory(prefix="test-hal-timer-") as td:
+            rt = Path(td)
+            (rt / "timer").write_text("1000 1600\nSteep tea\n", encoding="utf-8")
+            with (
+                mock.patch("hal.ipc.run", side_effect=fake_run),
+                mock.patch("hal.ipc.runtime_dir", return_value=rt),
+                mock.patch("hal.ipc.qs_hal", return_value={"timerActive": True, "timerLeft": 420, "timerName": "Steep tea"}),
+                mock.patch("hal.health.collect_alerts", return_value=[]),
+            ):
+                self.assertEqual(self.cli.main(["timer", "10m", "Pasta", "sauce"]), 0)
+                self.assertEqual(self.cli.main(["timer", "90s", "--name", "Steep tea"]), 0)
+                self.assertEqual(self.cli.main(["timer", "25"]), 0)
+                status = self.shell.op_mode("timer", "status")
+
+        self.assertEqual(ran[0][-3:], ["600s", "--name", "Pasta sauce"])
+        self.assertEqual(ran[1][-3:], ["90s", "--name", "Steep tea"])
+        self.assertEqual(ran[2][-1:], ["1500s"])
+        self.assertEqual(status["name"], "Steep tea")
+        self.assertTrue(status["active"])
 
 

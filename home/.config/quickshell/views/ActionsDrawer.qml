@@ -86,7 +86,7 @@ Drawer {
 		{
 			id: "focus", key: "F", title: "Focus", page: "focus",
 			icon: Modes.focus ? "bell-off" : "bell",
-			subtitle: Modes.focusUntil > 0 ? "Until " + Modes.clockText(Modes.focusUntil) : !Modes.focus && Modes.sharing ? "Screen shared" : "",
+			subtitle: [Modes.focusGoal, Modes.focusUntil > 0 ? "Until " + Modes.clockText(Modes.focusUntil) : ""].filter(s => s !== "").join(" · ") || (!Modes.focus && Modes.sharing ? "Screen shared" : ""),
 			active: Modes.focus, tint: Theme.warning,
 			toggle: () => { Modes.focus = !Modes.focus; }
 		},

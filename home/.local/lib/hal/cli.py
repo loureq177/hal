@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from hal import VERSION, HalError, agents, health, hypr, ipc, now, sandbox, shell, system
+from hal import VERSION, HalError, agents, health, hypr, ipc, sandbox, shell, system
 from hal.fmt import Style, print_alerts, print_result
 from hal.help import (
     COMMAND_BY_NAME,
@@ -25,7 +25,7 @@ from hal.help import (
     resolve_command,
 )
 
-_VALUE_FLAGS = {"--geom", "--monitor", "--output", "--lang", "--count", "--color", "--name", "--target"}
+_VALUE_FLAGS = {"--geom", "--monitor", "--output", "--lang", "--count", "--color", "--name", "--goal", "--target"}
 _ALERT_SKIP_COMMANDS = {"health", "debug", "state", "reload"}
 _CLI_READ_ACTIONS = frozenset({"", "status", "list", "active", "info", "get", "layout", "log", "scan", "defaults", "hidden-apps", "battery", "updates"})
 ALERT_SETTLE_SEC = 0.15
@@ -35,7 +35,6 @@ _POS_DISPATCH: dict[str, tuple[Any, str, tuple[str, ...]]] = {
     "state": (health, "op_state", ()),
     "health": (health, "op_health", ()),
     "panel": (shell, "op_panel", ("status", "", "")),
-    "mode": (shell, "op_mode", ("status", "status", "")),
     "media": (shell, "op_media", ("status", "")),
     "brightness": (shell, "op_brightness", ("status", "")),
     "notif": (shell, "op_notif", ("list", "", "")),
@@ -83,7 +82,7 @@ def _consume_flag(argv: list[str], idx: int, parsed: ParsedArgs) -> int | None:
     if arg == "--confirm":
         parsed.confirm = True
         return 1
-    if arg in {"--clipboard", "--list", "--when-done", "--no-lock", "--next"}:
+    if arg in {"--clipboard", "--list", "--when-done", "--no-lock"}:
         parsed.options[arg[2:]] = "1"
         return 1
     if arg == "--window":
@@ -254,25 +253,26 @@ def _dispatch_eval(rest: list[str]) -> Any:
     return {"output": ipc.hypr_eval(" ".join(rest))}
 
 
-_NOW_ACTIONS = frozenset({"status", "set", "done", "clear", "add", "next", "drop", "pull"})
-
-
-def _dispatch_now(rest: list[str], options: dict[str, str]) -> Any:
-    if not rest:
-        return now.op_now("status")
-    head = rest[0].lower()
-    if head in _NOW_ACTIONS:
-        return now.op_now(head, " ".join(rest[1:]), promote_next="next" in options)
-    return now.op_now("set", " ".join(rest))
-
-
 def _dispatch(cmd: str, rest: list[str], *, confirm: bool, options: dict[str, str]) -> tuple[bool, Any]:
     if cmd in MODE_SHORTHANDS:
-        return True, shell.op_mode(cmd, _arg(rest, 0, "status"), _arg(rest, 1))
+        return True, shell.op_mode(
+            cmd,
+            _arg(rest, 0, "status"),
+            " ".join(rest[1:]),
+            name=options.get("name", ""),
+            goal=options.get("goal", ""),
+        )
     if cmd in _POS_DISPATCH:
         mod, attr, defaults = _POS_DISPATCH[cmd]
         return True, getattr(mod, attr)(*(_arg(rest, i, d) for i, d in enumerate(defaults)))
     special: dict[str, Any] = {
+        "mode": lambda: shell.op_mode(
+            _arg(rest, 0, "status"),
+            _arg(rest, 1, "status"),
+            " ".join(rest[2:]),
+            name=options.get("name", ""),
+            goal=options.get("goal", ""),
+        ),
         "audio": lambda: _dispatch_audio(rest),
         "capture": lambda: _dispatch_capture(rest, options),
         "clipboard": lambda: system.op_clipboard(_arg(rest, 0, "list"), " ".join(rest[1:]) if _arg(rest, 0) == "copy" else _arg(rest, 1)),
@@ -285,7 +285,6 @@ def _dispatch(cmd: str, rest: list[str], *, confirm: bool, options: dict[str, st
             target=options.get("target", ""),
         ),
         "keys": lambda: shell.op_keys(" ".join(rest)),
-        "now": lambda: _dispatch_now(rest, options),
         "theme": lambda: shell.op_look("theme", rest[0]) if rest else shell.op_look("themes"),
         "accent": lambda: shell.op_look("accent", _arg(rest, 0)),
         "power": lambda: system.op_power(_arg(rest, 0, "status"), confirm=confirm, when_done="when-done" in options, lock="no-lock" not in options),

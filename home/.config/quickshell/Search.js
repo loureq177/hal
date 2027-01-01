@@ -389,43 +389,144 @@ var DURATION_UNITS = {
 	m: 60, min: 60, mins: 60, minute: 60, minutes: 60,
 	s: 1, sec: 1, secs: 1, second: 1, seconds: 1
 };
-var DURATION_TOKEN_RE = /(\d+)\s*([a-z]*)/g;
+var DURATION_CHUNK_RE = /(\d+)([a-z]*)/g;
+var WORD_RE = /\S+/g;
+/** @type {Record<string, number>} */
+var FOCUS_SUBCOMMANDS = { status: 1, on: 1, off: 1, toggle: 1, goal: 1, dim: 1, wallpaper: 1, blocked: 1 };
+/** @type {Record<string, number>} */
+var TIMER_SUBCOMMANDS = { status: 1, stop: 1, off: 1, set: 1 };
+
+/**
+ * @param {string} low
+ * @param {number} prevUnit
+ * @returns {{ secs: number, unit: number, hadBare: boolean } | null}
+ */
+function _parseDurationChunk(low, prevUnit) {
+	if (!/^(?:\d+[a-z]+)+(?:\d+)?$/.test(low))
+		return null;
+	var secs = 0, unit = prevUnit, hadBare = false;
+	DURATION_CHUNK_RE.lastIndex = 0;
+	var m;
+	while ((m = DURATION_CHUNK_RE.exec(low)) !== null) {
+		var n = parseInt(m[1], 10);
+		var rawUnit = m[2];
+		var mult;
+		if (rawUnit !== "") {
+			mult = DURATION_UNITS[rawUnit];
+			if (!mult)
+				return null;
+		} else {
+			if (unit === 1)
+				return null;
+			mult = unit === 60 ? 1 : 60;
+			hadBare = true;
+		}
+		secs += n * mult;
+		unit = mult;
+	}
+	return { secs: secs, unit: unit, hadBare: hadBare };
+}
+
+// Leading duration tokens ("25", "15 min", "1h 30", "2m30", "90 sec") plus optional trailing label.
+/**
+ * @param {string | null | undefined} text
+ * @returns {{ secs: number, rest: string, ok: boolean }}
+ */
+function parseDurationPrefix(text) {
+	var s = (text || "").trim();
+	if (s === "")
+		return { secs: 0, rest: "", ok: true };
+	/** @type {Array<{ text: string, start: number }>} */
+	var tokens = [];
+	WORD_RE.lastIndex = 0;
+	var wm;
+	while ((wm = WORD_RE.exec(s)) !== null)
+		tokens.push({ text: wm[0], start: wm.index });
+	var secs = 0, prevUnit = 0, hadBare = false, i = 0;
+	while (i < tokens.length) {
+		var low = tokens[i].text.toLowerCase();
+		if (/^\d+$/.test(low)) {
+			if (i + 1 < tokens.length && DURATION_UNITS[tokens[i + 1].text.toLowerCase()]) {
+				var uMult = DURATION_UNITS[tokens[i + 1].text.toLowerCase()];
+				secs += parseInt(low, 10) * uMult;
+				prevUnit = uMult;
+				i += 2;
+				continue;
+			}
+			if (hadBare || prevUnit === 1)
+				return { secs: 0, rest: "", ok: false };
+			var bMult = prevUnit === 60 ? 1 : 60;
+			secs += parseInt(low, 10) * bMult;
+			prevUnit = bMult;
+			hadBare = true;
+			i += 1;
+			if (i < tokens.length && /^\d+$/.test(tokens[i].text))
+				return { secs: 0, rest: "", ok: false };
+			break;
+		}
+		var chunk = _parseDurationChunk(low, prevUnit);
+		if (chunk !== null) {
+			secs += chunk.secs;
+			prevUnit = chunk.unit;
+			hadBare = chunk.hadBare;
+			i += 1;
+			if (hadBare) {
+				if (i < tokens.length && /^\d+$/.test(tokens[i].text))
+					return { secs: 0, rest: "", ok: false };
+				break;
+			}
+			continue;
+		}
+		break;
+	}
+	if (i > 0 && secs <= 0)
+		return { secs: 0, rest: "", ok: false };
+	var rest = i < tokens.length ? s.slice(tokens[i].start).trim() : "";
+	return { secs: secs, rest: rest, ok: true };
+}
 
 // "25", "15 min", "1h 30", "2m30", "90 sec": seconds, or 0.
-// Trailing bare number after minutes is seconds; otherwise minutes.
 /**
  * @param {string | null | undefined} text
  * @returns {number}
  */
 function parseDurationSeconds(text) {
-	var spec = (text || "").trim().toLowerCase();
-	if (spec === "")
-		return 0;
-	var secs = 0;
-	var prevUnit = 0;
-	var consumed = 0;
-	DURATION_TOKEN_RE.lastIndex = 0;
-	var part;
-	while ((part = DURATION_TOKEN_RE.exec(spec)) !== null) {
-		if (spec.slice(consumed, part.index).trim() !== "")
-			return 0;
-		consumed = DURATION_TOKEN_RE.lastIndex;
-		var n = parseInt(part[1], 10);
-		var rawUnit = part[2];
-		var mult;
-		if (rawUnit !== "") {
-			mult = DURATION_UNITS[rawUnit];
-			if (!mult)
-				return 0;
-		} else {
-			if (spec.slice(consumed).trim() !== "" || prevUnit === 1)
-				return 0;
-			mult = prevUnit === 60 ? 1 : 60;
-		}
-		secs += n * mult;
-		prevUnit = mult;
-	}
-	return consumed === spec.length ? secs : 0;
+	var r = parseDurationPrefix(text);
+	return r.ok && r.rest === "" ? r.secs : 0;
+}
+
+// "timer 25", "/timer 1h 30 Roast", "timer 2m30 Tea": { secs, name } or null.
+/**
+ * @param {string | null | undefined} raw
+ * @returns {{ secs: number, name: string } | null}
+ */
+function parseTimer(raw) {
+	var m = /^\/?timer\s+(.+)$/i.exec((raw || "").trim());
+	if (!m)
+		return null;
+	var body = m[1].trim();
+	var head = body.split(/\s+/)[0].toLowerCase();
+	if (TIMER_SUBCOMMANDS[head])
+		return null;
+	var r = parseDurationPrefix(body);
+	return r.ok && r.secs > 0 ? { secs: r.secs, name: r.rest } : null;
+}
+
+// "focus 25", "/focus 25m Ship PR", "focus Write docs": { secs, goal } or null.
+/**
+ * @param {string | null | undefined} raw
+ * @returns {{ secs: number, goal: string } | null}
+ */
+function parseFocus(raw) {
+	var m = /^\/?focus\s+(.+)$/i.exec((raw || "").trim());
+	if (!m)
+		return null;
+	var body = m[1].trim();
+	var head = body.split(/\s+/)[0].toLowerCase();
+	if (FOCUS_SUBCOMMANDS[head])
+		return null;
+	var r = parseDurationPrefix(body);
+	return r.ok && (r.secs > 0 || r.rest !== "") ? { secs: r.secs, goal: r.rest } : null;
 }
 
 // "timer 25", "/timer 1h 30", "timer 2m30", "timer 90s": seconds, or 0.
@@ -434,8 +535,8 @@ function parseDurationSeconds(text) {
  * @returns {number}
  */
 function timerSeconds(raw) {
-	var m = /^\/?timer\s+(.+)$/i.exec((raw || "").trim());
-	return m ? parseDurationSeconds(m[1]) : 0;
+	var t = parseTimer(raw);
+	return t ? t.secs : 0;
 }
 
 // "focus 15 min", "/focus 1h 30", "focus 25", "focus 90s": seconds, or 0.
@@ -444,8 +545,8 @@ function timerSeconds(raw) {
  * @returns {number}
  */
 function focusSeconds(raw) {
-	var m = /^\/?focus\s+(.+)$/i.exec((raw || "").trim());
-	return m ? parseDurationSeconds(m[1]) : 0;
+	var f = parseFocus(raw);
+	return f ? f.secs : 0;
 }
 
 /**
@@ -458,24 +559,12 @@ function spokenDuration(secs) {
 }
 
 /** @type {Record<string, number>} */
-var NOW_SUBCOMMANDS = {
-	status: 1, set: 1, done: 1, clear: 1, add: 1, next: 1, drop: 1, pull: 1
-};
-/** @type {Record<string, number>} */
 var SLASH_TERMINAL_COMMANDS = { update: 1, cleanup: 1, clean: 1, health: 1, state: 1, help: 1 };
 /** @type {Record<string, number>} */
 var SLASH_AFTER_CLOSE_COMMANDS = { screenshot: 1, ocr: 1, capture: 1 };
 /** @type {Record<string, number>} */
 var DESTRUCTIVE_POWER = { suspend: 1, logout: 1, reboot: 1, poweroff: 1 };
 var SLASH_TOKEN_RE = /"((?:\\.|[^"\\])*)"|'([^']*)'|((?:\\.|[^\s"'\\])+)/g;
-
-/**
- * @param {unknown} word
- * @returns {boolean}
- */
-function isNowSubcommand(word) {
-	return !!(word && NOW_SUBCOMMANDS[String(word).toLowerCase()]);
-}
 
 /**
  * @param {string} text
