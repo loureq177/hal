@@ -187,20 +187,25 @@ class TestAgentSandbox(unittest.TestCase):
         self.assertEqual(stopped, [True])
 
     def test_compare_png_ssim_detects_structural_changes_and_size_mismatch(self):
-        from PIL import Image, ImageDraw
+        def make_img(w: int, h: int, bg: tuple[int, int, int], rect: tuple[int, int, int, int, tuple[int, int, int]] | None = None) -> bytearray:
+            buf = bytearray(bytes(bg) * (w * h))
+            if rect:
+                x0, y0, x1, y1, col = rect
+                row = bytes(col) * (x1 - x0)
+                for y in range(y0, y1):
+                    buf[(y * w + x0) * 3 : (y * w + x1) * 3] = row
+            return buf
 
         with tempfile.TemporaryDirectory(prefix="test-ssim-") as td:
             p_base, p_same, p_diff, p_small, p_out = (
                 Path(td) / n for n in ("base.png", "same.png", "diff.png", "small.png", "out.diff.png")
             )
-            img = Image.new("RGB", (128, 128), (30, 30, 46))
-            ImageDraw.Draw(img).rectangle([16, 16, 112, 64], fill=(137, 180, 250))
-            img.save(p_base)
-            img.save(p_same)
-            changed = img.copy()
-            ImageDraw.Draw(changed).rectangle([20, 20, 110, 110], fill=(243, 139, 168))
-            changed.save(p_diff)
-            Image.new("RGB", (64, 64), (0, 0, 0)).save(p_small)
+            base_buf = make_img(128, 128, (30, 30, 46), (16, 16, 112, 64, (137, 180, 250)))
+            diff_buf = make_img(128, 128, (30, 30, 46), (20, 20, 110, 110, (243, 139, 168)))
+            self.sb._write_png_rgb(p_base, 128, 128, base_buf)
+            self.sb._write_png_rgb(p_same, 128, 128, base_buf)
+            self.sb._write_png_rgb(p_diff, 128, 128, diff_buf)
+            self.sb._write_png_rgb(p_small, 64, 64, make_img(64, 64, (0, 0, 0)))
 
             ssim_same, ratio_same = self.sb._compare_png_ssim(p_base, p_same, p_out)
             self.assertEqual((ssim_same, ratio_same), (1.0, 0.0))

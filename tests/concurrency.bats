@@ -38,6 +38,13 @@ assert_lock_free() {
     flock -n "$lock_file" true || fail "lock still held after teardown: $lock_file"
 }
 
+pid_alive() {
+    kill -0 "$1" 2>/dev/null || return 1
+    local stat=""
+    read -r stat <"/proc/$1/stat" 2>/dev/null || return 1
+    [[ "${stat##*) }" != Z* ]]
+}
+
 @test "concurrency: apply-ui 8-way parallel + SIGTERM/SIGHUP preserves atomic TOML/JSON/Lua" {
     need luac
     setup_stress_env
@@ -202,7 +209,7 @@ EOF
     if [[ -f "$pw_log" ]]; then
         while IFS= read -r p; do
             [[ -n "$p" ]] || continue
-            ! kill -0 "$p" 2>/dev/null || { kill -9 "$p" 2>/dev/null || true; fail "orphaned pw-record pid $p"; }
+            ! pid_alive "$p" || { kill -9 "$p" 2>/dev/null || true; fail "orphaned pw-record pid $p"; }
         done <"$pw_log"
     fi
     [[ ! -e "$rundir/dictation.pid" && ! -e "$rundir/dictation" ]]
@@ -262,7 +269,7 @@ EOF
         fail "record-screen hit unbound variable:" "$(cat "$BATS_TEST_TMPDIR"/rec-*.err)"
     fi
     wait "$fake_rec_reaper" 2>/dev/null || true
-    ! kill -0 "$fake_rec" 2>/dev/null || { kill -9 "$fake_rec" 2>/dev/null || true; fail "fake recorder pid $fake_rec survived stop"; }
+    ! pid_alive "$fake_rec" || { kill -9 "$fake_rec" 2>/dev/null || true; fail "fake recorder pid $fake_rec survived stop"; }
     [[ ! -e "$rundir/recording.pid" ]]
     if [[ -f "$rundir/recording_state" ]]; then
         jq . "$rundir/recording_state" >/dev/null || fail "corrupted recording_state JSON"
@@ -312,7 +319,7 @@ EOF
         fi
         while IFS= read -r p; do
             [[ -n "$p" ]] || continue
-            ! kill -0 "$p" 2>/dev/null || { kill -9 "$p" 2>/dev/null || true; fail "screenshot ($sig) leaked hyprpicker pid $p"; }
+            ! pid_alive "$p" || { kill -9 "$p" 2>/dev/null || true; fail "screenshot ($sig) leaked hyprpicker pid $p"; }
         done <"$picker_log"
         [[ -z "$(find "$rundir" -maxdepth 1 -name 'pick_region.*')" ]] || fail "screenshot ($sig) leaked pick_region temp file"
         assert_lock_free "$rundir/slurp.lock"
@@ -360,7 +367,7 @@ EOF
         fi
         while IFS= read -r p; do
             [[ -n "$p" ]] || continue
-            ! kill -0 "$p" 2>/dev/null || { kill -9 "$p" 2>/dev/null || true; fail "ocr ($sig) leaked hyprpicker pid $p"; }
+            ! pid_alive "$p" || { kill -9 "$p" 2>/dev/null || true; fail "ocr ($sig) leaked hyprpicker pid $p"; }
         done <"$picker_log"
         [[ -z "$(find "$rundir" -maxdepth 1 -name 'ocr.*.png' -o -name 'ocr-err.*' -o -name 'pick_region.*')" ]] ||
             fail "ocr ($sig) leaked temp files: $(ls -la "$rundir")"

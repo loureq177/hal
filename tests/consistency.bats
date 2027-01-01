@@ -555,11 +555,29 @@ EOF
     run python3 -B - "$REPO" <<'EOF'
 import ast, re, sys
 from pathlib import Path
-import yaml
 
 repo = Path(sys.argv[1]).resolve()
-ledger = yaml.safe_load((repo / "tests/regression_ledger.yaml").read_text(encoding="utf-8"))
-classes = ledger.get("classes") or []
+classes: list[dict] = []
+cur: dict | None = None
+list_key: str | None = None
+def unquote(val: str) -> str:
+    val = val.strip()
+    return val[1:-1] if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'" else val
+
+for raw in (repo / "tests/regression_ledger.yaml").read_text(encoding="utf-8").splitlines():
+    s = raw.strip()
+    if not s or s.startswith("#"):
+        continue
+    if s.startswith("- id:"):
+        cur = {"id": unquote(s.split(":", 1)[1]), "commits": [], "test_ids": []}
+        classes.append(cur)
+        list_key = None
+    elif cur is not None and s in ("commits:", "test_ids:"):
+        list_key = s[:-1]
+    elif cur is not None and list_key and s.startswith("- "):
+        cur[list_key].append(unquote(s[2:]))
+    elif not s.startswith("- "):
+        list_key = None
 assert len(classes) >= 35, f"expected >=35 regression classes, got {len(classes)}"
 
 total_commits = sum(len(c.get("commits") or []) for c in classes)

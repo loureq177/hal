@@ -10,10 +10,12 @@ import json
 import os
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -996,27 +998,79 @@ def _smoke_monitor_hotplug(env: dict[str, str], specs: list[MonitorSpec]) -> boo
     return True
 
 
-def _compare_png_ssim(baseline_path: Path, actual_path: Path, diff_path: Path) -> tuple[float, float]:
-    import numpy as np
-    from PIL import Image
+def _write_png_rgb(path: Path, w: int, h: int, rgb: bytes | bytearray) -> None:
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
 
-    base_img, act_img = Image.open(baseline_path).convert("RGB"), Image.open(actual_path).convert("RGB")
-    if base_img.size != act_img.size:
-        raise HalError(f"visual diff size mismatch for {baseline_path.name}: {base_img.size} != {act_img.size}")
-    a, b = np.asarray(base_img, dtype=np.float64), np.asarray(act_img, dtype=np.float64)
-    mask = np.any(np.abs(a - b) > 8.0, axis=2)
-    la, lb = a @ [0.299, 0.587, 0.114], b @ [0.299, 0.587, 0.114]
-    h, w = (la.shape[0] // 8) * 8, (la.shape[1] // 8) * 8
-    ba, bb = (x[:h, :w].reshape(h // 8, 8, w // 8, 8).transpose(0, 2, 1, 3).reshape(-1, 64) for x in (la, lb))
-    ma, mb, va, vb = ba.mean(1), bb.mean(1), ba.var(1), bb.var(1)
-    cov = ((ba - ma[:, None]) * (bb - mb[:, None])).mean(1)
-    c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
-    ssim = float(np.mean(((2 * ma * mb + c1) * (2 * cov + c2)) / ((ma**2 + mb**2 + c1) * (va + vb + c2))))
-    if ssim < 1.0 and np.any(mask):
-        vis = np.asarray(act_img).copy()
-        vis[mask] = [255, 48, 80]
-        Image.fromarray(vis).save(diff_path)
-    return round(ssim, 4), round(float(np.mean(mask)), 4)
+    raw = b"".join(b"\x00" + bytes(rgb[y * w * 3 : (y + 1) * w * 3]) for y in range(h))
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def _read_png_rgb(path: Path) -> tuple[int, int, bytes]:
+    data = path.read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise HalError(f"invalid PNG: {path.name}")
+    pos, w, h, ct, idat = 8, 0, 0, 0, bytearray()
+    while pos + 8 <= len(data):
+        n, tag = struct.unpack(">I4s", data[pos : pos + 8])
+        body, pos = data[pos + 8 : pos + 8 + n], pos + 12 + n
+        if tag == b"IHDR":
+            w, h, depth, ct, _, _, ilace = struct.unpack(">IIBBBBB", body)
+            if depth != 8 or ct not in (2, 6) or ilace:
+                raise HalError(f"unsupported PNG {path.name}: depth={depth} color={ct}")
+        elif tag == b"IDAT":
+            idat.extend(body)
+    bpp, raw = (3 if ct == 2 else 4), zlib.decompress(bytes(idat))
+    stride, prev, out = w * bpp, bytearray(w * bpp), bytearray()
+    for y in range(h):
+        flt, row = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)])
+        if flt:
+            for i in range(stride):
+                a, b, c = (row[i - bpp] if i >= bpp else 0), prev[i], (prev[i - bpp] if i >= bpp else 0)
+                p = a + b - c
+                paeth = a if abs(p - a) <= abs(p - b) and abs(p - a) <= abs(p - c) else (b if abs(p - b) <= abs(p - c) else c)
+                row[i] = (row[i] + (0, a, b, (a + b) >> 1, paeth)[flt]) & 0xFF
+        prev = row
+        out.extend(row if bpp == 3 else bytearray(v for j, v in enumerate(row) if j % 4 != 3))
+    return w, h, bytes(out)
+
+
+def _compare_png_ssim(baseline_path: Path, actual_path: Path, diff_path: Path) -> tuple[float, float]:
+    bw, bh, a = _read_png_rgb(baseline_path)
+    aw, ah, b = _read_png_rgb(actual_path)
+    if (bw, bh) != (aw, ah):
+        raise HalError(f"visual diff size mismatch for {baseline_path.name}: {(bw, bh)} != {(aw, ah)}")
+    n, vis, diff_count = bw * bh, bytearray(b), 0
+    la, lb = [0.0] * n, [0.0] * n
+    for p in range(n):
+        i = p * 3
+        la[p] = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2]
+        lb[p] = 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2]
+        if abs(a[i] - b[i]) > 8 or abs(a[i + 1] - b[i + 1]) > 8 or abs(a[i + 2] - b[i + 2]) > 8:
+            diff_count += 1
+            vis[i : i + 3] = b"\xff\x30\x50"
+    c1, c2, ssim_sum, blocks = (0.01 * 255) ** 2, (0.03 * 255) ** 2, 0.0, 0
+    for by in range(0, (bh // 8) * 8, 8):
+        for bx in range(0, (bw // 8) * 8, 8):
+            sa = sb = saa = sbb = sab = 0.0
+            for dy in range(8):
+                off = (by + dy) * bw + bx
+                for dx in range(8):
+                    va, vb = la[off + dx], lb[off + dx]
+                    sa += va
+                    sb += vb
+                    saa += va * va
+                    sbb += vb * vb
+                    sab += va * vb
+            ma, mb = sa / 64.0, sb / 64.0
+            va, vb, cov = max(0.0, saa / 64.0 - ma * ma), max(0.0, sbb / 64.0 - mb * mb), sab / 64.0 - ma * mb
+            ssim_sum += ((2 * ma * mb + c1) * (2 * cov + c2)) / ((ma * ma + mb * mb + c1) * (va + vb + c2))
+            blocks += 1
+    ssim = ssim_sum / blocks if blocks else 1.0
+    if ssim < 1.0 and diff_count:
+        _write_png_rgb(diff_path, aw, ah, vis)
+    return round(ssim, 4), round(diff_count / n if n else 0.0, 4)
 
 
 def _smoke_visual_diff(env: dict[str, str], visual_dir: str, update: bool, ssim_min: float, monitor: str) -> list[dict[str, Any]]:
