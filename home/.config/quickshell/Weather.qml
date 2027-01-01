@@ -28,6 +28,7 @@ Singleton {
 	// Cached Wi-Fi geolocation for the strongest visible BSSID: { bssid, name, latitude, longitude }.
 	property var wifiPlace: null
 	property bool refreshPending: false
+	readonly property bool loading: fetcher.busy || wifiScanner.busy
 
 	// Open-Meteo answered curl's own User-Agent with 403 (2026-11-20); a name of its own passes.
 	readonly property var curl: ["curl", "-fsS", "-A", "weather-widget/1.0"]

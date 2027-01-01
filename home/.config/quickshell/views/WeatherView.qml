@@ -131,15 +131,29 @@ Drawer {
 				anchors.verticalCenter: parent.verticalCenter
 				spacing: 10
 
-				TextButton {
+				Row {
 					anchors.right: parent.right
-					visible: Weather.location !== ""
-					outlined: false
-					hitPadding: 5
-					icon: "map-pin"
-					key: "S"
-					text: Weather.location
-					onClicked: Panels.open("launcher", "settings", { section: "desktop", back: { panel: "weather" } })
+					spacing: 4
+
+					TextButton {
+						visible: Weather.location !== ""
+						outlined: false
+						hitPadding: 5
+						icon: "map-pin"
+						key: "S"
+						text: Weather.location
+						onClicked: Panels.open("launcher", "settings", { section: "desktop", back: { panel: "weather" } })
+					}
+
+					TextButton {
+						outlined: false
+						hitPadding: 5
+						icon: "rotate-cw"
+						key: "R"
+						text: Weather.loading ? "Updating…" : "Refresh"
+						enabled: !Weather.loading
+						onClicked: Weather.refresh()
+					}
 				}
 
 				Row {

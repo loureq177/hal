@@ -1722,3 +1722,10 @@ EOF
     [[ "$output" == *"Health: configerror: bad bind"* ]] || fail "missing hal health configerror in Needs you:" "$output"
     [[ "$output" == *"Health: runtime warn (quickshell @ Bar.qml): binding loop"* ]] || fail "missing hal health runtime warning in Needs you:" "$output"
 }
+
+@test "weather view exposes clickable R refresh button bound to Weather.refresh and Weather.loading (HAL-392)" {
+    grep -q 'readonly property bool loading:' "$REPO/home/.config/quickshell/Weather.qml"
+    grep -q 'icon: "rotate-cw"' "$REPO/home/.config/quickshell/views/WeatherView.qml"
+    grep -q 'key: "R"' "$REPO/home/.config/quickshell/views/WeatherView.qml"
+    grep -q 'onClicked: Weather.refresh()' "$REPO/home/.config/quickshell/views/WeatherView.qml"
+}
