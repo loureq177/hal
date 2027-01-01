@@ -111,9 +111,9 @@ ShellRoot {
 
 	HalIpc {}
 
-	// Stops with the main thread, and systemd then restarts the shell (WatchdogSec=30).
+	// Stops with the main thread, and systemd then restarts the shell (WatchdogSec=45).
 	Timer {
-		interval: 12000
+		interval: 10000
 		running: Quickshell.env("HAL_SANDBOX") !== "1"
 		repeat: true
 		onTriggered: Quickshell.execDetached(["systemd-notify", "WATCHDOG=1"])

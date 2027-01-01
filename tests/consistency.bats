@@ -119,6 +119,37 @@ EOF
     done
 }
 
+@test "quickshell WatchdogSec covers kernel pm_freeze_timeout plus a full QML Timer interval" {
+    run python3 -B - "$REPO" <<'EOF'
+import re, sys
+from pathlib import Path
+
+repo = Path(sys.argv[1]).resolve()
+svc = (repo / "home/.config/systemd/user/quickshell.service").read_text(encoding="utf-8")
+qml = (repo / "home/.config/quickshell/shell.qml").read_text(encoding="utf-8")
+
+m_wd = re.search(r"^WatchdogSec=(\d+)$", svc, re.M)
+assert m_wd, "quickshell.service missing WatchdogSec=<seconds>"
+watchdog_sec = int(m_wd.group(1))
+
+m_timer = re.search(r"Timer\s*\{[^{}]*\binterval:\s*(\d+)[^{}]*WATCHDOG=1", qml, re.S)
+assert m_timer, "shell.qml missing WATCHDOG=1 Timer interval"
+interval_sec = int(m_timer.group(1)) / 1000.0
+
+# Linux pm_freeze_timeout is 20s; QtQuick.Timer drops freeze time, so worst-case monotonic gap
+# after an aborted suspend is 20s + full interval (+ sync/resume jitter).
+min_watchdog = 20.0 + interval_sec + 10.0
+assert watchdog_sec >= min_watchdog, (
+    f"WatchdogSec={watchdog_sec}s too tight for 20s pm_freeze_timeout + {interval_sec:g}s Timer "
+    f"(need >= {min_watchdog:g}s)"
+)
+assert interval_sec * 2 <= watchdog_sec, (
+    f"watchdog Timer interval {interval_sec:g}s must be <= half of WatchdogSec={watchdog_sec}s"
+)
+EOF
+    assert_status 0
+}
+
 @test "install.sh enables external units that the package lists install" {
     local pkg
     for pkg in hypridle hyprpolkitagent hyprsunset; do
