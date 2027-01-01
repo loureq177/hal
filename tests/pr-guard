@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic PR guard: diff size budget, baseline ratchet, and test-deletion holdout.
+"""Deterministic PR guard: diff size budget, Golden Standards ratchets, and test holdouts.
 
 Usage: tests/pr-guard [--base REF] [--working-tree] [--labels CSV] [--repo PATH]
 """
@@ -7,6 +7,7 @@ Usage: tests/pr-guard [--base REF] [--working-tree] [--labels CSV] [--repo PATH]
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -19,6 +20,10 @@ NON_PROD_RE = re.compile(
     r"(^|/)(tests?/|__tests__/|\.github/|\.githooks/|docs/|README\.md$|AGENTS\.md$|CODING_STANDARDS\.md$|"
     r".*\.md$|uv\.lock$|package-lock\.json$|pnpm-lock\.yaml$|Cargo\.lock$|lazy-lock\.json$)"
 )
+PROD_CODE_EXTS = frozenset({".qml", ".js", ".lua", ".py", ".sh", ".bash"})
+PROD_CODE_PREFIXES = ("home/.local/bin/", "home/.local/libexec/hal/")
+HELP_REGISTRY_REL = "home/.local/lib/hal/help.py"
+GOD_FILE_LINE_LIMIT = 400
 TEST_FILE_RE = re.compile(r"(^|/)(tests?/|__tests__/|test_[^/]+|[^/]+_test\.[^/]+|[^/]+\.bats$)")
 TEST_DECL_RE = re.compile(r"^\s*(?:@test\s+|(?:async\s+)?def\s+test_\w+\s*\()")
 BASELINES_REL = "tests/baselines.json"
@@ -40,6 +45,14 @@ def _diff_args(base: str, working_tree: bool) -> list[str]:
     return [base] if working_tree else [f"{base}...HEAD"]
 
 
+def _load_text(repo: Path, rel: str, working_tree: bool) -> str | None:
+    if working_tree:
+        path = repo / rel
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+    res = _git(repo, "show", f"HEAD:{rel}", check=False)
+    return res.stdout if res.returncode == 0 else None
+
+
 def _load_json_ref(repo: Path, ref: str, rel: str) -> dict[str, object] | None:
     res = _git(repo, "show", f"{ref}:{rel}", check=False)
     if res.returncode != 0:
@@ -49,13 +62,86 @@ def _load_json_ref(repo: Path, ref: str, rel: str) -> dict[str, object] | None:
 
 
 def _load_json_current(repo: Path, rel: str, working_tree: bool) -> dict[str, object] | None:
-    if not working_tree:
-        return _load_json_ref(repo, "HEAD", rel)
-    path = repo / rel
-    if not path.is_file():
+    raw = _load_text(repo, rel, working_tree)
+    if raw is None:
         return None
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(raw)
     return data if isinstance(data, dict) else None
+
+
+def _is_prod_code_path(rel: str) -> bool:
+    if NON_PROD_RE.search(rel):
+        return False
+    return Path(rel).suffix in PROD_CODE_EXTS or rel.startswith(PROD_CODE_PREFIXES)
+
+
+def _prod_code_line_counts(repo: Path, working_tree: bool) -> list[tuple[int, str]]:
+    if working_tree:
+        rels = _git(repo, "ls-files", "-co", "--exclude-standard").stdout.splitlines()
+        return [
+            (len((repo / rel).read_bytes().splitlines()), rel)
+            for rel in sorted(set(rels))
+            if _is_prod_code_path(rel) and (repo / rel).is_file()
+        ]
+    rels = [r for r in _git(repo, "ls-tree", "-r", "--name-only", "HEAD").stdout.splitlines() if _is_prod_code_path(r)]
+    if not rels:
+        return []
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "--batch"],
+        input="\n".join(f"HEAD:{rel}" for rel in rels).encode("utf-8") + b"\n",
+        capture_output=True,
+        check=True,
+    )
+    buf, pos, counts = proc.stdout, 0, []
+    for rel in rels:
+        nl = buf.find(b"\n", pos)
+        if nl < 0:
+            break
+        parts = buf[pos:nl].decode("utf-8", errors="replace").split()
+        pos = nl + 1
+        if len(parts) < 3 or parts[1] == "missing":
+            continue
+        size = int(parts[2])
+        counts.append((len(buf[pos : pos + size].splitlines()), rel))
+        pos += size + 1
+    return counts
+
+
+def _extract_str_names(node: ast.AST) -> set[str]:
+    if isinstance(node, (ast.Set, ast.Tuple, ast.List)):
+        out: set[str] = set()
+        for elt in node.elts:
+            if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                out.add(elt.value)
+            elif (
+                isinstance(elt, ast.Call)
+                and elt.args
+                and isinstance(elt.args[0], ast.Constant)
+                and isinstance(elt.args[0].value, str)
+            ):
+                out.add(elt.args[0].value)
+        return out
+    if isinstance(node, ast.Dict):
+        return {k.value for k in node.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+    return set()
+
+
+def _count_cli_top_level_commands(help_src: str) -> int:
+    tree = ast.parse(help_src)
+    names: set[str] = set()
+    targets = {"COMMANDS", "LIBEXEC_PASSTHROUGH", "MODE_SHORTHANDS", "LOOK_SHORTHANDS"}
+    for stmt in tree.body:
+        name: str | None = None
+        value: ast.AST | None = None
+        if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            name, value = stmt.target.id, stmt.value
+        elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            name, value = stmt.targets[0].id, stmt.value
+        if name in targets and value is not None:
+            names.update(_extract_str_names(value))
+    if re.search(r'\bappend\(\s*\(\s*"lock"\s*,', help_src):
+        names.add("lock")
+    return len(names)
 
 
 def _check_prod_loc(repo: Path, diff_spec: list[str], max_loc: int, labels: set[str]) -> list[str]:
@@ -112,6 +198,40 @@ def _check_baselines(repo: Path, base: str, working_tree: bool, labels: set[str]
     return problems
 
 
+def _check_repo_ceilings(repo: Path, working_tree: bool, doc: dict[str, object], labels: set[str]) -> list[str]:
+    if "allow-baseline-change" in labels:
+        return []
+    problems: list[str] = []
+    max_total = doc.get("max_prod_loc")
+    max_big = doc.get("max_files_over_400_loc")
+    if _is_num(max_total) or _is_num(max_big):
+        counts = _prod_code_line_counts(repo, working_tree)
+        if _is_num(max_total):
+            total = sum(n for n, _ in counts)
+            if total > int(max_total):
+                problems.append(
+                    f"Total prod code is {total} LOC (ceiling {int(max_total)}). "
+                    "Delete/simplify code before adding more (or add label 'allow-baseline-change')."
+                )
+        if _is_num(max_big):
+            big = sorted([(n, rel) for n, rel in counts if n > GOD_FILE_LINE_LIMIT], reverse=True)
+            if len(big) > int(max_big):
+                top = ", ".join(f"{rel} ({n})" for n, rel in big[:5])
+                problems.append(
+                    f"{len(big)} prod files exceed {GOD_FILE_LINE_LIMIT} LOC (ceiling {int(max_big)}). "
+                    f"Split or shrink files before growing new god-files (or add label 'allow-baseline-change'). Top: {top}"
+                )
+    max_cli = doc.get("max_cli_top_level_commands")
+    if _is_num(max_cli) and (help_src := _load_text(repo, HELP_REGISTRY_REL, working_tree)) is not None:
+        cli_count = _count_cli_top_level_commands(help_src)
+        if cli_count > int(max_cli):
+            problems.append(
+                f"CLI exposes {cli_count} top-level commands (ceiling {int(max_cli)}). "
+                "Merge or delete an existing command instead of growing the CLI (or add label 'allow-baseline-change')."
+            )
+    return problems
+
+
 def _count_test_deltas(diff: str) -> dict[str, list[int]]:
     old_file = current_file = ""
     counts: dict[str, list[int]] = {}
@@ -159,8 +279,17 @@ def _check_fix_has_test(repo: Path, diff_spec: list[str], branch: str, labels: s
     ]
 
 
+def _effective_baselines(base_doc: dict[str, object], cur_doc: dict[str, object]) -> dict[str, object]:
+    effective = dict(cur_doc)
+    for key, base_val in base_doc.items():
+        cur_val = cur_doc.get(key)
+        if _is_num(base_val) and _is_num(cur_val) and base_val <= cur_val:
+            effective[key] = base_val
+    return effective
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Enforce PR prod LOC budget, baseline ratchets, and test holdouts.")
+    parser = argparse.ArgumentParser(description="Enforce PR prod LOC budget, Golden Standards ratchets, and test holdouts.")
     parser.add_argument("--base", default=None, help="Base git ref (default: origin/main)")
     parser.add_argument("--branch", default=None, help="Branch name (default: current HEAD branch)")
     parser.add_argument("--working-tree", action="store_true", help="Diff base against working tree instead of HEAD")
@@ -174,13 +303,16 @@ def main() -> int:
     diff_spec = _diff_args(base, args.working_tree)
     labels = {tok.strip() for tok in args.labels.split(",") if tok.strip()}
 
-    doc = _load_json_ref(repo, base, BASELINES_REL) or _load_json_current(repo, BASELINES_REL, args.working_tree) or {}
-    raw_limit = doc.get("max_pr_prod_loc", 250)
+    base_doc = _load_json_ref(repo, base, BASELINES_REL) or {}
+    cur_doc = _load_json_current(repo, BASELINES_REL, args.working_tree) or {}
+    effective_doc = _effective_baselines(base_doc, cur_doc)
+    raw_limit = effective_doc.get("max_pr_prod_loc", 250)
     max_loc = int(raw_limit) if _is_num(raw_limit) else 250
 
     problems = [
         *_check_prod_loc(repo, diff_spec, max_loc, labels),
         *_check_baselines(repo, base, args.working_tree, labels),
+        *_check_repo_ceilings(repo, args.working_tree, effective_doc, labels),
         *_check_deleted_tests(repo, diff_spec, labels),
         *_check_fix_has_test(repo, diff_spec, branch, labels),
     ]

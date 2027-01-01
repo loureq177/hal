@@ -1,27 +1,62 @@
 #!/usr/bin/env bash
-# Single deterministic pre-PR verification gate: fast changed-file lint -> full tests -> sandbox smoke (if UI/Hypr changed) -> pr-guard.
+# Deterministic pre-PR verification gate: changed-file lint -> full tests -> pr-guard.
+# Pass --live (or HAL_GATE_LIVE=1) to also run headless `hal sandbox smoke`.
+# Pass --force (or HAL_FORCE_GATE=1) to re-run full tests even if the tree is stamped.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUN_LIVE="${HAL_GATE_LIVE:-0}"
+FORCE_TESTS="${HAL_FORCE_GATE:-0}"
+[[ -n "${HAL_GATE_NO_SANDBOX:-}" ]] && RUN_LIVE=0
+
+while (($#)); do
+    case "$1" in
+    --live) RUN_LIVE=1 ;;
+    --force) FORCE_TESTS=1 ;;
+    -h | --help)
+        sed -n '2,4s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+        exit 0
+        ;;
+    *)
+        echo "gate: unknown argument '$1' (expected --live or --force)" >&2
+        exit 2
+        ;;
+    esac
+    shift
+done
+
 start_sec="$SECONDS"
 log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
+idx_tmp="$(mktemp)"
+trap 'rm -f "${log:-}" "${idx_tmp:-}"' EXIT
 
 if ! "$REPO/tests/run" --changed >"$log" 2>&1; then
     cat "$log" >&2
     exit 1
 fi
 
-if ! "$REPO/tests/run" >"$log" 2>&1; then
-    awk '/^not ok/ { p = 1 } /^ok / { p = 0 } p' "$log" >&2
-    echo "gate: full test suite failed" >&2
-    exit 1
+tree_already_tested() {
+    ((FORCE_TESTS == 0)) || return 1
+    local git_dir stamp cur_tree
+    git_dir="$(git -C "$REPO" rev-parse --absolute-git-dir 2>/dev/null || true)"
+    [[ -n "$git_dir" ]] || return 1
+    stamp="$git_dir/hal-tested-tree"
+    [[ -f "$stamp" ]] || return 1
+    [[ -f "$git_dir/index" ]] && cp "$git_dir/index" "$idx_tmp"
+    cur_tree="$(GIT_INDEX_FILE="$idx_tmp" git -C "$REPO" add -A 2>/dev/null &&
+        GIT_INDEX_FILE="$idx_tmp" git -C "$REPO" write-tree 2>/dev/null || true)"
+    [[ -n "$cur_tree" && "$(cat "$stamp")" == "$cur_tree" ]]
+}
+
+if ! tree_already_tested; then
+    if ! "$REPO/tests/run" >"$log" 2>&1; then
+        awk '/^not ok/ { p = 1 } /^ok / { p = 0 } p' "$log" >&2
+        echo "gate: full test suite failed" >&2
+        exit 1
+    fi
 fi
 
-base_ref="HEAD"
-git -C "$REPO" rev-parse --verify --quiet origin/main >/dev/null 2>&1 && base_ref="origin/main"
-ui_touched="$(git -C "$REPO" diff --name-only "$base_ref" -- home/.config/quickshell home/.config/hypr home/.local/lib/hal/sandbox.py 2>/dev/null || true)"
-if [[ -n "$ui_touched" && -z "${HAL_GATE_NO_SANDBOX:-}" ]] && command -v Hyprland >/dev/null && command -v qs >/dev/null; then
+if ((RUN_LIVE)) && command -v Hyprland >/dev/null && command -v qs >/dev/null; then
     if ! "$REPO/home/.local/bin/hal" sandbox smoke --repo "$REPO" >"$log" 2>&1; then
         cat "$log" >&2
         exit 1

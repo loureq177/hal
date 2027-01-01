@@ -20,4 +20,4 @@ Intentional UX and architectural choices in `hal`. Read this file before auditin
 
 - **Single lock screen (no secondary fallback locker)**: Rely on Quickshell's `WlSessionLock` without installing `hyprlock`; harden `lock-screen` to ensure `quickshell.service` is running and retry IPC briefly before suspending.
 - **Keep `hal sandbox` and `sandbox-peek`**: Keep both the headless Hyprland/Quickshell sandbox and its live `special:sandbox` peek viewer for agent UI verification.
-- **Keep `mcp_server.py`**: Keep the FastMCP server active alongside the `hal` CLI while keeping the human-facing CLI surface slim and readable.
+- **CLI-first automation (drop `mcp_server.py` and `hal hook` in Phase 1)**: Real agent usage was 99.2% CLI vs 0.8% MCP across 398 sessions. Natural-English `hal` CLI with `--json` is the single automation surface (see [docs/STANDARDS.md](./STANDARDS.md)).
