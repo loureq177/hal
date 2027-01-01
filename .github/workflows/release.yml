@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Verify tag matches VERSION
         run: |
@@ -23,7 +23,7 @@ jobs:
           [[ "$ver" == "$file_ver" ]] || { echo "Tag $GITHUB_REF_NAME != VERSION ($file_ver)" >&2; exit 1; }
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
