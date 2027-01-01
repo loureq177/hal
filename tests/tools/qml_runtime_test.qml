@@ -192,6 +192,12 @@ ShellRoot {
 		CornerClock {}
 		LockStatusHud {}
 		Confirm { armed: "test" }
+		BluetoothSubView {
+			id: sampleBtSubView
+			visible: false
+			width: 360
+			height: 480
+		}
 		SettingsPane {
 			id: sampleSettingsPane
 			visible: false
@@ -344,6 +350,13 @@ ShellRoot {
 			var switchedToMain = Panels.active === "actions" && Panels.mode === "";
 			Panels.toggle("actions");
 			var closedFromMain = Panels.active === "";
+			var btErrOk = sampleBtSubView.formatFailure("connect", "JBL") === "Couldn't connect to JBL"
+				&& sampleBtSubView.formatFailure("disconnect", "JBL") === "Couldn't disconnect JBL"
+				&& sampleBtSubView.formatFailure("pair", "AirPods") === "Couldn't pair with AirPods"
+				&& sampleBtSubView.shouldClearError([{ key: "AA", connected: true }], "AA", "connect") === true
+				&& sampleBtSubView.shouldClearError([{ key: "AA", connected: false }], "AA", "connect") === false
+				&& sampleBtSubView.shouldClearError([{ key: "AA", connected: false }], "AA", "disconnect") === true
+				&& sampleBtSubView.shouldClearError([{ key: "AA", connected: true }], "AA", "disconnect") === false;
 			var launcherShellEntries = Keybinds.shellEntries.filter(e => e.category === "Apps & Launcher").length;
 			return JSON.stringify({
 				ok: true,
@@ -370,6 +383,7 @@ ShellRoot {
 				whichKeyReset: whichKeyReset,
 				autoPauseDefaultOff: autoPauseDefaultOff,
 				actionsToggleSwitchOk: soundOpened && switchedToMain && closedFromMain,
+				btErrOk: btErrOk,
 				launcherShellEntries: launcherShellEntries,
 				notifActionsModel: sampleNotifCard.actionList.length,
 				notifActionsArray: sampleArrayNotifCard.actionList.length,
