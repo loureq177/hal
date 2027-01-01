@@ -86,7 +86,7 @@ OverlayPanel {
 
 	onOpened: newMode => {
 		var next = newMode === "wallpaper" || newMode === "accent" || newMode === "accent2" ? newMode : "theme";
-		Settings.refreshUi(Object.keys(Settings.uiChoices).length === 0);
+		Settings.refreshUi(!Settings.uiChoicesLoaded);
 		if (next === "wallpaper" || Theme.wallpapers.length === 0)
 			Theme.refreshWallpapers();
 		root.editingHex = false;
