@@ -133,6 +133,30 @@ def _is_unguarded_optional_prop(line: str) -> bool:
     return not re.search(r"===|!==|<=|>=|\?", rhs)
 
 
+def _check_repeater_parent_anchors(rel: str, text: str) -> list[str]:
+    problems: list[str] = []
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if not re.match(r"^\s*Repeater\s*\{", line):
+            continue
+        depth, j, in_del, del_depth = 1, i + 1, False, 0
+        while j < len(lines) and depth > 0:
+            code = lines[j].split("//", 1)[0]
+            if not in_del and depth == 1 and re.match(r"^\s*(?:delegate:\s*)?[A-Z]\w*\s*\{", code):
+                in_del, del_depth = True, 1
+            elif in_del:
+                if del_depth == 1 and re.search(r"\banchors\.\w+\s*:\s*parent\.", code):
+                    problems.append(
+                        f"{rel}:{j + 1}: Repeater delegate anchors directly to parent.* without null guard (parent becomes null on teardown)"
+                    )
+                del_depth += code.count("{") - code.count("}")
+                if del_depth <= 0:
+                    in_del = False
+            depth += code.count("{") - code.count("}")
+            j += 1
+    return problems
+
+
 def _check_file_hygiene(path: Path, rel: str, text: str) -> list[str]:
     is_qml, problems = path.suffix == ".qml", []
     for lineno, line in enumerate(text.splitlines(), 1):
@@ -143,6 +167,8 @@ def _check_file_hygiene(path: Path, rel: str, text: str) -> list[str]:
                 problems.append(f"{rel}:{lineno}: {msg}")
         if is_qml and _is_unguarded_optional_prop(line):
             problems.append(f"{rel}:{lineno}: typed property bound to optional chain without ?? fallback (may assign undefined)")
+    if is_qml:
+        problems.extend(_check_repeater_parent_anchors(rel, text))
     return problems
 
 
