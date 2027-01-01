@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -407,6 +408,88 @@ class TestApplyApps(unittest.TestCase):
         self._apply_ok("--no-reload", "--set-webapp-browser", "none", data_dir=data_dir)
         restored = {s["name"]: s for s in self._read_json()["specials"]}
         self.assertEqual(restored["linear"]["exe"], "other-browser --app=https://linear.app")
+
+    def test_catalog_webapp_exec_isolates_ardia_webapps_and_respects_overrides(self):
+        data_dir = self.tmp / "my data"
+        apps_dir = data_dir / "applications"
+        apps_dir.mkdir(parents=True)
+        prof_dir = self.tmp / "ardia-gpui-prof"
+        ldb_dir = prof_dir / "Default/Sync Data/LevelDB"
+        ldb_dir.mkdir(parents=True)
+        app_id = "agimnkijcaahngcdmfeangaknmldooml"
+        (ldb_dir / "000001.log").write_bytes(
+            b"\x00\x01web_apps-dt-" + app_id.encode() + b"\x8c\x19\n%https://www.youtube.com/?feature=ytca\x12\x07YouTube"
+        )
+        desktop_id = f"chrome-{app_id}-Default"
+        (apps_dir / f"{desktop_id}.desktop").write_text(
+            f"[Desktop Entry]\nName=YouTube\n"
+            f"Exec=/usr/lib/ardia/ardia --user-data-dir={prof_dir} --profile-directory=Default --app-id={app_id}\n"
+            f"StartupWMClass={desktop_id}\n",
+            encoding="utf-8",
+        )
+        self.apps.save(
+            {
+                "browser": "ardia",
+                "special": [
+                    {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "exec": "ardia --ozone-platform=wayland --app=https://calendar.google.com"},
+                    {
+                        "name": "youtube",
+                        "key": "Y",
+                        "title": "YouTube",
+                        "app": "YouTube",
+                        "desktop": desktop_id,
+                        "exec": f"/usr/lib/ardia/ardia --user-data-dir={prof_dir} --profile-directory=Default --app-id={app_id}",
+                        "class": desktop_id,
+                    },
+                    {"name": "docs", "key": "D", "title": "Docs", "app": "Ardia", "exec": "ardia https://example.com"},
+                    {"name": "linear", "key": "I", "title": "Linear", "app": "Linear", "exec": "chromium --app=https://linear.app"},
+                ],
+            }
+        )
+
+        self._apply_ok("--no-reload", data_dir=data_dir)
+        expected_dir = f"--user-data-dir={data_dir}/hal/ardia-webapps"
+
+        # Original apps.toml stays clean; only rendered outputs isolate Ardia --app webapps.
+        toml_by_name = {s["name"]: s for s in self._read_toml()["special"]}
+        self.assertNotIn("--ardia-shell=webui", toml_by_name["calendar"]["exec"])
+        self.assertIn(f"--app-id={app_id}", toml_by_name["youtube"]["exec"])
+
+        json_by_name = {s["name"]: s for s in self._read_json()["specials"]}
+        for name, expected_url in (
+            ("calendar", "--app=https://calendar.google.com"),
+            ("youtube", "--app=https://www.youtube.com/?feature=ytca"),
+        ):
+            tokens = shlex.split(json_by_name[name]["exe"])
+            self.assertEqual(tokens[0], "ardia")
+            self.assertIn("--ardia-shell=webui", tokens)
+            self.assertIn(expected_dir, tokens)
+            self.assertIn(expected_url, tokens)
+            self.assertEqual(tokens.count("--enable-prefer-compositing-to-lcd-text"), 1)
+            self.assertNotIn(f"--user-data-dir={prof_dir}", tokens)
+
+        # Non-webapp Ardia command, non-Ardia webapp, and main browser.exec stay untouched.
+        self.assertNotIn("--ardia-shell=webui", json_by_name["docs"]["exe"])
+        self.assertNotIn("--ardia-shell=webui", json_by_name["linear"]["exe"])
+        lua = (self.cfg / "apps/apps.lua").read_text(encoding="utf-8")
+        self.assertIn('exec = "ardia --enable-prefer-compositing-to-lcd-text"', lua)
+        self.assertIn(r'class = "chrome-www\\.youtube\\.com__-Default"', lua)
+        if shutil.which("luac"):
+            self.assertEqual(subprocess.run(["luac", "-p", str(self.cfg / "apps/apps.lua")], capture_output=True, check=False).returncode, 0)
+
+        # Explicit webapp_browser = "ardia" routes third-party webapps through Ardia's webapp_exec.
+        self._apply_ok("--no-reload", "--set-webapp-browser", "ardia", data_dir=data_dir)
+        linear_tokens = shlex.split({s["name"]: s for s in self._read_json()["specials"]}["linear"]["exe"])
+        self.assertEqual(linear_tokens[0], "ardia")
+        self.assertIn("--ardia-shell=webui", linear_tokens)
+        self.assertIn(expected_dir, linear_tokens)
+        self.assertIn("--app=https://linear.app", linear_tokens)
+
+        # Explicit webapp_browser = "chromium" overrides Ardia's catalog webapp_exec.
+        self._apply_ok("--no-reload", "--set-webapp-browser", "chromium", data_dir=data_dir)
+        cal_tokens = shlex.split({s["name"]: s for s in self._read_json()["specials"]}["calendar"]["exe"])
+        self.assertEqual(cal_tokens[0], "chromium")
+        self.assertNotIn("--ardia-shell=webui", cal_tokens)
 
     def test_packages_includes_and_deduplicates_webapp_browser(self):
         self.apps.save({"browser": "ardia", "webapp_browser": "chromium", "special": []})
