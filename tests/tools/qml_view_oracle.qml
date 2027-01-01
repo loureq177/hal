@@ -200,6 +200,22 @@ ShellRoot {
 				if (OracleProbe.spawns !== beforeSpawns)
 					errs.push(label + ": keystroke spawned " + (OracleProbe.spawns - beforeSpawns) + " subprocess(es)");
 			}
+			// Regression (HAL-380): ActionsDrawer WhichKey hints stay stable while stepping j/k across rows.
+			if (spec.path === "views/ActionsDrawer.qml" && obj.hasOwnProperty("navRow") && obj.hasOwnProperty("hints")) {
+				obj.navRow = 0;
+				var h0 = JSON.stringify(obj.hints);
+				obj.navRow = 1;
+				var h1 = JSON.stringify(obj.hints);
+				obj.navRow = 2;
+				var h2 = JSON.stringify(obj.hints);
+				if (h0 !== h1 || h1 !== h2)
+					errs.push(label + ": HAL-380 hints shifted across navRow (" + h0 + " vs " + h1 + " vs " + h2 + ")");
+			}
+			// Regression (HAL-366): WhichKey preserves per-category accent colors.
+			if (spec.path === "views/WhichKey.qml" && typeof obj.groupAccent === "function") {
+				if (obj.groupAccent("Windows") !== Theme.accentPurple || obj.groupAccent("Quick Apps") !== Theme.accentGreen)
+					errs.push(label + ": HAL-366 WhichKey lost category accent colors");
+			}
 		}
 		if (spec.panel)
 			Panels.close();
