@@ -523,7 +523,7 @@ async def run():
 
 asyncio.run(run())
 """
-        proc = subprocess.run([str(mcp_py), "-B", "-c", probe, str(HAL_LIB_DIR)], capture_output=True, text=True)
+        proc = subprocess.run([str(mcp_py), "-B", "-c", probe, str(HAL_LIB_DIR)], capture_output=True, text=True, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
     def test_numeric_arg_validation(self):
@@ -839,16 +839,17 @@ asyncio.run(run())
                 env=env,
             )
             try:
-                assert proc.stdin and proc.stdout
+                stdin, stdout = proc.stdin, proc.stdout
+                assert stdin is not None and stdout is not None
 
                 def send(msg: dict) -> None:
-                    proc.stdin.write(json.dumps(msg) + "\n")
-                    proc.stdin.flush()
+                    stdin.write(json.dumps(msg) + "\n")
+                    stdin.flush()
 
                 def recv_until_id(req_id: int) -> tuple[dict, list[dict]]:
                     notifs: list[dict] = []
                     while True:
-                        line = proc.stdout.readline()
+                        line = stdout.readline()
                         assert line, "MCP server exited early"
                         data = json.loads(line)
                         if data.get("id") == req_id:

@@ -11,7 +11,7 @@ from collections import OrderedDict
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -676,7 +676,7 @@ def op_events(count: int = 0) -> None:
         sock.connect(str(sock_path))
         for line in sock.makefile("r", encoding="utf-8", errors="replace"):
             ev, _, data = line.rstrip("\n").partition(">>")
-            print(json.dumps({"ts": datetime.now().isoformat(timespec="milliseconds"), "event": ev, "data": data}), flush=True)
+            print(json.dumps({"ts": datetime.now(UTC).astimezone().isoformat(timespec="milliseconds"), "event": ev, "data": data}), flush=True)
             emitted += 1
             if count > 0 and emitted >= count:
                 break

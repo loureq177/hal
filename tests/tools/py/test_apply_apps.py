@@ -39,6 +39,7 @@ class TestApplyApps(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
+            check=False,
         )
 
     def _apply_ok(self, *args: str, data_dir: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -172,7 +173,7 @@ class TestApplyApps(unittest.TestCase):
         self.assertEqual(json_by_name["files"]["key"], "U")
         self.assertIn('key = "U"', (self.cfg / "apps/apps.lua").read_text(encoding="utf-8"))
         if shutil.which("luac"):
-            self.assertEqual(subprocess.run(["luac", "-p", str(self.cfg / "apps/apps.lua")], capture_output=True).returncode, 0)
+            self.assertEqual(subprocess.run(["luac", "-p", str(self.cfg / "apps/apps.lua")], capture_output=True, check=False).returncode, 0)
 
         # --set-app switches a category's app while keeping its custom key.
         self._apply_ok("--no-reload", "--set-app", "files", "Nautilus")
@@ -400,7 +401,7 @@ class TestApplyApps(unittest.TestCase):
         self.assertIn('class = "org.gnome.Nautilus"', lua)
         self.assertIn('class = "spotify"', lua)
         if shutil.which("luac"):
-            self.assertEqual(subprocess.run(["luac", "-p", str(self.cfg / "apps/apps.lua")], capture_output=True).returncode, 0)
+            self.assertEqual(subprocess.run(["luac", "-p", str(self.cfg / "apps/apps.lua")], capture_output=True, check=False).returncode, 0)
 
         # Clearing webapp_browser restores the original special exec on render.
         self._apply_ok("--no-reload", "--set-webapp-browser", "none", data_dir=data_dir)

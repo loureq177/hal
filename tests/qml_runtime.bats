@@ -295,3 +295,158 @@ EOF
         fail "Quickshell runtime/teardown logged QML errors or warnings:" "$bad"
     fi
 }
+
+@test "all 38 quickshell views pass offscreen geometry, theme, multi-scale, and keyboard oracle" {
+    need qs python3 jq
+    setup_qs_env
+    qs_apply_env python3 "$REPO/home/.local/libexec/hal/apply-ui" --set=animation.duration=0 --no-reload >/dev/null
+
+    # Prepare offscreen PanelWindow/PopupWindow shim and keystroke spawn probe ONLY in temp copy.
+    python3 - "$QS_TMP/cfg/quickshell" "$REPO/tests/tools/qml_view_oracle.qml" <<'EOF'
+import re, shutil, sys
+from pathlib import Path
+
+qs, oracle_src = Path(sys.argv[1]), Path(sys.argv[2])
+shutil.copy(oracle_src, qs / "shell.qml")
+(qs / "OracleProbe.qml").write_text(
+    "pragma Singleton\nimport QtQuick\nQtObject { property bool recording: false; property int spawns: 0 }\n",
+    encoding="utf-8",
+)
+cr = qs / "widgets/CommandRunner.qml"
+cr_txt = cr.read_text(encoding="utf-8")
+cr.write_text(
+    'import ".."\n' + cr_txt.replace("function _launch(entry): void {\n", "function _launch(entry): void {\n\t\tif (OracleProbe.recording) OracleProbe.spawns++;\n", 1),
+    encoding="utf-8",
+)
+(qs / "widgets/OffscreenPanel.qml").write_text("""pragma ComponentBehavior: Bound
+import QtQuick
+
+QtObject {
+	id: panelRoot
+	component EdgeBools: QtObject { property bool top: false; property bool bottom: false; property bool left: false; property bool right: false }
+	component EdgeInts: QtObject { property int top: 0; property int bottom: 0; property int left: 0; property int right: 0 }
+	component AnchorRect: QtObject { property int x: 0; property int y: 0; property int width: 1; property int height: 1 }
+	component AnchorObj: QtObject {
+		property var item: null
+		property var window: null
+		property int edges: 0
+		property int gravity: 0
+		readonly property AnchorRect rect: AnchorRect {}
+	}
+	property bool visible: false
+	property color color: "transparent"
+	property var screen: ({ name: "eDP-1", x: 0, y: 0, width: 1920, height: 1080, devicePixelRatio: 1.0 })
+	property bool aboveWindows: true
+	property bool focusable: false
+	property int exclusiveZone: 0
+	property int exclusionMode: 0
+	property bool grabFocus: false
+	property var mask: null
+	readonly property EdgeBools panelAnchors: EdgeBools {}
+	readonly property EdgeInts panelMargins: EdgeInts {}
+	readonly property AnchorObj anchor: AnchorObj {}
+	property int wlrLayer: 0
+	property string wlrNamespace: ""
+	property int wlrKeyboardFocus: 0
+	property real implicitWidth: 480
+	property real implicitHeight: 640
+	property real width: Math.max(1, Math.round(implicitWidth))
+	property real height: Math.max(1, Math.round(implicitHeight))
+	readonly property Item contentItem: Item {
+		id: body
+		width: panelRoot.width
+		height: panelRoot.height
+	}
+	default property alias data: body.data
+}
+""", encoding="utf-8")
+
+for qml in qs.rglob("*.qml"):
+    if qml.name in ("OffscreenPanel.qml", "OracleProbe.qml", "shell.qml"):
+        continue
+    txt = qml.read_text(encoding="utf-8")
+    changed = False
+    if re.search(r"\b(PanelWindow|PopupWindow)\s*\{", txt):
+        depth = len(qml.relative_to(qs).parts) - 1
+        if "widgets" not in txt and qml.parent.name != "widgets":
+            wimp = '"widgets"' if depth == 0 else ('"../widgets"' if depth == 1 else '"../../widgets"')
+            txt = re.sub(r"^(import\s+)", f"import {wimp}\n\\1", txt, count=1, flags=re.M)
+        txt = re.sub(r"\b(PanelWindow|PopupWindow)\s*\{", "OffscreenPanel {", txt)
+        changed = True
+    if "WlrLayershell." in txt:
+        txt = txt.replace("WlrLayershell.layer:", "wlrLayer:").replace("WlrLayershell.namespace:", "wlrNamespace:").replace("WlrLayershell.keyboardFocus:", "wlrKeyboardFocus:")
+        changed = True
+    new_txt = re.sub(r"(?m)^(\t+)anchors\s*\{([^}]*)\}", lambda m: (m.group(1) + "panelAnchors {" + m.group(2) + "}") if not re.search(r"\b(parent|fill|centerIn|horizontalCenter|verticalCenter)\b", m.group(2)) else m.group(0), txt)
+    new_txt = re.sub(r"(?m)^(\t+)anchors\.(top|bottom|left|right)\s*:\s*([^\n]+)", lambda m: (m.group(1) + f"panelAnchors.{m.group(2)}: {m.group(3)}") if not re.search(r"\b(parent|\w+\.(top|bottom|left|right|horizontalCenter|verticalCenter))\b", m.group(3)) else m.group(0), new_txt)
+    new_txt = re.sub(r"(?m)^(\t+)margins\s*\{", r"\1panelMargins {", new_txt)
+    new_txt = re.sub(r"(?m)^(\t+)margins\.(top|bottom|left|right)\s*:", r"\1panelMargins.\2:", new_txt)
+    if new_txt != txt:
+        txt, changed = new_txt, True
+    if changed:
+        qml.write_text(txt, encoding="utf-8")
+EOF
+
+    local log="$QS_TMP/qs-oracle.log"
+    qs_pid=""
+    qs_env --exec QT_QPA_PLATFORM=offscreen qs -p "$QS_TMP/cfg/quickshell/shell.qml" >"$log" 2>&1 3>&- &
+    qs_pid=$!
+
+    local res=""
+    for _ in $(seq 1 50); do
+        kill -0 "$qs_pid" 2>/dev/null || qs_fail "view oracle quickshell exited before IPC ready"
+        if res="$(qs_call viewOracle runBatch empty 0 1.0 2>/dev/null)" && [[ "$res" == "{"* ]]; then
+            break
+        fi
+        res=""
+        sleep 0.1
+    done
+    [[ -n "$res" ]] || qs_fail "timed out waiting for view oracle IPC"
+
+    # Fixture 1 (empty), Fixture 2 (60-char Unicode/PL stress), Fixture 3 (2 monitors + scales 1.0/1.25/1.5)
+    local -a runs=(
+        "empty|0|1.0"
+        "stress|0|1.0"
+        "stress|1|1.25"
+        "stress|1|1.5"
+    )
+    local r spec fx mi sc dark_bg=""
+    for spec in "${runs[@]}"; do
+        IFS='|' read -r fx mi sc <<<"$spec"
+        if [[ "$spec" == "empty|0|1.0" ]]; then
+            r="$res"
+        else
+            r="$(qs_call viewOracle runBatch "$fx" "$mi" "$sc")" || qs_fail "viewOracle runBatch failed for $spec"
+        fi
+        python3 - "$spec" "$r" <<'EOF' || qs_fail "view oracle failed on $spec"
+import json, sys
+spec, data = sys.argv[1], json.loads(sys.argv[2])
+assert data["views"] == 38, f"{spec}: expected 38 views, got {data['views']}"
+assert not data["errors"], f"{spec}: {len(data['errors'])} error(s):\n" + "\n".join(data["errors"])
+EOF
+        [[ -n "$dark_bg" ]] || dark_bg="$(jq -r '.themeBg' <<<"$r")"
+    done
+
+    # Fixture 4: light theme live reload + full 38-view pass
+    qs_apply_env python3 "$REPO/home/.local/libexec/hal/apply-ui" \
+        --set=colors.bg_main=#eff1f5 --set=colors.bg_card=#ffffff --set=colors.text_main=#4c4f69 --no-reload >/dev/null
+    local light_res=""
+    for _ in $(seq 1 30); do
+        light_res="$(qs_call viewOracle runBatch stress 0 1.25)" || qs_fail "viewOracle light run failed"
+        [[ "$(jq -r '.themeBg' <<<"$light_res")" != "$dark_bg" ]] && break
+        sleep 0.1
+    done
+    python3 - "$dark_bg" "$light_res" <<'EOF' || qs_fail "view oracle light-theme fixture failed"
+import json, sys
+dark_bg, data = sys.argv[1], json.loads(sys.argv[2])
+assert data["themeBg"] != dark_bg, f"Theme did not switch to light (still {dark_bg})"
+assert data["views"] == 38 and not data["errors"], f"light errors: {data['errors']}"
+EOF
+
+    cleanup_qs
+
+    local bad
+    bad="$(grep -E 'WARN scene:|ERROR scene:|ERROR qml:|TypeError:|ReferenceError:|SyntaxError:|Unable to assign|Binding loop detected|got operation finished from dropped operation|Process failed to start|DelegateModel::cancel|Cannot open:' "$log" || true)"
+    if [[ -n "$bad" ]]; then
+        fail "38-view oracle logged runtime/teardown warnings:" "$bad"
+    fi
+}

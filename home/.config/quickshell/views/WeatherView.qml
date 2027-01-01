@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import ".."
 import "../widgets"
 import "../WeatherModel.js" as WeatherModel
@@ -154,18 +155,19 @@ Drawer {
 						]
 
 						Column {
+							id: statCol
 							required property var modelData
 							spacing: 4
 
 							StyledText {
-								text: modelData.label
+								text: statCol.modelData.label
 								color: Theme.textDim
 								font.pixelSize: Theme.fontSizeTiny
 								font.bold: true
 								font.letterSpacing: 1
 							}
 							StyledText {
-								text: modelData.value ?? ""
+								text: statCol.modelData.value ?? ""
 								font.bold: true
 							}
 						}
@@ -331,6 +333,7 @@ Drawer {
 						model: Weather.hourlyForecast
 
 						Item {
+							id: hourSlot
 							required property var modelData
 							required property int index
 
@@ -341,30 +344,30 @@ Drawer {
 							StyledText {
 								anchors.horizontalCenter: parent.horizontalCenter
 								y: 2
-								text: modelData.time
+								text: hourSlot.modelData.time
 								font.pixelSize: Theme.fontSizeTiny
-								font.bold: index === 0
-								color: index === 0 ? Theme.accentBlue : Theme.textDim
+								font.bold: hourSlot.index === 0
+								color: hourSlot.index === 0 ? Theme.accentBlue : Theme.textDim
 							}
 
 							LineIcon {
 								anchors.horizontalCenter: parent.horizontalCenter
 								y: 21
-								name: modelData.icon
+								name: hourSlot.modelData.icon
 								size: 19
 								color: Theme.textMain
 							}
 
 							StyledText {
 								anchors.horizontalCenter: parent.horizontalCenter
-								y: (hourlyFlick.points[index]?.y ?? 0) - implicitHeight - 6
-								text: modelData.temp + '<span style="font-size:' + Theme.fontSizeTiny + 'px;color:' + Theme.textDim + '">°</span>'
+								y: (hourlyFlick.points[hourSlot.index]?.y ?? 0) - implicitHeight - 6
+								text: hourSlot.modelData.temp + '<span style="font-size:' + Theme.fontSizeTiny + 'px;color:' + Theme.textDim + '">°</span>'
 								textFormat: Text.RichText
 								font.bold: true
 							}
 
 							Row {
-								visible: modelData.pop >= 10
+								visible: hourSlot.modelData.pop >= 10
 								anchors.horizontalCenter: parent.horizontalCenter
 								y: 138
 								spacing: 2
@@ -376,7 +379,7 @@ Drawer {
 									anchors.verticalCenter: parent.verticalCenter
 								}
 								StyledText {
-									text: modelData.pop + "%"
+									text: hourSlot.modelData.pop + "%"
 									font.pixelSize: Theme.fontSizeTiny
 									color: Theme.accentBlue
 									anchors.verticalCenter: parent.verticalCenter
@@ -451,13 +454,14 @@ Drawer {
 					model: Weather.forecastDays
 
 					Row {
+						id: daySlot
 						required property var modelData
 						required property int index
 						spacing: 10
 
 						LineIcon {
 							anchors.verticalCenter: parent.verticalCenter
-							name: modelData.icon
+							name: daySlot.modelData.icon
 							color: Theme.accentBlue
 							size: 30
 						}
@@ -467,7 +471,7 @@ Drawer {
 							spacing: 4
 
 							StyledText {
-								text: modelData.dayName.toUpperCase()
+								text: daySlot.modelData.dayName.toUpperCase()
 								color: Theme.textDim
 								font.pixelSize: Theme.fontSizeTiny
 								font.bold: true
@@ -478,12 +482,12 @@ Drawer {
 								spacing: 6
 
 								StyledText {
-									text: modelData.maxTemp
+									text: daySlot.modelData.maxTemp
 									font.bold: true
 								}
 
 								StyledText {
-									text: modelData.minTemp
+									text: daySlot.modelData.minTemp
 									color: Theme.textDim
 								}
 							}

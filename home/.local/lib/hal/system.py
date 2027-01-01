@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -78,7 +78,7 @@ def _resolve_capture_path(output: str | None) -> Path:
         return out_path
     shots = Path.home() / "Pictures/Screenshots"
     shots.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    stamp = datetime.now(UTC).astimezone().strftime("%Y-%m-%d_%H-%M-%S")
     out_path = shots / f"hal_{stamp}.png"
     if out_path.exists():
         fd, tmp = tempfile.mkstemp(prefix=f"hal_{stamp}_", suffix=".png", dir=shots)

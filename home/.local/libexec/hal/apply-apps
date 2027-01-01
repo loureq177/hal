@@ -267,7 +267,7 @@ def desktop_dirs():
 
 def parse_desktop_file(path):
     cp = configparser.RawConfigParser(interpolation=None, strict=False, comment_prefixes=("#",), delimiters=("=",))
-    cp.optionxform = str
+    cp.optionxform = lambda optionstr: optionstr
     try:
         cp.read_string(path.read_text(errors="ignore"))
     except (OSError, configparser.Error):
@@ -351,7 +351,7 @@ def normalize_chromium_pwa(exe, desktop_path=None):
     except ValueError:
         return None
 
-    opts = {"app_id": None, "user_data_dir": None, "profile": "Default"}
+    opts: dict[str, str | None] = {"app_id": None, "user_data_dir": None, "profile": "Default"}
     has_ozone = False
     app_id_slice = None
     i = 0
@@ -370,9 +370,10 @@ def normalize_chromium_pwa(exe, desktop_path=None):
             has_ozone = True
         i += 1
 
-    if not opts["app_id"] or app_id_slice is None:
+    app_id = opts.get("app_id")
+    if not app_id or app_id_slice is None:
         return None
-    start_url = _chromium_pwa_start_url(opts["app_id"], opts["user_data_dir"], opts["profile"], desktop_path)
+    start_url = _chromium_pwa_start_url(app_id, opts.get("user_data_dir"), opts.get("profile") or "Default", desktop_path)
     if not start_url:
         return None
 
@@ -570,7 +571,7 @@ def user_has_pdf_default():
     if not path.is_file():
         return False
     cp = configparser.RawConfigParser(interpolation=None)
-    cp.optionxform = str
+    cp.optionxform = lambda optionstr: optionstr
     try:
         cp.read(path, encoding="utf-8")
     except (OSError, configparser.Error):
@@ -700,7 +701,7 @@ def rendered_exes():
 
 
 def _hypr_clients():
-    run = subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True)
+    run = subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True, check=False)
     try:
         return json.loads(run.stdout or "[]")
     except ValueError:
@@ -721,7 +722,7 @@ def swap(choices, before, catalog=None):
         if c["workspace"]["name"].startswith("special:") and c["workspace"]["name"].removeprefix("special:") in changed
     ]
     for address in old:
-        subprocess.run(["hyprctl", "dispatch", f'hl.dsp.window.close({{ window = "address:{address}" }})'], capture_output=True)
+        subprocess.run(["hyprctl", "dispatch", f'hl.dsp.window.close({{ window = "address:{address}" }})'], capture_output=True, check=False)
     left = old
     for _ in range(30):
         if not left:
@@ -813,8 +814,8 @@ def main():
 
         before = rendered_exes()
         render(catalog, choices)
-        if not ns.no_reload and subprocess.run(["pgrep", "-x", "Hyprland"], capture_output=True).returncode == 0:
-            subprocess.run(["hyprctl", "reload"], capture_output=True)
+        if not ns.no_reload and subprocess.run(["pgrep", "-x", "Hyprland"], capture_output=True, check=False).returncode == 0:
+            subprocess.run(["hyprctl", "reload"], capture_output=True, check=False)
             print(f"  {_GREEN}✓{_RESET} Hyprland reloaded")
             swap(choices, before, catalog)
 

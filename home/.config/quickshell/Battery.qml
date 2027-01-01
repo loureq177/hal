@@ -1,4 +1,5 @@
 pragma Singleton
+pragma ComponentBehavior: Bound
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.UPower
@@ -76,28 +77,21 @@ Singleton {
 	}
 
 	// Power supply uevents, as they come. Die with Quickshell so KillMode=process never orphans udevadm.
-	Process {
+	CommandRunner {
 		id: uevents
-		running: root.present
+		stream: true
+		active: root.present
+		restartMs: 5000
 		command: ["setpriv", "--pdeathsig", "TERM", "udevadm", "monitor", "--kernel", "--subsystem-match=power_supply"]
-		stdout: SplitParser {
-			onRead: line => {
-				if (!line.includes("/power_supply/"))
-					return;
-				root.powerSupplyChanged();
-				if (/\b(?:add|remove)\b/.test(line))
-					root.discoverSupplies();
-				else
-					root.probePower();
-			}
+		onLineRead: line => {
+			if (!line.includes("/power_supply/"))
+				return;
+			root.powerSupplyChanged();
+			if (/\b(?:add|remove)\b/.test(line))
+				root.discoverSupplies();
+			else
+				root.probePower();
 		}
-		onExited: uRestart.start()
-	}
-
-	Timer {
-		id: uRestart
-		interval: 5000
-		onTriggered: uevents.running = root.present
 	}
 
 	// A charger unplug the battery does not follow: its word after all.
@@ -162,19 +156,20 @@ Singleton {
 		id: chargerFiles
 		model: root.present ? root.chargerPaths : []
 		delegate: QtObject {
+			id: charger
 			required property string modelData
 			property FileView file: FileView {
-				path: modelData
+				path: charger.modelData
 				printErrors: false
 				onLoaded: {
 					var states = Object.assign({}, root.chargerStates);
-					states[modelData] = this.text().trim() === "1";
+					states[charger.modelData] = this.text().trim() === "1";
 					root.chargerStates = states;
 					root._commitFiles();
 				}
 				onLoadFailed: {
 					var states = Object.assign({}, root.chargerStates);
-					states[modelData] = false;
+					states[charger.modelData] = false;
 					root.chargerStates = states;
 					root._commitFiles();
 				}
@@ -182,7 +177,7 @@ Singleton {
 			property Connections conn: Connections {
 				target: root
 				function onReloadChargers() {
-					file.reload();
+					charger.file.reload();
 				}
 			}
 		}
@@ -342,10 +337,9 @@ Singleton {
 
 	// KillMode=process keeps child processes alive across quickshell restarts; stop udevadm cleanly.
 	Component.onDestruction: {
-		uRestart.stop();
 		unplugSettle.stop();
 		lowWarnTimer.stop();
 		supplyDiscovery.cancel();
-		uevents.running = false;
+		uevents.cancel();
 	}
 }

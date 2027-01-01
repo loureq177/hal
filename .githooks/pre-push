@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Runs the full local verification gate before pushing to a remote.
+# On with: git config core.hooksPath .githooks
+set -euo pipefail
+
+[[ -z "${HAL_PRE_PUSH_RUNNING:-}" ]] || exit 0
+export HAL_PRE_PUSH_RUNNING=1
+
+zero="0000000000000000000000000000000000000000"
+has_update=0
+while read -r local_ref local_sha _remote_ref _remote_sha; do
+    [[ -n "${local_ref:-}" ]] || continue
+    [[ "$local_sha" != "$zero" ]] && has_update=1
+done
+((has_update)) || exit 0
+
+repo="$(git rev-parse --show-toplevel)"
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+exec "$repo/tests/gate"

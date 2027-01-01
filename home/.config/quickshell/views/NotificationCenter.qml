@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import ".."
 import "../widgets"
 import "../widgets/Input.js" as ListNav
@@ -66,10 +67,14 @@ Drawer {
 		return out;
 	}
 
+	function groupAt(i: int): var {
+		return groupRepeater.itemAt(i);
+	}
+
 	function pruneNotifCache(): void {
 		var live = {};
 		for (var g = 0; g < groupRepeater.count; g++) {
-			var gd = groupRepeater.itemAt(g);
+			var gd = groupAt(g);
 			if (!gd)
 				continue;
 			for (var i = 0; i < gd.itemsModel.count; i++)
@@ -144,7 +149,7 @@ Drawer {
 	function visibleCards(): var {
 		var out = [];
 		for (var g = 0; g < groupRepeater.count; g++) {
-			var gd = groupRepeater.itemAt(g);
+			var gd = groupAt(g);
 			if (!gd || gd.leaving)
 				continue;
 			var limit = gd.expanded ? gd.itemsModel.count : win.maxPerApp;
@@ -241,7 +246,7 @@ Drawer {
 				groupsModel.remove(g);
 				continue;
 			}
-			var gd = groupRepeater.itemAt(g);
+			var gd = groupAt(g);
 			if (gd)
 				gd.purgeLeavingCards();
 		}
@@ -306,7 +311,7 @@ Drawer {
 		try {
 			reconcileLeaving(groupsModel, order, "appName", {
 				onRemove: (g, gm) => {
-					var gd = groupRepeater.itemAt(g);
+					var gd = groupAt(g);
 					if (!animate || !gd)
 						return true;
 					if (gm.leaving)
@@ -344,7 +349,7 @@ Drawer {
 					if (existing.appIcon !== head.appIcon)
 						groupsModel.setProperty(pos, "appIcon", head.appIcon);
 					// Sync items before collapsing expanded so dismissed rows past maxPerApp still animate out.
-					var liveGd = groupRepeater.itemAt(pos);
+					var liveGd = groupAt(pos);
 					if (liveGd)
 						liveGd.syncItems(nids, animate, leaveCursor);
 					if (nids.length <= win.maxPerApp && existing.expanded)
@@ -371,7 +376,7 @@ Drawer {
 		if (win.closeWhenCleared && Notifications.history.count === 0) {
 			// Hold all groups in place while Clear all staggers out so lower groups never jump up mid-fade.
 			for (var i = 0; i < groupRepeater.count; i++) {
-				var gd = groupRepeater.itemAt(i);
+				var gd = groupAt(i);
 				if (gd && !gd.collapseStarted)
 					return;
 			}

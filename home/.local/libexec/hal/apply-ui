@@ -147,7 +147,7 @@ def apply_gtk(cfg):
         f"[{path}]\n" + "\n".join(f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in keys.items())
         for path, keys in sections.items()
     ) + "\n"
-    subprocess.run(["dconf", "load", "/"], input=blob, text=True, capture_output=True)
+    subprocess.run(["dconf", "load", "/"], input=blob, text=True, capture_output=True, check=False)
 
 
 def ardia_theme_payload(values):
@@ -182,6 +182,7 @@ def _ardia_call(ardia_bin, method, *extra):
             capture_output=True,
             text=True,
             timeout=ARDIA_RPC_TIMEOUT_S + 1,
+            check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -342,7 +343,7 @@ def apply_wallpaper(stem):
     if not stem:
         return
     wallpaper_bin = Path(__file__).resolve().with_name("wallpaper")
-    if subprocess.run([str(wallpaper_bin), "set", stem], capture_output=True).returncode == 0:
+    if subprocess.run([str(wallpaper_bin), "set", stem], capture_output=True, check=False).returncode == 0:
         print(f"  {_GREEN}✓{_RESET} Wallpaper: {stem}")
 
 
@@ -422,7 +423,7 @@ def dump(values_only=False):
             themes[path.stem] = load_theme(path.stem)
 
     def families(*pattern):
-        out = subprocess.run(["fc-list", *pattern, "family"], capture_output=True, text=True).stdout
+        out = subprocess.run(["fc-list", *pattern, "family"], capture_output=True, text=True, check=False).stdout
         return sorted({line.split(",")[0].strip() for line in out.splitlines() if line.strip()})
 
     choices = {
@@ -496,7 +497,7 @@ def _signal_live_apps(values, *, verbose=False):
         ("btop", ["pkill", "-USR2", "-u", uid, "-x", "btop"]),
     )
     for label, cmd in targets:
-        if subprocess.run(cmd, capture_output=True).returncode == 0 and verbose:
+        if subprocess.run(cmd, capture_output=True, check=False).returncode == 0 and verbose:
             print(f"  {_GREEN}✓{_RESET} {label} reloaded")
     if apply_ardia(values) and verbose:
         print(f"  {_GREEN}✓{_RESET} Ardia theme updated")
@@ -513,13 +514,13 @@ def preview_theme(theme_name, reload=True):
     if not reload:
         return
     c = cfg["colors"]
-    if subprocess.run(["pgrep", "-x", "Hyprland"], capture_output=True).returncode == 0:
+    if subprocess.run(["pgrep", "-x", "Hyprland"], capture_output=True, check=False).returncode == 0:
         ab, ap, bd, sh = (c[k].lstrip("#") for k in ("accent_blue", "accent_purple", "border", "shadow"))
         lua = (
             f"hl.config({{ general = {{ col = {{ active_border = {{ colors = {{ 'rgba({ab}ee)', 'rgba({ap}ee)' }}, angle = 45 }}, "
             f"inactive_border = 'rgba({bd}ee)' }} }}, decoration = {{ shadow = {{ color = 'rgba({sh}ee)' }} }} }})"
         )
-        subprocess.run(["hyprctl", "eval", lua], capture_output=True)
+        subprocess.run(["hyprctl", "eval", lua], capture_output=True, check=False)
     _signal_live_apps(values)
 
 
@@ -538,17 +539,17 @@ _RELOAD_KEYS = frozenset({"spacing.fill_single", "theme.cursor", "font.size_curs
 
 
 def _hypr_eval_ok(lua):
-    res = subprocess.run(["hyprctl", "eval", lua], capture_output=True, text=True)
+    res = subprocess.run(["hyprctl", "eval", lua], capture_output=True, text=True, check=False)
     return res.returncode == 0 and not (res.stdout or "").strip().lower().startswith("error")
 
 
 def _reload_ui(cfg, values, theme_switched, *, full_reload=True):
     print(f"{_BLUE}[INFO]{_RESET} Reloading running UI components...")
-    if subprocess.run(["pgrep", "-x", "Hyprland"], capture_output=True).returncode == 0:
+    if subprocess.run(["pgrep", "-x", "Hyprland"], capture_output=True, check=False).returncode == 0:
         if full_reload or not _hypr_eval_ok('require("hyprland.look").apply_ui()'):
-            subprocess.run(["hyprctl", "reload"], capture_output=True)
+            subprocess.run(["hyprctl", "reload"], capture_output=True, check=False)
             # The cursor's theme is read once, as Hyprland starts.
-            subprocess.run(["hyprctl", "setcursor", cfg["theme"]["cursor"], str(cfg["font"]["size_cursor"])], capture_output=True)
+            subprocess.run(["hyprctl", "setcursor", cfg["theme"]["cursor"], str(cfg["font"]["size_cursor"])], capture_output=True, check=False)
             print(f"  {_GREEN}✓{_RESET} Hyprland reloaded")
         else:
             print(f"  {_GREEN}✓{_RESET} Hyprland updated live")

@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import "../.."
 import "../../widgets"
 import "../../widgets/Input.js" as ListNav
@@ -478,7 +479,7 @@ SelectList {
 						color: row.isEditing ? Theme.textStrong : row.modelData.accent ? Theme.accentBlue : Theme.textMain
 						elide: Text.ElideRight
 						textFormat: Text.PlainText
-						text: row.modelData.label
+						text: row.modelData.label ?? ""
 					}
 
 					StyledText {
@@ -505,12 +506,14 @@ SelectList {
 
 			StyledText {
 				visible: !list.stackedDesc
+				Layout.fillWidth: (row.modelData.subtitle ?? "") === "" && row.rawDesc === ""
+				Layout.minimumWidth: 0
 				Layout.maximumWidth: row.width * 0.55
 				font.bold: row.modelData.accent ?? false
 				color: row.modelData.accent ? Theme.accentBlue : Theme.textMain
 				elide: Text.ElideRight
 				textFormat: Text.PlainText
-				text: row.modelData.label
+				text: row.modelData.label ?? ""
 			}
 
 			// A field to fill, as the search field shows it once picked: something to type after the name.
@@ -535,6 +538,7 @@ SelectList {
 			StyledText {
 				visible: !list.stackedDesc
 				Layout.fillWidth: true
+				Layout.minimumWidth: 0
 				font.pixelSize: Theme.fontSizeSmall
 				color: row.armed || row.armedOutside ? Theme.warning : Theme.textDim
 				elide: Text.ElideRight

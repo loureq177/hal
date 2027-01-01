@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import ".."
 import "../widgets"
 import "../widgets/Input.js" as ListNav
@@ -148,8 +149,8 @@ PopupWindow {
 					readonly property bool isSep: slot.modelData?.isSeparator ?? true
 
 					Layout.fillWidth: true
-					implicitWidth: isSep ? 0 : row.implicitWidth
-					implicitHeight: isSep ? 9 : row.implicitHeight
+					implicitWidth: isSep ? 0 : entryRow.implicitWidth
+					implicitHeight: isSep ? 9 : entryRow.implicitHeight
 
 					Rectangle {
 						visible: slot.isSep
@@ -160,7 +161,7 @@ PopupWindow {
 					}
 
 					MenuRow {
-						id: row
+						id: entryRow
 						visible: !slot.isSep
 						anchors.fill: parent
 						text: slot.isSep ? "" : (slot.modelData?.text ?? "").replace(/_(?=\S)/, "")

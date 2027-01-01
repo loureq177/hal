@@ -11,12 +11,22 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import TypedDict
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 MIMEAPPS = CONFIG_DIR / "mimeapps.list"
 HYPR_MIMEAPPS = CONFIG_DIR / "hyprland-mimeapps.list"
 
-ROLES = {
+
+class _RoleSpec(TypedDict, total=False):
+    label: str
+    icon: str
+    desc: str
+    mimes: list[str]
+    sync_hypr: bool
+
+
+ROLES: dict[str, _RoleSpec] = {
     "browser": {
         "label": "Web browser", "icon": "globe", "desc": "Opens links and HTML pages",
         "mimes": ["x-scheme-handler/http", "x-scheme-handler/https", "text/html"], "sync_hypr": True,
@@ -70,7 +80,7 @@ def application_dirs():
 def parse_desktop_file(path):
     """Extract Name, MimeType list, and Hidden/NoDisplay flags from a .desktop entry."""
     cp = configparser.RawConfigParser(interpolation=None, strict=False, comment_prefixes=("#",), delimiters=("=",))
-    cp.optionxform = str
+    cp.optionxform = lambda optionstr: optionstr
     try:
         cp.read_string(path.read_text(encoding="utf-8", errors="replace"))
     except (OSError, configparser.Error):
@@ -102,13 +112,13 @@ def scan_desktop_entries(dirs=None):
 
 
 def query_default(mime):
-    r = subprocess.run(["xdg-mime", "query", "default", mime], capture_output=True, text=True)
+    r = subprocess.run(["xdg-mime", "query", "default", mime], capture_output=True, text=True, check=False)
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def update_mimeapps_file(path, mimes, desktop_id):
     cp = configparser.RawConfigParser(interpolation=None, strict=False)
-    cp.optionxform = str
+    cp.optionxform = lambda optionstr: optionstr
     if path.is_file():
         cp.read(path, encoding="utf-8")
     if not cp.has_section("Default Applications"):

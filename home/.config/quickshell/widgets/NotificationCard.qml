@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import ".."
 import "."
 import Quickshell.Services.Notifications

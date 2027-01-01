@@ -19,8 +19,11 @@ ColumnLayout {
 
 	StyledText {
 		Layout.alignment: Qt.AlignHCenter
+		Layout.maximumWidth: parent.parent ? Math.max(120, parent.parent.width - 32) : 320
 		text: parent.text
 		font.bold: true
 		color: Theme.textDim
+		wrapMode: Text.Wrap
+		horizontalAlignment: Text.AlignHCenter
 	}
 }

@@ -143,22 +143,28 @@ MouseArea {
 			return;
 		settle.stop();
 		byPointer = false;
+		var lv = flickable as ListView;
 		if (!flickable.visible) {
 			glide.stop();
-			flickable.positionViewAtIndex(index, ListView.Contain);
+			if (lv)
+				lv.positionViewAtIndex(index, ListView.Contain);
 			return;
 		}
 		var from = position();
 		var aim = glide.running ? glide.to : from;
 		glide.stop();
 		setPosition(aim);
-		flickable.positionViewAtIndex(index, ListView.Contain);
+		if (lv)
+			lv.positionViewAtIndex(index, ListView.Contain);
 		var to = position();
 		// Further than a page it jumps: a glide past unmade rows ends where their guessed
 		// heights put it. Put right once they are made.
 		var page = horizontal ? flickable.width : flickable.height;
 		if (Math.abs(to - from) > page) {
-			Qt.callLater(() => flickable.positionViewAtIndex(index, ListView.Contain));
+			Qt.callLater(() => {
+				if (lv)
+					lv.positionViewAtIndex(index, ListView.Contain);
+			});
 			return;
 		}
 		setPosition(from);

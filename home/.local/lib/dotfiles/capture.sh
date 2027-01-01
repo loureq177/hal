@@ -3,7 +3,6 @@
 
 SLURP_ARGS=()
 _ui_sh="${XDG_CONFIG_HOME:-$HOME/.config}/ui/ui.sh"
-# shellcheck disable=SC1090
 [[ -r "$_ui_sh" ]] && source "$_ui_sh"  # SLURP_ARGS
 unset _ui_sh
 

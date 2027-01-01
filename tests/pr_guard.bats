@@ -52,6 +52,24 @@ _init_guard_repo() {
     assert_status 0
 }
 
+@test "pr-guard requires a regression test on fix/* branches" {
+    local r="$BATS_TEST_TMPDIR/fix-repo"
+    _init_guard_repo "$r"
+    git -C "$r" checkout -q -b fix/sample-bug
+
+    printf 'echo fixed\n' >>"$r/home/.local/bin/demo"
+    run "$REPO/tests/pr-guard" --repo "$r" --base main --working-tree
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"without adding or updating a regression test"* ]]
+
+    run "$REPO/tests/pr-guard" --repo "$r" --base main --working-tree --labels allow-no-test
+    assert_status 0
+
+    printf '%s\n' '@test "regression" {' '    true' '}' >>"$r/tests/sample.bats"
+    run "$REPO/tests/pr-guard" --repo "$r" --base main --working-tree
+    assert_status 0
+}
+
 @test "qml_check catches missing WhichKey activeSource property on Drawer base (HAL-371 class)" {
     local copy="$BATS_TEST_TMPDIR/hal-copy"
     mkdir -p "$copy/home/.config"

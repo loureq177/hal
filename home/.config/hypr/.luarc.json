@@ -1,8 +1,16 @@
 {
   "workspace": {
-    "library": ["/usr/share/hypr/stubs"]
+    "library": ["/usr/share/hypr/stubs", "../../../tests/tools/stubs/hypr"]
   },
   "diagnostics": {
-    "globals": ["hl"]
+    "globals": ["hl"],
+    "neededFileStatus": {
+      "need-check-nil": "Any"
+    },
+    "severity": {
+      "need-check-nil": "Error",
+      "unused-local": "Warning",
+      "redefined-local": "Warning"
+    }
   }
 }

@@ -32,7 +32,7 @@ IMAGE_MAGIC = (
 
 
 def _cliphist_decode(entry_id: str) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(["cliphist", "decode", entry_id], capture_output=True)
+    return subprocess.run(["cliphist", "decode", entry_id], capture_output=True, check=False)
 
 
 def snippets(thumb_dir: Path, specs: list[str]) -> dict[str, dict]:
@@ -71,7 +71,7 @@ def decode_to(entry_id: str, dest: Path) -> int:
 
 
 def replace_id(entry_id: str, data: bytes) -> int:
-    res = subprocess.run(["cliphist", "-max-items", str(MAX_ITEMS), "store"], input=data)
+    res = subprocess.run(["cliphist", "-max-items", str(MAX_ITEMS), "store"], input=data, check=False)
     if res.returncode != 0:
         return res.returncode
     delete_id(entry_id)
@@ -82,7 +82,7 @@ def _paste_active() -> None:
     # Paste via Hyprland's compositor shortcut (real XKB keymap) rather than wtype:
     # wtype's synthetic virtual-keyboard keymap assigns keycode 1 (KEY_ESC) to its
     # first key, which Chromium/Wayland misreads as Shift+Esc (Task Manager).
-    win = subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True, text=True)
+    win = subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True, text=True, check=False)
     cls = ""
     with contextlib.suppress(ValueError):
         info = json.loads(win.stdout)
@@ -99,8 +99,8 @@ def _paste_active() -> None:
 
 def _copy_and_paste(data: bytes, mime: str = "", *, quiet: bool = False) -> int:
     cmd = ["wl-copy", "--type", mime] if mime else ["wl-copy"]
-    kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL} if quiet else {}
-    copy_res = subprocess.run(cmd, input=data, **kwargs)
+    devnull = subprocess.DEVNULL if quiet else None
+    copy_res = subprocess.run(cmd, input=data, stdout=devnull, stderr=devnull, check=False)
     if copy_res.returncode != 0:
         return copy_res.returncode
     time.sleep(0.05)
@@ -118,7 +118,7 @@ def _pick_mime(types: list[str]) -> str:
 
 def _wl_paste(*args: str) -> subprocess.CompletedProcess[bytes] | None:
     try:
-        return subprocess.run(["wl-paste", *args], capture_output=True, timeout=CLIPBOARD_TIMEOUT_S)
+        return subprocess.run(["wl-paste", *args], capture_output=True, timeout=CLIPBOARD_TIMEOUT_S, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return None
 
@@ -151,6 +151,7 @@ def _restore_clipboard(saved: tuple[str, bytes] | None) -> None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=CLIPBOARD_TIMEOUT_S,
+            check=False,
         )
 
 
@@ -190,7 +191,7 @@ def copy_path(entry_id: str, ext: str = "") -> int:
     dest_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     dest = dest_dir / f"{entry_id}.{clean_ext or _image_ext(res.stdout)}"
     dest.write_bytes(res.stdout)
-    return subprocess.run(["wl-copy"], input=str(dest).encode()).returncode
+    return subprocess.run(["wl-copy"], input=str(dest).encode(), check=False).returncode
 
 
 def type_text(text: str) -> int:
@@ -230,7 +231,7 @@ def _save_seen(path: Path, seen: dict[str, int]) -> None:
 
 
 def _list_entries() -> list[tuple[str, str]]:
-    res = subprocess.run(["cliphist", "list"], capture_output=True, text=True, errors="replace")
+    res = subprocess.run(["cliphist", "list"], capture_output=True, text=True, errors="replace", check=False)
     if res.returncode != 0:
         if "store something first" in res.stderr:
             return []
@@ -252,7 +253,7 @@ def prune(days: float = DEFAULT_PRUNE_DAYS, state_path: Path | None = None, now:
         first_seen = seen.get(entry_id, now_ts)
         if (
             first_seen < cutoff
-            and subprocess.run(["cliphist", "delete"], input=f"{line}\n", text=True, capture_output=True).returncode == 0
+            and subprocess.run(["cliphist", "delete"], input=f"{line}\n", text=True, capture_output=True, check=False).returncode == 0
         ):
             pruned += 1
             continue

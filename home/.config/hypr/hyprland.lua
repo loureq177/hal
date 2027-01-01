@@ -6,7 +6,6 @@ package.path = cfg_home .. "/hypr/?.lua;" .. package.path
 
 local ui = require("ui")
 local util = require("hyprland.util")
-local apps = util.apps
 local machine = util.machine
 
 -- --- Environment -------------------------------------------------------------

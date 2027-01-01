@@ -207,3 +207,24 @@ EOF
     assert_status 0
     [[ "$(wc -l <"$log")" -eq 3 ]] || fail "pre-commit skipped tests after file changed"
 }
+
+@test "pre-push skips pure branch deletions and invokes tests/gate on pushes" {
+    local repo="$BATS_TEST_TMPDIR/pre-push-repo"
+    local marker="$BATS_TEST_TMPDIR/gate.ran"
+    mkdir -p "$repo/.githooks" "$repo/tests"
+    cp "$REPO/.githooks/pre-push" "$repo/.githooks/pre-push"
+    chmod +x "$repo/.githooks/pre-push"
+    printf '#!/usr/bin/env bash\nset -euo pipefail\nprintf "ran git_dir=%%s\\n" "${GIT_DIR:-}" >>"%s"\n' "$marker" >"$repo/tests/gate"
+    chmod +x "$repo/tests/gate"
+    git init -q --initial-branch=main "$repo"
+
+    # Pure deletion (all-zero local sha) skips gate.
+    run bash -c 'cd "$1" && printf "%s\n" "(delete) 0000000000000000000000000000000000000000 refs/heads/old 1111111111111111111111111111111111111111" | env -u HAL_PRE_PUSH_RUNNING .githooks/pre-push origin git@example:x/y' _ "$repo"
+    assert_status 0
+    [[ ! -f "$marker" ]] || fail "pre-push ran gate on branch deletion"
+
+    # Non-zero push invokes tests/gate and strips GIT_DIR so nested test git repos cannot corrupt the parent.
+    run bash -c 'cd "$1" && printf "%s\n" "refs/heads/main 1111111111111111111111111111111111111111 refs/heads/main 0000000000000000000000000000000000000000" | env -u HAL_PRE_PUSH_RUNNING GIT_DIR="$1/.git" .githooks/pre-push origin git@example:x/y' _ "$repo"
+    assert_status 0
+    grep -q '^ran git_dir=$' "$marker" || fail "pre-push did not strip GIT_DIR before invoking tests/gate"
+}

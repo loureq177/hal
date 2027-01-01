@@ -59,7 +59,7 @@ _log_total() {
 _file_link() {
     local path=$1 label=${2:-$1}
     if [[ -n "$_C_NC" ]]; then
-        printf '\033]8;;file://%s\033\\%s\033]8;;\033\\' "${path// /%20}" "$label"
+        printf '\033]8;;file://%s\033\\%s\033]8;;\033\134' "${path// /%20}" "$label"
     else
         printf '%s' "$label"
     fi

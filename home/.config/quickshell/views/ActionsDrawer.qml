@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import ".."
 import "../widgets"
 import "./actionmenu"
@@ -333,13 +334,13 @@ Drawer {
 		}
 	}
 
-	function tileAt(r: int, c: int): Item {
+	function tileAt(r: int, c: int): Tile {
 		if (r < sliders.length)
 			return null;
 		var i = (r - sliders.length) * 2 + c;
 		if (i < 0 || i >= tileRepeater.count)
 			return null;
-		return tileRepeater.itemAt(i);
+		return tileRepeater.itemAt(i) as Tile;
 	}
 
 	function selectTileIndex(i: int): void {
@@ -869,7 +870,7 @@ Drawer {
 					if (matchIdx < 0)
 						return;
 					win.selectTileIndex(matchIdx);
-					var matchedTile = tileRepeater.itemAt(matchIdx);
+					var matchedTile = tileRepeater.itemAt(matchIdx) as Tile;
 					if (matchedTile)
 						shifted ? matchedTile.flip() : matchedTile.open();
 				}

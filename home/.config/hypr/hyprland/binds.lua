@@ -274,10 +274,6 @@ do
 		end
 		return c.y - m.y < h
 	end
-	local function monitor_fullscreen(m)
-		local ws = m and (m.active_special_workspace or m.active_workspace)
-		return ws ~= nil and ws.has_fullscreen == true
-	end
 	local drag_scroll_binds = {}
 	local function set_drag_scroll(on)
 		for _, b in ipairs(drag_scroll_binds) do

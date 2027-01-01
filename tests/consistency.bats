@@ -24,6 +24,22 @@ UNITS="home/.config/systemd/user"
     [[ "$bad" -eq 0 ]]
 }
 
+@test "every quickshell views/*.qml is registered in qml_view_oracle.qml" {
+    run python3 - "$REPO" <<'EOF'
+import re, sys
+from pathlib import Path
+repo = Path(sys.argv[1])
+qs = repo / "home/.config/quickshell"
+views = sorted(p.relative_to(qs).as_posix() for p in (qs / "views").rglob("*.qml"))
+oracle = (repo / "tests/tools/qml_view_oracle.qml").read_text(encoding="utf-8")
+registered = sorted(set(re.findall(r'path:\s*"(views/[^"]+\.qml)"', oracle)))
+missing = sorted(set(views) - set(registered))
+extra = sorted(set(registered) - set(views))
+assert not missing and not extra, f"missing={missing} extra={extra}"
+EOF
+    assert_status 0
+}
+
 # --- script references -------------------------------------------------------
 
 @test "every referenced ~/.local/bin and ~/.local/libexec/hal script exists and is executable" {

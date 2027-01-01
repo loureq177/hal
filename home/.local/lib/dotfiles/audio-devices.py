@@ -71,7 +71,7 @@ def pactl_json(kind: str) -> list[dict[str, Any]]:
     if not shutil.which("pactl"):
         return []
     try:
-        res = subprocess.run(["pactl", "-f", "json", "list", kind], capture_output=True, text=True, timeout=3)
+        res = subprocess.run(["pactl", "-f", "json", "list", kind], capture_output=True, text=True, timeout=3, check=False)
         data = json.loads(res.stdout) if res.returncode == 0 and res.stdout.strip() else []
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
         return []

@@ -5,6 +5,7 @@ import Quickshell.Io
 import Quickshell.Networking
 import Quickshell.Services.UPower
 import QtQuick
+import "widgets"
 
 // Hardware and radio state: memory, Wi-Fi/wired network, Bluetooth, and iGPU animation boost.
 Singleton {
@@ -176,9 +177,8 @@ Singleton {
 
 	// Resolve the rendering AMD card once: AQ_DRM_DEVICES may be unset (single GPU)
 	// or a udev symlink (/dev/dri/amd-igpu), and simpledrm leaves the iGPU at card1.
-	Process {
+	CommandRunner {
 		id: findGpuLevel
-		running: !root.sandbox
 		command: [
 			"sh", "-c",
 			"first=\"${AQ_DRM_DEVICES%%:*}\"\n" +
@@ -196,12 +196,14 @@ Singleton {
 			"done\n" +
 			"exit 0\n"
 		]
-		stdout: StdioCollector {
-			onStreamFinished: {
-				var p = this.text.trim();
-				if (p !== "")
-					root.gpuLevelPath = p;
-			}
+		Component.onCompleted: {
+			if (!root.sandbox)
+				run();
+		}
+		onFinished: (code, out) => {
+			var p = out.trim();
+			if (p !== "")
+				root.gpuLevelPath = p;
 		}
 	}
 

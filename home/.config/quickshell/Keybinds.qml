@@ -110,9 +110,13 @@ Singleton {
 		command: ["hyprctl", "-j", "binds"]
 		onFinished: (code, out) => {
 			var binds = [];
-			try {
-				binds = JSON.parse(out);
-			} catch (e) {}
+			if (code === 0 && out.trim() !== "") {
+				try {
+					binds = JSON.parse(out);
+				} catch (e) {
+					console.warn("Keybinds: failed to parse hyprctl binds:", e);
+				}
+			}
 			root.entries = root.parse(binds).concat(root.shellEntries.filter(e => !e.special || Prefs.specials.length > 0));
 			root.loaded = true;
 		}

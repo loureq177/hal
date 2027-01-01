@@ -1,7 +1,7 @@
 pragma Singleton
+pragma ComponentBehavior: Bound
 import Quickshell
 import Quickshell.Hyprland
-import Quickshell.Io
 import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
 import QtQuick
@@ -728,32 +728,31 @@ Singleton {
 
 	// Sink monitor: enabled while any non-system link is Active and unmuted.
 	// Drives both the bar's green equalizer and fast ~280 ms silence/pause detection.
-	Process {
+	CommandRunner {
 		id: spectrumProc
-		running: !Modes.inSandbox && Prefs.values.barAudio && root.playing && !root.muted
+		stream: true
+		active: !Modes.inSandbox && Prefs.values.barAudio && root.playing && !root.muted
 		command: [
 			"setpriv", "--pdeathsig", "TERM",
 			"python3", Quickshell.env("HOME") + "/.local/lib/dotfiles/audio-spectrum.py"
 		]
-		onRunningChanged: {
-			if (!running) {
+		onActiveRunningChanged: isRunning => {
+			if (!isRunning) {
 				root.spectrumActive = false;
 				root.spectrum = [0, 0, 0, 0, 0, 0, 0, 0, 0];
 			}
 		}
-		stdout: SplitParser {
-			onRead: line => {
-				var parts = line.trim().split(/\s+/);
-				if (parts.length !== 9)
-					return;
-				var bands = [];
-				for (var i = 0; i < 9; i++) {
-					var v = Number(parts[i]);
-					bands.push(isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
-				}
-				root.spectrum = bands;
-				root.spectrumActive = true;
+		onLineRead: line => {
+			var parts = line.trim().split(/\s+/);
+			if (parts.length !== 9)
+				return;
+			var bands = [];
+			for (var i = 0; i < 9; i++) {
+				var v = Number(parts[i]);
+				bands.push(isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
 			}
+			root.spectrum = bands;
+			root.spectrumActive = true;
 		}
 	}
 

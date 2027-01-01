@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import importlib
 import json
 import os
 import re
@@ -24,10 +25,11 @@ from typing import Any
 
 import gi
 
-for _mod, _ver in (("Gdk", "4.0"), ("Gio", "2.0"), ("GLib", "2.0"), ("GLibUnix", "2.0"), ("Gtk", "4.0")):
+_gi_mods = (("Gdk", "4.0"), ("Gio", "2.0"), ("GLib", "2.0"), ("GLibUnix", "2.0"), ("Gtk", "4.0"))
+for _mod, _ver in _gi_mods:
     gi.require_version(_mod, _ver)
 
-from gi.repository import Gdk, Gio, GLib, GLibUnix, Gtk  # noqa: E402
+Gdk, Gio, GLib, GLibUnix, Gtk = (importlib.import_module(f"gi.repository.{m}") for m, _ in _gi_mods)
 
 APP_ID = "hal.sandbox.peek"
 WINDOW_TITLE = "Agent Sandbox"

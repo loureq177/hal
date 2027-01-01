@@ -56,10 +56,8 @@ if [[ -r "$CFG_DIR/quickshell/ui.json" ]]; then
 fi
 
 atomic_write_file() {
-    local dest=$1 tmp="$1.tmp.$$"
-    shift
-    # shellcheck disable=SC2059
-    printf "$@" >"$tmp"
+    local dest=$1 body=$2 tmp="$1.tmp.$$"
+    printf '%s\n' "$body" >"$tmp"
     mv -f "$tmp" "$dest"
 }
 
@@ -99,7 +97,7 @@ write_state() {
     [[ -f "$AUDIO_LOOP_FILE" ]] && a=true
     [[ -f "$MIC_LOOP_FILE" ]] && m=true
     cam_running && c=true
-    atomic_write_file "$STATE_FILE" '{"audio":%s,"mic":%s,"cam":%s}\n' "$a" "$m" "$c"
+    atomic_write_file "$STATE_FILE" "{\"audio\":$a,\"mic\":$m,\"cam\":$c}"
 }
 
 # Persist any manual drag or resize of the live webcam window back to Quickshell Prefs.
@@ -135,8 +133,7 @@ save_webcam_geometry() {
         file=$(sed -n '1p' "$STATUS_FILE")
         geom=$(sed -n '2p' "$STATUS_FILE")
         if [[ -n "$file" && -n "$geom" ]]; then
-            atomic_write_file "$STATUS_FILE" '%s\n%s\n%d %d %d %d\n' \
-                "$file" "$geom" "$save_x" "$save_y" "$save_w" "$save_h"
+            atomic_write_file "$STATUS_FILE" "$file"$'\n'"$geom"$'\n'"$save_x $save_y $save_w $save_h"
         fi
     fi
 }
@@ -405,7 +402,7 @@ ask_overlay() {
         echo "record-screen: quickshell overlay unavailable" >&2
         return 1
     fi
-    trap 'timeout 1 qs ipc call recordOverlay close >/dev/null 2>&1 || true; rm -f "$OVERLAY_ANS_FILE"; exit 143' INT TERM
+    trap 'timeout 1 qs ipc call recordOverlay close >/dev/null 2>&1 || true; rm -f "${OVERLAY_ANS_FILE:-}"; exit 143' INT TERM
     while ((ticks < max_ticks)); do
         if ans=$(read_overlay_answer "$token"); then
             printf '%s\n' "$ans"

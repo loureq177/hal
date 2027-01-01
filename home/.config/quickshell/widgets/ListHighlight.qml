@@ -10,8 +10,8 @@ Rectangle {
 	property bool over: false
 	property bool selected: false
 
-	property Item item: view ? view.currentItem : null
-	readonly property Item area: item?.highlightArea ?? item
+	property var item: view ? view.currentItem : null
+	readonly property Item area: (item?.highlightArea ?? item) as Item
 	property bool gliding: false
 
 	function attach(): void {
@@ -24,7 +24,7 @@ Rectangle {
 		if (!item)
 			gliding = false;
 		else if (!gliding)
-			Qt.callLater(() => root.gliding = root.item !== null);
+			Qt.callLater(() => { if (root) root.gliding = root.item !== null; });
 	}
 
 	z: view ? (over ? 2 : 0) : 0
@@ -34,7 +34,7 @@ Rectangle {
 	y: view ? (item ? item.y + (area === item ? 0 : area.y) : 0) : 0
 	width: view ? (area?.width ?? 0) : (parent?.width ?? 0)
 	height: view ? (area?.height ?? 0) : (parent?.height ?? 0)
-	radius: view ? Theme.roundingElement : (parent?.radius ?? Theme.roundingElement)
+	radius: view ? Theme.roundingElement : ((parent as Rectangle)?.radius ?? Theme.roundingElement)
 	color: Theme.selectionBg
 	border.color: Theme.selectionBorder
 	border.width: Theme.hairline

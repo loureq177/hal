@@ -8,6 +8,17 @@
 var MAX_UNREAD_BADGE = 99;
 var MAX_BLOCKER_NAME_CHARS = 20;
 
+/**
+ * @typedef {{
+ *   name?: string,
+ *   layout?: string,
+ *   active_layout_index?: number,
+ *   active_keymap?: string,
+ *   main?: boolean
+ * }} HyprKeyboard
+ */
+
+/** @type {Record<string, boolean>} */
 var ENGLISH_LAYOUT_CODES = {
 	us: true,
 	gb: true,
@@ -18,6 +29,7 @@ var ENGLISH_LAYOUT_CODES = {
 	za: true
 };
 
+/** @type {Record<string, string>} */
 var LAYOUT_CODE_OVERRIDES = {
 	ara: "AR",
 	latam: "ES",
@@ -51,6 +63,14 @@ var KEYMAP_PREFIX_CODES = [
 	["greek", "GR"]
 ];
 
+/**
+ * @param {boolean} present
+ * @param {number} percent
+ * @param {boolean} plugged
+ * @param {boolean} charging
+ * @param {boolean} careHeld
+ * @returns {{ label: string, icon: string, tone: string, percent: number } | null}
+ */
 function formatBattery(present, percent, plugged, charging, careHeld) {
 	if (!present)
 		return null;
@@ -81,6 +101,10 @@ function formatBattery(present, percent, plugged, charging, careHeld) {
 	};
 }
 
+/**
+ * @param {number | null | undefined} count
+ * @returns {string}
+ */
 function formatUnreadCount(count) {
 	var raw = Number(count);
 	var n = isFinite(raw) ? Math.floor(raw) : 0;
@@ -89,6 +113,10 @@ function formatUnreadCount(count) {
 	return n > MAX_UNREAD_BADGE ? (MAX_UNREAD_BADGE + "+") : String(n);
 }
 
+/**
+ * @param {unknown} raw
+ * @returns {Record<string, any> | null}
+ */
 function parseJsonSafe(raw) {
 	if (typeof raw !== "string")
 		return raw && typeof raw === "object" ? raw : null;
@@ -102,6 +130,10 @@ function parseJsonSafe(raw) {
 	}
 }
 
+/**
+ * @param {string} name
+ * @returns {string}
+ */
 function truncateBlockerName(name) {
 	if (name.length <= MAX_BLOCKER_NAME_CHARS)
 		return name;
@@ -110,10 +142,16 @@ function truncateBlockerName(name) {
 
 // Formats active logind sleep-block inhibitors (from PowerModel.parseSleepBlockers)
 // into a concise lock-HUD working label with case-insensitive deduplication.
+/**
+ * @param {ReadonlyArray<{ who?: string }> | null | undefined} blockers
+ * @returns {string}
+ */
 function formatWorkingLabel(blockers) {
 	if (!Array.isArray(blockers) || blockers.length === 0)
 		return "";
+	/** @type {Record<string, boolean>} */
 	var seen = {};
+	/** @type {string[]} */
 	var names = [];
 	for (var i = 0; i < blockers.length; i++) {
 		var who = String((blockers[i] && blockers[i].who) || "").trim() || "Task";
@@ -127,12 +165,20 @@ function formatWorkingLabel(blockers) {
 	return names.length > 1 ? (primary + " +" + (names.length - 1) + " working") : (primary + " working");
 }
 
+/**
+ * @param {string | null | undefined} code
+ * @returns {string}
+ */
 function normalizeLayoutBase(code) {
 	var clean = String(code || "").trim().toLowerCase();
 	clean = clean.replace(/[(:].*$/, "").trim();
 	return clean;
 }
 
+/**
+ * @param {string | null | undefined} keymap
+ * @returns {string}
+ */
 function codeFromKeymap(keymap) {
 	var lower = String(keymap || "").trim().toLowerCase();
 	if (lower === "")
@@ -145,6 +191,12 @@ function codeFromKeymap(keymap) {
 	return letters.length >= 2 ? letters.slice(0, 2).toUpperCase() : letters.toUpperCase();
 }
 
+/**
+ * @param {string | null | undefined} layoutId
+ * @param {string | null | undefined} keymap
+ * @param {ReadonlyArray<string> | null | undefined} [allLayouts]
+ * @returns {string}
+ */
 function layoutShortCode(layoutId, keymap, allLayouts) {
 	var base = normalizeLayoutBase(layoutId);
 	if (base !== "") {
@@ -165,6 +217,10 @@ function layoutShortCode(layoutId, keymap, allLayouts) {
 	return codeFromKeymap(keymap);
 }
 
+/**
+ * @param {HyprKeyboard | null | undefined} keyboard
+ * @returns {string[]}
+ */
 function extractLayouts(keyboard) {
 	if (!keyboard || typeof keyboard !== "object")
 		return [];
@@ -180,12 +236,18 @@ function extractLayouts(keyboard) {
 
 // Parses `hyprctl devices -j` output and returns the active short layout code ONLY
 // when the active keyboard has more than one layout configured.
+/**
+ * @param {unknown} rawJson
+ * @returns {{ code: string, keymap: string, count: number } | null}
+ */
 function parseKeyboardLayout(rawJson) {
 	var parsed = parseJsonSafe(rawJson);
+	/** @type {HyprKeyboard[]} */
 	var keyboards = parsed && Array.isArray(parsed.keyboards) ? parsed.keyboards : [];
 	if (keyboards.length === 0)
 		return null;
 
+	/** @type {HyprKeyboard | null} */
 	var chosen = null;
 	for (var i = 0; i < keyboards.length; i++) {
 		if (keyboards[i] && keyboards[i].main === true) {

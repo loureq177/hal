@@ -8,7 +8,7 @@
 #
 # The tests read the repo and run nothing of it against the live session.
 # Tests that need a tool which is not installed are skipped, not failed.
-set -uo pipefail
+set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 2
 REPO="$(cd .. && pwd)"
@@ -16,6 +16,7 @@ REPO="$(cd .. && pwd)"
 run_changed() {
     local -a files=() qml_files=()
     local f first bad=0
+    cd "$REPO" || return 2
     mapfile -t files < <(
         {
             git -C "$REPO" diff --name-only HEAD 2>/dev/null || true
@@ -26,39 +27,39 @@ run_changed() {
         mapfile -t files < <(git -C "$REPO" diff --name-only origin/main...HEAD 2>/dev/null || true)
     fi
     for f in "${files[@]}"; do
-        [[ -f "$REPO/$f" ]] || continue
-        IFS= read -r first <"$REPO/$f" || first=""
+        [[ -f "$f" ]] || continue
+        IFS= read -r first <"$f" || first=""
         case "$f" in
         *.sh | *.bash)
-            bash -n "$REPO/$f" || bad=1
-            command -v shellcheck >/dev/null && { shellcheck -S warning -x -e SC1090,SC1091 "$REPO/$f" || bad=1; }
+            bash -n "$f" || bad=1
+            command -v shellcheck >/dev/null && { shellcheck -S style -x -e SC1090,SC1091 "$f" || bad=1; }
             ;;
         *.py)
-            python3 -m py_compile "$REPO/$f" || bad=1
-            command -v ruff >/dev/null && { ruff check --no-cache --quiet --config "$REPO/pyproject.toml" "$REPO/$f" || bad=1; }
+            python3 -m py_compile "$f" || bad=1
+            command -v ruff >/dev/null && { ruff check --no-cache --quiet --config "$REPO/pyproject.toml" "$f" || bad=1; }
             ;;
         *.lua)
             [[ "$f" == *"/ui/templates/"* ]] && continue
-            command -v luac >/dev/null && { luac -p "$REPO/$f" || bad=1; }
+            command -v luac >/dev/null && { luac -p "$f" || bad=1; }
             ;;
         *.qml | *.js)
             qml_files+=("$f")
             ;;
         *.json)
-            python3 -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$REPO/$f" || bad=1
+            python3 -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$f" || bad=1
             ;;
         *.toml)
-            python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$REPO/$f" || bad=1
+            python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$f" || bad=1
             ;;
         *)
             if [[ "$first" =~ ^#!.*[/\ ]bash($|\ ) ]]; then
-                bash -n "$REPO/$f" || bad=1
-                command -v shellcheck >/dev/null && { shellcheck -S warning -x -e SC1090,SC1091 "$REPO/$f" || bad=1; }
+                bash -n "$f" || bad=1
+                command -v shellcheck >/dev/null && { shellcheck -S style -x -e SC1090,SC1091 "$f" || bad=1; }
             elif [[ "$first" =~ ^#!.*[/\ ]sh($|\ ) ]]; then
-                sh -n "$REPO/$f" || bad=1
+                sh -n "$f" || bad=1
             elif [[ "$first" =~ ^#!.*[/\ ]python3?($|\ ) ]]; then
-                python3 -m py_compile "$REPO/$f" || bad=1
-                command -v ruff >/dev/null && { ruff check --no-cache --quiet --config "$REPO/pyproject.toml" "$REPO/$f" || bad=1; }
+                python3 -m py_compile "$f" || bad=1
+                command -v ruff >/dev/null && { ruff check --no-cache --quiet --config "$REPO/pyproject.toml" "$f" || bad=1; }
             fi
             ;;
         esac
@@ -113,12 +114,17 @@ if [[ -z "${HAL_PRE_COMMIT_RUNNING:-}" && -e "$REPO/.git" && ! -L "$REPO/.git/ob
         git -C "$REPO" config core.hooksPath .githooks 2>/dev/null || true
 fi
 
-# Preserve the caller's FastMCP venv before isolating HOME/XDG_DATA_HOME so
-# FastMCP unit and latency tests run under tests/run and CI instead of skipping.
+# Preserve the caller's FastMCP venv and uv cache before isolating HOME/XDG_* so
+# FastMCP tests and offline `uvx ty` work under tests/run without network access.
 if [[ -z "${HAL_MCP_PYTHON:-}" ]]; then
     _mcp_py="${XDG_DATA_HOME:-$HOME/.local/share}/hal/mcp-venv/bin/python"
     [[ -x "$_mcp_py" ]] && export HAL_MCP_PYTHON="$_mcp_py"
     unset _mcp_py
+fi
+if [[ -z "${UV_CACHE_DIR:-}" ]]; then
+    _uv_cache="${XDG_CACHE_HOME:-$HOME/.cache}/uv"
+    [[ -d "$_uv_cache" ]] && export UV_CACHE_DIR="$_uv_cache"
+    unset _uv_cache
 fi
 
 jobs=()
@@ -131,7 +137,8 @@ fi
 TEST_HOME="$(mktemp -d)"
 trap 'rm -rf "$TEST_HOME"' EXIT
 export HOME="$TEST_HOME" PYTHONDONTWRITEBYTECODE=1
-unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME ARDIA_CONFIG_HOME
+unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME ARDIA_CONFIG_HOME PR_LABELS
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 
 rc=0
 bats "${jobs[@]}" "${filter[@]}" "${bats_files[@]}" || rc=1

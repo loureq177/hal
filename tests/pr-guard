@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import TypeGuard
 
 NON_PROD_RE = re.compile(
     r"(^|/)(tests?/|__tests__/|\.github/|\.githooks/|docs/|README\.md$|AGENTS\.md$|CODING_STANDARDS\.md$|"
@@ -81,7 +82,7 @@ def _check_prod_loc(repo: Path, diff_spec: list[str], max_loc: int, labels: set[
     ]
 
 
-def _is_num(val: object) -> bool:
+def _is_num(val: object) -> TypeGuard[int | float]:
     return isinstance(val, (int, float)) and not isinstance(val, bool)
 
 
@@ -103,7 +104,7 @@ def _check_baselines(repo: Path, base: str, working_tree: bool, labels: set[str]
             problems.append(
                 f"{BASELINES_REL}: key '{key}' removed (was {base_val}); add label 'allow-baseline-change'."
             )
-        elif cur_val > base_val:  # type: ignore[operator]
+        elif cur_val > base_val:
             problems.append(
                 f"{BASELINES_REL}: threshold '{key}' loosened {base_val} -> {cur_val}. "
                 "Fix the regression instead of raising the budget (or add label 'allow-baseline-change')."
@@ -142,9 +143,26 @@ def _check_deleted_tests(repo: Path, diff_spec: list[str], labels: set[str]) -> 
     ]
 
 
+def _check_fix_has_test(repo: Path, diff_spec: list[str], branch: str, labels: set[str]) -> list[str]:
+    if not branch.startswith("fix/") or "allow-no-test" in labels:
+        return []
+    changed = [f for f in _git(repo, "diff", "--name-only", *diff_spec).stdout.splitlines() if f]
+    has_prod = any(not NON_PROD_RE.search(f) for f in changed)
+    has_test = any(TEST_FILE_RE.search(f) for f in changed)
+    if not has_prod or has_test:
+        return []
+    return [
+        (
+            f"Branch '{branch}' modifies production code without adding or updating a regression test. "
+            "Add a regression test under tests/ (or add label 'allow-no-test')."
+        )
+    ]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Enforce PR prod LOC budget, baseline ratchets, and test holdouts.")
     parser.add_argument("--base", default=None, help="Base git ref (default: origin/main)")
+    parser.add_argument("--branch", default=None, help="Branch name (default: current HEAD branch)")
     parser.add_argument("--working-tree", action="store_true", help="Diff base against working tree instead of HEAD")
     parser.add_argument("--labels", default=os.environ.get("PR_LABELS", ""), help="Comma-separated PR labels")
     parser.add_argument("--repo", default=None, help="Repository root (default: script's parent repo)")
@@ -152,6 +170,7 @@ def main() -> int:
 
     repo = Path(args.repo).resolve() if args.repo else Path(__file__).resolve().parent.parent
     base = _resolve_base(repo, args.base)
+    branch = args.branch if args.branch is not None else _git(repo, "rev-parse", "--abbrev-ref", "HEAD", check=False).stdout.strip()
     diff_spec = _diff_args(base, args.working_tree)
     labels = {tok.strip() for tok in args.labels.split(",") if tok.strip()}
 
@@ -163,6 +182,7 @@ def main() -> int:
         *_check_prod_loc(repo, diff_spec, max_loc, labels),
         *_check_baselines(repo, base, args.working_tree, labels),
         *_check_deleted_tests(repo, diff_spec, labels),
+        *_check_fix_has_test(repo, diff_spec, branch, labels),
     ]
     if problems:
         for item in problems:
