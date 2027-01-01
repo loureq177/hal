@@ -68,7 +68,7 @@ case "${1:-}" in
         kill -TERM -- "-$loop" 2>/dev/null || kill -TERM "$loop" 2>/dev/null || true
         kill -KILL -- "-$loop" 2>/dev/null || kill -KILL "$loop" 2>/dev/null || true
     }
-    trap stop_loop EXIT INT TERM
+    trap stop_loop EXIT INT TERM HUP
     # Critical: it stays and comes through Do not disturb; a click or Stop closes it, Repeat
     # starts the same countdown again. Its id first, then the chosen action (if any).
     action=""

@@ -10,10 +10,12 @@ import json
 import os
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -21,6 +23,7 @@ from typing import Any
 from hal import HalError, health, ipc, system
 
 DEFAULT_MONITORS = "1920x1080"
+DEFAULT_SMOKE_MONITORS = "1920x1080@60@1.25,2560x1440@60@1.0"
 DEFAULT_THEME = "catppuccin"
 DEFAULT_WALLPAPER = ""
 FALLBACK_WALLPAPER = "catppuccin.webp"
@@ -804,9 +807,18 @@ _CAPTURE_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("--geom", {"default": None, "help": "Region geometry 'X,Y WxH'"}),
 )
 _SMOKE_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("--monitors", {"default": DEFAULT_SMOKE_MONITORS, "help": "Virtual monitors for smoke (default: 2-monitor fractional scale)"}),
     ("--repo", {"default": None, "help": "Path to hal checkout (defaults to current install)"}),
     ("--keep", {"action": "store_true", "help": "Keep sandbox running after smoke tour finishes"}),
     ("--reuse", {"action": "store_true", "help": "Run against an already-running sandbox if present"}),
+    ("--visual-dir", {"default": None, "help": "Offline PNG visual-diff baseline directory (8 deterministic views)"}),
+    ("--update-baselines", {"action": "store_true", "help": "Write/overwrite PNG baselines inside --visual-dir"}),
+    ("--ssim-min", {"type": float, "default": 0.98, "help": "Minimum structural SSIM score for --visual-dir checks"}),
+)
+_SMOKE_VISUAL_VIEWS: tuple[tuple[str, str, str], ...] = (
+    ("desktop", "", ""), ("launcher", "launcher", ""), ("launcher_settings", "launcher", "settings"),
+    ("actions", "actions", ""), ("actions_sound", "actions", "sound"), ("notifications", "notifications", ""),
+    ("look", "look", ""), ("power", "power", ""),
 )
 _SMOKE_PANELS: tuple[tuple[str, str], ...] = (
     ("launcher", ""),
@@ -894,35 +906,228 @@ def _smoke_notifications(env: dict[str, str]) -> bool:
             proc.wait(timeout=1.0)
 
 
+_DUMMY_WIN_PY = (
+    "import gi, signal; gi.require_version('Gtk', '4.0'); from gi.repository import Gtk; "
+    "app = Gtk.Application(application_id='hal.sandbox.dummy'); "
+    "app.connect('activate', lambda a: Gtk.ApplicationWindow(application=a, title='SmokeWin').present()); "
+    "signal.signal(signal.SIGTERM, lambda *_: app.quit()); app.run(None)"
+)
+
+
+def _wait_or_fail(timeout: float, pred: Callable[[], Any], msg: str) -> Any:
+    if (res := ipc.wait_until(timeout, 0.05, pred)):
+        return res
+    raise HalError(f"sandbox smoke: {msg}")
+
+
+def _wait_layers_on(env: dict[str, str], names: list[str], min_each: int = 1) -> dict[str, int]:
+    counts: dict[str, int] = {}
+
+    def _ready() -> bool:
+        raw = ipc.hypr_json("layers", timeout=5.0, env=env)
+        counts.clear()
+        for mon, info in (raw if isinstance(raw, dict) else {}).items():
+            counts[str(mon)] = sum(1 for es in ((info or {}).get("levels") or {}).values() for x in (es or []) if x.get("namespace") == "quickshell")
+        return all(counts.get(n, 0) >= min_each for n in names)
+
+    _wait_or_fail(4.0, _ready, f"expected >={min_each} quickshell layer(s) on {names}, got {counts}")
+    return counts
+
+
+def _smoke_launcher_keys(env: dict[str, str]) -> bool:
+    _smoke_hal_json(env, "panel", "open", "launcher", "settings")
+    _wait_or_fail(2.0, lambda: _smoke_hal_json(env, "panel", "status").get("active") == "launcher", "launcher failed to open")
+    if not (wtype := shutil.which("wtype")):
+        _smoke_hal_json(env, "panel", "close")
+        return False
+    for argv in ([wtype, "j", "k", "l", "h"], [wtype, "/", "font"], [wtype, "-k", "Escape"], [wtype, "-k", "Escape"]):
+        ipc.run(argv, env=env, timeout=3.0)
+        time.sleep(0.05)
+    if not ipc.wait_until(1.2, 0.05, lambda: _smoke_hal_json(env, "panel", "status").get("active") == ""):
+        _smoke_hal_json(env, "panel", "close")
+    return True
+
+
+def _smoke_settings_and_theme(env: dict[str, str]) -> dict[str, bool]:
+    for act, val, expect in (("set", "bottom", "bottom"), ("reset", "", "top")):
+        _smoke_hal_json(env, "prefs", act, "barPosition", *([val] if val else ()))
+        if _smoke_hal_json(env, "prefs", "get", "barPosition").get("value") != expect:
+            raise HalError(f"sandbox smoke: prefs {act} barPosition failed")
+    _smoke_hal_json(env, "look", "set", "rounding.window=16")
+    _smoke_hal_json(env, "look", "reset", "rounding.window")
+    for theme in ("dracula", DEFAULT_THEME):
+        _smoke_hal_json(env, "look", "theme", theme)
+        _wait_or_fail(4.0, lambda t=theme: _smoke_hal_json(env, "look", "status").get("theme") == t, f"theme switch '{theme}' failed")
+    return {"prefsReset": True, "themeSwitched": True}
+
+
+def _smoke_quickapp_fullscreen_osd(env: dict[str, str], mon_names: list[str]) -> dict[str, Any]:
+    win_proc = subprocess.Popen([sys.executable, "-c", _DUMMY_WIN_PY], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        addr = _wait_or_fail(4.0, lambda: next((str(w["address"]) for w in _smoke_hal_json(env, "window", "list") if w.get("class") == "hal.sandbox.dummy"), None), "test window did not map")
+        _smoke_hal_json(env, "window", "move", "special:activity", addr)
+        for mon in mon_names:
+            ipc.hypr_dispatch(f'hl.dsp.focus({{ monitor = "{mon}" }})', env=env)
+            _smoke_hal_json(env, "workspace", "special", "toggle", "activity")
+            time.sleep(0.06)
+        _smoke_hal_json(env, "workspace", "special", "toggle", "activity")
+        _smoke_hal_json(env, "window", "move", "1", addr)
+        _smoke_hal_json(env, "window", "fullscreen", addr)
+        _wait_or_fail(2.0, lambda: bool((_smoke_hal_json(env, "window", "active") or {}).get("fullscreen")), "fullscreen did not activate")
+        _smoke_hal_json(env, "brightness", "step", "+5")
+        layers = _wait_layers_on(env, mon_names, min_each=1)
+        _smoke_hal_json(env, "window", "fullscreen", addr)
+        return {"monitorsWithLayers": layers, "fullscreenVerified": True}
+    finally:
+        _signal_pid(win_proc.pid, None, signal.SIGTERM)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            win_proc.wait(timeout=2.0)
+
+
+def _smoke_monitor_hotplug(env: dict[str, str], specs: list[MonitorSpec]) -> bool:
+    if len(specs) < 2:
+        return False
+    hyprctl = ipc.find_bin("hyprctl")
+    ipc.run([hyprctl, "output", "remove", "HEADLESS-2"], env=env, check=True)
+    _wait_or_fail(3.0, lambda: len(_smoke_hal_json(env, "monitor", "list").get("monitors") or []) == 1, "HEADLESS-2 unplug failed")
+    s1, s2 = specs[0], specs[1]
+    ipc.run([hyprctl, "output", "create", "headless", "HEADLESS-2"], env=env, check=True)
+    ipc.hypr_eval(f'hl.monitor({{ output = "HEADLESS-2", mode = "{s2.width}x{s2.height}@{s2.refresh_hz}", position = "{round(s1.width / s1.scale)}x0", scale = {s2.scale} }})', env=env)
+    _wait_or_fail(4.0, lambda: (o := _smoke_hal_json(env, "monitor", "layout")) and len(o.get("monitors") or []) == len(specs) and bool((o.get("layout") or {}).get("valid")), "HEADLESS-2 replug failed")
+    _wait_layers_on(env, [f"HEADLESS-{i}" for i in range(1, len(specs) + 1)], min_each=1)
+    return True
+
+
+def _write_png_rgb(path: Path, w: int, h: int, rgb: bytes | bytearray) -> None:
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    raw = b"".join(b"\x00" + bytes(rgb[y * w * 3 : (y + 1) * w * 3]) for y in range(h))
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def _read_png_rgb(path: Path) -> tuple[int, int, bytes]:
+    data = path.read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise HalError(f"invalid PNG: {path.name}")
+    pos, w, h, ct, idat = 8, 0, 0, 0, bytearray()
+    while pos + 8 <= len(data):
+        n, tag = struct.unpack(">I4s", data[pos : pos + 8])
+        body, pos = data[pos + 8 : pos + 8 + n], pos + 12 + n
+        if tag == b"IHDR":
+            w, h, depth, ct, _, _, ilace = struct.unpack(">IIBBBBB", body)
+            if depth != 8 or ct not in (2, 6) or ilace:
+                raise HalError(f"unsupported PNG {path.name}: depth={depth} color={ct}")
+        elif tag == b"IDAT":
+            idat.extend(body)
+    bpp, raw = (3 if ct == 2 else 4), zlib.decompress(bytes(idat))
+    stride, prev, out = w * bpp, bytearray(w * bpp), bytearray()
+    for y in range(h):
+        flt, row = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)])
+        if flt:
+            for i in range(stride):
+                a, b, c = (row[i - bpp] if i >= bpp else 0), prev[i], (prev[i - bpp] if i >= bpp else 0)
+                p = a + b - c
+                paeth = a if abs(p - a) <= abs(p - b) and abs(p - a) <= abs(p - c) else (b if abs(p - b) <= abs(p - c) else c)
+                row[i] = (row[i] + (0, a, b, (a + b) >> 1, paeth)[flt]) & 0xFF
+        prev = row
+        out.extend(row if bpp == 3 else bytearray(v for j, v in enumerate(row) if j % 4 != 3))
+    return w, h, bytes(out)
+
+
+def _compare_png_ssim(baseline_path: Path, actual_path: Path, diff_path: Path) -> tuple[float, float]:
+    bw, bh, a = _read_png_rgb(baseline_path)
+    aw, ah, b = _read_png_rgb(actual_path)
+    if (bw, bh) != (aw, ah):
+        raise HalError(f"visual diff size mismatch for {baseline_path.name}: {(bw, bh)} != {(aw, ah)}")
+    n, vis, diff_count = bw * bh, bytearray(b), 0
+    la, lb = [0.0] * n, [0.0] * n
+    for p in range(n):
+        i = p * 3
+        la[p] = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2]
+        lb[p] = 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2]
+        if abs(a[i] - b[i]) > 8 or abs(a[i + 1] - b[i + 1]) > 8 or abs(a[i + 2] - b[i + 2]) > 8:
+            diff_count += 1
+            vis[i : i + 3] = b"\xff\x30\x50"
+    c1, c2, ssim_sum, blocks = (0.01 * 255) ** 2, (0.03 * 255) ** 2, 0.0, 0
+    for by in range(0, (bh // 8) * 8, 8):
+        for bx in range(0, (bw // 8) * 8, 8):
+            sa = sb = saa = sbb = sab = 0.0
+            for dy in range(8):
+                off = (by + dy) * bw + bx
+                for dx in range(8):
+                    va, vb = la[off + dx], lb[off + dx]
+                    sa += va
+                    sb += vb
+                    saa += va * va
+                    sbb += vb * vb
+                    sab += va * vb
+            ma, mb = sa / 64.0, sb / 64.0
+            va, vb, cov = max(0.0, saa / 64.0 - ma * ma), max(0.0, sbb / 64.0 - mb * mb), sab / 64.0 - ma * mb
+            ssim_sum += ((2 * ma * mb + c1) * (2 * cov + c2)) / ((ma * ma + mb * mb + c1) * (va + vb + c2))
+            blocks += 1
+    ssim = ssim_sum / blocks if blocks else 1.0
+    if ssim < 1.0 and diff_count:
+        _write_png_rgb(diff_path, aw, ah, vis)
+    return round(ssim, 4), round(diff_count / n if n else 0.0, 4)
+
+
+def _smoke_visual_diff(env: dict[str, str], visual_dir: str, update: bool, ssim_min: float, monitor: str) -> list[dict[str, Any]]:
+    base_dir, grim, results = Path(visual_dir).expanduser().resolve(), ipc.find_bin("grim"), []
+    base_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="hal-vis-") as td:
+        for view, panel, mode in _SMOKE_VISUAL_VIEWS:
+            _smoke_hal_json(env, "panel", *(["open", panel, *([mode] if mode else ())] if panel else ["close"]))
+            if panel:
+                ipc.wait_until(2.0, 0.05, lambda p=panel: _smoke_hal_json(env, "panel", "status").get("active") == p)
+            time.sleep(0.25)
+            shot, baseline = Path(td) / f"{view}.png", base_dir / f"{view}.png"
+            ipc.run([grim, "-o", monitor, str(shot)], env=env, timeout=10.0, check=True)
+            if update:
+                shutil.copy2(shot, baseline)
+                results.append({"view": view, "updated": True})
+            elif not baseline.is_file():
+                raise HalError(f"missing visual baseline: {baseline}", tip="run with --update-baselines first")
+            else:
+                ssim, ratio = _compare_png_ssim(baseline, shot, base_dir / f"{view}.diff.png")
+                results.append({"view": view, "ssim": ssim, "diffRatio": ratio, "ok": ssim >= ssim_min})
+                if ssim < ssim_min:
+                    raise HalError(f"visual regression in '{view}': SSIM {ssim} < {ssim_min} (diffRatio={ratio})")
+    _smoke_hal_json(env, "panel", "close")
+    return results
+
+
 def _smoke_sandbox(args: argparse.Namespace) -> dict[str, Any]:
-    t0 = time.monotonic()
-    host_runtime = ipc.runtime_dir()
+    t0, host_runtime, mon_str = time.monotonic(), ipc.runtime_dir(), getattr(args, "monitors", DEFAULT_SMOKE_MONITORS)
+    specs = parse_monitors(mon_str)
     was_running = (prev := read_state(host_runtime)) is not None and _is_state_live(prev)
     if not (was_running and args.reuse):
-        start_ns = argparse.Namespace(
-            monitors=DEFAULT_MONITORS, repo=args.repo, wallpaper=DEFAULT_WALLPAPER,
-            theme=DEFAULT_THEME, no_shell=False, no_peek=not args.keep, reuse=args.reuse,
-        )
-        _start_sandbox(start_ns)
+        _start_sandbox(argparse.Namespace(monitors=mon_str, repo=args.repo, wallpaper=DEFAULT_WALLPAPER, theme=DEFAULT_THEME, no_shell=False, no_peek=not args.keep, no_record=True, reuse=args.reuse))
     try:
         state = _require_live_state(host_runtime)
-        panels = _smoke_panels(state.env)
-        notif_ok = _smoke_notifications(state.env)
+        mon_names = [m.split(":", 1)[0] for m in state.monitors]
+        layout = _smoke_hal_json(state.env, "monitor", "layout")
+        if len(layout.get("monitors") or []) != len(specs) or not (layout.get("layout") or {}).get("valid"):
+            raise HalError(f"sandbox smoke: invalid monitor layout: {layout}")
+        _wait_layers_on(state.env, mon_names, min_each=1)
+        panels, launcher_keys = _smoke_panels(state.env), _smoke_launcher_keys(state.env)
+        settings_theme, quickapp_osd = _smoke_settings_and_theme(state.env), _smoke_quickapp_fullscreen_osd(state.env, mon_names)
+        notif_ok, hotplug_ok = _smoke_notifications(state.env), _smoke_monitor_hotplug(state.env, specs)
+        vdir = getattr(args, "visual_dir", None)
+        visual = _smoke_visual_diff(state.env, vdir, bool(getattr(args, "update_baselines", False)), float(getattr(args, "ssim_min", 0.98)), mon_names[0]) if vdir else None
         health_out = _smoke_hal_json(state.env, "health")
         rt = health_out.get("runtimeErrors") or {}
         rt_errs, rt_warns = int(rt.get("errors", 0)), int(rt.get("warnings", 0))
         if not health_out.get("healthy") or rt_errs > 0 or rt_warns > 0:
-            raise HalError(
-                f"sandbox smoke failed health check (issues={health_out.get('issues')}, "
-                f"runtimeErrors={rt_errs}, warnings={rt_warns})"
-            )
-        return {
-            "ok": True,
-            "elapsedSec": round(time.monotonic() - t0, 2),
-            "panelsChecked": len(panels),
-            "notificationsChecked": notif_ok,
+            raise HalError(f"sandbox smoke failed health check (issues={health_out.get('issues')}, runtimeErrors={rt_errs}, warnings={rt_warns})")
+        out: dict[str, Any] = {
+            "ok": True, "elapsedSec": round(time.monotonic() - t0, 2), "monitors": state.monitors,
+            "panelsChecked": len(panels), "launcherKeysChecked": launcher_keys, "settingsTheme": settings_theme,
+            "quickappOsd": quickapp_osd, "notificationsChecked": notif_ok, "hotplugChecked": hotplug_ok,
             "health": {"healthy": True, "runtimeErrors": rt_errs, "warnings": rt_warns},
         }
+        return {**out, "visual": visual} if visual is not None else out
     finally:
         if not args.keep and not (was_running and args.reuse):
             _stop_sandbox()

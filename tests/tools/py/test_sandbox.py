@@ -148,27 +148,76 @@ class TestAgentSandbox(unittest.TestCase):
             self.assertTrue(self.sb.is_pid_alive(9999, self.sb._QS_COMMS))
 
     def test_smoke_sandbox_opens_panels_checks_health_and_stops(self):
+        self.assertEqual(self.sb.DEFAULT_SMOKE_MONITORS, "1920x1080@60@1.25,2560x1440@60@1.0")
         fake_state = self.sb.SandboxState(
             hyprland_pid=111, quickshell_pid=222, dbus_pid=333, peek_pid=None,
             wayland_display="wayland-1", hyprland_signature="sig", runtime_dir="/tmp/r",
-            root="/tmp/sb", repo="/tmp/repo", monitors=["HEADLESS-1:1920x1080@60@1"],
+            root="/tmp/sb", repo="/tmp/repo",
+            monitors=["HEADLESS-1:1920x1080@60@1.25", "HEADLESS-2:2560x1440@60@1"],
             started_at=0.0, env={"HAL_SANDBOX": "1"},
         )
         stopped: list[bool] = []
+        started_monitors: list[str] = []
+
+        def fake_hal_json(_env, *argv):
+            if argv[:2] == ("monitor", "layout"):
+                return {"monitors": [{"name": "HEADLESS-1"}, {"name": "HEADLESS-2"}], "layout": {"valid": True}}
+            return {"healthy": True, "runtimeErrors": {"errors": 0, "warnings": 0}}
+
         with (
             mock.patch.object(self.sb, "read_state", return_value=None),
-            mock.patch.object(self.sb, "_start_sandbox"),
+            mock.patch.object(self.sb, "_start_sandbox", side_effect=lambda ns: started_monitors.append(ns.monitors)),
             mock.patch.object(self.sb, "_require_live_state", return_value=fake_state),
+            mock.patch.object(self.sb, "_wait_layers_on", return_value={"HEADLESS-1": 1, "HEADLESS-2": 1}),
             mock.patch.object(self.sb, "_smoke_panels", return_value=["launcher", "actions"]),
+            mock.patch.object(self.sb, "_smoke_launcher_keys", return_value=True),
+            mock.patch.object(self.sb, "_smoke_settings_and_theme", return_value={"prefsReset": True, "themeSwitched": True}),
+            mock.patch.object(self.sb, "_smoke_quickapp_fullscreen_osd", return_value={"fullscreenVerified": True}),
             mock.patch.object(self.sb, "_smoke_notifications", return_value=True),
-            mock.patch.object(self.sb, "_smoke_hal_json", return_value={"healthy": True, "runtimeErrors": {"errors": 0, "warnings": 0}}),
+            mock.patch.object(self.sb, "_smoke_monitor_hotplug", return_value=True),
+            mock.patch.object(self.sb, "_smoke_hal_json", side_effect=fake_hal_json),
             mock.patch.object(self.sb, "_stop_sandbox", side_effect=lambda: stopped.append(True)),
         ):
             res, rc = self.sb.op_sandbox(["smoke", "--repo", "/tmp/repo"])
         self.assertIsNone(rc)
         self.assertTrue(res["ok"])
+        self.assertEqual(started_monitors, [self.sb.DEFAULT_SMOKE_MONITORS])
         self.assertEqual(res["panelsChecked"], 2)
+        self.assertTrue(res["hotplugChecked"])
         self.assertEqual(stopped, [True])
+
+    def test_compare_png_ssim_detects_structural_changes_and_size_mismatch(self):
+        def make_img(w: int, h: int, bg: tuple[int, int, int], rect: tuple[int, int, int, int, tuple[int, int, int]] | None = None) -> bytearray:
+            buf = bytearray(bytes(bg) * (w * h))
+            if rect:
+                x0, y0, x1, y1, col = rect
+                row = bytes(col) * (x1 - x0)
+                for y in range(y0, y1):
+                    buf[(y * w + x0) * 3 : (y * w + x1) * 3] = row
+            return buf
+
+        with tempfile.TemporaryDirectory(prefix="test-ssim-") as td:
+            p_base, p_same, p_diff, p_small, p_out = (
+                Path(td) / n for n in ("base.png", "same.png", "diff.png", "small.png", "out.diff.png")
+            )
+            base_buf = make_img(128, 128, (30, 30, 46), (16, 16, 112, 64, (137, 180, 250)))
+            diff_buf = make_img(128, 128, (30, 30, 46), (20, 20, 110, 110, (243, 139, 168)))
+            self.sb._write_png_rgb(p_base, 128, 128, base_buf)
+            self.sb._write_png_rgb(p_same, 128, 128, base_buf)
+            self.sb._write_png_rgb(p_diff, 128, 128, diff_buf)
+            self.sb._write_png_rgb(p_small, 64, 64, make_img(64, 64, (0, 0, 0)))
+
+            ssim_same, ratio_same = self.sb._compare_png_ssim(p_base, p_same, p_out)
+            self.assertEqual((ssim_same, ratio_same), (1.0, 0.0))
+            self.assertFalse(p_out.exists())
+
+            ssim_diff, ratio_diff = self.sb._compare_png_ssim(p_base, p_diff, p_out)
+            self.assertLess(ssim_diff, 0.90)
+            self.assertGreater(ratio_diff, 0.25)
+            self.assertTrue(p_out.is_file())
+
+            with self.assertRaises(self.sb.HalError):
+                self.sb._compare_png_ssim(p_base, p_small, p_out)
 
     def test_detect_repo_defaults_to_repo_root(self):
         self.assertEqual(self.sb._detect_repo(None), REPO)

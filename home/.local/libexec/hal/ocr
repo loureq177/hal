@@ -16,7 +16,7 @@ cleanup() {
     [[ -z "$IMG" ]] || rm -f -- "$IMG"
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM
+trap 'exit 143' INT TERM HUP
 
 pick_region --freeze || exit 0
 is_click "$GEOM" && exit 0

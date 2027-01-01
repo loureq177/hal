@@ -201,17 +201,31 @@ focused_output() {
     timeout 5 hyprctl monitors -j 2>/dev/null | jq -r '.[] | select(.focused) | .name' 2>/dev/null || true
 }
 
+# True while PID exists and has not exited into zombie state (kill -0 succeeds on zombies).
+_pid_alive() {
+    kill -0 "$1" 2>/dev/null || return 1
+    local stat=""
+    read -r stat <"/proc/$1/stat" 2>/dev/null || return 1
+    [[ "${stat##*) }" != Z* ]]
+}
+
 # Stop the PID stored in FILE (optional signal, default TERM; optional 20ms poll count).
 stop_pid_file() {
-    local file=$1 sig=${2:-TERM} polls=${3:-0} pid=""
+    local file=$1 sig=${2:-TERM} polls=${3:-0} pid="" n
     [[ -f "$file" ]] || return 0
     read -r pid <"$file" 2>/dev/null || true
+    if [[ -n "$pid" ]] && _pid_alive "$pid"; then
+        kill -s "$sig" "$pid" 2>/dev/null || true
+        n=$polls
+        while ((n-- > 0)) && _pid_alive "$pid"; do sleep 0.02; done
+        if ((polls > 0)) && _pid_alive "$pid"; then
+            kill -s TERM "$pid" 2>/dev/null || true
+            n=25
+            while ((n-- > 0)) && _pid_alive "$pid"; do sleep 0.02; done
+            _pid_alive "$pid" && kill -s KILL "$pid" 2>/dev/null || true
+        fi
+    fi
     rm -f "$file"
-    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null || return 0
-    kill -s "$sig" "$pid" 2>/dev/null || true
-    while ((polls-- > 0)) && kill -0 "$pid" 2>/dev/null; do
-        sleep 0.02
-    done
 }
 
 # Unique D-Bus connection owning org.freedesktop.Notifications; changes whenever

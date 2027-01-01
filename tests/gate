@@ -20,7 +20,7 @@ fi
 
 base_ref="HEAD"
 git -C "$REPO" rev-parse --verify --quiet origin/main >/dev/null 2>&1 && base_ref="origin/main"
-ui_touched="$(git -C "$REPO" diff --name-only "$base_ref" -- home/.config/quickshell home/.config/hypr 2>/dev/null || true)"
+ui_touched="$(git -C "$REPO" diff --name-only "$base_ref" -- home/.config/quickshell home/.config/hypr home/.local/lib/hal/sandbox.py 2>/dev/null || true)"
 if [[ -n "$ui_touched" && -z "${HAL_GATE_NO_SANDBOX:-}" ]] && command -v Hyprland >/dev/null && command -v qs >/dev/null; then
     if ! "$REPO/home/.local/bin/hal" sandbox smoke --repo "$REPO" >"$log" 2>&1; then
         cat "$log" >&2
