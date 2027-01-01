@@ -349,14 +349,8 @@ main() {
         task "System packages" step_pacman
         run_tasks "" "$width"
 
-        queue "Flatpak apps" flatpak step_flatpak
-        [[ -d "${PKGBUILDS_DIR:-}" ]] && command -v pacman >/dev/null 2>&1 && declare -F pkgbuild_sync_installed >/dev/null && queue "PKGBUILDs" makepkg step_pkgbuilds
-        queue "Firmware" fwupdmgr step_firmware
-        queue "Zsh plugins" zsh step_zsh
-        [[ -d "${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/lazy.nvim" ]] && queue "Neovim plugins" nvim step_nvim
-        queue "uv tools" uv step_uv
-        queue "tldr pages" tldr step_tldr
-        # Executable hooks run as parallel tasks; last stdout line is the summary (prefix ⚠ to warn).
+        # Run executable hooks (e.g. dotfiles git pull + stow) before plugin managers
+        # like Neovim Lazy! sync can rewrite tracked lockfiles (lazy-lock.json).
         shopt -s nullglob
         for hook in "${XDG_CONFIG_HOME:-$HOME/.config}/sysupdate.d"/*.sh; do
             if [[ ! -x "$hook" ]]; then
@@ -367,6 +361,15 @@ main() {
             task "${hook_name%.sh}" "$hook"
         done
         shopt -u nullglob
+        run_tasks "" "$width"
+
+        queue "Flatpak apps" flatpak step_flatpak
+        [[ -d "${PKGBUILDS_DIR:-}" ]] && command -v pacman >/dev/null 2>&1 && declare -F pkgbuild_sync_installed >/dev/null && queue "PKGBUILDs" makepkg step_pkgbuilds
+        queue "Firmware" fwupdmgr step_firmware
+        queue "Zsh plugins" zsh step_zsh
+        [[ -d "${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/lazy.nvim" ]] && queue "Neovim plugins" nvim step_nvim
+        queue "uv tools" uv step_uv
+        queue "tldr pages" tldr step_tldr
         run_tasks "" "$width"
 
         [[ -f "$TASKS_DIR/pacman.rc" ]] && pacman_rc=$(<"$TASKS_DIR/pacman.rc")
