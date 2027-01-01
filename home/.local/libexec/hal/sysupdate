@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2329  # step_* callbacks are invoked indirectly by name in tasks.sh
 set -euo pipefail
 
 HAL_ONLY=0
@@ -17,18 +18,19 @@ case "${1:-}" in
     ;;
 esac
 
-_LIB_DIR="$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")/lib/dotfiles"
-source "$([[ -f "$_LIB_DIR/common.sh" ]] && echo "$_LIB_DIR/common.sh" || echo "$HOME/.local/lib/dotfiles/common.sh")"
-source "$([[ -f "$_LIB_DIR/hal-update.sh" ]] && echo "$_LIB_DIR/hal-update.sh" || echo "$HOME/.local/lib/dotfiles/hal-update.sh")"
-_PKGBUILDS_LIB="$([[ -f "$_LIB_DIR/pkgbuilds.sh" ]] && echo "$_LIB_DIR/pkgbuilds.sh" || echo "$HOME/.local/lib/dotfiles/pkgbuilds.sh")"
-[[ -f "$_PKGBUILDS_LIB" ]] && source "$_PKGBUILDS_LIB"
+SELF="$(readlink -f "$0")"
+source "${SELF%/*}/../../lib/dotfiles/common.sh"
+source "${SELF%/*}/../../lib/dotfiles/hal-update.sh"
+if [[ -f "${SELF%/*}/../../lib/dotfiles/pkgbuilds.sh" ]]; then
+    source "${SELF%/*}/../../lib/dotfiles/pkgbuilds.sh"
+fi
 
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/sysupdate"
 mkdir -p "$STATE"
 TASKS_LOG="$STATE/last.log"
 : >"$TASKS_LOG"
 
-source "$([[ -f "$_LIB_DIR/tasks.sh" ]] && echo "$_LIB_DIR/tasks.sh" || echo "$HOME/.local/lib/dotfiles/tasks.sh")"
+source "${SELF%/*}/../../lib/dotfiles/tasks.sh"
 
 PACMAN_LOG=${PACMAN_LOG:-/var/log/pacman.log}
 PACMAN_DB_LOCK=${PACMAN_DB_LOCK:-/var/lib/pacman/db.lck}

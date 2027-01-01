@@ -1,6 +1,37 @@
 // Parses `nmcli -t -f BSSID,SIGNAL dev wifi list` into Ichnaea wifiAccessPoints
 // sorted strongest first (deduplicated, capped at 20).
+/**
+ * @typedef {{
+ *   temperature_2m: number,
+ *   apparent_temperature: number,
+ *   wind_speed_10m: number,
+ *   relative_humidity_2m: number,
+ *   weather_code: number,
+ *   is_day: number
+ * }} OpenMeteoCurrent
+ *
+ * @typedef {{
+ *   time: string[],
+ *   temperature_2m: number[],
+ *   weather_code: number[],
+ *   is_day: number[],
+ *   precipitation_probability: number[]
+ * }} OpenMeteoHourly
+ *
+ * @typedef {{
+ *   time: string[],
+ *   temperature_2m_max: number[],
+ *   temperature_2m_min: number[],
+ *   weather_code: number[]
+ * }} OpenMeteoDaily
+ */
+
+/**
+ * @param {string | null | undefined} raw
+ * @returns {Array<{ macAddress: string, signalStrength: number }>}
+ */
 function parseWifiAps(raw) {
+	/** @type {Record<string, number>} */
 	var byMac = {};
 	for (const line of String(raw || "").split("\n")) {
 		if (!line)
@@ -23,6 +54,21 @@ function parseWifiAps(raw) {
 }
 
 // Extracts a city or town name from BigDataCloud or Nominatim reverse-geocoding JSON.
+/**
+ * @param {{
+ *   city?: unknown,
+ *   locality?: unknown,
+ *   principalSubdivision?: unknown,
+ *   address?: {
+ *     city?: unknown,
+ *     town?: unknown,
+ *     village?: unknown,
+ *     municipality?: unknown,
+ *     county?: unknown
+ *   } | null
+ * } | null | undefined} data
+ * @returns {string}
+ */
 function parseReverseCity(data) {
 	if (!data || typeof data !== "object")
 		return "";
@@ -33,12 +79,17 @@ function parseReverseCity(data) {
 	return typeof raw === "string" ? raw.trim() : "";
 }
 
+/**
+ * @param {string} date
+ * @returns {string}
+ */
 function dayName(date) {
 	return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(date + "T12:00:00").getDay()];
 }
 
 // The line icon (widgets/LineIcons.js) of a WMO weather code; a clear sky or few
 // clouds, and what is not listed, have a day and a night.
+/** @type {Record<number, string>} */
 var wmoIcons = {
 	3: "cloud",
 	45: "cloud-fog", 48: "cloud-fog",
@@ -49,6 +100,11 @@ var wmoIcons = {
 	95: "cloud-lightning", 96: "cloud-lightning", 99: "cloud-lightning"
 };
 
+/**
+ * @param {number} code
+ * @param {boolean} isDay
+ * @returns {string}
+ */
 function iconForWmoCode(code, isDay) {
 	if (code === 1 || code === 2)
 		return isDay ? "cloud-sun" : "cloud-moon";
@@ -57,6 +113,10 @@ function iconForWmoCode(code, isDay) {
 
 // Open-Meteo's answer as the shell shows it; what is missing from it throws, and
 // Weather.qml says the forecast could not be read.
+/**
+ * @param {{ current: OpenMeteoCurrent }} report
+ * @returns {{ tempNum: string, feelsLike: string, wind: string, humidity: string, icon: string }}
+ */
 function parseOpenMeteoCurrent(report) {
 	var c = report.current;
 	return {
@@ -68,6 +128,10 @@ function parseOpenMeteoCurrent(report) {
 	};
 }
 
+/**
+ * @param {{ current?: OpenMeteoCurrent, hourly: OpenMeteoHourly }} report
+ * @returns {Array<{ time: string, temp: number, icon: string, pop: number }>}
+ */
 function parseOpenMeteoHourly(report) {
 	var h = report.hourly;
 	var c = report.current;
@@ -79,6 +143,10 @@ function parseOpenMeteoHourly(report) {
 	}));
 }
 
+/**
+ * @param {{ daily: OpenMeteoDaily }} report
+ * @returns {{ high: string, low: string }}
+ */
 function parseTodayHighLow(report) {
 	return {
 		high: Math.round(report.daily.temperature_2m_max[0]) + "°",
@@ -87,6 +155,11 @@ function parseTodayHighLow(report) {
 }
 
 // The days after `today` (yyyy-MM-dd), three at most.
+/**
+ * @param {{ daily: OpenMeteoDaily }} report
+ * @param {string} today
+ * @returns {Array<{ date: string, dayName: string, maxTemp: string, minTemp: string, icon: string }>}
+ */
 function parseOpenMeteoDaily(report, today) {
 	var d = report.daily;
 	return d.time.map((date, i) => ({
@@ -100,6 +173,13 @@ function parseOpenMeteoDaily(report, today) {
 
 // Each hour's point on the chart: x mid-column, y from the warmest (top) to the
 // coldest; under 3° of spread draws as 3°.
+/**
+ * @param {ReadonlyArray<{ temp: number }> | null | undefined} hours
+ * @param {number} columnWidth
+ * @param {number} top
+ * @param {number} height
+ * @returns {Array<{ x: number, y: number }>}
+ */
 function chartPoints(hours, columnWidth, top, height) {
 	if (!hours || !hours.length) return [];
 	var temps = hours.map(h => h.temp);

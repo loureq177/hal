@@ -90,7 +90,7 @@ def _measure_monitor(name: str, refresh_hz: float, duration_ms: int, budget_over
         fh.flush()
         res = subprocess.run(
             ["qs", "-p", fh.name], capture_output=True, text=True, timeout=max(5.0, duration_ms / 1000.0 + 4.0)
-        )
+        , check=False)
     deltas: list[float] = []
     for line in (res.stdout + "\n" + res.stderr).splitlines():
         if "BENCH_DELTAS:" in line:
@@ -127,7 +127,12 @@ def main() -> int:
         print(f"bench-anim: no matching active monitors ({args.monitor or 'any'})", file=sys.stderr)
         return 1
     results = [
-        _measure_monitor(str(m["name"]), float(m.get("refreshRate") or 60.0), args.duration_ms, args.budget_ms)
+        _measure_monitor(
+            str(m["name"]),
+            float(hz) if isinstance(hz := m.get("refreshRate"), (int, float)) and hz > 0 else 60.0,
+            args.duration_ms,
+            args.budget_ms,
+        )
         for m in mons
     ]
     all_ok = all(bool(r["ok"]) for r in results)

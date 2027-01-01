@@ -61,9 +61,13 @@ class TestDictationModel(unittest.TestCase):
                 if sleeps[0] > 2:
                     pid_path.unlink(missing_ok=True)
 
-            kill_kw = {"side_effect": kill_side_effect} if kill_side_effect is not None else {"return_value": None}
+            kill_patch = (
+                mock.patch.object(self.dm.os, "kill", side_effect=kill_side_effect)
+                if kill_side_effect is not None
+                else mock.patch.object(self.dm.os, "kill", return_value=None)
+            )
             with mock.patch.object(self.dm, "BANDS_FILE", str(bands_path)), \
-                 mock.patch.object(self.dm.os, "kill", **kill_kw), \
+                 kill_patch, \
                  mock.patch.object(self.dm.os, "execv", side_effect=fake_execv), \
                  mock.patch.object(self.dm.time, "sleep", side_effect=fast_sleep), \
                  contextlib.suppress(ExecStop):
@@ -229,7 +233,7 @@ class TestDictationModel(unittest.TestCase):
 
         class FakeModel:
             def __init__(self, _path, *, backend="auto", device=None):
-                self.label = "cpu" if backend == "cpu" else device.device_type
+                self.label = "cpu" if backend == "cpu" or device is None else device.device_type
 
             def session(self, *, n_threads=0):
                 return FakeSession(self.label)
@@ -379,6 +383,7 @@ class TestClipboard(unittest.TestCase):
                 if cmd[0] == "wl-paste" and _t is None:
                     raise subprocess.TimeoutExpired(cmd, 1.0)
                 if cmd == ["wl-paste", "--list-types"]:
+                    assert _t is not None
                     return subprocess.CompletedProcess(cmd, _rc, stdout=_t.encode(), stderr=b"")
                 if cmd[:3] == ["wl-paste", "--no-newline", "--type"]:
                     return subprocess.CompletedProcess(cmd, 0, stdout=_p, stderr=b"")

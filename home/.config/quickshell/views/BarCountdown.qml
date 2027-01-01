@@ -32,7 +32,7 @@ Rectangle {
 
 	anchors.centerIn: parent
 	height: parent.height
-	width: row.implicitWidth + 16
+	width: Math.min(parent ? parent.width : Infinity, row.implicitWidth + 16)
 	radius: Theme.roundingElement
 	color: armed ? Theme.tint(Theme.warning) : hovered ? Theme.raisedBg : "transparent"
 	visible: opacity > 0
@@ -75,7 +75,11 @@ Rectangle {
 		StyledText {
 			id: time
 			anchors.verticalCenter: parent.verticalCenter
-			width: root.overrideText !== "" ? overrideRoom.width : Math.max(startRoom.width, lastRoom.width)
+			width: Math.min(
+				root.parent ? Math.max(40, root.parent.width - (root.overrideText !== "" ? 48 : 88)) : Infinity,
+				root.overrideText !== "" ? overrideRoom.width : Math.max(startRoom.width, lastRoom.width)
+			)
+			elide: Text.ElideRight
 			text: root.overrideText !== "" ? root.overrideText : root.text(root.secondsLeft)
 			tabular: root.overrideText === ""
 			font.bold: root.last || root.armed

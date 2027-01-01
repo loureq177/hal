@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import ".."
 import "../LockHudModel.js" as LockHudModel
 import "../widgets"
@@ -501,15 +502,13 @@ Scope {
 	}
 
 	// Pick installed PAM config once: quickshell (new installs) -> hyprlock (existing installs) -> login.
-	Process {
-		running: true
+	CommandRunner {
 		command: ["sh", "-c", 'for c in quickshell hyprlock login; do [ -r "/etc/pam.d/$c" ] && { printf "%s" "$c"; exit 0; }; done; printf login']
-		stdout: StdioCollector {
-			onStreamFinished: {
-				var cfg = this.text.trim();
-				if (cfg !== "")
-					root.pamConfig = cfg;
-			}
+		Component.onCompleted: run()
+		onFinished: (code, out) => {
+			var cfg = out.trim();
+			if (cfg !== "")
+				root.pamConfig = cfg;
 		}
 	}
 

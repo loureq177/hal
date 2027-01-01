@@ -3,7 +3,28 @@
 // What the launcher's search does with the text typed: matching names (the
 // apps, the actions and the keys) and plain arithmetic.
 
+/**
+ * @typedef {[string | null | undefined, number]} WeightedField
+ *
+ * @typedef {{
+ *   cmd: string,
+ *   args: string[],
+ *   argv: string[],
+ *   terminal: boolean,
+ *   afterClose: boolean,
+ *   powerAction: string,
+ *   confirm: string,
+ *   display: string
+ * }} SlashCommand
+ */
+
 // Optimal String Alignment (Damerau-Levenshtein) distance between query `a` and any prefix of `b`.
+/**
+ * @param {string} a
+ * @param {string} b
+ * @param {number} maxDist
+ * @returns {number}
+ */
 function _prefixEditDist(a, b, maxDist) {
 	var m = a.length, n = b.length;
 	if (m === 0)
@@ -48,6 +69,11 @@ function _prefixEditDist(a, b, maxDist) {
 	return best;
 }
 
+/**
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
 function _commonPrefix(a, b) {
 	var n = Math.min(a.length, b.length), i = 0;
 	while (i < n && a.charCodeAt(i) === b.charCodeAt(i))
@@ -56,11 +82,20 @@ function _commonPrefix(a, b) {
 }
 
 // Fold accents/diacritics (incl. Polish ł/Ł) so queries match across Latin locales.
+/**
+ * @param {string | null | undefined} text
+ * @returns {string}
+ */
 function _fold(text) {
 	return String(text || "").toLowerCase().replace(/ł/g, "l").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
 // Word-boundary-aware fuzzy subsequence (fzy/VS Code style) for acronyms and compact typos ("gcal", "scrnsht").
+/**
+ * @param {string} text
+ * @param {string} ql
+ * @returns {number}
+ */
 function _fuzzySubseq(text, ql) {
 	var m = ql.length, n = text.length;
 	if (m < 2 || m > n)
@@ -83,6 +118,12 @@ function _fuzzySubseq(text, ql) {
 	return gaps * 0.05 - boundaryHits * 0.1;
 }
 
+/**
+ * @param {ReadonlyArray<string>} words
+ * @param {string} t
+ * @param {boolean} allowTwoCharSubstr
+ * @returns {number}
+ */
 function _tokenWordScore(words, t, allowTwoCharSubstr) {
 	var best = -1;
 	var maxDist = t.length >= 7 ? 2 : t.length >= 4 ? 1 : 0;
@@ -118,6 +159,11 @@ function _tokenWordScore(words, t, allowTwoCharSubstr) {
 
 // How well ql (lowercase) matches text: 0 prefix, 1 word-start, 2 substring, 3+ fuzzy subsequence
 // or Damerau-Levenshtein prefix distance (typos & inflections); -1 when it does not match.
+/**
+ * @param {string | null | undefined} text
+ * @param {string | null | undefined} ql
+ * @returns {number}
+ */
 function fieldScore(text, ql) {
 	var h = _fold(text);
 	var q = _fold(ql);
@@ -138,6 +184,11 @@ function fieldScore(text, ql) {
 	return fz !== -1 ? 3 + Math.max(0, fz) : -1;
 }
 
+/**
+ * @param {ReadonlyArray<WeightedField>} fields
+ * @param {string} ql
+ * @returns {number}
+ */
 function _matchSingle(fields, ql) {
 	for (var i = 0; i < fields.length; i++) {
 		if (ql.length === 1 && fields[i][1] > 0)
@@ -152,6 +203,11 @@ function _matchSingle(fields, ql) {
 // How well q matches fields [[text, weight], ...]: the first match's weight plus
 // its fieldScore; lower is better, -1 none, 0 when nothing is typed. Multi-word queries
 // fall back to matching every word across any field ("record mic", "move ws").
+/**
+ * @param {ReadonlyArray<WeightedField>} fields
+ * @param {string | null | undefined} q
+ * @returns {number}
+ */
 function matchScore(fields, q) {
 	var ql = (q || "").toLowerCase().trim();
 	if (ql === "")
@@ -173,6 +229,11 @@ function matchScore(fields, q) {
 // Emoji keyword search: exact word (0), prefix (1), substring >=3 chars (2), Damerau-Levenshtein
 // prefix distance (3+ with common-prefix tie-break: "smile"->"smiling", "smiel"->"smile", "write"->"writing").
 // Folds accents/diacritics and searches every token across the full description.
+/**
+ * @param {string | null | undefined} keywords
+ * @param {string | null | undefined} q
+ * @returns {number}
+ */
 function emojiScore(keywords, q) {
 	var ql = _fold(q).trim();
 	if (ql === "")
@@ -196,7 +257,15 @@ function emojiScore(keywords, q) {
 
 // The items that score (scoreOf(item) !== -1), best first; equals by `tie`,
 // or else in their own order (V4's sort is not stable).
+/**
+ * @template T
+ * @param {ReadonlyArray<T>} items
+ * @param {(item: T) => number} scoreOf
+ * @param {(a: T, b: T) => number} [tie]
+ * @returns {T[]}
+ */
 function rank(items, scoreOf, tie) {
+	/** @type {Array<{ score: number, order: number, item: T }>} */
 	var scored = [];
 	for (var i = 0; i < items.length; i++) {
 		var s = scoreOf(items[i]);
@@ -209,6 +278,11 @@ function rank(items, scoreOf, tie) {
 
 // A desktop entry: its name, then what kind of app it is, its keywords, its
 // id and its comment.
+/**
+ * @param {{ name?: string, genericName?: string, keywords?: string[], id?: string, comment?: string }} entry
+ * @param {string | null | undefined} q
+ * @returns {number}
+ */
 function appScore(entry, q) {
 	return matchScore([
 		[entry.name, 0],
@@ -221,12 +295,23 @@ function appScore(entry, q) {
 
 // A special workspace or a command, on appScore's scale: its name/CLI id, then its
 // description and its keywords.
+/**
+ * @param {{ label?: string, cmd?: string, subtitle?: string, keywords?: string }} item
+ * @param {string | null | undefined} q
+ * @returns {number}
+ */
 function itemScore(item, q) {
 	return matchScore([[item.label, 0], [item.cmd || "", 0], [item.subtitle, 3], [item.keywords, 6]], q);
 }
 
 // A setting: every word typed matches somewhere ("blur passes"), the best fields first;
 // `desc` also looks in what it does.
+/**
+ * @param {{ label?: string, name?: string, group?: string, desc?: string, keywords?: string }} e
+ * @param {string} q
+ * @param {boolean} desc
+ * @returns {number}
+ */
 function settingScore(e, q, desc) {
 	var total = 0;
 	for (const word of q.trim().split(/\s+/)) {
@@ -239,6 +324,7 @@ function settingScore(e, q, desc) {
 }
 
 // What a formula may call, by the name it is typed with.
+/** @type {Record<string, string>} */
 var functions = {
 	sqrt: "Math.sqrt", cbrt: "Math.cbrt", abs: "Math.abs", round: "Math.round", floor: "Math.floor", ceil: "Math.ceil",
 	sin: "Math.sin", cos: "Math.cos", tan: "Math.tan", asin: "Math.asin", acos: "Math.acos", atan: "Math.atan",
@@ -247,6 +333,10 @@ var functions = {
 
 // "2+2", "15% * 80", "1,5 x 4", "sqrt(2)", "2 pi", "1e5", "= 42", "= pi": arithmetic
 // and the functions above, at once, or null.
+/**
+ * @param {string | null | undefined} raw
+ * @returns {string | null}
+ */
 function calculate(raw) {
 	var s = (raw || "").trim();
 	var explicit = s.startsWith("=");
@@ -261,21 +351,22 @@ function calculate(raw) {
 		return null;
 	s = s.replace(/÷/g, "/").replace(/(\d)\s*[xX]\s*(?=[\d(])/g, "$1*");
 	// Protect scientific-notation literals (1e5, 1.5e-3) before identifier lookup and implicit multiply.
+	/** @type {string[]} */
 	var sci = [];
-	s = s.replace(/(^|[^a-z0-9_.])((?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?\d+)(?![a-z0-9_.])/g, (_, pre, num) => {
+	s = s.replace(/(^|[^a-z0-9_.])((?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?\d+)(?![a-z0-9_.])/g, /** @type {(...args: string[]) => string} */ ((_, pre, num) => {
 		sci.push(num);
 		return pre + "@" + (sci.length - 1) + ";";
-	});
+	}));
 	// Words only of the list: "sqrt", "log2", not a name of an app.
 	var words = s.match(/[a-z][a-z0-9]*/gi) ?? [];
 	if (words.some(w => !(w.toLowerCase() in functions)))
 		return null;
 	// "2pi", "2 sqrt(2)", "(1+1)(2)": side by side is times (keep identifiers like log2 intact).
-	s = s.replace(/([a-z][a-z0-9]*)|(\d|\)|@\d+;)\s*(?=[a-z(@])/gi, (m, id, lhs) => id ? id : lhs + "*");
+	s = s.replace(/([a-z][a-z0-9]*)|(\d|\)|@\d+;)\s*(?=[a-z(@])/gi, /** @type {(...args: string[]) => string} */ ((m, id, lhs) => id ? id : lhs + "*"));
 	if (!explicit && sci.length === 0 && !/[+\-*/^%(]/.test(s))
 		return null;
 	s = s.replace(/[a-z][a-z0-9]*/gi, w => functions[w.toLowerCase()]);
-	s = s.replace(/@(\d+);/g, (_, i) => sci[Number(i)]);
+	s = s.replace(/@(\d+);/g, /** @type {(...args: string[]) => string} */ ((_, i) => sci[Number(i)]));
 	s = s.replace(/\^/g, "**");
 	s = s.replace(/(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)%/g, "($1/100)");
 
@@ -292,6 +383,7 @@ function calculate(raw) {
 	return null;
 }
 
+/** @type {Record<string, number>} */
 var DURATION_UNITS = {
 	h: 3600, hr: 3600, hrs: 3600, hour: 3600, hours: 3600,
 	m: 60, min: 60, mins: 60, minute: 60, minutes: 60,
@@ -301,6 +393,10 @@ var DURATION_TOKEN_RE = /(\d+)\s*([a-z]*)/g;
 
 // "25", "15 min", "1h 30", "2m30", "90 sec": seconds, or 0.
 // Trailing bare number after minutes is seconds; otherwise minutes.
+/**
+ * @param {string | null | undefined} text
+ * @returns {number}
+ */
 function parseDurationSeconds(text) {
 	var spec = (text || "").trim().toLowerCase();
 	if (spec === "")
@@ -333,34 +429,58 @@ function parseDurationSeconds(text) {
 }
 
 // "timer 25", "/timer 1h 30", "timer 2m30", "timer 90s": seconds, or 0.
+/**
+ * @param {string | null | undefined} raw
+ * @returns {number}
+ */
 function timerSeconds(raw) {
 	var m = /^\/?timer\s+(.+)$/i.exec((raw || "").trim());
 	return m ? parseDurationSeconds(m[1]) : 0;
 }
 
 // "focus 15 min", "/focus 1h 30", "focus 25", "focus 90s": seconds, or 0.
+/**
+ * @param {string | null | undefined} raw
+ * @returns {number}
+ */
 function focusSeconds(raw) {
 	var m = /^\/?focus\s+(.+)$/i.exec((raw || "").trim());
 	return m ? parseDurationSeconds(m[1]) : 0;
 }
 
+/**
+ * @param {number} secs
+ * @returns {string}
+ */
 function spokenDuration(secs) {
 	var h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60, s = secs % 60;
 	return [h ? h + " h" : "", m ? m + " min" : "", s ? s + " s" : ""].filter(x => x).join(" ");
 }
 
+/** @type {Record<string, number>} */
 var NOW_SUBCOMMANDS = {
 	status: 1, set: 1, done: 1, clear: 1, add: 1, next: 1, drop: 1, pull: 1
 };
+/** @type {Record<string, number>} */
 var SLASH_TERMINAL_COMMANDS = { update: 1, cleanup: 1, clean: 1, health: 1, state: 1, help: 1 };
+/** @type {Record<string, number>} */
 var SLASH_AFTER_CLOSE_COMMANDS = { screenshot: 1, ocr: 1, capture: 1 };
+/** @type {Record<string, number>} */
 var DESTRUCTIVE_POWER = { suspend: 1, logout: 1, reboot: 1, poweroff: 1 };
 var SLASH_TOKEN_RE = /"((?:\\.|[^"\\])*)"|'([^']*)'|((?:\\.|[^\s"'\\])+)/g;
 
+/**
+ * @param {unknown} word
+ * @returns {boolean}
+ */
 function isNowSubcommand(word) {
 	return !!(word && NOW_SUBCOMMANDS[String(word).toLowerCase()]);
 }
 
+/**
+ * @param {string} text
+ * @returns {string[]}
+ */
 function tokenizeSlash(text) {
 	var tokens = [], m;
 	SLASH_TOKEN_RE.lastIndex = 0;
@@ -370,6 +490,11 @@ function tokenizeSlash(text) {
 }
 
 // Parses a launcher "/<cmd> [args...]" query against the CLI command map from `hal _complete commands`.
+/**
+ * @param {string | null | undefined} raw
+ * @param {Record<string, unknown> | null | undefined} cliCommands
+ * @returns {SlashCommand | null}
+ */
 function parseSlashCommand(raw, cliCommands) {
 	var trimmed = (raw || "").trim();
 	if (!trimmed.startsWith("/"))
@@ -405,6 +530,12 @@ function parseSlashCommand(raw, cliCommands) {
 
 // Builds `fd` argv for home file search: respects .gitignore, stays off hidden paths
 // unless a token starts with ".", and chains multi-word queries with --and=.
+/**
+ * @param {ReadonlyArray<string> | null | undefined} words
+ * @param {string} home
+ * @param {ReadonlyArray<string> | null | undefined} [skipped]
+ * @returns {string[]}
+ */
 function fdArgs(words, home, skipped) {
 	if (!words || words.length === 0)
 		return [];
@@ -412,7 +543,7 @@ function fdArgs(words, home, skipped) {
 	if (words.some(w => w.startsWith(".")))
 		cmd.push("--hidden");
 	for (var i = 0; i < (skipped || []).length; i++)
-		cmd.push("--exclude", skipped[i]);
+		cmd.push("--exclude", (/** @type {ReadonlyArray<string>} */ (skipped))[i]);
 	for (var j = 1; j < words.length; j++)
 		cmd.push("--and=" + words[j]);
 	cmd.push("--", words[0]);

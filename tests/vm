@@ -49,12 +49,11 @@ done
 virsh() { command virsh --connect "$CONNECT" "$@"; }
 
 need_packages() {
-    local missing
-    missing="$(pacman -T virt-manager libvirt qemu-desktop passt)" || true
-    [[ -n "$missing" ]] || return 0
-    _log_info "Installing ${missing//$'\n'/ }..."
-    # shellcheck disable=SC2086
-    sudo pacman -S --needed --noconfirm $missing
+    local -a missing=()
+    mapfile -t missing < <(pacman -T virt-manager libvirt qemu-desktop passt || true)
+    ((${#missing[@]})) || return 0
+    _log_info "Installing ${missing[*]}..."
+    sudo pacman -S --needed --noconfirm "${missing[@]}"
 }
 
 # virt-manager opens qemu:///system on its own, which needs libvirtd.
@@ -99,7 +98,7 @@ render_node() {
 write_cloud_init() {
     local dir="$1" first_login
     if ((install)); then
-        first_login='"$HOME/Projects/hal/install.sh" --defaults && sudo reboot'
+        first_login="\"\$HOME/Projects/hal/install.sh\" --defaults && sudo reboot"
     else
         first_login="echo 'Install hal: ~/Projects/hal/install.sh'"
     fi

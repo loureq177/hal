@@ -3,7 +3,7 @@ target-version = "py312"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["F", "B", "E4", "E7", "E9", "W", "UP", "SIM", "I", "N", "C901"]
+select = ["F", "B", "E4", "E7", "E9", "W", "UP", "SIM", "I", "N", "C901", "PLW1510", "DTZ005"]
 # Explicit if/else often reads clearer than long inline ternaries.
 ignore = ["SIM108"]
 
@@ -14,3 +14,6 @@ max-complexity = 10
 # D-Bus and GTK/GObject bindings mandate PascalCase method/module names.
 "home/.local/libexec/hal/bt-agent" = ["N802"]
 "tests/tools/py/*.py" = ["N802", "N806"]
+
+[tool.ty.environment]
+extra-paths = ["home/.local/lib", "tests/tools/py", "tests/tools/stubs/py"]

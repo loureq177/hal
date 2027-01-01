@@ -41,23 +41,88 @@ check_each() {
     { shebang_files 'sh'; echo 'etc/profile.d/zz-hyprland-tty1.sh'; } | sort -u | check_each sh -n
 }
 
-@test "shellcheck finds no warnings" {
+@test "shellcheck finds no style issues" {
     need shellcheck
     cd "$REPO"
     local files
     mapfile -t files < <({ shebang_files 'bash|sh'; repo_files '*.sh'; } | sort -u)
-    run shellcheck -S warning -x -e SC1090,SC1091 "${files[@]}"
+    run shellcheck -S style -x -e SC1090,SC1091 "${files[@]}"
     assert_status 0
 }
 
-@test "python files compile and pass strict ruff" {
+@test "executable bash scripts use set -euo pipefail and safe trap variables" {
+    cd "$REPO"
     local files
-    mapfile -t files < <({ shebang_files 'python3?'; repo_files '*.py'; } | sort -u)
+    mapfile -t files < <(shebang_files 'bash' | sort -u)
+    run python3 - "${files[@]}" <<'EOF'
+import re, sys
+from pathlib import Path
+
+problems = []
+TRAP_RE = re.compile(r"""^\s*trap\s+'([^']*)'\s+(.*)$""")
+VAR_RE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)(?::[-?+=][^}]*)?\}|([A-Za-z_][A-Za-z0-9_]*))")
+FUNC_RE = re.compile(r"^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\)\s*\{")
+LOCAL_RE = re.compile(r"^\s*local\b(?:\s+-[A-Za-z]+)*\s+(.+)$")
+
+for rel in sys.argv[1:]:
+    txt = Path(rel).read_text(encoding="utf-8")
+    if not re.search(r"^set -euo pipefail\b", txt, re.M):
+        problems.append(f"{rel}: missing 'set -euo pipefail'")
+    in_func, depth = False, 0
+    func_locals: set[str] = set()
+    assigned_globals: set[str] = set()
+    for lineno, line in enumerate(txt.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        if not in_func and FUNC_RE.match(line):
+            in_func, depth, func_locals = True, line.count("{") - line.count("}"), set()
+            continue
+        if in_func:
+            depth += line.count("{") - line.count("}")
+            if m := LOCAL_RE.match(line):
+                for tok in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)(?:=|$|\s)", m.group(1)):
+                    func_locals.add(tok)
+        elif m := re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)=", line):
+            assigned_globals.add(m.group(1))
+        if tm := TRAP_RE.match(line):
+            body, sigs = tm.groups()
+            if not re.search(r"\b(EXIT|HUP|INT|TERM)\b", sigs):
+                continue
+            guarded = {m.group(1) for m in re.finditer(r"\$\{([A-Za-z_][A-Za-z0-9_]*):-", body)}
+            for m in VAR_RE.finditer(body):
+                var = m.group(1) or m.group(2)
+                if in_func and var in func_locals:
+                    problems.append(f"{rel}:{lineno}: trap references local variable '${var}' (unbound under set -u at EXIT)")
+                elif var not in guarded and var not in assigned_globals:
+                    problems.append(f"{rel}:{lineno}: trap references unguarded variable '${var}' (use '${{{var}:-}}' or assign globally first)")
+        if in_func and depth <= 0:
+            in_func, depth, func_locals = False, 0, set()
+
+if problems:
+    sys.exit("\n".join(problems))
+EOF
+    assert_status 0
+}
+
+@test "python files compile and pass strict ruff and ty" {
+    local files
+    mapfile -t files < <({ shebang_files 'python3?'; repo_files '*.py'; } | grep -v '^tests/tools/stubs/' | sort -u)
     cd "$REPO"
     run python3 -c 'import sys; [compile(open(f, encoding="utf-8").read(), f, "exec") for f in sys.argv[1:]]' "${files[@]}"
     assert_status 0
     command -v ruff >/dev/null || skip_or_fail "lint part needs ruff"
     run ruff check --no-cache --quiet --config "$REPO/pyproject.toml" "${files[@]}"
+    assert_status 0
+    local -a ty_cmd=()
+    if command -v ty >/dev/null; then
+        ty_cmd=(ty)
+    elif command -v uvx >/dev/null; then
+        ty_cmd=(uvx --offline ty)
+    else
+        skip_or_fail "typecheck part needs ty or uvx"
+    fi
+    run "${ty_cmd[@]}" check --output-format concise --error-on-warning "${files[@]}"
     assert_status 0
 }
 
@@ -94,7 +159,7 @@ check_each() {
     assert_status 0
 }
 
-@test "javascript files parse" {
+@test "javascript files parse and pass tsc --checkJs" {
     need node
     # QML's ".pragma library" line is not JavaScript; blank it out for the syntax check.
     local f bad=0
@@ -103,6 +168,16 @@ check_each() {
         node --check "$BATS_TEST_TMPDIR/check.js" || { echo "FAILED: $f" >&2; bad=1; }
     done < <(repo_files '*.js')
     [[ "$bad" -eq 0 ]]
+
+    command -v tsc >/dev/null || skip_or_fail "typecheck part needs tsc"
+    local qs_dir="$BATS_TEST_TMPDIR/qs-tsc"
+    mkdir -p "$qs_dir"
+    cp "$REPO/home/.config/quickshell/jsconfig.json" "$qs_dir/jsconfig.json"
+    for f in "$REPO/home/.config/quickshell/"*.js; do
+        sed 's/^\.pragma .*$/\/\/ &/' "$f" >"$qs_dir/$(basename "$f")"
+    done
+    run tsc -p "$qs_dir/jsconfig.json"
+    assert_status 0
 }
 
 @test "qml files pass qmllint typecheck and hygiene checks" {

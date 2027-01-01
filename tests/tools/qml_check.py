@@ -14,29 +14,12 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-# Known upstream Quickshell / Qt6 .qmltypes gaps where qmllint lacks metadata.
-UPSTREAM_IGNORE = (
-    'Member "values" not found on type "UntypedObjectModel"',
-    'on type "QuickshellScreenInfo"',
-    'on type "PopupAnchor"',
-    'with type PopupAnchor',
-    'Could not find property "item".',
-    'Could not find property "edges".',
-    'Could not find property "gravity".',
-    'Could not find property "top".',
-    'Component is missing required property modelData from GlobalShortcut',
-    'not found on type "QQuickItem"',
-    'with type QQuickItem',
-    'Member "devicePixelRatio" not found on type "QObject"',
-    'Type "BluetoothAdapter" of property "defaultAdapter" not found',
-    'Property "adapter" has incomplete type "FileViewAdapter"',
-    'Type rect is used but it is not resolved',
-    'non-nullable type QuickshellScreenInfo',
-    'Member "positionViewAtIndex" not found on type "QQuickFlickable"',
-)
+# Zero upstream masks: patched Quickshell .qmltypes stubs resolve all type metadata accurately.
+UPSTREAM_IGNORE: tuple[str, ...] = ()
 
 ENFORCED_TAGS = {
     "syntax",
+    "syntax.duplicate-ids",
     "Quick.layout-positioning",
     "id-shadows-member",
     "unused-imports",
@@ -47,8 +30,12 @@ ENFORCED_TAGS = {
     "incompatible-type",
     "unresolved-type",
     "missing-property",
+    "missing-type",
+    "uncreatable-type",
+    "import",
     "redundant-optional-chaining",
     "required",
+    "unqualified",
 }
 
 QMLLINT_LINE_RE = re.compile(r"^(?:Error|Warning|Info):\s+([^:]+):(\d+):(\d+):\s+(.*?)\s+\[([^\]]+)\]$")
@@ -80,6 +67,16 @@ _HYGIENE_RULES = tuple(
             r"\bAudio\.(?:sink|source)\.(?:audio|ready)\b",
             "unguarded Audio.sink/source member access (use ?. because default PipeWire node is nullable)",
             True, None, r"Audio\.(?:sink|source)\?\.",
+        ),
+        (
+            r"\bProcess\s*\{",
+            "raw Process {} outside CommandRunner.qml (use CommandRunner for queued/streaming subprocesses)",
+            True, "CommandRunner.qml", None,
+        ),
+        (
+            r"\bcatch\s*\([^)]*\)\s*\{\s*\}",
+            "empty catch block silently swallows errors (log with console.warn or handle explicitly)",
+            False, None, None,
         ),
     )
 )
@@ -160,17 +157,126 @@ def _write_qmldirs(dst: Path) -> None:
             (d / "qmldir").write_text("\n".join(entries) + "\n", encoding="utf-8")
 
 
+_OPAQUE_SHADOWS = (
+    "UntypedObjectModel",
+    "QuickshellScreenInfo",
+    "PopupAnchor",
+    "Margins",
+    "Anchors",
+    "PendingRegion",
+    "Edges::Flags",
+    "qs::wayland::toplevel::Toplevel",
+)
+
+
+def _extract_qmltypes_components(text: str, names: set[str] | None = None) -> list[str]:
+    blocks: list[str] = []
+    for m in re.finditer(r"    Component \{", text):
+        depth, i = 0, m.start()
+        while i < len(text):
+            ch = text[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    blk = text[m.start() : i + 1]
+                    if names is None or any(f'name: "{n}"' in blk for n in names):
+                        blocks.append(blk)
+                    break
+            i += 1
+    return blocks
+
+
+def _strip_opaque_shadows(txt: str) -> str:
+    for shadow in _OPAQUE_SHADOWS:
+        txt = re.sub(
+            rf'^\s*Component\s*\{{\s*isTypeOpaque:\s*true;\s*name:\s*"{re.escape(shadow)}";\s*accessSemantics:\s*"value"\s*\}}\s*\n',
+            "",
+            txt,
+            flags=re.M,
+        )
+    return txt
+
+
+def _patch_qmltypes(rel_posix: str, txt: str, core_shared: str) -> str:
+    txt = _strip_opaque_shadows(txt)
+    txt = txt.replace('type: "FileViewAdapter"', 'type: "qs::io::FileViewAdapter"')
+    txt = txt.replace('type: "BluetoothAdapter"', 'type: "qs::bluetooth::BluetoothAdapter"')
+    txt = txt.replace('type: "Edges::Flags"', 'type: "Edges::Enum"')
+    if rel_posix != "_Window/quickshell-window.qmltypes":
+        return txt
+    txt = re.sub(
+        r'(name:\s*"PanelWindowInterface".*?exports:\s*\["Quickshell\._Window/PanelWindow 0\.0"\]\n)\s*isCreatable:\s*false\n',
+        r"\1",
+        txt,
+        flags=re.S,
+    )
+    txt = re.sub(
+        r'(name:\s*"QsWindowAttached".*?name:\s*"window"\s*\n\s*type:\s*)"QObject"',
+        r'\1"QQuickWindow"',
+        txt,
+        flags=re.S,
+    )
+    return txt.rstrip()[:-1] + "\n" + core_shared + "\n}\n"
+
+
+def _build_quickshell_stubs(sys_qs: Path, stubs_root: Path) -> None:
+    """Patch known upstream qmltyperegistrar gaps in installed Quickshell .qmltypes."""
+    stubs = stubs_root / "Quickshell"
+    core_txt = (sys_qs / "quickshell-core.qmltypes").read_text(encoding="utf-8")
+    core_shared = "\n".join(_extract_qmltypes_components(core_txt, {"PopupAnchor", "Margins", "Anchors", "Box", "Edges"}))
+    core_shared = core_shared.replace('type: "Edges::Flags"', 'type: "Edges::Enum"')
+    core_shared = core_shared.replace('exports: ["Quickshell/', 'exports: ["Quickshell._Window/')
+
+    hypr_blocks: list[str] = []
+    for sub in ("_Ipc", "_FocusGrab", "_GlobalShortcuts", "_SurfaceExtensions"):
+        for qt in sorted((sys_qs / "Hyprland" / sub).glob("*.qmltypes")):
+            t = _strip_opaque_shadows(qt.read_text(encoding="utf-8")).replace('prototype: "PostReloadHook"', 'prototype: "QObject"')
+            t = re.sub(rf"Quickshell\.Hyprland\.{sub}/", "Quickshell.Hyprland/", t)
+            hypr_blocks.extend(b for b in _extract_qmltypes_components(t) if "isTypeOpaque: true" not in b)
+    tl_qt = sys_qs / "Wayland/_ToplevelManagement/quickshell-wayland-toplevel-management.qmltypes"
+    if tl_qt.is_file():
+        hypr_blocks.extend(_extract_qmltypes_components(tl_qt.read_text(encoding="utf-8"), {"qs::wayland::toplevel::Toplevel"}))
+    hypr_merged = "import QtQuick.tooling 1.2\n\nModule {\n" + "\n".join(hypr_blocks) + "\n}\n"
+    hypr_qmldir = "module Quickshell.Hyprland\ntypeinfo quickshell-hyprland.qmltypes\ndepends Quickshell\ndepends Quickshell.Wayland\ndepends QtQuick\n"
+
+    for p in sys_qs.rglob("*"):
+        if not p.is_file() or not (p.name == "qmldir" or p.suffix in (".qmltypes", ".qml")):
+            continue
+        rel = p.relative_to(sys_qs)
+        out = stubs / rel
+        out.parent.mkdir(parents=True, exist_ok=True)
+        txt = p.read_text(encoding="utf-8")
+        rel_posix = rel.as_posix()
+        if rel_posix == "Hyprland/quickshell-hyprland.qmltypes":
+            txt = hypr_merged
+        elif rel_posix == "Hyprland/qmldir":
+            txt = hypr_qmldir
+        elif p.suffix == ".qmltypes":
+            txt = _patch_qmltypes(rel_posix, txt, core_shared)
+        elif p.name == "qmldir":
+            txt = re.sub(r"^(?:optional\s+)?(?:plugin|linktarget|classname)\b.*\n", "", txt, flags=re.M)
+        out.write_text(txt, encoding="utf-8")
+
+
 def _run_qmllint(qs: Path, qmllint: str) -> list[str]:
     problems: list[str] = []
     with tempfile.TemporaryDirectory(prefix="qmllint-") as tmp:
-        dst = Path(tmp) / "quickshell"
+        tmp_p = Path(tmp)
+        dst = tmp_p / "quickshell"
         shutil.copytree(qs, dst)
         _write_qmldirs(dst)
-        cmd = [qmllint, "-I", str(dst)]
+        cmd = [qmllint, "--bare", "-I", str(dst)]
+        sys_qs = Path("/usr/lib/qt6/qml/Quickshell")
+        if sys_qs.is_dir():
+            stubs_root = tmp_p / "stubs"
+            _build_quickshell_stubs(sys_qs, stubs_root)
+            cmd.extend(["-I", str(stubs_root)])
         if Path("/usr/lib/qt6/qml").is_dir():
             cmd.extend(["-I", "/usr/lib/qt6/qml"])
         cmd.extend(sorted(str(p) for p in dst.rglob("*.qml")))
-        res = subprocess.run(cmd, capture_output=True, text=True)
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
         prefix = str(dst) + "/"
         for raw in (res.stdout + "\n" + res.stderr).splitlines():
             m = QMLLINT_LINE_RE.match(raw)
@@ -337,7 +443,7 @@ def _check_bind_descriptions(repo: Path, qs: Path, qml: dict[Path, str]) -> list
         (tmp_p / "run").mkdir(parents=True, exist_ok=True)
         (tmp_p / ".config/hypr").mkdir(parents=True, exist_ok=True)
         env = {**os.environ, "HOME": tmp, "XDG_CONFIG_HOME": str(tmp_p / ".config"), "XDG_RUNTIME_DIR": str(tmp_p / "run")}
-        res = subprocess.run(["lua", str(repo / "tests/tools/hypr_check.lua"), str(repo), "--dump-binds"], capture_output=True, text=True, env=env)
+        res = subprocess.run(["lua", str(repo / "tests/tools/hypr_check.lua"), str(repo), "--dump-binds"], capture_output=True, text=True, env=env, check=False)
         if res.returncode != 0:
             return [f"hypr_check.lua --dump-binds failed: {res.stderr.strip()}"]
         known = {line.strip() for line in res.stdout.splitlines() if line.strip()}

@@ -122,6 +122,7 @@ Rectangle {
 		StyledText {
 			Layout.preferredWidth: Math.round(56 * Theme.fontSizeSmall / 14)
 			horizontalAlignment: Text.AlignRight
+			elide: Text.ElideRight
 			text: row.label
 			tabular: true
 			font.pixelSize: Theme.fontSizeSmall

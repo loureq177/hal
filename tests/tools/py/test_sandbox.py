@@ -241,7 +241,9 @@ class TestAgentSandbox(unittest.TestCase):
             ):
                 updated = self.sb._prewarm_peek(st, rt)
             self.assertEqual(updated.peek_pid, 9876)
-            self.assertEqual(self.sb.read_state(rt).peek_pid, 9876)
+            reloaded = self.sb.read_state(rt)
+            assert reloaded is not None
+            self.assertEqual(reloaded.peek_pid, 9876)
             self.assertTrue(any("sandbox-peek.py" in arg for arg in spawn_mock.call_args.args[0]))
 
     def test_prune_old_recordings_removes_files_older_than_30_days(self):

@@ -23,6 +23,18 @@ _ANSI_CODES: dict[str, str] = {
 
 
 class Style:
+    bold: str
+    dim: str
+    green: str
+    yellow: str
+    red: str
+    cyan: str
+    header: str
+    literal: str
+    error: str
+    ok: str
+    reset: str
+
     def __init__(self, mode: str = "auto", *, stream: Any = None) -> None:
         target = stream if stream is not None else sys.stdout
         if mode == "always":

@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 import zlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
 
@@ -276,7 +276,7 @@ def _is_state_live(state: SandboxState) -> bool:
 
 
 @contextlib.contextmanager
-def _sandbox_lock(host_runtime: Path | None = None) -> Iterator[None]:
+def _sandbox_lock(host_runtime: Path | None = None) -> Generator[None, None, None]:
     base = host_runtime if host_runtime is not None else ipc.runtime_dir()
     base.mkdir(parents=True, exist_ok=True)
     with (base / LOCK_NAME).open("a+", encoding="utf-8") as lock_file:

@@ -24,8 +24,8 @@ for _p in (str(LIB_DIR), str(HAL_LIB_DIR)):
 
 def load_module(name: str, path: Path):
     loader = importlib.machinery.SourceFileLoader(name, str(path))
-    spec = importlib.util.spec_from_loader(name, loader)
-    assert spec is not None
+    spec = importlib.machinery.ModuleSpec(name, loader, origin=str(path))
+    spec.has_location = True
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod

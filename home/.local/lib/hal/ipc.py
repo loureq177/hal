@@ -77,7 +77,7 @@ def run(
     env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     try:
-        proc = subprocess.run(argv, input=input_bytes, capture_output=True, timeout=timeout, env=env)
+        proc = subprocess.run(argv, input=input_bytes, capture_output=True, timeout=timeout, env=env, check=False)
     except FileNotFoundError as exc:
         raise HalError(f"program not found: {argv[0]}") from exc
     except subprocess.TimeoutExpired as exc:

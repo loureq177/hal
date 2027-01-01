@@ -151,7 +151,7 @@ def recommend_model(
         try:
             tc = _import_transcribe(allow_dgpu=on_ac_power())
             has_vulkan_gpu = any(d.kind == "vulkan" and d.device_type in ("gpu", "igpu") for d in tc.backends())
-        except Exception:
+        except (ImportError, OSError, RuntimeError):
             has_vulkan_gpu = False
     phys_cores = cores() if cpu_cores is None else cpu_cores
     return "2b" if (has_vulkan_gpu or phys_cores >= 4) else "nano"
@@ -196,7 +196,7 @@ class _Engine:
                 self._session = self._model.session(n_threads=cores())
                 self.device_type = chosen.device_type
                 return
-            except Exception:
+            except (OSError, RuntimeError, ValueError):
                 self.close()
         self._load_cpu()
 
@@ -209,12 +209,16 @@ class _Engine:
     def run_pcm(self, pcm) -> str:
         if len(pcm) == 0:
             return ""
+        if self._session is None:
+            raise RuntimeError("dictation session not loaded")
         try:
             result = self._session.run(pcm, transcript_style="clean")
-        except Exception:
+        except (OSError, RuntimeError, ValueError):
             if self.device_type == "cpu":
                 raise
             self._load_cpu()
+            if self._session is None:
+                raise RuntimeError("dictation CPU session failed to load") from None
             result = self._session.run(pcm, transcript_style="clean")
         return result.text.strip()
 
@@ -223,11 +227,11 @@ class _Engine:
 
     def close(self) -> None:
         if self._session is not None:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(OSError, RuntimeError):
                 self._session.close()
             self._session = None
         if self._model is not None:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(OSError, RuntimeError):
                 self._model.close()
             self._model = None
 
@@ -273,7 +277,7 @@ def _handle_conn(conn: socket.socket, engine: _Engine) -> None:
             return
         try:
             reply = f"ok\n{engine.transcribe_file(path)}"
-        except Exception as e:  # a bad file must not take the model down
+        except (OSError, RuntimeError, ValueError, wave.Error) as e:  # a bad file must not take the model down
             reply = f"error\n{e}"
         with contextlib.suppress(OSError):
             conn.sendall(reply.encode())
@@ -504,7 +508,7 @@ class _VoiceBandVad:
 def _make_vad() -> _SileroVad | _VoiceBandVad:
     model_path = os.path.join(VAD, "silero_vad.onnx")
     if os.path.isfile(model_path):
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(ImportError, OSError, RuntimeError, ValueError):
             return _SileroVad(model_path)
     return _VoiceBandVad()
 

@@ -7,7 +7,7 @@ import fcntl
 import json
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +23,7 @@ def state_path() -> Path:
 
 
 @contextlib.contextmanager
-def _lock() -> Iterator[None]:
+def _lock() -> Generator[None, None, None]:
     rt = ipc.runtime_dir()
     rt.mkdir(parents=True, exist_ok=True)
     with open(rt / "hal_agents.lock", "a+", encoding="utf-8") as fh:

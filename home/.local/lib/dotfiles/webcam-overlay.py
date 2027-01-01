@@ -5,6 +5,7 @@ and V4L2 camera discovery (`--list`, `--resolve [DEVICE]`)."""
 from __future__ import annotations
 
 import fcntl
+import importlib
 import json
 import os
 import signal
@@ -118,12 +119,13 @@ def _cli_query(args: list[str]) -> int:
 if __name__ == "__main__" and len(sys.argv) >= 2 and sys.argv[1] in ("--list", "--resolve"):
     raise SystemExit(_cli_query(sys.argv[1:]))
 
-import gi  # noqa: E402
+gi = importlib.import_module("gi")
 
-for _mod, _ver in (("Gdk", "4.0"), ("Gio", "2.0"), ("GLib", "2.0"), ("GLibUnix", "2.0"), ("Gst", "1.0"), ("Gtk", "4.0")):
+_gi_mods = (("Gdk", "4.0"), ("Gio", "2.0"), ("GLib", "2.0"), ("GLibUnix", "2.0"), ("Gst", "1.0"), ("Gtk", "4.0"))
+for _mod, _ver in _gi_mods:
     gi.require_version(_mod, _ver)
 
-from gi.repository import Gdk, Gio, GLib, GLibUnix, Gst, Gtk  # noqa: E402
+Gdk, Gio, GLib, GLibUnix, Gst, Gtk = (importlib.import_module(f"gi.repository.{m}") for m, _ in _gi_mods)
 
 MIN_SIDE = 120
 EDGE_GRAB = 14

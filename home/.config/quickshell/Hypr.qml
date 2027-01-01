@@ -188,7 +188,8 @@ Singleton {
 				root.dispatch("hl.dsp.window.kill()");
 				return;
 			}
-			var cls = w.wayland?.appId || w.lastIpcObject?.class || "";
+			var ipcObj = w.lastIpcObject;
+			var cls = (w.wayland ? w.wayland.appId : "") || (ipcObj ? ipcObj["class"] : "") || "";
 			var name = (cls !== "" ? DesktopEntries.heuristicLookup(cls)?.name : "") || w.title || cls;
 			root.killArmed = w.address;
 			killReset.restart();

@@ -242,5 +242,5 @@ def complete_topic(topic: str) -> list[str]:
         return []
     try:
         return completer()
-    except Exception:
+    except (HalError, OSError, ValueError, KeyError, TypeError):
         return []

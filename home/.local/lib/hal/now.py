@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
@@ -45,8 +45,9 @@ def _normalize(raw: Any) -> dict[str, Any]:
     data = raw if isinstance(raw, dict) else {}
     now_text = str(data.get("now") or "").strip()
     since = int(data.get("since") or 0) if now_text else 0
-    raw_next = data.get("next") if isinstance(data.get("next"), list) else []
-    next_items = [item for entry in raw_next if (item := str(entry or "").strip())][:MAX_QUEUE_ITEMS]
+    raw_next = data.get("next")
+    next_list = raw_next if isinstance(raw_next, list) else []
+    next_items = [item for entry in next_list if (item := str(entry or "").strip())][:MAX_QUEUE_ITEMS]
     done_date = str(data.get("doneDate") or "")
     done_today = max(0, int(data.get("doneToday") or 0)) if done_date == today else 0
     return {
@@ -87,7 +88,7 @@ def _write_state(path: Path, state: dict[str, Any]) -> None:
 
 
 @contextlib.contextmanager
-def _locked_state() -> Iterator[tuple[Path, dict[str, Any]]]:
+def _locked_state() -> Generator[tuple[Path, dict[str, Any]], None, None]:
     path = state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = path.with_suffix(".lock")

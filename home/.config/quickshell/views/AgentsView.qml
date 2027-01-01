@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import ".."
 import "../widgets"
 import "../widgets/Input.js" as ListNav

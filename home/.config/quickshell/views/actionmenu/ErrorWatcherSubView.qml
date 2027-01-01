@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import "../.."
 import "../../DebugLogModel.js" as DebugLog
 import "../../widgets"

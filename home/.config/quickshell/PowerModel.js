@@ -7,6 +7,44 @@
 var POLL_INTERVAL_MS = 1000;
 var CLEAR_POLLS_REQUIRED = 2;
 
+/**
+ * @typedef {{
+ *   id: string,
+ *   verb: string,
+ *   pendingLabel: string,
+ *   icon: string,
+ *   danger: boolean
+ * }} DeferActionMeta
+ *
+ * @typedef {{
+ *   what: string,
+ *   who: string,
+ *   why: string,
+ *   uid: number,
+ *   pid: number,
+ *   label: string
+ * }} SleepBlocker
+ *
+ * @typedef {{
+ *   pendingAction: string,
+ *   generation: number,
+ *   clearPolls: number,
+ *   blockers: SleepBlocker[]
+ * }} PowerState
+ *
+ * @typedef {{
+ *   mode: "suspend" | "direct",
+ *   lockFirst: boolean,
+ *   command: string[]
+ * } | {
+ *   mode: "hyprshutdown",
+ *   lockFirst: boolean,
+ *   postCmd: string,
+ *   label: string
+ * }} ExecutionPlan
+ */
+
+/** @type {Record<string, DeferActionMeta>} */
 var DEFER_ACTIONS = {
 	suspend: {
 		id: "suspend",
@@ -31,11 +69,19 @@ var DEFER_ACTIONS = {
 	}
 };
 
+/**
+ * @param {string | null | undefined} actionId
+ * @returns {DeferActionMeta | null}
+ */
 function actionMeta(actionId) {
 	var key = String(actionId || "");
 	return DEFER_ACTIONS[key] || null;
 }
 
+/**
+ * @param {string | null | undefined} actionId
+ * @returns {boolean}
+ */
 function isDeferrable(actionId) {
 	return actionMeta(actionId) !== null;
 }
@@ -45,6 +91,10 @@ function isDeferrable(actionId) {
 // `mode=block` inhibitors whose `what` scope includes `sleep`.
 // Returns `{ ok: false, blockers: [] }` on malformed payloads so transient
 // probe failures never count as blockers having cleared.
+/**
+ * @param {string | null | undefined} jsonText
+ * @returns {{ ok: boolean, blockers: SleepBlocker[] }}
+ */
 function parseSleepBlockers(jsonText) {
 	var parsed;
 	try {
@@ -56,6 +106,7 @@ function parseSleepBlockers(jsonText) {
 		return { ok: false, blockers: [] };
 
 	var rows = parsed.data[0];
+	/** @type {SleepBlocker[]} */
 	var blockers = [];
 	for (var i = 0; i < rows.length; i++) {
 		var r = rows[i];
@@ -80,9 +131,14 @@ function parseSleepBlockers(jsonText) {
 	return { ok: true, blockers: blockers };
 }
 
+/**
+ * @param {ReadonlyArray<{ who?: string }> | null | undefined} blockers
+ * @returns {string}
+ */
 function summarizeBlockers(blockers) {
 	if (!Array.isArray(blockers) || blockers.length === 0)
 		return "";
+	/** @type {string[]} */
 	var names = [];
 	for (var i = 0; i < blockers.length; i++) {
 		var who = String((blockers[i] && blockers[i].who) || "").trim();
@@ -98,6 +154,9 @@ function summarizeBlockers(blockers) {
 	return names[0] + ", " + names[1] + " & " + (names.length - 2) + " more";
 }
 
+/**
+ * @returns {PowerState}
+ */
 function createState() {
 	return {
 		pendingAction: "",
@@ -107,6 +166,12 @@ function createState() {
 	};
 }
 
+/**
+ * @param {PowerState | null | undefined} state
+ * @param {string} actionId
+ * @param {SleepBlocker[] | null | undefined} [blockers]
+ * @returns {{ ok: boolean, state: PowerState }}
+ */
 function queue(state, actionId, blockers) {
 	var cur = state || createState();
 	if (!isDeferrable(actionId))
@@ -122,6 +187,10 @@ function queue(state, actionId, blockers) {
 	};
 }
 
+/**
+ * @param {PowerState | null | undefined} state
+ * @returns {{ cancelled: string, state: PowerState }}
+ */
 function cancel(state) {
 	var cur = state || createState();
 	return {
@@ -138,6 +207,13 @@ function cancel(state) {
 // Applies a ListInhibitors poll result. Drops stale probes from older generations,
 // requires CLEAR_POLLS_REQUIRED consecutive empty probes before firing, and clears
 // pendingAction atomically when returning `fire` so an action can never fire twice.
+/**
+ * @param {PowerState | null | undefined} state
+ * @param {number} probeGen
+ * @param {boolean} ok
+ * @param {SleepBlocker[] | null | undefined} blockers
+ * @returns {{ stale: boolean, fire: string, state: PowerState }}
+ */
 function applyPoll(state, probeGen, ok, blockers) {
 	var cur = state || createState();
 	if (probeGen !== cur.generation)
@@ -200,6 +276,12 @@ function applyPoll(state, probeGen, ok, blockers) {
 // sleep inhibitors are bypassed (`force`). Always locks before forced suspend
 // so `-i` never skips hypridle's before_sleep_cmd, and executes systemctl
 // directly when locked instead of hiding interactive hyprshutdown behind lock.
+/**
+ * @param {string} actionId
+ * @param {boolean} locked
+ * @param {boolean} force
+ * @returns {ExecutionPlan | null}
+ */
 function executionPlan(actionId, locked, force) {
 	var isLocked = !!locked;
 	if (actionId === "suspend") {

@@ -8,10 +8,32 @@ var MAX_DISPLAY_ENTRIES = 25;
 
 var SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/**
+ * @typedef {{
+ *   key: string,
+ *   ts: string,
+ *   timeLabel: string,
+ *   source: string,
+ *   severity: "error" | "warn",
+ *   location: string,
+ *   message: string,
+ *   count: number
+ * }} DebugEntry
+ */
+
+/**
+ * @param {number} n
+ * @returns {string}
+ */
 function _pad2(n) {
 	return (n < 10 ? "0" : "") + n;
 }
 
+/**
+ * @param {string | null | undefined} ts
+ * @param {number} [nowMs]
+ * @returns {string}
+ */
 function formatTimestamp(ts, nowMs) {
 	var raw = String(ts || "").trim();
 	if (raw === "")
@@ -20,7 +42,7 @@ function formatTimestamp(ts, nowMs) {
 	if (!isFinite(ms))
 		return "";
 	var d = new Date(ms);
-	var now = new Date(isFinite(nowMs) ? nowMs : Date.now());
+	var now = new Date(isFinite(/** @type {number} */ (nowMs)) ? /** @type {number} */ (nowMs) : Date.now());
 	var hhmm = _pad2(d.getHours()) + ":" + _pad2(d.getMinutes());
 	var sameDay = d.getFullYear() === now.getFullYear()
 		&& d.getMonth() === now.getMonth()
@@ -30,6 +52,11 @@ function formatTimestamp(ts, nowMs) {
 	return SHORT_MONTHS[d.getMonth()] + " " + d.getDate() + " " + hhmm;
 }
 
+/**
+ * @param {unknown} rawMsg
+ * @param {unknown} [rawFallback]
+ * @returns {string}
+ */
 function _cleanMessage(rawMsg, rawFallback) {
 	var s = String(rawMsg || "").trim();
 	if (s === "")
@@ -37,6 +64,12 @@ function _cleanMessage(rawMsg, rawFallback) {
 	return s.replace(/\r?\n+/g, " · ").replace(/\s{2,}/g, " ").trim();
 }
 
+/**
+ * @param {string | null | undefined} text
+ * @param {number} [maxEntries]
+ * @param {number} [nowMs]
+ * @returns {DebugEntry[]}
+ */
 function parseTail(text, maxEntries, nowMs) {
 	var limit = (typeof maxEntries === "number" && maxEntries > 0) ? Math.floor(maxEntries) : MAX_DISPLAY_ENTRIES;
 	var raw = String(text || "");
@@ -44,7 +77,9 @@ function parseTail(text, maxEntries, nowMs) {
 		return [];
 
 	var lines = raw.split(/\r?\n/);
+	/** @type {Record<string, DebugEntry>} */
 	var byKey = {};
+	/** @type {DebugEntry[]} */
 	var order = [];
 
 	// Walk newest-to-oldest so each deduplicated entry keeps its latest timestamp and order.
@@ -63,6 +98,7 @@ function parseTail(text, maxEntries, nowMs) {
 
 		var source = String(parsed.source || "").trim() || "system";
 		var sevRaw = String(parsed.severity || "").trim().toLowerCase();
+		/** @type {"error" | "warn"} */
 		var severity = (sevRaw === "error" || sevRaw === "critical") ? "error" : "warn";
 		var location = String(parsed.location || "").trim();
 		var message = _cleanMessage(parsed.message, parsed.raw);
@@ -98,6 +134,10 @@ function parseTail(text, maxEntries, nowMs) {
 	return order;
 }
 
+/**
+ * @param {ReadonlyArray<{ severity?: string, count?: number }> | null | undefined} entries
+ * @returns {{ errors: number, warnings: number, total: number }}
+ */
 function summarizeEntries(entries) {
 	var errors = 0;
 	var warnings = 0;
@@ -116,6 +156,12 @@ function summarizeEntries(entries) {
 	return { errors: errors, warnings: warnings, total: errors + warnings };
 }
 
+/**
+ * @param {boolean} watching
+ * @param {number} errors
+ * @param {number} warnings
+ * @returns {string}
+ */
 function formatSummary(watching, errors, warnings) {
 	var errCount = Math.max(0, Number(errors) || 0);
 	var warnCount = Math.max(0, Number(warnings) || 0);

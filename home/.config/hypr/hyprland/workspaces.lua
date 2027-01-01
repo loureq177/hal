@@ -39,6 +39,7 @@ local M = {}
 -- Builds an isolated workspace-row + monitor-parking controller against an injected adapter:
 --   env = { hl = <compositor>, machine = <machine>, lid_closed = fn, load_displays = fn }
 function M.create(env)
+	---@type HL.API
 	local api = env.hl
 	local machine = env.machine or { monitors = {} }
 	local laptop = machine.laptop

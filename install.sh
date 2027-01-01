@@ -425,8 +425,8 @@ run_all() {
             sudo -n true 2>/dev/null
             sleep 60
         done) &
-        local sudo_keepalive=$!
-        trap 'pkill -P "$sudo_keepalive" 2>/dev/null || true; kill "$sudo_keepalive" 2>/dev/null || true' EXIT
+        SUDO_KEEPALIVE=$!
+        trap '[[ -n "${SUDO_KEEPALIVE:-}" ]] && { pkill -P "$SUDO_KEEPALIVE" 2>/dev/null || true; kill "$SUDO_KEEPALIVE" 2>/dev/null || true; }' EXIT
     fi
 
     command -v python3 &>/dev/null || sudo pacman -S --noconfirm --needed python

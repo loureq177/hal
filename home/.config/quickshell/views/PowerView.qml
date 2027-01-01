@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import ".."
 import "../PowerModel.js" as Power
 import "../widgets"

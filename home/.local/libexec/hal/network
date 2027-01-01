@@ -24,7 +24,7 @@ USAGE = (
 
 
 def _run(argv, timeout=15):
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
 
 
 def _split_nmcli_line(line):
@@ -200,7 +200,7 @@ def list_vpns(conns=None):
         for c in conns
         if c["active"] and c["type"] == "tun" and c["device"] != "tailscale0" and c["name"] not in seen_names
     ]
-    return sorted([*nm_vpns, *external], key=lambda v: (not v["active"], v["source"] != "nm", v["name"].lower()))
+    return sorted([*nm_vpns, *external], key=lambda v: (not v["active"], v["source"] != "nm", str(v["name"]).lower()))
 
 
 def _vpn_import(args):

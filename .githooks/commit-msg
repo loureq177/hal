@@ -5,7 +5,7 @@
 #   commit-msg FILE                         git hook (strips comments; allows merge/fixup)
 #   commit-msg --pr FILE                    PR squash-merge "<title> (#N)" and body
 #   commit-msg --check-commits REPO RANGE   validate every commit in git rev-range
-set -uo pipefail
+set -euo pipefail
 
 MAX_SUBJECT=72
 NL=$'\n'

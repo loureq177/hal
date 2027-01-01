@@ -3,7 +3,8 @@ import Quickshell.Io
 import "CommandQueue.js" as Q
 
 // Single-flight Process adapter supporting FIFO queuing ("queue"), latest/keyed coalescing
-// ("latest"), cancel-and-replace ("replace"), and one-shot stdin delivery.
+// ("latest"), cancel-and-replace ("replace"), one-shot stdin delivery, and declarative
+// line-streaming daemons (`stream: true`, `active: ...`, `restartMs: ...`).
 QtObject {
 	id: root
 
@@ -11,17 +12,46 @@ QtObject {
 	property string mode: "latest"
 	// Default argv used when run() is called without an explicit argv.
 	property var command: []
+	// Declarative long-running line-streaming mode (replaces raw Process + SplitParser).
+	property bool stream: false
+	property bool active: false
+	property int restartMs: 0
 	readonly property bool busy: _busy
+	readonly property bool running: proc.running
 	property bool _busy: false
 	property bool _exiting: false
 
 	signal finished(int code, string out, string err)
 	signal settled(int code)
+	signal lineRead(string line)
+	signal activeRunningChanged(bool running)
 
 	property var _state: Q.create(mode)
 	onModeChanged: {
 		if (_state)
 			_state.mode = mode;
+	}
+	onActiveChanged: {
+		if (!stream)
+			return;
+		_restartTimer.stop();
+		if (active) {
+			proc.command = command;
+			proc.running = true;
+		} else {
+			proc.running = false;
+		}
+	}
+	Component.onCompleted: {
+		if (stream && active) {
+			proc.command = command;
+			proc.running = true;
+		}
+	}
+	Component.onDestruction: {
+		_restartTimer.stop();
+		if (stream && proc.running)
+			proc.running = false;
 	}
 
 	function run(argv, opts): void {
@@ -63,6 +93,11 @@ QtObject {
 	}
 
 	function cancel(): void {
+		_restartTimer.stop();
+		if (stream) {
+			proc.running = false;
+			return;
+		}
 		var res = Q.cancel(_state);
 		_busy = Q.isBusy(_state);
 		if (res.action === "kill")
@@ -95,12 +130,33 @@ QtObject {
 		proc.running = true;
 	}
 
+	property Timer _restartTimer: Timer {
+		interval: root.restartMs > 0 ? root.restartMs : 1000
+		onTriggered: {
+			if (root.stream && root.active) {
+				proc.command = root.command;
+				proc.running = true;
+			}
+		}
+	}
+
+	property SplitParser _splitOut: SplitParser {
+		onRead: line => root.lineRead(line)
+	}
+
+	property StdioCollector _collectOut: StdioCollector {}
+
 	property Process _proc: Process {
 		id: proc
 		property int runGen: 0
 		property var payload: null
-		stdout: StdioCollector { id: out }
+		stdout: root.stream ? root._splitOut : root._collectOut
 		stderr: StdioCollector { id: err }
+
+		onRunningChanged: {
+			if (root.stream)
+				root.activeRunningChanged(proc.running);
+		}
 
 		onStarted: {
 			if (payload !== null) {
@@ -112,9 +168,14 @@ QtObject {
 		}
 
 		onExited: code => {
+			if (root.stream) {
+				if (root.restartMs > 0 && root.active)
+					root._restartTimer.start();
+				return;
+			}
 			payload = null;
 			stdinEnabled = false;
-			var stdoutText = out.text;
+			var stdoutText = root._collectOut.text;
 			var stderrText = err.text;
 			var res = Q.finish(root._state, runGen, code);
 			root._busy = Q.isBusy(root._state);

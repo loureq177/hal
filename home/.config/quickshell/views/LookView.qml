@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import ".."
 import "../widgets"
 import Quickshell.Widgets
@@ -125,7 +126,7 @@ OverlayPanel {
 		property int buttonSize: 24
 		implicitWidth: buttonSize
 		implicitHeight: buttonSize
-		hitPadding: buttonSize > 24 ? 4 : 6
+		hitPadding: buttonSize > 24 ? 4 : 2
 		iconSize: buttonSize > 24 ? 16 : 14
 		outlined: false
 	}
@@ -861,6 +862,7 @@ OverlayPanel {
 				}
 
 				NavButton {
+					id: hexBtn
 					buttonSize: 32
 					icon: root.editingHex ? "check" : "pencil"
 					iconSize: 14
@@ -869,8 +871,8 @@ OverlayPanel {
 
 					Tip {
 						text: root.editingHex ? "Apply hex · Enter" : "Custom hex · #"
-						visible: parent.hovered && !parent.wasClicked
-						x: Math.round((parent.width - width) / 2)
+						visible: hexBtn.hovered && !hexBtn.wasClicked
+						x: Math.round((hexBtn.width - width) / 2)
 						y: -height - 10
 					}
 				}

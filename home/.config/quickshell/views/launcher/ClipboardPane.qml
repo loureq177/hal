@@ -321,9 +321,13 @@ LauncherPane {
 			run(cmd, {
 				done: (code, out) => {
 					var parsed = {};
-					try {
-						parsed = JSON.parse(out);
-					} catch (e) {}
+					if (code === 0 && out.trim() !== "") {
+						try {
+							parsed = JSON.parse(out);
+						} catch (e) {
+							console.warn("ClipboardPane: failed to parse snippets:", e);
+						}
+					}
 					var got = Object.assign({}, pane.snippets, parsed);
 					for (const e of cur)
 						if (got[e.id] === undefined)

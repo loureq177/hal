@@ -60,7 +60,7 @@ def _require_tty(message: str) -> None:
 
 def _run_rclone_auth(argv: list[str]) -> bool:
     try:
-        return subprocess.run(argv).returncode == 0
+        return subprocess.run(argv, check=False).returncode == 0
     except KeyboardInterrupt:
         return False
 
@@ -70,13 +70,13 @@ def unit(name: str) -> str:
 
 
 def systemctl(*args: str) -> bool:
-    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True).returncode == 0
+    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, check=False).returncode == 0
 
 
 def remotes() -> dict[str, dict[str, str]]:
     if not shutil.which("rclone"):
         return {}
-    out = subprocess.run(["rclone", "config", "dump"], capture_output=True, text=True)
+    out = subprocess.run(["rclone", "config", "dump"], capture_output=True, text=True, check=False)
     if out.returncode != 0:
         return {}
     try:
@@ -301,7 +301,7 @@ def ask_interactive() -> tuple[str, str] | None:
     if kind == "other":
         print("\nStarting interactive rclone config. Create your remote, then we'll mount it here.")
         before = set(remotes())
-        subprocess.run(["rclone", "config"])
+        subprocess.run(["rclone", "config"], check=False)
         created = sorted(set(remotes()) - before)
         if not created:
             die("no new rclone remote created")
@@ -335,7 +335,7 @@ def _create_remote(name: str, kind: str, config: dict[str, dict[str, str]]) -> N
         print(f"Sign in to {title} in the browser that opens...")
     done = _run_rclone_auth(["rclone", "config", "create", name, kind, *extra])
     if not done or (kind in OAUTH_TYPES and not remotes().get(name, {}).get("token")):
-        subprocess.run(["rclone", "config", "delete", name], capture_output=True)
+        subprocess.run(["rclone", "config", "delete", name], capture_output=True, check=False)
         die(f"sign-in did not complete, nothing added (retry: hal cloud add {name} {kind})")
 
 
@@ -384,7 +384,7 @@ def remove(name: str) -> None:
     systemctl("disable", "--now", unit(name))
     with contextlib.suppress(OSError):
         (HOME / name).rmdir()
-    if subprocess.run(["rclone", "config", "delete", name], capture_output=True).returncode != 0:
+    if subprocess.run(["rclone", "config", "delete", name], capture_output=True, check=False).returncode != 0:
         die(f"rclone has no remote '{name}'")
     print(f"{_style('✓', 'green')} Removed {name} locally (cloud files were not touched)")
 

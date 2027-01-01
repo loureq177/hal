@@ -8,6 +8,10 @@
 var LOW_LEVELS = [5, 10];
 var LOW_WARN_SETTLE_MS = 4000;
 
+/**
+ * @param {string | null | undefined} output
+ * @returns {{ chargerOnline: boolean, kernelStatus: string }}
+ */
 function parseProbe(output) {
 	var lines = String(output || "").split("\n");
 	return {
@@ -20,6 +24,12 @@ function parseProbe(output) {
 // While a charger is online, a lagging or flickering "Discharging"/"Unknown"/"" kernel status
 // is reported as "Charging" while preserving "Full" and battery-care's "Not charging".
 // Right after an unplug (unplugSettling), report "Discharging" until the battery EC catches up.
+/**
+ * @param {string | null | undefined} kernelStatus
+ * @param {boolean} chargerOnline
+ * @param {boolean} unplugSettling
+ * @returns {string}
+ */
 function deriveStatus(kernelStatus, chargerOnline, unplugSettling) {
 	var st = String(kernelStatus || "").trim();
 	if (chargerOnline) {
@@ -35,6 +45,13 @@ function deriveStatus(kernelStatus, chargerOnline, unplugSettling) {
 // Tracks the grace window after a charger unplugs while the battery EC still reports its
 // pre-unplug status (~2.3 s lag). Stays settled through intermediate "Unknown"/"Not charging"
 // blips and clears once the charger returns or the battery reports "Discharging".
+/**
+ * @param {boolean} prevOnline
+ * @param {boolean} nextOnline
+ * @param {string | null | undefined} nextKernelStatus
+ * @param {boolean} settling
+ * @returns {{ settling: boolean, timer: "stop" | "restart" | "keep" }}
+ */
 function stepUnplugSettle(prevOnline, nextOnline, nextKernelStatus, settling) {
 	var st = String(nextKernelStatus || "").trim();
 	if (nextOnline || st === "Discharging")
@@ -46,6 +63,11 @@ function stepUnplugSettle(prevOnline, nextOnline, nextKernelStatus, settling) {
 
 // Re-arms low-battery thresholds only once charging actually recovers past them, so transient
 // USB-C PD dropouts while charging from low % cannot re-trigger already-shown warnings.
+/**
+ * @param {number} percent
+ * @param {number} warnedAt
+ * @returns {number}
+ */
 function rearmWarnedAt(percent, warnedAt) {
 	if (percent > 10)
 		return 101;
@@ -55,6 +77,14 @@ function rearmWarnedAt(percent, warnedAt) {
 }
 
 // Returns the threshold (5 or 10) to notify for, or 0 when suppressed.
+/**
+ * @param {boolean} present
+ * @param {boolean} onBattery
+ * @param {boolean} chargerOnline
+ * @param {number} percent
+ * @param {number} warnedAt
+ * @returns {number}
+ */
 function pendingLowLevel(present, onBattery, chargerOnline, percent, warnedAt) {
 	if (!present || !onBattery || chargerOnline)
 		return 0;

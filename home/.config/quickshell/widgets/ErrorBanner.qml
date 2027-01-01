@@ -1,8 +1,10 @@
+pragma ComponentBehavior: Bound
 import ".."
 import QtQuick
 import QtQuick.Layouts
 
 Rectangle {
+	id: root
 	property string message: ""
 
 	Layout.fillWidth: true
@@ -25,7 +27,7 @@ Rectangle {
 		}
 		StyledText {
 			Layout.fillWidth: true
-			text: message
+			text: root.message
 			font.pixelSize: Theme.fontSizeTiny
 			color: Theme.critical
 			elide: Text.ElideRight

@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import ".."
 import QtQuick
 import QtQuick.Layouts
@@ -39,6 +40,7 @@ RowLayout {
 			readonly property bool lit: area.containsMouse && bar.interactive
 
 			Layout.fillWidth: true
+			Layout.minimumWidth: 0
 			Layout.preferredHeight: bar.pillHeight
 			radius: bar.pillRadius
 			color: active ? Theme.tint(Theme.accentBlue)

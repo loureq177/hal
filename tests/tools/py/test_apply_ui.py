@@ -32,6 +32,7 @@ class TestApplyUi(unittest.TestCase):
             env=self.env if env is None else env,
             capture_output=True,
             text=True,
+            check=False,
         )
 
     def _apply_ok(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -96,6 +97,7 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
             parsed = _read_toml(path)
             self.assertTrue(parsed.get("name"), f"{path.name} missing name")
             wall = parsed.get("wallpaper")
+            assert isinstance(wall, str)
             self.assertIn(wall, wall_stems, f"{path.name} wallpaper missing from repo")
             self.assertNotIn(wall, seen_walls, f"{path.name} shares wallpaper {wall!r} with another theme")
             seen_walls.add(wall)

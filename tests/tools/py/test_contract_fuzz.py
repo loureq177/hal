@@ -193,7 +193,7 @@ class TestDeterministicPropertyFuzzer(unittest.TestCase):
         samples = self._adversarial_strings(rng, 120)
         lines = [f"local v_{i} = {ipc.lua_quote(s)}" for i, s in enumerate(samples)]
         if shutil.which("luac"):
-            res = subprocess.run(["luac", "-p", "-"], input="\n".join(lines), text=True, capture_output=True)
+            res = subprocess.run(["luac", "-p", "-"], input="\n".join(lines), text=True, capture_output=True, check=False)
             self.assertEqual(res.returncode, 0, f"lua_quote failed luac (seed={self.SEED}): {res.stderr}")
         for s in samples:
             q = ipc.lua_quote(s)
@@ -313,7 +313,7 @@ class TestDeterministicPropertyFuzzer(unittest.TestCase):
                 cases.append(f"--set={k}={v}")
 
             for flag in cases:
-                subprocess.run(["python3", str(APPLY_UI), flag, "--no-reload"], env=env, capture_output=True, text=True)
+                subprocess.run(["python3", str(APPLY_UI), flag, "--no-reload"], env=env, capture_output=True, text=True, check=False)
                 # Invariant: ui.toml MUST remain valid TOML after every accepted or rejected invocation.
                 raw = (cfg / "ui/ui.toml").read_text(encoding="utf-8")
                 tomllib.loads(raw)

@@ -205,17 +205,15 @@ if ((!AUTO && ALL)) && (command -v podman >/dev/null 2>&1 || command -v docker >
 fi
 run_tasks "Cleaning"
 
-failed_sys=$(systemctl --failed --plain --no-legend --no-pager 2>/dev/null | awk '{ print $1 }' || true)
-failed_user=$(systemctl --user --failed --plain --no-legend --no-pager 2>/dev/null | awk '{ print $1 }' || true)
-if [[ -n "$failed_sys$failed_user" ]]; then
+mapfile -t failed_sys < <(systemctl --failed --plain --no-legend --no-pager 2>/dev/null | awk '{ print $1 }' || true)
+mapfile -t failed_user < <(systemctl --user --failed --plain --no-legend --no-pager 2>/dev/null | awk '{ print $1 }' || true)
+if ((${#failed_sys[@]} || ${#failed_user[@]})); then
     _log_info "Failed units"
-    for u in $failed_sys; do _log_warn "$u (journalctl -b -u $u)"; done
-    for u in $failed_user; do _log_warn "$u (journalctl -b --user -u $u)"; done
+    for u in "${failed_sys[@]}"; do _log_warn "$u (journalctl -b -u $u)"; done
+    for u in "${failed_user[@]}"; do _log_warn "$u (journalctl -b --user -u $u)"; done
     if ((!AUTO)); then
-        # shellcheck disable=SC2086
-        [[ -z "$failed_sys" ]] || sudo systemctl reset-failed -- $failed_sys || true
-        # shellcheck disable=SC2086
-        [[ -z "$failed_user" ]] || systemctl --user reset-failed -- $failed_user || true
+        ((${#failed_sys[@]})) && { sudo systemctl reset-failed -- "${failed_sys[@]}" || true; }
+        ((${#failed_user[@]})) && { systemctl --user reset-failed -- "${failed_user[@]}" || true; }
     fi
 fi
 
