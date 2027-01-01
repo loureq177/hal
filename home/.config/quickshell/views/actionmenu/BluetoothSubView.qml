@@ -15,6 +15,53 @@ SubViewPage {
 	// The device the name form is open for.
 	property var renaming: null
 	property bool pendingSawActive: false
+	property string errorKey: ""
+	property string errorKind: ""
+
+	function formatFailure(kind: string, name: string): string {
+		var label = (name || "").trim();
+		if (kind === "pair")
+			return label ? "Couldn't pair with " + label : "Pairing failed";
+		if (kind === "disconnect")
+			return label ? "Couldn't disconnect " + label : "Couldn't disconnect";
+		return label ? "Couldn't connect to " + label : "Couldn't connect";
+	}
+
+	function shouldClearError(list: var, key: string, kind: string): bool {
+		if (key === "")
+			return false;
+		var target = (list || []).find(i => i.key === key);
+		if (!target)
+			return true;
+		return kind === "disconnect" ? !target.connected : target.connected;
+	}
+
+	function clearError(): void {
+		failGrace.stop();
+		errorKey = "";
+		errorKind = "";
+		devices.errorMessage = "";
+	}
+
+	// BlueZ briefly drops out of Connecting during A2DP/HFP profile handshakes; wait before surfacing failure.
+	Timer {
+		id: failGrace
+		interval: 600
+		property string key: ""
+		property string kind: ""
+		property string name: ""
+		onTriggered: {
+			if (root.shouldClearError(root.items, key, kind))
+				return;
+			if (kind === "pair" && root.btAdapter)
+				root.btAdapter.pairable = false;
+			root.pendingSawActive = false;
+			devices.clearPending();
+			root.errorKey = key;
+			root.errorKind = kind;
+			devices.errorMessage = root.formatFailure(kind, name);
+		}
+	}
 
 	title: "Bluetooth"
 	subtitle: radioOn && scanning ? "Scanning…" : ""
@@ -59,6 +106,10 @@ SubViewPage {
 
 	// The action under way is over once the device is where it was headed, or fails back to Disconnected.
 	onItemsChanged: {
+		if (devices.errorMessage !== "" && shouldClearError(items, errorKey, errorKind))
+			clearError();
+		if (failGrace.running && shouldClearError(items, failGrace.key, failGrace.kind))
+			failGrace.stop();
 		if (devices.pendingKey === "")
 			return;
 		var target = items.find(i => i.key === devices.pendingKey);
@@ -69,6 +120,7 @@ SubViewPage {
 			if (devices.pendingKind === "pair" && btAdapter)
 				btAdapter.pairable = false;
 			pendingSawActive = false;
+			clearError();
 			devices.clearPending();
 			return;
 		}
@@ -77,13 +129,12 @@ SubViewPage {
 			|| target.state === BluetoothDeviceState.Disconnecting;
 		if (active) {
 			pendingSawActive = true;
-		} else if (pendingSawActive) {
-			var failedKind = devices.pendingKind;
-			if (failedKind === "pair" && btAdapter)
-				btAdapter.pairable = false;
-			pendingSawActive = false;
-			devices.clearPending();
-			devices.errorMessage = failedKind === "pair" ? "Pairing failed" : "Couldn't connect";
+			failGrace.stop();
+		} else if (pendingSawActive && !failGrace.running) {
+			failGrace.key = devices.pendingKey;
+			failGrace.kind = devices.pendingKind;
+			failGrace.name = target.name;
+			failGrace.restart();
 		}
 	}
 
@@ -126,12 +177,14 @@ SubViewPage {
 	}
 	onVisibleChanged: {
 		if (visible) {
+			clearError();
 			devices.resetSelection();
 		} else {
 			if (renaming !== null)
 				closeRename();
 			if (btAdapter && devices.pendingKind !== "pair")
 				btAdapter.pairable = false;
+			clearError();
 			devices.clearPending();
 		}
 	}
