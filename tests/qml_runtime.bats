@@ -302,7 +302,7 @@ EOF
     cleanup_qs
 
     local bad
-    bad="$(grep -E 'WARN scene:|ERROR scene:|ERROR qml:|TypeError:|ReferenceError:|SyntaxError:|Unable to assign|Binding loop detected|got operation finished from dropped operation|Process failed to start|DelegateModel::cancel|Cannot open:' "$log" || true)"
+    bad="$(grep -E 'WARN scene:|ERROR scene:|ERROR qml:|TypeError:|ReferenceError:|SyntaxError:|Unable to assign|Binding loop detected|got operation finished from dropped operation|Process failed to start|DelegateModel::cancel|Cannot open:|Error decoding:' "$log" || true)"
     if [[ -n "$bad" ]]; then
         fail "Quickshell runtime/teardown logged QML errors or warnings:" "$bad"
     fi
@@ -457,7 +457,7 @@ EOF
     cleanup_qs
 
     local bad
-    bad="$(grep -E 'WARN scene:|ERROR scene:|ERROR qml:|TypeError:|ReferenceError:|SyntaxError:|Unable to assign|Binding loop detected|got operation finished from dropped operation|Process failed to start|DelegateModel::cancel|Cannot open:' "$log" || true)"
+    bad="$(grep -E 'WARN scene:|ERROR scene:|ERROR qml:|TypeError:|ReferenceError:|SyntaxError:|Unable to assign|Binding loop detected|got operation finished from dropped operation|Process failed to start|DelegateModel::cancel|Cannot open:|Error decoding:' "$log" || true)"
     if [[ -n "$bad" ]]; then
         fail "38-view oracle logged runtime/teardown warnings:" "$bad"
     fi

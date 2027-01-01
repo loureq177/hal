@@ -49,21 +49,34 @@ LauncherPane {
 	readonly property alias count: list.count
 	readonly property var current: items[list.currentIndex] ?? null
 	readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR")
-	readonly property string previewPath: runtimeDir + "/clipboard-preview"
-	readonly property string thumbDir: runtimeDir + "/clipboard-cards"
+	// Per-open epoch isolates new thumbnails/previews from async `rm -rf` cleanup on close.
+	property int cacheEpoch: 0
+	readonly property string previewPath: runtimeDir + "/clipboard-preview-" + cacheEpoch
+	readonly property string thumbDir: runtimeDir + "/clipboard-cards-" + cacheEpoch
 	readonly property bool wipeArmed: confirm.armed === "wipe"
 
 	// Full decoded content of `current` while expanded.
 	property string decodedId: ""
 	property string decodedText: ""
+	property bool decodedImageOk: false
 	readonly property bool editing: wholeText.activeFocus
 	property bool wantEdit: false
 	property bool openNewest: false
 	property bool edited: false
 
 	function imageInfo(preview: string): var {
-		var m = preview.match(/binary data (\d+(?:\.\d+)?) ([KMG]?i?B) (png|jpe?g|webp|gif|bmp) (\d+x\d+)/);
+		var m = preview.match(/^\[\[ binary data (\d+(?:\.\d+)?) ([KMG]?i?B) (png|jpe?g|webp|gif|bmp) (\d+x\d+) \]\]$/);
 		return m ? m.slice(1) : null;
+	}
+
+	function markImageInvalid(entryId: string): void {
+		if (snippets[entryId]?.image === false)
+			return;
+		var next = Object.assign({}, snippets);
+		next[entryId] = { image: false };
+		snippets = next;
+		if (decodedId === entryId)
+			decodedImageOk = false;
 	}
 
 	function tidy(text: string): string {
@@ -114,6 +127,7 @@ LauncherPane {
 		snipper.wanted = [];
 		snipper.batch = [];
 		decodedId = "";
+		decodedImageOk = false;
 		wantEdit = false;
 		expanded = false;
 		searchMode = false;
@@ -123,7 +137,9 @@ LauncherPane {
 			if (!snippets[id].image)
 				texts[id] = snippets[id];
 		snippets = texts;
-		Quickshell.execDetached(["rm", "-rf", previewPath, thumbDir]);
+		var oldCache = [previewPath, thumbDir];
+		cacheEpoch += 1;
+		Quickshell.execDetached(["rm", "-rf"].concat(oldCache));
 	}
 
 	function stepColumn(delta: int, repeat: bool): void {
@@ -351,12 +367,23 @@ LauncherPane {
 				return;
 			var eid = e.id;
 			var isImg = pane.imageInfo(e.preview) !== null;
-			var cmd = isImg ? [Commands.libexec + "clipboard", "decode", eid, pane.previewPath] : ["cliphist", "decode", eid];
+			if (isImg && pane.snippets[eid]?.image === false) {
+				pane.decodedText = "";
+				pane.decodedImageOk = false;
+				pane.decodedId = eid;
+				return;
+			}
+			var cmd = isImg
+				? [Commands.libexec + "clipboard", "decode", "--image", eid, pane.previewPath]
+				: ["cliphist", "decode", eid];
 			run(cmd, {
 				done: (code, out) => {
-					if (code === 0 && eid === pane.current?.id) {
-						pane.decodedText = isImg ? "" : out;
+					if (eid === pane.current?.id) {
+						pane.decodedText = isImg ? "" : (code === 0 ? out : pane.snippets[eid]?.text ?? e.preview);
+						pane.decodedImageOk = isImg && code === 0;
 						pane.decodedId = eid;
+						if (isImg && code !== 0)
+							pane.markImageInvalid(eid);
 					}
 					Qt.callLater(decode);
 				}
@@ -431,12 +458,22 @@ LauncherPane {
 
 					Image {
 						anchors.fill: parent
-						source: card.snip?.image ? "file://" + pane.thumbDir + "/" + card.modelData.id : ""
+						source: card.snip?.image === true ? "file://" + pane.thumbDir + "/" + card.modelData.id : ""
 						fillMode: Image.PreserveAspectCrop
 						sourceSize.height: 208
 						asynchronous: true
 						cache: false
 						mipmap: true
+						onStatusChanged: if (status === Image.Error) pane.markImageInvalid(card.modelData.id)
+					}
+
+					LineIcon {
+						anchors.centerIn: parent
+						visible: card.snip !== null && !card.snip.image && parent.width >= 24
+						name: "image"
+						size: 20
+						color: Theme.textDim
+						opacity: 0.5
 					}
 				}
 
@@ -630,15 +667,24 @@ LauncherPane {
 		}
 
 		Image {
+			id: fullImage
 			anchors.fill: parent
 			anchors.margins: 16
 			anchors.topMargin: 48
-			visible: whole.isImage && whole.decoded
+			visible: whole.isImage && whole.decoded && pane.decodedImageOk
 			source: visible ? "file://" + pane.previewPath : ""
 			fillMode: Image.PreserveAspectFit
 			asynchronous: true
 			cache: false
 			mipmap: true
+			onStatusChanged: if (status === Image.Error && pane.current) pane.markImageInvalid(pane.current.id)
+		}
+
+		EmptyState {
+			visible: whole.isImage && whole.decoded && !pane.decodedImageOk
+			anchors.centerIn: fullImage
+			icon: "image"
+			text: "Preview unavailable"
 		}
 
 		Scrollable {

@@ -424,11 +424,16 @@ listed_packages() {
     local unit_bins
     mapfile -t unit_bins < <(grep -ohE '^Exec[A-Za-z]*=-?/usr/bin/[A-Za-z0-9_.-]+' "$REPO/$UNITS"/*.service | sed 's|.*/||' | sort -u)
 
+    local tree_dir="$BATS_TEST_TMPDIR/pactree"
+    mkdir -p "$tree_dir"
+    { listed_packages "$REPO"/{packages.txt,packages-laptop.txt}; ls "$REPO/home/.local/share/pkgbuilds"; echo base; } |
+        sort -u |
+        xargs -P "$(nproc 2>/dev/null || echo 4)" -I{} sh -c '
+            out="$2/$1"
+            pactree -lu "$1" >"$out" 2>/dev/null || pactree -slu "$1" >"$out" 2>/dev/null || printf "%s\n" "$1" >"$out"
+        ' _ {} "$tree_dir"
     local provided
-    provided="$(
-        { listed_packages "$REPO"/{packages.txt,packages-laptop.txt}; ls "$REPO/home/.local/share/pkgbuilds"; echo base; } |
-            xargs -P "$(nproc 2>/dev/null || echo 4)" -I{} sh -c 'pactree -lu "$1" 2>/dev/null || pactree -slu "$1" 2>/dev/null || echo "$1"' _ {} | sort -u
-    )"
+    provided="$(sort -u "$tree_dir"/*)"
 
     local cmd path owner bad=0
     for cmd in "${needed[@]}" "${unit_bins[@]}"; do
@@ -567,6 +572,8 @@ EOF
         "$REPO/home/.config/wireplumber/wireplumber.conf.d/54-no-device-reservation.conf"
     grep -q 'Type=notify' "$REPO/home/.config/systemd/user/app-com.mitchellh.ghostty.service.d/override.conf"
     grep -q -- '--initial-window=false' "$REPO/home/.config/systemd/user/app-com.mitchellh.ghostty.service.d/override.conf"
+    grep -qx 'Restart=on-failure' "$REPO/home/.config/systemd/user/app-com.mitchellh.ghostty.service.d/override.conf"
+    grep -qE '^RestartSec=1s?$' "$REPO/home/.config/systemd/user/app-com.mitchellh.ghostty.service.d/override.conf"
     grep -q 'hyprpolkitagent' "$REPO/install.sh"
     grep -qx 'hyprpolkitagent' "$REPO/packages.txt"
 }
