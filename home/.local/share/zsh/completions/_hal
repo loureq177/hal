@@ -344,7 +344,7 @@ _hal() {
             start) compadd -- --monitors --repo --wallpaper --theme --no-shell --no-peek --no-record --reuse ;;
             capture) compadd -- --monitor --geom ;;
             peek) compadd -- --close ;;
-            smoke) compadd -- --repo --keep --reuse ;;
+            smoke) compadd -- --monitors --repo --keep --reuse --visual-dir --update-baselines --ssim-min ;;
           esac
           ;;
       esac

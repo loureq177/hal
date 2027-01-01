@@ -1,0 +1,546 @@
+# Full offline-verified regression ledger for hal (136 historical fix commits/PRs across 40 classes).
+# Verified by tests/consistency.bats: every test_id below MUST exist in the repo and no GAPs may remain.
+version: 1
+total_commits: 136
+classes:
+  - id: hypr_2monitor_hotedge_quickapp_band
+    subsystem: hyprland
+    commits:
+      - "3058e2e3 (#233)"
+    summary: Quick App band and hot edge detection on 2 monitors over regular fullscreen
+    test_ids:
+      - "tests/qml_runtime.bats::quickshell singletons, HalIpc, widgets, real apply-ui/apps, and teardown run with zero QML errors"
+      - "tests/tools/py/test_sandbox.py::TestAgentSandbox.test_smoke_sandbox_opens_panels_checks_health_and_stops"
+
+  - id: hypr_workspace_disappear_compact_orphan
+    subsystem: hyprland
+    commits:
+      - "eab12daa (#203, HAL-344)"
+      - "8441e1be"
+      - "ef5bb33f"
+    summary: Workspace disappearance, compact() temp-id stranding, new_first() gap reuse, orphan adoption, 84% float, and deferred workspace.removed
+    test_ids:
+      - "tests/unit.bats::hyprland Lua navigation, workspace, and special-workspace unit tests pass"
+      - "tests/unit.bats::hyprland 2000-step deterministic workspace and quickapps simulator holds all invariants"
+
+  - id: hypr_foreign_active_workspace_nav
+    subsystem: hyprland
+    commits:
+      - "89a25b77 (#160, HAL-306)"
+      - "a27199e4 (#72, HAL-163)"
+      - "29bd8aed"
+    summary: Unified focus/step/throw/carry navigation, stale foreign active_workspace deadlock, nil userdata guards, and follow=false dispatch
+    test_ids:
+      - "tests/unit.bats::hyprland Lua navigation, workspace, and special-workspace unit tests pass"
+      - "tests/unit.bats::hyprland 2000-step deterministic workspace and quickapps simulator holds all invariants"
+
+  - id: hypr_display_topology_hotplug_clamshell
+    subsystem: hyprland
+    commits:
+      - "003c21d8 (#159, HAL-305)"
+      - "8b5197a3 (#118)"
+      - "04042367 (#79)"
+      - "bcf78b27 (#96)"
+      - "519d6b9c"
+      - "40c28332 (#80, HAL-161)"
+    summary: Zero-overlap/zero-gap display reflow on scale/rotation/hotplug, desktop/clamshell saved layouts, disabled-monitor wake, and 2D drag snapping
+    test_ids:
+      - "tests/unit.bats::hyprland Lua navigation, workspace, and special-workspace unit tests pass"
+      - "tests/unit.bats::hyprland 2000-step deterministic workspace and quickapps simulator holds all invariants"
+      - "tests/tools/unit_js.mjs::SettingsModel handles 2D monitor arrangement overlap, touching, gaps, stops, magnetic snapping, and normalization"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_monitors_valid_catches_overlaps_and_gaps"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_op_monitor_disable_and_enable_guards_last_active"
+
+  - id: hypr_lid_switch_dpms_expired_ws
+    subsystem: hyprland
+    commits:
+      - "1c6eb137"
+      - "a12b5434"
+    summary: Lid close/open DPMS wake, lid-switch race avoidance, and expired workspace userdata during mid-loop move
+    test_ids:
+      - "tests/unit.bats::hyprland Lua navigation, workspace, and special-workspace unit tests pass"
+      - "tests/unit.bats::hyprland 2000-step deterministic workspace and quickapps simulator holds all invariants"
+
+  - id: hypr_quickapps_special_routing_anim
+    subsystem: hyprland
+    commits:
+      - "1f7764a9 (#78, HAL-173)"
+      - "db0fef62 (#55, HAL-120)"
+      - "74ab7b8b"
+    summary: Cross-monitor quickapp no_anim suppression/unset race, cold-start webapp special routing, and odd-size/special recording
+    test_ids:
+      - "tests/unit.bats::hyprland Lua navigation, workspace, and special-workspace unit tests pass"
+      - "tests/unit.bats::hyprland 2000-step deterministic workspace and quickapps simulator holds all invariants"
+      - "tests/unit.bats::record-screen converts region geometry and handles portal cancel vs failure cleanly"
+
+  - id: hypr_scrim_blur_drawer_scroll_rules
+    subsystem: hyprland
+    commits:
+      - "afb26fd7 (#205, HAL-332)"
+      - "198b908b (#186, HAL-332)"
+      - "2b761319 (#148, HAL-294)"
+      - "b862d838"
+    summary: Smooth dim_around scrim, unblurred fullscreen overlay namespace, panel order=1 layering, outside-click dismiss, and WheelScroll
+    test_ids:
+      - "tests/unit.bats::hyprland Lua navigation, workspace, and special-workspace unit tests pass"
+      - "tests/static.bats::qml files pass qmllint typecheck and hygiene checks"
+      - "tests/qml_runtime.bats::quickshell singletons, HalIpc, widgets, real apply-ui/apps, and teardown run with zero QML errors"
+
+  - id: hypr_polkit_focus_and_notif_focus
+    subsystem: hyprland
+    commits:
+      - "f99f49f1"
+      - "bc85a408"
+      - "2b7280b7"
+    summary: Polkit focus, Ghostty/app focus on notification activate without dropping history, and bar translucency
+    test_ids:
+      - "tests/unit.bats::hyprland Lua navigation, workspace, and special-workspace unit tests pass"
+      - "tests/consistency.bats::system audio, ghostty service, and hyprland polkit regression guards stay intact"
+      - "tests/qml_runtime.bats::quickshell singletons, HalIpc, widgets, real apply-ui/apps, and teardown run with zero QML errors"
+
+  - id: qs_whichkey_look_overlap_and_slide
+    subsystem: quickshell
+    commits:
+      - "906b4c2b (#237, HAL-371)"
+      - "ef286b2b (#207, HAL-346)"
+    summary: Missing activeSource property on Drawer base, WhichKey/LookView overlap, and WhichKey standby/slide state
+    test_ids:
+      - "tests/pr_guard.bats::qml_check catches missing WhichKey activeSource property on Drawer base (HAL-371 class)"
+      - "tests/static.bats::qml files pass qmllint typecheck and hygiene checks"
+      - "tests/qml_runtime.bats::quickshell singletons, HalIpc, widgets, real apply-ui/apps, and teardown run with zero QML errors"
+
+  - id: qs_bar_icons_pill_fractional_scale
+    subsystem: quickshell
+    commits:
+      - "6bb34d84 (#236, HAL-368)"
+      - "d5808573 (#157, HAL-296)"
+      - "cb47597c (#101, HAL-221)"
+      - "2c22940a"
+      - "46c038d2 (#49, HAL-142)"
+    summary: PillBar hover font/label sizing, MonoIcon white tinting, sharp fractional-scale Bar/Halo rendering, and scale Variants
+    test_ids:
+      - "tests/static.bats::qml files pass qmllint typecheck and hygiene checks"
+      - "tests/qml_runtime.bats::quickshell singletons, HalIpc, widgets, real apply-ui/apps, and teardown run with zero QML errors"
+      - "tests/tools/py/test_sandbox.py::TestAgentSandbox.test_smoke_sandbox_opens_panels_checks_health_and_stops"
+
+  - id: qs_devicelist_and_pillbar_layout
+    subsystem: quickshell
+    commits:
+      - "af2dcbc2 (#235, HAL-358)"
+      - "95863b32 (#139)"
+    summary: Elide long Wi-Fi SSIDs inside DeviceList row width and fix blank PillBar labels/widget layout
+    test_ids:
+      - "tests/qml_runtime.bats::quickshell singletons, HalIpc, widgets, real apply-ui/apps, and teardown run with zero QML errors"
+
+  - id: qs_actions_drawer_sound_subview
+    subsystem: quickshell
+    commits:
+      - "19481006 (#212)"
+      - "f9be5856 (#192, HAL-335)"
+      - "ec61b1b6 (#167)"
+      - "4d02c20a (#156, HAL-297)"
+      - "65a3df1a (#75, HAL-193)"
+      - "6cee85bd (#40, HAL-114)"
+    summary: ActionsDrawer binding race, SoundSubView headerless layout, drag hidden quick actions, volume repeat, and SUPER+S/A ergonomics
+    test_ids:
+      - "tests/qml_runtime.bats::quickshell singletons, HalIpc, widgets, real apply-ui/apps, and teardown run with zero QML errors"
+      - "tests/tools/py/test_sandbox.py::TestAgentSandbox.test_smoke_sandbox_opens_panels_checks_health_and_stops"
+
+  - id: qs_launcher_settings_browse_scroll
+    subsystem: quickshell
+    commits:
+      - "8b322ea7 (#194, HAL-333)"
+      - "70aa0a1c (#174, HAL-279)"
+      - "834b4339 (#165, HAL-317)"
+      - "df83eab5 (#166)"
+      - "9adcf11f (#73, HAL-171)"
+      - "444e9b8a (#76, HAL-164)"
+      - "b597220e"
+      - "44cf39bf"
+      - "f0e540c1"
+      - "76fda1ec"
+    summary: Browse-first Settings/Keys/Clipboard vs type-to-search Apps, SelectList scrollbar binding loop, H-back-to-rail, ThinScrollBar grab, Pointer hover, ListNav, WheelScroll, and Emoji/Search scoring
+    test_ids:
+      - "tests/qml_runtime.bats::quickshell singletons, HalIpc, widgets, real apply-ui/apps, and teardown run with zero QML errors"
+      - "tests/tools/unit_js.mjs::Search.emojiScore full-text description search over emojis.json for 'haha' and 'smile'"
+      - "tests/tools/unit_js.mjs::ListNav.step, wrap, and back handle boundaries and modifiers"
+      - "tests/tools/unit_js.mjs::Pointer tracks movement threshold, hold window, and pick re-entry safety"
+      - "tests/tools/unit_js.mjs::SettingsModel formats, parses, clamps, steps, and describes settings entries"
+
+  - id: qs_runtime_teardown_fileview_watchfiles
+    subsystem: quickshell
+    commits:
+      - "38297d64 (#135)"
+      - "3be2e2e2 (#122)"
+      - "4d26d19a (#120)"
+      - "aa6706a7 (#111)"
+      - "667093e7"
+    summary: QML runtime & teardown gate (DelegateModel::cancel, FileView startup/teardown undefined), null guards, and disabling watchFiles hot-reload
+    test_ids:
+      - "tests/qml_runtime.bats::quickshell singletons, HalIpc, widgets, real apply-ui/apps, and teardown run with zero QML errors"
+      - "tests/static.bats::qml files pass qmllint typecheck and hygiene checks"
+      - "tests/tools/py/test_shell_debug.py::TestShellDebug.test_teardown_undefined_grace_and_external_clear_sync"
+
+  - id: qs_frame_pacing_simple_anim_driver
+    subsystem: system_config
+    commits:
+      - "886488b3 (#222)"
+    summary: Prevent QSG_USE_SIMPLE_ANIMATION_DRIVER from regressing Qt vsync frame pacing
+    test_ids:
+      - "tests/static.bats::qml files pass qmllint typecheck and hygiene checks"
+
+  - id: qs_notifications_actions_toasts_focus
+    subsystem: quickshell
+    commits:
+      - "05d28844 (#133)"
+      - "fd13c6c3 (#171, HAL-314)"
+      - "ba290f43 (#196, HAL-336)"
+      - "5bb9efd7 (#57, HAL-137)"
+      - "645ab764"
+      - "b48058cb"
+      - "69671484"
+    summary: Qt6 NotificationCard actions (ListModel vs Array), owner-change stale action drop, critical toast pin, dismissLatest vs history, avatar sizing, toast expiry, and weather offline error
+    test_ids:
+      - "tests/qml_runtime.bats::quickshell singletons, HalIpc, widgets, real apply-ui/apps, and teardown run with zero QML errors"
+      - "tests/unit.bats::notify_action drops stale actions and prunes waiters when notification owner changes"
+      - "tests/tools/unit_js.mjs::WeatherModel parses current, hourly, daily, high/low, and chart points"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_op_clipboard_list_widens_preview_before_subcommand"
+
+  - id: qs_focus_session_runtime_and_screensaver
+    subsystem: quickshell
+    commits:
+      - "ac5ade4c (#147, HAL-292)"
+      - "21499f73 (#94, HAL-211)"
+    summary: Focus mode uses session runtime dir (not stale stateDir across reboot), screensaverAllowed, topology validation, and destructive power confirm
+    test_ids:
+      - "tests/qml_runtime.bats::quickshell singletons, HalIpc, widgets, real apply-ui/apps, and teardown run with zero QML errors"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_power_destructive_requires_confirm"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_monitors_valid_catches_overlaps_and_gaps"
+
+  - id: qs_async_commandqueue_nightlight_brightness_power
+    subsystem: quickshell
+    commits:
+      - "7a81b233 (#141, HAL-285)"
+      - "5d434332 (#87, HAL-199)"
+      - "dd025b23 (#86, HAL-200)"
+      - "fdb8d9ac (#84, HAL-197)"
+      - "dbf5e6e3 (#83, HAL-196)"
+      - "b39912c0 (#183, HAL-328)"
+      - "3cd034eb (#191, HAL-324)"
+      - "b6e9fe53 (#43, HAL-154)"
+      - "fe5e1332"
+    summary: CommandRunner re-entrancy, CommandQueue FIFO/latest/replace/cancel races, night-light midnight/kelvin/accel_profile, brightness write bursts, radio retry lockup, power debounce & sleep blockers, and calculator
+    test_ids:
+      - "tests/qml_runtime.bats::quickshell singletons, HalIpc, widgets, real apply-ui/apps, and teardown run with zero QML errors"
+      - "tests/concurrency.bats::concurrency: CommandRunner (CommandQueue) never drops rapid inputs across 8-way bursts and cancellation"
+      - "tests/concurrency.bats::concurrency: Settings.refresh guards async bursts and never clobbers atomic Lua config writes"
+      - "tests/tools/unit_js.mjs::CommandQueue FIFO mode runs requests in order and clears busy when drained"
+      - "tests/tools/unit_js.mjs::CommandQueue latest mode coalesces per key, supports '*', and preserves batch errors"
+      - "tests/tools/unit_js.mjs::CommandQueue replace mode and cancel suppress stale exits and start replacement"
+      - "tests/tools/unit_js.mjs::PowerModel debounces firing across 2 clear polls and guards cancel/re-queue generations"
+      - "tests/tools/unit_js.mjs::PowerModel.parseSleepBlockers filters to sleep block inhibitors and rejects invalid payloads"
+      - "tests/tools/unit_js.mjs::Search.calculate evaluates arithmetic, units, functions, and rejects invalid/unsafe input"
+
+  - id: qs_audio_singleton_peaks_and_devices
+    subsystem: quickshell
+    commits:
+      - "c1028947 (#121)"
+      - "c78f8588 (#70)"
+      - "98504274 (#65, HAL-168)"
+      - "087f8d73"
+      - "5c07b150"
+    summary: Guard PwNodePeakMonitor on mono/unready nodes, immutable registry stream tracking (no binding loop), singleton playback rage-click, OSD bounce, and echo-cancel device cleanup
+    test_ids:
+      - "tests/tools/unit_js.mjs::AudioModel.supportsStereoPeak rejects mono, unready, and empty-channel nodes"
+      - "tests/tools/unit_js.mjs::AudioModel.isTrackablePlaybackStream uses only immutable registry fields (never reads bound properties)"
+      - "tests/tools/unit_js.mjs::AudioModel singleton playback avoids duplicate pauses on slow players and handles rapid toggling"
+      - "tests/tools/unit_js.mjs::AudioModel playback-start OSD triggers on external play without startup, lock, echo, or metadata spam"
+      - "tests/tools/unit_js.mjs::AudioModel.visibleDevices hides raw mic wrapped behind echo-cancel while preserving external mics and fallback safety"
+      - "tests/tools/py/test_scripts.py::TestAudioDevices.test_echo_cancel_wrapped_sources"
+
+  - id: qs_battery_charging_and_lock_hud
+    subsystem: quickshell
+    commits:
+      - "6f9447d2 (#45, HAL-109)"
+      - "bc525439"
+    summary: Suppress low-battery alerts while charging/unplug-settling, drop bucket icons, and lock HUD battery/autorepeat rules
+    test_ids:
+      - "tests/tools/unit_js.mjs::BatteryModel parses power probe output and keeps charger-online state authoritative"
+      - "tests/tools/unit_js.mjs::BatteryModel tracks unplug settling and suppresses low-battery alerts while charging"
+      - "tests/tools/unit_js.mjs::LockHudModel formats battery chip state and hides when battery is absent"
+
+  - id: qs_lock_suspend_and_sleep_inhibit
+    subsystem: quickshell
+    commits:
+      - "de03321f"
+      - "a3eb2b21"
+    summary: Lock before forced suspend, skip hyprshutdown while locked, speed up sleep/wake, session service ordering, and resume focus
+    test_ids:
+      - "tests/tools/unit_js.mjs::PowerModel.executionPlan locks before forced suspend and skips hyprshutdown while locked"
+      - "tests/unit.bats::lock-screen sleep retries after starting quickshell.service and fails if unreachable"
+      - "tests/consistency.bats::session services belong to the Hyprland session, not to the login"
+
+  - id: cli_ipc_hal_mcp_hardening
+    subsystem: cli_ipc
+    commits:
+      - "e1b39166 (#39)"
+      - "14c71315 (#114)"
+      - "94f75e0d (#143)"
+      - "7d3dc973 (#106)"
+    summary: FastMCP schema/dispatch hardening, numeric validation, Lua window swap/logout dispatch, alert cursor delta on CLI/MCP/reload, and numeric string prefs
+    test_ids:
+      - "tests/consistency.bats::IPC/CLI/Help/MCP/Completion contract schema agrees across all 5 surfaces"
+      - "tests/tools/py/test_contract_fuzz.py::TestDeterministicPropertyFuzzer.test_fuzz_cli_main_never_crashes_and_preserves_json_error_envelope"
+      - "tests/tools/py/test_contract_fuzz.py::TestDeterministicPropertyFuzzer.test_fuzz_lua_quote_is_always_valid_lua_literal"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_fastmcp_server_instructions_schemas_annotations_and_dispatch"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_numeric_arg_validation"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_window_swap_dispatches_lua_direction_key"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_power_logout_dispatches_lua_exit"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_alert_cursor_delta_reads_truncation_rotation_and_corrupt_lines"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_reload_surfaces_config_and_runtime_errors_with_nonzero_exit"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_cli_mutating_command_surfaces_new_alerts_in_stderr_and_json"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_mcp_stdio_automatically_surfaces_new_alerts_and_omits_when_clean"
+      - "tests/tools/py/test_hal_cli.py::Hal286RegressionTests.test_cli_window_move_braces_bluetooth_alias_vpn_and_completions"
+      - "tests/consistency.bats::hyprland and quickshell control seam agrees (GlobalShortcut, bind IDs, Lua eval)"
+
+  - id: shell_debug_error_watcher_filters
+    subsystem: scripts
+    commits:
+      - "230ba9c8 (#223)"
+      - "e570c01a (#208)"
+      - "91d09ee3 (#185, HAL-329)"
+      - "00726083 (#52, HAL-150)"
+      - "4b571e32"
+    summary: Shell-debug podman/container noise filters, clear pre-boot errors on reboot, burst coalescing, bounded notification waiters, split-UTF8 I/O, and hal health integration
+    test_ids:
+      - "tests/tools/py/test_shell_debug.py::TestShellDebug.test_systemd_filters_podman_and_container_scopes"
+      - "tests/tools/py/test_shell_debug.py::TestShellDebug.test_clear_if_new_boot_prunes_pre_reboot_errors_but_keeps_same_boot"
+      - "tests/tools/py/test_shell_debug.py::TestShellDebug.test_notification_batcher_coalesces_bursts_and_formats_summary"
+      - "tests/tools/py/test_shell_debug.py::TestShellDebug.test_notification_waiters_bounded_and_cleaned_up"
+      - "tests/tools/py/test_shell_debug.py::TestShellDebug.test_quickshell_assembler_coalesces_caused_by_and_resolves_on_reload"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_op_health_folds_shell_debug_live_errors_from_daemon_and_scan_fallback"
+      - "tests/tools/py/test_hal_cli.py::TestHal.test_sandbox_health_scans_sandbox_quickshell_log_instead_of_host_journal"
+      - "tests/tools/py/test_hal_cli.py::Hal286RegressionTests.test_shell_debug_selector_handles_split_utf8_and_blocking_io"
+
+  - id: sandbox_lifecycle_pid_and_audio_spectrum
+    subsystem: sandbox
+    commits:
+      - "bbf91380 (#206, HAL-347)"
+      - "68dfcc52 (#142)"
+    summary: Sandbox peek close stops sandbox, comm-checked PID reuse guard, and pw-cat -P/--raw audio spectrum failure handling
+    test_ids:
+      - "tests/tools/py/test_sandbox.py::TestAgentSandbox.test_peek_close_request_stops_live_sandbox_and_pid_check_guards_comm"
+      - "tests/tools/py/test_sandbox.py::TestAgentSandbox.test_status_cleans_stale_marker_and_verifies_comm"
+      - "tests/tools/py/test_sandbox.py::TestAgentSandbox.test_audio_spectrum_separates_bass_and_treble_sine_waves"
+      - "tests/unit.bats::hyprland Lua navigation, workspace, and special-workspace unit tests pass"
+
+  - id: scripts_record_screen_ipc_and_races
+    subsystem: scripts
+    commits:
+      - "76f4806a (#197, HAL-339)"
+      - "6042d337 (#89, HAL-202)"
+      - "e50b2fae"
+    summary: Record-screen atomic REC_PID_FILE stop serialization, unique-token ask_overlay IPC, recordCamDevice & webcam discovery, and empty JSON tolerance
+    test_ids:
+      - "tests/unit.bats::record-screen serializes concurrent stop calls and claims REC_PID_FILE once"
+      - "tests/unit.bats::record-screen ask_overlay uses IPC, ignores stale answers, and fails fast when Quickshell is unreachable"
+      - "tests/unit.bats::record-screen resolves camera device preference from prefs.json, env, and CLI"
+      - "tests/unit.bats::record-screen tolerates empty ui.json and empty prefs.json under set -e"
+      - "tests/concurrency.bats::concurrency: record-screen 8-way parallel + SIGTERM/SIGHUP preserves atomic JSON and clean PID claim"
+      - "tests/tools/py/test_scripts.py::TestWebcamOverlay.test_v4l2_discovery_filters_metadata_and_resolves_auto_and_phone_cameras"
+
+  - id: scripts_screenshot_freeze_and_satty
+    subsystem: scripts
+    commits:
+      - "7adab018 (#184, HAL-327)"
+      - "e458af36 (#44, HAL-139)"
+      - "2a3be131 (#42, HAL-131)"
+      - "5561cafc"
+    summary: Pick_region --freeze hyprpicker sync/cleanup, immediate unfreeze after grim, disable duplicate satty notifications, full-res Edited preview, and container prune
+    test_ids:
+      - "tests/unit.bats::pick_region --freeze waits for hyprpicker layer, keeps it alive on success, and kills it on cancel or restart"
+      - "tests/unit.bats::screenshot region and ocr capture while frozen and unfreeze immediately after grim"
+      - "tests/unit.bats::screenshot disables satty notifications and re-notifies with full-res file only when edited"
+      - "tests/unit.bats::sysclean gates container prune and unused flatpak data behind --all"
+      - "tests/concurrency.bats::concurrency: screenshot 8-way parallel + SIGTERM/SIGHUP leaves no orphan hyprpicker or temp files"
+      - "tests/concurrency.bats::concurrency: ocr 8-way parallel + SIGTERM/SIGHUP leaves no orphan hyprpicker or temp PNGs"
+
+  - id: scripts_timer_and_slurp_locks
+    subsystem: scripts
+    commits:
+      - "47b567ae (#90, HAL-203)"
+    summary: Serialize concurrent timer starts, share slurp.lock across screenshot/ocr, and close notification when SIGTERM deletes RING
+    test_ids:
+      - "tests/unit.bats::timer serializes concurrent starts and screenshot/ocr share slurp.lock"
+      - "tests/unit.bats::timer stop closes notification even when unit deletes RING on SIGTERM"
+      - "tests/unit.bats::timer --ring restarts countdown on Repeat action and stays stopped on Stop/close"
+      - "tests/concurrency.bats::concurrency: timer 8-way parallel + SIGTERM/SIGHUP keeps atomic state and clean lock"
+
+  - id: scripts_dictation_traps_and_pid_races
+    subsystem: scripts
+    commits:
+      - "c203acee (#124)"
+      - "a8da2d2c (#88, HAL-201)"
+    summary: Dictation EXIT trap unbound local cleanup, stale watcher --pid guard, MPRIS pause/resume, and daemon socket timeout
+    test_ids:
+      - "tests/unit.bats::dictation stop cleans up transcribing state and temp wav files on exit"
+      - "tests/unit.bats::dictation ignores stale watcher --pid stop/cancel for a newer recording"
+      - "tests/unit.bats::dictation pauses only playing MPRIS players on start and resumes them on stop"
+      - "tests/concurrency.bats::concurrency: dictation 8-way parallel + SIGTERM/SIGHUP leaves no unbound locals or orphan PIDs"
+      - "tests/tools/py/test_scripts.py::TestDictationModel.test_watch_cancels_when_recorder_pid_dies"
+      - "tests/tools/py/test_scripts.py::TestDictationModel.test_ask_waits_for_server_socket_and_fails_cleanly_on_timeout"
+
+  - id: scripts_clipboard_paste_and_locking
+    subsystem: scripts
+    commits:
+      - "d62cddbf (#198, HAL-334)"
+      - "15866a64"
+      - "54df1a36"
+    summary: Clipboard copy-path, decode/insert failure propagation, window-class paste timing, save/restore under timeout, and lock timeouts
+    test_ids:
+      - "tests/tools/py/test_scripts.py::TestClipboard.test_copy_path_decodes_to_retained_dir_and_copies_without_newline"
+      - "tests/tools/py/test_scripts.py::TestClipboard.test_copy_path_rejects_bad_inputs_and_propagates_failures"
+      - "tests/tools/py/test_scripts.py::TestClipboard.test_type_text_copies_and_pastes_by_window_class"
+      - "tests/tools/py/test_scripts.py::TestClipboard.test_type_text_saves_and_restores_text_binary_empty_and_timeout_clipboard"
+      - "tests/tools/py/test_scripts.py::TestClipboard.test_insert_propagates_decode_failure"
+
+  - id: scripts_cloud_and_default_apps
+    subsystem: scripts
+    commits:
+      - "b786e3aa (#188, HAL-330)"
+    summary: Cloud-drive string/client passthrough and default-apps XDG default browser resolution
+    test_ids:
+      - "tests/tools/py/test_hal_cli.py::Hal286RegressionTests.test_op_cloud_list_string_and_client_passthrough"
+      - "tests/tools/py/test_hal_cli.py::Hal286RegressionTests.test_default_apps_launch_prefers_xdg_default"
+      - "tests/tools/py/test_scripts.py::TestCloudDrive.test_alias_resolution_shared_client_and_save_client"
+
+  - id: scripts_apply_apps_webapps_and_swap
+    subsystem: scripts
+    commits:
+      - "9f64d889 (#226, HAL-304)"
+      - "cf2ecb74 (#137)"
+      - "23d631c5 (#158, HAL-299)"
+      - "8bea2de2 (#113)"
+      - "3d1275cf (#74, HAL-174)"
+    summary: Configurable webapp browser, chromium compositing flag, chromeless --app URL conversion, atomic add/rebind/swap window closing, and bar hover icon color
+    test_ids:
+      - "tests/tools/py/test_apply_apps.py::TestApplyApps.test_set_webapp_browser_and_dump_roundtrip"
+      - "tests/tools/py/test_apply_apps.py::TestApplyApps.test_webapp_browser_rewrites_webapps_at_render_time_only"
+      - "tests/tools/py/test_apply_apps.py::TestApplyApps.test_packages_includes_and_deduplicates_webapp_browser"
+      - "tests/tools/py/test_apply_apps.py::TestApplyApps.test_ensure_chromium_compositing_injects_flag_once"
+      - "tests/tools/py/test_apply_apps.py::TestApplyApps.test_add_desktop_converts_chromium_app_id_pwa_to_chromeless_app_url"
+      - "tests/unit.bats::apply-apps swap closes only the windows of quick apps whose launch command changed"
+      - "tests/concurrency.bats::concurrency: apply-apps 8-way parallel + SIGTERM/SIGHUP preserves atomic TOML/Lua"
+
+  - id: scripts_apply_ui_locks_gtk_ardia_ghostty
+    subsystem: scripts
+    commits:
+      - "2536db9c (#85, HAL-198)"
+      - "65bcc923 (#61, HAL-162)"
+      - "1c3dc609 (#41, HAL-118)"
+      - "f06694ae"
+      - "d9121707"
+    summary: Concurrent apply-ui preview/commit lock serialization, Ardia theme sync, GTK hidden-files default, ANSI/bold Ghostty colors, and blur key migration
+    test_ids:
+      - "tests/tools/py/test_apply_ui.py::TestApplyUi.test_concurrent_apply_ui_preview_and_commit_serialize_cleanly"
+      - "tests/tools/py/test_apply_ui.py::TestApplyUi.test_ardia_sync_writes_theme_preserves_config_and_updates_profiles"
+      - "tests/tools/py/test_apply_ui.py::TestApplyUi.test_apply_gtk_hides_hidden_files_in_gtk3_and_gtk4"
+      - "tests/tools/py/test_apply_ui.py::TestApplyUi.test_all_themes_define_full_color_palette"
+      - "tests/concurrency.bats::concurrency: apply-ui 8-way parallel + SIGTERM/SIGHUP preserves atomic TOML/JSON/Lua"
+      - "tests/tools/py/test_contract_fuzz.py::TestDeterministicPropertyFuzzer.test_fuzz_apply_ui_toml_edits_never_corrupt_ui_toml"
+      - "tests/static.bats::ghostty accepts arch.conf"
+      - "tests/static.bats::hyprland accepts the config without machine-local overrides"
+
+  - id: scripts_sysupdate_sysclean_and_self_update
+    subsystem: scripts
+    commits:
+      - "b80559d8 (#187, HAL-331)"
+      - "7b48e7a6 (#117)"
+      - "6fb3ba3d (#123)"
+      - "0457a431 (#77, HAL-194)"
+      - "ba5f912f"
+      - "970ef174 (#193, HAL-337)"
+    summary: Atomic stow reconciliation & rollback, locked-session reload guard, stale db.lck + HUP trap, zsh plugin name resolution, GPU-gated /etc install, uninstall --purge, and sysclean --all
+    test_ids:
+      - "tests/unit.bats::hal update --self fast-forwards origin/main, rolls back on stow conflict, and guards dev state"
+      - "tests/unit.bats::hal_swap_home pauses Hyprland autoreload before swapping checkouts and rolls back on conflict"
+      - "tests/concurrency.bats::concurrency: hal_swap_home and hal_restow_home keep atomic symlinks under 8-way stress and SIGTERM/SIGHUP"
+      - "tests/unit.bats::sysupdate step_pacman diagnoses stale db.lck without running pacman"
+      - "tests/unit.bats::sysupdate step_zsh names updated plugins from git HEAD instead of git Updating hash lines"
+      - "tests/unit.bats::install.sh gates NVIDIA and AMD /etc configs on detected PCI GPU vendor"
+      - "tests/unit.bats::uninstall.sh unlinks stowed files, cleans runtimes, and keeps user configs unless --purge"
+      - "tests/unit.bats::sysclean gates container prune and unused flatpak data behind --all"
+      - "tests/unit.bats::lock-screen sleep retries after starting quickshell.service and fails if unreachable"
+
+  - id: scripts_curfew_updates_cooldown_and_oom
+    subsystem: scripts
+    commits:
+      - "0e8d0a11"
+      - "2e850712 (#51, HAL-145)"
+    summary: Check-updates notification/error handling, oom-notify service/timer wiring, and backlight/sysclean hardening
+    test_ids:
+      - "tests/unit.bats::check-updates notifies on official updates and pacnew files and stays quiet on transient errors"
+      - "tests/consistency.bats::every referenced ~/.local/bin and ~/.local/libexec/hal script exists and is executable"
+      - "tests/consistency.bats::every timer has its service, and can be enabled"
+
+  - id: sys_pacman_glibc_and_package_lists
+    subsystem: system_config
+    commits:
+      - "2d33420e (#230)"
+    summary: Pacman/glibc/package list integrity and rendered UI execution
+    test_ids:
+      - "tests/consistency.bats::official packages exist in the pacman repositories"
+      - "tests/consistency.bats::the package lists install every program the scripts and units need"
+      - "tests/tools/py/test_apply_ui.py::TestApplyUi.test_font_mono_renders_into_ghostty_and_reloads_live"
+
+  - id: sys_stow_and_rendered_targets
+    subsystem: system_config
+    commits:
+      - "0c81bdb2 (#116)"
+    summary: Keep apply-ui rendered targets untracked in git and cleaned on update without dangling stow links
+    test_ids:
+      - "tests/consistency.bats::every apply-ui rendered target is untracked in git and cleaned in hal-update.sh"
+      - "tests/consistency.bats::stowing home leaves no dangling links"
+
+  - id: sys_git_hooks_pr_title_length
+    subsystem: system_config
+    commits:
+      - "a4997b41 (#125)"
+    summary: Check commit/PR title length accounting for GitHub squash-merge (#N) suffix
+    test_ids:
+      - "tests/hooks.bats::commit-msg --pr enforces squash-merge (#N) length, rejects fixup/period, and checks PR body"
+
+  - id: sys_audio_bluetooth_wireplumber_races
+    subsystem: system_config
+    commits:
+      - "e832a907"
+      - "545f6148"
+      - "0050f308"
+    summary: WirePlumber config disabling ALSA device reservation so VT switch/suspend never drops audio cards
+    test_ids:
+      - "tests/consistency.bats::system audio, ghostty service, and hyprland polkit regression guards stay intact"
+
+  - id: sys_systemd_ghostty_and_login_configs
+    subsystem: system_config
+    commits:
+      - "8cb72a05"
+      - "cbdfd2d9"
+      - "8edd48c3"
+    summary: Ghostty systemd user service activation, session targets, /etc config package coverage, and default wallpaper
+    test_ids:
+      - "tests/consistency.bats::systemd accepts the unit files"
+      - "tests/consistency.bats::units the session target pulls in exist"
+      - "tests/consistency.bats::every /etc config has its package in the lists"
+      - "tests/consistency.bats::the default wallpaper that 'wallpaper init' falls back to is in the repo"
+      - "tests/consistency.bats::system audio, ghostty service, and hyprland polkit regression guards stay intact"
+
+  - id: cross_cutting_races_hotplug_signals
+    subsystem: scripts
+    commits:
+      - "bf212546"
+    summary: Cross-cutting hotplug, signal, and race-condition guards across Quickshell, hal CLI, and user scripts
+    test_ids:
+      - "tests/concurrency.bats::concurrency: apply-ui 8-way parallel + SIGTERM/SIGHUP preserves atomic TOML/JSON/Lua"
+      - "tests/concurrency.bats::concurrency: dictation 8-way parallel + SIGTERM/SIGHUP leaves no unbound locals or orphan PIDs"
+      - "tests/concurrency.bats::concurrency: screenshot 8-way parallel + SIGTERM/SIGHUP leaves no orphan hyprpicker or temp files"
+      - "tests/unit.bats::hyprland 2000-step deterministic workspace and quickapps simulator holds all invariants"

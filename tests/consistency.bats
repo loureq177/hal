@@ -536,3 +536,71 @@ for rel, txt in iter_files("home", "install"):
 EOF
     assert_status 0
 }
+
+@test "IPC/CLI/Help/MCP/Completion contract schema agrees across all 5 surfaces" {
+    run python3 -B -m unittest discover -s "$BATS_TEST_DIRNAME/tools/py" -p 'test_contract_fuzz.py'
+    assert_status 0
+}
+
+@test "system audio, ghostty service, and hyprland polkit regression guards stay intact" {
+    grep -q 'monitor\.alsa\.reserve-device\s*=\s*disabled' \
+        "$REPO/home/.config/wireplumber/wireplumber.conf.d/54-no-device-reservation.conf"
+    grep -q 'Type=notify' "$REPO/home/.config/systemd/user/app-com.mitchellh.ghostty.service.d/override.conf"
+    grep -q -- '--initial-window=false' "$REPO/home/.config/systemd/user/app-com.mitchellh.ghostty.service.d/override.conf"
+    grep -q 'hyprpolkitagent' "$REPO/install.sh"
+    grep -qx 'hyprpolkitagent' "$REPO/packages.txt"
+}
+
+@test "regression_ledger.yaml covers all historical classes and every listed test_id exists" {
+    run python3 -B - "$REPO" <<'EOF'
+import ast, re, sys
+from pathlib import Path
+import yaml
+
+repo = Path(sys.argv[1]).resolve()
+ledger = yaml.safe_load((repo / "tests/regression_ledger.yaml").read_text(encoding="utf-8"))
+classes = ledger.get("classes") or []
+assert len(classes) >= 35, f"expected >=35 regression classes, got {len(classes)}"
+
+total_commits = sum(len(c.get("commits") or []) for c in classes)
+assert total_commits >= 132, f"ledger tracks only {total_commits} commits (expected >=132)"
+
+# Build index of all real test_ids across .bats, .py, and .mjs.
+existing: set[str] = set()
+for bats_file in (repo / "tests").glob("*.bats"):
+    rel = bats_file.relative_to(repo).as_posix()
+    for m in re.finditer(r'^@test\s+"([^"]+)"', bats_file.read_text(encoding="utf-8"), re.M):
+        existing.add(f"{rel}::{m.group(1)}")
+
+for py_file in (repo / "tests/tools/py").glob("test_*.py"):
+    rel = py_file.relative_to(repo).as_posix()
+    tree = ast.parse(py_file.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test_"):
+                    existing.add(f"{rel}::{node.name}.{item.name}")
+
+mjs_file = repo / "tests/tools/unit_js.mjs"
+if mjs_file.is_file():
+    rel = mjs_file.relative_to(repo).as_posix()
+    for m in re.finditer(r'^test\(\s*"([^"]+)"', mjs_file.read_text(encoding="utf-8"), re.M):
+        existing.add(f"{rel}::{m.group(1)}")
+
+missing = []
+seen_ids = set()
+for entry in classes:
+    cid = entry.get("id")
+    assert cid and cid not in seen_ids, f"missing or duplicate class id: {cid}"
+    seen_ids.add(cid)
+    tids = entry.get("test_ids") or []
+    assert tids, f"regression class {cid} has no test_ids"
+    for tid in tids:
+        assert not str(tid).startswith("GAP:"), f"unresolved GAP in {cid}: {tid}"
+        if tid not in existing:
+            missing.append(f"{cid} -> {tid}")
+
+assert not missing, "regression_ledger.yaml references missing test_id(s):\n" + "\n".join(missing)
+EOF
+    assert_status 0
+}

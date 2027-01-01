@@ -188,7 +188,7 @@ function M.create(env)
 			-- Parked stays parked: the arrangement is for a panel in use.
 			position = pos,
 			scale = chosen.scale or m.scale or 1,
-			transform = chosen.transform or m.transform,
+			transform = chosen.transform or m.transform or 0,
 			vrr = chosen.vrr or m.vrr,
 			disabled = false,
 		})
@@ -337,8 +337,8 @@ function M.create(env)
 	local function row()
 		local out = {}
 		for _, ws in ipairs(api.get_workspaces()) do
-			-- Not the closed panel's: focus would go where nothing can be seen.
-			if not ws.special and ws.id ~= nil and (ws.monitor == nil or ws.monitor.name ~= parked) then
+			-- Not the closed panel's or a disabled monitor's: focus would go where nothing can be seen.
+			if not ws.special and ws.id ~= nil and (ws.monitor == nil or is_live_monitor(ws.monitor)) then
 				table.insert(out, ws)
 			end
 		end
@@ -699,7 +699,9 @@ function M.create(env)
 			if layout[out] ~= nil then
 				table.insert(parts, out .. "=" .. layout[out])
 				local px, py = parse_pos(layout[out])
-				drifted = drifted or (px ~= nil and (m.x ~= px or m.y ~= py))
+				local pw, ph = planned_size(m, saved)
+				local lw, lh = util.logical_size(m)
+				drifted = drifted or (px ~= nil and (m.x ~= px or m.y ~= py)) or pw ~= lw or ph ~= lh
 			end
 		end
 		table.sort(parts)
@@ -773,7 +775,14 @@ function M.create(env)
 			local out = monitor_output(m)
 			local spec = machine_spec(out)
 			local is_p = is_panel_mon(m)
-			rule(spec, is_p and panel_position() or (spec.position or "auto"), saved, nil, true)
+			local pos = #to_wake == 1 and (is_p and panel_position() or (spec.position or "auto")) or "auto"
+			rule(spec, pos, saved, nil, true)
+			if is_p then
+				parked = nil
+				if lid_watch ~= nil then
+					lid_watch:set_enabled(false)
+				end
+			end
 			if not (is_p and closed) then
 				dpms("on", m.name)
 			end
@@ -847,7 +856,8 @@ function M.create(env)
 			end
 		end
 		if ensure_visible_monitor(saved, closed) then
-			return finish(adopted)
+			S.adopt_orphans()
+			return finish(true)
 		end
 		local b = built_in()
 		if b == nil then
@@ -911,6 +921,7 @@ function M.create(env)
 			applied = position
 			rule(b, position, saved, nil, others[1] == nil)
 		end
+		ensure_visible_monitor(saved, closed)
 		local was_parked = parked
 		parked = is_parked and p and p.name or nil
 		if lid_watch ~= nil then
@@ -919,7 +930,7 @@ function M.create(env)
 		if p == nil then
 			return finish(adopted)
 		end
-		local moved = (is_parked and park_panel(p, others)) or adopted
+		local moved = (is_parked and park_panel(p, others)) or S.adopt_orphans() or adopted
 		dpms(closed and "off" or "on", p.name)
 		if not closed and was_parked ~= nil and api.timer ~= nil then
 			api.timer(function()
@@ -931,7 +942,8 @@ function M.create(env)
 				end
 			end, { timeout = 250, type = "oneshot" })
 		end
-		finish(parked ~= was_parked or moved)
+		local has_parked_ws = parked == nil and api.get_workspace(PARKED_WS) ~= nil
+		finish(parked ~= was_parked or moved or has_parked_ws)
 	end
 
 	-- A dock's outputs share one link: turned on together, the second one keeps no picture while

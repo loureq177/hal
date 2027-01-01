@@ -109,6 +109,13 @@ stub_slurp() {
     assert_status 0
 }
 
+@test "hyprland 2000-step deterministic workspace and quickapps simulator holds all invariants" {
+    need lua
+    local seed="${HAL_SIM_SEED:-1337}"
+    run lua "$BATS_TEST_DIRNAME/tools/hypr_sim.lua" "$REPO" --seed "$seed" --steps 2000
+    assert_status 0
+}
+
 @test "python tools and libraries pass unit tests" {
     run python3 -B -m unittest discover -s "$BATS_TEST_DIRNAME/tools/py" -p 'test_*.py'
     assert_status 0
@@ -1500,4 +1507,25 @@ STUB
     assert_status 0
     [[ "$output" == "default" ]] || fail "expected default action after pruning, got: $output"
     ! kill -0 "$stale_pid" 2>/dev/null || { kill "$stale_pid" 2>/dev/null || true; fail "stale waiter PID was not pruned"; }
+}
+
+@test "check-updates notifies on official updates and pacnew files and stays quiet on transient errors" {
+    setup_bin_env
+    local notif_log="$BATS_TEST_TMPDIR/notif.log"
+    make_stub "$fakebin" checkupdates 'printf "linux 6.13 -> 6.14\nbash 5.2 -> 5.3\n"'
+    make_stub "$fakebin" pacdiff 'printf "/etc/pacman.conf.pacnew\n"'
+    make_stub "$fakebin" notify-send "printf '%s\n' \"\$*\" >>\"$notif_log\""
+    make_stub "$fakebin" ghostty 'exit 0'
+
+    run_env "$REPO/home/.local/libexec/hal/check-updates"
+    assert_status 0
+    grep -q 'Available updates (2)' "$notif_log"
+    grep -q '.pacnew files: 1' "$notif_log"
+
+    # Transient checkupdates failure (exit 1) must exit 0 silently without spamming notifications.
+    : >"$notif_log"
+    make_stub "$fakebin" checkupdates 'exit 1'
+    run_env "$REPO/home/.local/libexec/hal/check-updates"
+    assert_status 0
+    [[ ! -s "$notif_log" ]]
 }
