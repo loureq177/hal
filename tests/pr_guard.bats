@@ -79,3 +79,22 @@ _init_guard_repo() {
     [[ "$status" -ne 0 ]]
     [[ "$output" == *"lacks property 'hintBottomOffset'"* ]]
 }
+
+@test "qml_check catches unguarded parent anchor in Repeater root delegate" {
+    local copy="$BATS_TEST_TMPDIR/hal-repeater"
+    mkdir -p "$copy/home/.config/quickshell/views"
+    cat >"$copy/home/.config/quickshell/views/Bad.qml" <<'QML'
+import QtQuick
+Row {
+    Repeater {
+        model: 2
+        delegate: Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+        }
+    }
+}
+QML
+    run python3 "$REPO/tests/tools/qml_check.py" hygiene "$copy" home/.config/quickshell/views/Bad.qml
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"Repeater delegate anchors directly to parent.* without null guard"* ]]
+}

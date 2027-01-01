@@ -874,7 +874,7 @@ SubViewPage {
 								delegate: TransportBtn {
 									required property int index
 									readonly property var p: heroCard.p
-									anchors.verticalCenter: parent.verticalCenter
+									anchors.verticalCenter: parent ? parent.verticalCenter : undefined
 									icon: index === 0 ? "skip-back" : index === 2 ? "skip-forward" : (p?.isPlaying ?? false) ? "pause" : "play"
 									primary: index === 1
 									active: index === 1 && (p?.isPlaying ?? false)

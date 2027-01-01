@@ -1038,7 +1038,7 @@ PanelWindow {
 								readonly property real cx: index * listeningWave.pitch + listeningWave.scrollX + listeningWave.barW / 2
 								readonly property real edgeAlpha: Math.min(1, Math.max(0, Math.min(cx / 12, (listeningWave.width - cx) / 6)))
 
-								anchors.verticalCenter: parent.verticalCenter
+								anchors.verticalCenter: parent ? parent.verticalCenter : undefined
 								width: listeningWave.barW
 								height: Math.max(3, Math.min(16, 3 + 13 * sampleVal))
 								radius: width / 2
@@ -1281,7 +1281,7 @@ PanelWindow {
 
 							delegate: AppIcon {
 								required property var modelData
-								anchors.verticalCenter: parent.verticalCenter
+								anchors.verticalCenter: parent ? parent.verticalCenter : undefined
 								source: modelData.icon
 								lineIcon: "music"
 								iconSize: 15
@@ -1329,7 +1329,7 @@ PanelWindow {
 									? bandVal
 									: Math.max(0.18 + breath * 0.36, audioPill.smoothLevel * (0.65 + 0.35 * breath))
 
-								anchors.verticalCenter: parent.verticalCenter
+								anchors.verticalCenter: parent ? parent.verticalCenter : undefined
 								width: 2.6
 								height: Math.max(3, Math.min(14, 3 + 11 * level))
 								radius: 1.3
