@@ -9,7 +9,8 @@ local PARKED = "-20000x-20000"
 local PARKED_WS = 999
 local GAP = 1500
 local nowhere = { x = math.huge, y = math.huge }
-local valid_dir = { left = true, right = true, up = true, down = true }
+local entry_side = { left = "right", right = "left", up = "bottom", down = "top" }
+local preselect_dir = { left = "r", right = "l", up = "b", down = "t" }
 
 -- Resolve the lid ACPI path once; subsequent reads use io.open with zero shell forks.
 local lid_checked, lid_path = false, nil
@@ -429,7 +430,7 @@ function M.create(env)
 	-- Nearest active monitor in 2D direction `dir` from `from`, matching the display arrangement.
 	-- `rx, ry` (window center or cursor) picks between side-by-side monitors above/below.
 	local function neighbor_monitor(from, dir, rx, ry)
-		if from == nil or not valid_dir[dir] then
+		if from == nil or entry_side[dir] == nil then
 			return nil
 		end
 		local fw, fh = util.logical_size(from)
@@ -1016,7 +1017,7 @@ function M.create(env)
 	-- edge and level with it. Not from a floating or fullscreen `win`; floating ones never count.
 	local function anything_beyond(win, dir)
 		if
-			not valid_dir[dir]
+			entry_side[dir] == nil
 			or win == nil
 			or win.workspace == nil
 			or win.floating
@@ -1152,6 +1153,25 @@ function M.create(env)
 		end
 	end
 
+	-- Outermost tiled window on `ws` along `side` ("left", "right", "top", "bottom").
+	local function window_at_side(ws, side)
+		local best, best_key, best_tie
+		for _, w in ipairs(api.get_windows({ workspace = ws, mapped = true, floating = false })) do
+			local at, sz = w.at, w.size
+			if not w.hidden and type(at) == "table" and type(sz) == "table" then
+				local horiz = side == "left" or side == "right"
+				local key = (side == "right" and -(at.x + sz.x))
+					or (side == "bottom" and -(at.y + sz.y))
+					or (horiz and at.x or at.y)
+				local tie = horiz and at.y or at.x
+				if best == nil or key < best_key or (key == best_key and tie < best_tie) then
+					best, best_key, best_tie = w, key, tie
+				end
+			end
+		end
+		return best
+	end
+
 	-- Move window in 2D: swaps within workspace first; horizontally walks the monitor's own workspaces
 	-- before crossing to an adjacent monitor; vertically throws to the monitor above/below;
 	-- on an outer left/right edge creates a new workspace on the same monitor (if not alone).
@@ -1169,6 +1189,15 @@ function M.create(env)
 			return
 		end
 		if r.target ~= nil then
+			if not win.floating then
+				local edge = window_at_side(r.target, entry_side[dir])
+				if edge ~= nil then
+					api.dispatch(api.dsp.focus({ window = edge }))
+					if api.dsp.layout ~= nil then
+						api.dispatch(api.dsp.layout("preselect " .. preselect_dir[dir]))
+					end
+				end
+			end
 			move(win, r.target.id)
 		elseif r.neighbor ~= nil then
 			move(win, new_on_monitor(r.workspaces, {}, r.neighbor, "right"))

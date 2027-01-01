@@ -1119,6 +1119,45 @@ do
 	local disp_n = #state.dispatches
 	for _, fn in ipairs(state.events["workspace.removed"] or {}) do fn() end
 	expect(#state.dispatches == disp_n, "HAL-344: workspace.removed dispatched synchronously instead of deferring")
+
+	-- Regression (HAL-388): throwing a tiled window into an occupied neighbor workspace focuses the
+	-- entry-side window and preselects the entry edge without cursor warping (left -> right edge, right -> left edge).
+	local e_mon = mk_mon({ id = 0, name = "DP-2", x = 0, y = 0, width = 2560, height = 1440, focused = true })
+	local e_ws1 = mk_ws(1, e_mon, { windows = 2 })
+	local e_ws2 = mk_ws(2, e_mon, { visible = true, windows = 1 })
+	e_mon.active_workspace = e_ws2
+	local e_left = mk_win("0x388a", e_ws1, { at = { x = 10, y = 40 }, size = { x = 1260, y = 1390 } })
+	local e_right = mk_win("0x388b", e_ws1, { at = { x = 1290, y = 40 }, size = { x = 1260, y = 1390 } })
+	local e_moving = mk_win("0x388m", e_ws2, { at = { x = 10, y = 40 }, size = { x = 2540, y = 1390 } })
+	local fake_e = make_fake_hl({
+		monitors = { e_mon }, workspaces = { e_ws1, e_ws2 }, windows = { e_left, e_right, e_moving },
+		active_ws = e_ws2, active_win = e_moving,
+	})
+	ws_mod.create({ hl = fake_e.hl }).throw("left")
+	expect(#fake_e.dispatches == 3, "HAL-388: expected focus + preselect + move, got " .. tostring(#fake_e.dispatches))
+	expect(fake_e.dispatches[1].kind == "focus" and fake_e.dispatches[1].args[1].window == e_right,
+		"HAL-388: throw('left') must focus rightmost window on left workspace")
+	expect(fake_e.dispatches[2].kind == "layout" and fake_e.dispatches[2].args[1] == "preselect r",
+		"HAL-388: throw('left') must preselect right edge before moving")
+	expect(fake_e.dispatches[3].kind == "window.move" and fake_e.dispatches[3].args[1].workspace == 1,
+		"HAL-388: throw('left') must move active window to workspace 1")
+	for _, cmd in ipairs(fake_e.dispatches) do
+		expect(cmd.kind ~= "cursor.move" and cmd.kind ~= "window.set_prop",
+			"HAL-388: throw('left') must not use cursor warp or no_anim: " .. tostring(cmd.kind))
+	end
+
+	-- Mirror check: throwing right focuses the leftmost window on the right workspace and preselects left.
+	local fake_er = make_fake_hl({
+		monitors = { e_mon }, workspaces = { e_ws1, e_ws2 }, windows = { e_left, e_right, e_moving },
+		active_ws = e_ws1, active_win = e_right,
+	})
+	e_mon.active_workspace = e_ws1
+	e_moving.workspace = e_ws2
+	ws_mod.create({ hl = fake_er.hl }).throw("right")
+	expect(fake_er.dispatches[1].kind == "focus" and fake_er.dispatches[1].args[1].window == e_moving,
+		"HAL-388: throw('right') must focus leftmost window on right workspace")
+	expect(fake_er.dispatches[2].kind == "layout" and fake_er.dispatches[2].args[1] == "preselect l",
+		"HAL-388: throw('right') must preselect left edge before moving")
 end
 
 -- 8. util.focus_app prefers non-special window whose title matches the hint.
