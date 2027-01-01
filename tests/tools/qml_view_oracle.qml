@@ -148,6 +148,7 @@ ShellRoot {
 	function _auditOne(spec: var, fixture: string, scr: var, scale: real): var {
 		var errs = [];
 		var stress = fixture === "stress";
+		Brightness.percent = stress ? 75 : -1;
 		viewLoader.source = "";
 		viewLoader.width = spec.w ?? Math.round(scr.width / scale);
 		viewLoader.height = spec.h ?? Math.round(scr.height / scale);
@@ -182,6 +183,7 @@ ShellRoot {
 		var label = spec.path + "[" + fixture + "@" + scr.name + ":" + scale + "]";
 		if (rootItem) {
 			kbd.wait(0);
+			kbd.wait(16);
 			kbd.wait(0);
 			var hits = [];
 			var rootBox = rootItem.width > 0 && rootItem.height > 0 ? { x: 0, y: 0, w: rootItem.width, h: rootItem.height } : null;
