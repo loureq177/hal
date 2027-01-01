@@ -1021,9 +1021,15 @@ EOF
     git -C "$live" config user.email "test@example.com"
     git -C "$live" config user.name "Test"
     git -C "$live" config core.hooksPath /dev/null
-    stow --target "$fakehome" -d "$live" home
+    (cd "$live" && stow --target "$fakehome" home)
+
+    mkdir -p "$fakehome/.local/share/hal/mcp-venv/bin" "$fakehome/.local/share/hal/dictation-venv/bin"
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakehome/.local/share/hal/mcp-venv/bin/python"
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakehome/.local/share/hal/dictation-venv/bin/python"
+    chmod +x "$fakehome/.local/share/hal/mcp-venv/bin/python" "$fakehome/.local/share/hal/dictation-venv/bin/python"
 
     make_stub "$fakebin" sudo '[[ "$1" == "-n" ]] && shift; [[ "$1" == "true" ]] && exit 0; [[ "$1" == "env" ]] && shift; while [[ "${1:-}" == *=* ]]; do export "$1"; shift; done; exec "$@"'
+    make_stub "$fakebin" pacman '[[ "$1" == "-T" ]] && exit 0; exit 1'
     make_stub "$fakebin" hyprctl "[[ \"\$1\" == \"reload\" ]] && printf 'hyprctl reload\n' >>\"$calls\"; exit 0"
     make_stub "$fakebin" systemctl "[[ \"\$*\" == *\"restart quickshell.service\"* ]] && printf 'restart quickshell\n' >>\"$calls\"; exit 0"
 
@@ -1051,11 +1057,14 @@ EOF
 
     # 2b. Dictation update and legacy parakeet migration trigger install.sh --only dictation.
     make_stub "$fakebin" uv 'exit 0'
+    rm -f "$fakehome/.local/share/hal/dictation-venv/bin/python"
     mkdir -p "$fakehome/.local/share/parakeet"
     run run_self
     assert_status 0
     grep -q "install.sh --only dictation" "$calls" || fail "legacy parakeet migration skipped"
     rm -rf "$fakehome/.local/share/parakeet"
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakehome/.local/share/hal/dictation-venv/bin/python"
+    chmod +x "$fakehome/.local/share/hal/dictation-venv/bin/python"
 
     # 3. Stow conflict fails loudly AND rolls back HEAD so retry succeeds once conflict is cleared.
     local before_conflict
@@ -1528,4 +1537,188 @@ STUB
     run_env "$REPO/home/.local/libexec/hal/check-updates"
     assert_status 0
     [[ ! -s "$notif_log" ]]
+}
+
+@test "hal update --self reconciles pending system/reload, manual git pull, drift, and TTY sudo" {
+    need stow python3
+    local origin="$BATS_TEST_TMPDIR/origin.git" work="$BATS_TEST_TMPDIR/work" live="$BATS_TEST_TMPDIR/live"
+    local fakehome="$BATS_TEST_TMPDIR/home" fakebin="$BATS_TEST_TMPDIR/bin" sysroot="$BATS_TEST_TMPDIR/sysroot"
+    local rundir="$BATS_TEST_TMPDIR/run" statedir="$BATS_TEST_TMPDIR/state" calls="$BATS_TEST_TMPDIR/calls.log"
+    local sudo_flag="$BATS_TEST_TMPDIR/sudo.ok"
+    mkdir -p "$fakehome/.local/share/hal/mcp-venv/bin" "$fakehome/.local/share/hal/dictation-venv/bin" \
+        "$fakebin" "$sysroot/etc" "$rundir" "$statedir"
+    : >"$calls"
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakehome/.local/share/hal/mcp-venv/bin/python"
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakehome/.local/share/hal/dictation-venv/bin/python"
+    chmod +x "$fakehome/.local/share/hal/mcp-venv/bin/python" "$fakehome/.local/share/hal/dictation-venv/bin/python"
+
+    git init --bare --initial-branch=main "$origin" >/dev/null
+    git clone -q "$origin" "$work"
+    git -C "$work" config user.email "test@example.com"
+    git -C "$work" config user.name "Test"
+    git -C "$work" config core.hooksPath /dev/null
+    mkdir -p "$work/home/.local/bin" "$work/home/.local/lib/dotfiles" "$work/home/.local/libexec/hal" \
+        "$work/home/.config/hypr" "$work/home/.config/quickshell" "$work/etc"
+    printf '0.4.0\n' >"$work/VERSION"
+    printf 'pkg-a\n' >"$work/packages.txt"
+    printf 'v1\n' >"$work/etc/hal-test.conf"
+    cp "$work/etc/hal-test.conf" "$sysroot/etc/hal-test.conf"
+    cp "$REPO/.stowrc" "$work/.stowrc"
+    cp "$REPO/home/.local/bin/hal" "$work/home/.local/bin/hal"
+    cp "$REPO/home/.local/lib/dotfiles/"{common,tasks,hal-update,pkgbuilds}.sh "$work/home/.local/lib/dotfiles/"
+    cp "$REPO/home/.local/libexec/hal/sysupdate" "$work/home/.local/libexec/hal/sysupdate"
+    printf '#!/usr/bin/env bash\nprintf "install.sh %%s\\n" "$*" >>"%s"\n' "$calls" >"$work/install.sh"
+    chmod +x "$work/install.sh" "$work/home/.local/bin/hal" "$work/home/.local/libexec/hal/sysupdate"
+    git -C "$work" add -A && git -C "$work" commit -q -m "hal: initial" && git -C "$work" push -q -u origin main
+
+    git clone -q "$origin" "$live"
+    git -C "$live" config user.email "test@example.com"
+    git -C "$live" config user.name "Test"
+    git -C "$live" config core.hooksPath /dev/null
+    (cd "$live" && stow --target "$fakehome" home)
+
+    make_stub "$fakebin" sudo <<EOF
+if [[ "\$1" == "-v" ]]; then
+    printf 'sudo -v\n' >>"$calls"
+    : >"$sudo_flag"
+    exit 0
+fi
+[[ -f "$sudo_flag" ]] || exit 1
+[[ "\$1" == "-n" ]] && shift
+[[ "\$1" == "true" ]] && exit 0
+[[ "\$1" == "env" ]] && shift
+while [[ "\${1:-}" == *=* ]]; do export "\$1"; shift; done
+exec "\$@"
+EOF
+    make_stub "$fakebin" pacman '[[ "$1" == "-T" ]] && exit 0; exit 1'
+    make_stub "$fakebin" uv 'exit 0'
+    make_stub "$fakebin" makepkg 'exit 0'
+    make_stub "$fakebin" hyprctl "[[ \"\$1\" == \"reload\" ]] && printf 'hyprctl reload\n' >>\"$calls\"; exit 0"
+    make_stub "$fakebin" systemctl "[[ \"\$*\" == *\"restart quickshell.service\"* ]] && printf 'restart quickshell\n' >>\"$calls\"; exit 0"
+
+    run_self() {
+        (cd "$BATS_TEST_TMPDIR" && env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" \
+            XDG_RUNTIME_DIR="$rundir" XDG_STATE_HOME="$statedir" XDG_DATA_HOME="$fakehome/.local/share" \
+            HAL_SYSTEM_ROOT="$sysroot" HYPRLAND_INSTANCE_SIGNATURE="test-sig" \
+            "$fakehome/.local/bin/hal" update --self </dev/null)
+    }
+
+    # 1. Pending system step when sudo unavailable: never falsely reports Up to date until synced.
+    printf 'pkg-b\n' >>"$work/packages.txt"
+    git -C "$work" commit -q -am "hal: add pkg-b" && git -C "$work" push -q origin main
+    run run_self
+    assert_status 0
+    grep -qx "system" "$statedir/hal/pending" || fail "system not recorded in pending"
+    [[ "$(<"$statedir/hal/synced-rev")" == "$(git -C "$live" rev-parse HEAD)" ]] || fail "synced-rev not updated"
+
+    run run_self
+    assert_status 0
+    [[ "$output" == *"Pending sync"* && "$output" != *"Up to date"* ]] || fail "expected Pending sync without sudo:" "$output"
+
+    : >"$sudo_flag"
+    run run_self
+    assert_status 0
+    [[ "$output" == *"Synced"* ]] || fail "expected Synced once sudo became available:" "$output"
+    grep -q "install.sh --system" "$calls" || fail "pending system sync did not run"
+    [[ ! -e "$statedir/hal/pending" ]] || fail "pending file not cleared after sync"
+
+    run run_self
+    assert_status 0
+    [[ "$output" == *"Up to date"* ]] || fail "expected Up to date once fully synced:" "$output"
+
+    # 2. Pending reload when session is locked reconciles after unlock at same HEAD.
+    printf '# hypr\n' >"$work/home/.config/hypr/extra.conf"
+    git -C "$work" add -A && git -C "$work" commit -q -m "hal: hypr change" && git -C "$work" push -q origin main
+    : >"$rundir/quickshell-locked"
+    : >"$calls"
+    run run_self
+    assert_status 0
+    grep -qx "reload" "$statedir/hal/pending" || fail "reload not recorded in pending while locked"
+    ! grep -q "hyprctl reload" "$calls" || fail "reloaded while locked"
+
+    rm -f "$rundir/quickshell-locked"
+    run run_self
+    assert_status 0
+    [[ "$output" == *"Synced"* ]] || fail "expected Synced after unlocking:" "$output"
+    grep -q "hyprctl reload" "$calls" || fail "pending Hyprland reload did not run"
+    grep -q "restart quickshell" "$calls" || fail "pending Quickshell reload did not run"
+
+    # 3. Manual git pull + pkgbuilds change reconciles at same HEAD via synced-rev diff.
+    mkdir -p "$work/home/.local/share/pkgbuilds/demo"
+    printf 'pkgname=demo\npkgver=1.0\npkgrel=1\n_latest() { echo 1.0; }\n' >"$work/home/.local/share/pkgbuilds/demo/PKGBUILD"
+    printf '// pulled\n' >"$work/home/.config/quickshell/pulled.qml"
+    git -C "$work" add -A && git -C "$work" commit -q -m "hal: add demo pkgbuild" && git -C "$work" push -q origin main
+    git -C "$live" pull --ff-only -q origin main
+    : >"$calls"
+    run run_self
+    assert_status 0
+    [[ "$output" == *"Synced"* ]] || fail "expected Synced after manual git pull:" "$output"
+    [[ -L "$fakehome/.config/quickshell/pulled.qml" ]] || fail "manual pull file not stowed"
+    grep -q "install.sh --only pkgbuilds" "$calls" || fail "pkgbuilds sync skipped after manual pull"
+
+    # 4. Same-HEAD drift (missing stow link, missing mcp-venv, drifted etc/) + interactive TTY sudo -v prompt.
+    rm -f "$fakehome/.config/quickshell/pulled.qml" "$fakehome/.local/share/hal/mcp-venv/bin/python" "$sudo_flag"
+    printf 'drifted\n' >"$sysroot/etc/hal-test.conf"
+    : >"$calls"
+    run env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" \
+        XDG_RUNTIME_DIR="$rundir" XDG_STATE_HOME="$statedir" XDG_DATA_HOME="$fakehome/.local/share" \
+        HAL_SYSTEM_ROOT="$sysroot" HYPRLAND_INSTANCE_SIGNATURE="test-sig" \
+        python3 -c 'import pty, sys; status = pty.spawn(sys.argv[1:]); sys.exit((status >> 8) & 0xff)' \
+        "$fakehome/.local/bin/hal" update --self
+    assert_status 0
+    [[ -L "$fakehome/.config/quickshell/pulled.qml" ]] || fail "missing stow link not repaired"
+    grep -q "sudo -v" "$calls" || fail "interactive TTY did not prompt sudo -v for drifted etc/"
+    grep -q "install.sh --system" "$calls" || fail "drifted etc/ did not trigger system sync"
+    grep -q "install.sh --only mcp" "$calls" || fail "missing mcp-venv did not trigger mcp sync"
+}
+
+@test "sysupdate updates outdated pkgbuilds, handles offline checks, and surfaces hal health issues" {
+    setup_sysupdate_env
+    local pb="$fakehome/.local/share/pkgbuilds" builds="$BATS_TEST_TMPDIR/builds.log"
+    mkdir -p "$pb/current-pkg" "$pb/outdated-pkg" "$pb/offline-pkg" "$pb/uninstalled-pkg"
+    : >"$builds"
+
+    printf 'pkgname=current-pkg\npkgver=1.0.0\npkgrel=1\n_latest() { echo 1.0.0; }\n' >"$pb/current-pkg/PKGBUILD"
+    printf 'pkgname=outdated-pkg\npkgver=1.0.0\npkgrel=1\n_latest() { echo 1.2.0; }\n' >"$pb/outdated-pkg/PKGBUILD"
+    printf 'pkgname=offline-pkg\npkgver=2.0.0\npkgrel=1\n_latest() { return 1; }\n' >"$pb/offline-pkg/PKGBUILD"
+    printf 'pkgname=uninstalled-pkg\npkgver=1.0.0\npkgrel=1\n_latest() { echo 9.9.9; }\n' >"$pb/uninstalled-pkg/PKGBUILD"
+
+    make_stub "$fakebin" sudo 'exit 0'
+    make_stub "$fakebin" pacman <<'EOF'
+[[ "$1" == "-Q" ]] || exit 0
+case "$2" in
+current-pkg) echo "current-pkg 1.0.0-1" ;;
+outdated-pkg) echo "outdated-pkg 1.0.0-1" ;;
+offline-pkg) echo "offline-pkg 2.0.0-1" ;;
+*) exit 1 ;;
+esac
+EOF
+    make_stub "$fakebin" updpkgsums 'exit 0'
+    make_stub "$fakebin" makepkg "grep -E '^pkg(name|ver)=' PKGBUILD | tr '\n' ' ' >>\"$builds\"; printf '\n' >>\"$builds\""
+    make_stub "$fakebin" hal <<'EOF'
+if [[ "$1" == "health" && "$2" == "--json" ]]; then
+    printf '{"healthy":false,"issues":["configerror: bad bind","runtime warn (quickshell @ Bar.qml): binding loop"],"runtimeErrors":{"errors":0,"warnings":1}}\n'
+    exit 1
+fi
+exit 0
+EOF
+    for noop in flatpak nvim uv zsh tldr notify-send fwupdmgr pacdiff hyprctl systemctl; do
+        make_stub "$fakebin" "$noop" 'exit 0'
+    done
+
+    run env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
+        PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" \
+        XDG_CONFIG_HOME="$fakehome/.config" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" \
+        XDG_DATA_HOME="$fakehome/.local/share" XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache" \
+        PACMAN_LOG="$BATS_TEST_TMPDIR/no-pacman.log" HYPRLAND_INSTANCE_SIGNATURE="test-sig" \
+        "$REPO/home/.local/libexec/hal/sysupdate" </dev/null
+    assert_status 0
+    [[ "$output" == *"PKGBUILDs"* ]] || fail "missing PKGBUILDs step:" "$output"
+    [[ "$output" == *"outdated-pkg"* && "$output" == *"1.0.0 → 1.2.0"* ]] || fail "missing outdated pkgbuild update:" "$output"
+    [[ "$output" == *"offline-pkg"* && "$output" == *"check failed (offline?)"* ]] || fail "offline pkgbuild not handled gracefully:" "$output"
+    [[ "$output" == *"1 updated, 1 failed"* ]] || fail "unexpected PKGBUILDs summary:" "$output"
+    grep -q "pkgname=outdated-pkg pkgver=1.2.0" "$builds" || fail "makepkg did not build outdated-pkg 1.2.0:" "$(cat "$builds")"
+    ! grep -q "current-pkg\|uninstalled-pkg\|offline-pkg" "$builds" || fail "unexpected pkgbuild rebuilt:" "$(cat "$builds")"
+    [[ "$output" == *"Health: configerror: bad bind"* ]] || fail "missing hal health configerror in Needs you:" "$output"
+    [[ "$output" == *"Health: runtime warn (quickshell @ Bar.qml): binding loop"* ]] || fail "missing hal health runtime warning in Needs you:" "$output"
 }

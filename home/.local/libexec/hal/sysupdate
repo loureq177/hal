@@ -20,6 +20,8 @@ esac
 _LIB_DIR="$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")/lib/dotfiles"
 source "$([[ -f "$_LIB_DIR/common.sh" ]] && echo "$_LIB_DIR/common.sh" || echo "$HOME/.local/lib/dotfiles/common.sh")"
 source "$([[ -f "$_LIB_DIR/hal-update.sh" ]] && echo "$_LIB_DIR/hal-update.sh" || echo "$HOME/.local/lib/dotfiles/hal-update.sh")"
+_PKGBUILDS_LIB="$([[ -f "$_LIB_DIR/pkgbuilds.sh" ]] && echo "$_LIB_DIR/pkgbuilds.sh" || echo "$HOME/.local/lib/dotfiles/pkgbuilds.sh")"
+[[ -f "$_PKGBUILDS_LIB" ]] && source "$_PKGBUILDS_LIB"
 
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/sysupdate"
 mkdir -p "$STATE"
@@ -268,6 +270,12 @@ step_tldr() {
     grep -qiE 'already up to date|no update' <<<"$out" && echo "Up to date" || echo "Updated"
 }
 
+step_pkgbuilds() {
+    pkgbuild_sync_installed
+    [[ -z "$PKGBUILD_ROWS" ]] || detail_rows <<<"$PKGBUILD_ROWS"
+    _report_counts "$PKGBUILD_UPDATED" "$PKGBUILD_FAILED"
+}
+
 check_pacnew() {
     yes s | pacdiff -s >/dev/null 2>&1 || true
     local -a files=()
@@ -281,7 +289,19 @@ check_pacnew() {
 }
 
 check_session() {
-    local units errors
+    local units errors health_json issue
+    if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && command -v hal >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+        health_json=$(hal health --json 2>/dev/null || true)
+        if [[ -n "$health_json" ]] && jq -e 'type == "object" and has("issues")' >/dev/null 2>&1 <<<"$health_json"; then
+            while IFS= read -r issue; do [[ -n "$issue" ]] && ATTENTION+=("Health: $issue"); done < <(jq -r '
+                (.issues // []) as $i | if ($i | length) > 0 then $i[]
+                elif ((.runtimeErrors.errors // 0) > 0 or (.runtimeErrors.warnings // 0) > 0)
+                then "runtime (\(.runtimeErrors.errors // 0) error(s), \(.runtimeErrors.warnings // 0) warning(s))"
+                else empty end' <<<"$health_json")
+            return 0
+        fi
+        ATTENTION+=("Health check failed — run: hal health")
+    fi
     units=$(systemctl --user list-units --failed --no-legend --plain 2>/dev/null | awk '{ print $1 }' | tr '\n' ' ' || true)
     [[ -z "$units" ]] || ATTENTION+=("Failed user services: ${units% }")
     if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
@@ -301,6 +321,7 @@ main() {
     fi
 
     ((HAL_ONLY == 0)) && [[ -t 0 ]] && { sudo -v || exit 1; }
+    ((HAL_ONLY)) && [[ -t 0 ]] && [[ -n "$hal_repo" ]] && ! sudo -n true 2>/dev/null && hal_needs_sudo "$hal_repo" && { sudo -v || true; }
     RUN_START=${EPOCHREALTIME/[.,]/}
 
     local width=0
@@ -327,6 +348,7 @@ main() {
         run_tasks "" "$width"
 
         queue "Flatpak apps" flatpak step_flatpak
+        [[ -d "${PKGBUILDS_DIR:-}" ]] && command -v pacman >/dev/null 2>&1 && declare -F pkgbuild_sync_installed >/dev/null && queue "PKGBUILDs" makepkg step_pkgbuilds
         queue "Firmware" fwupdmgr step_firmware
         queue "Zsh plugins" zsh step_zsh
         [[ -d "${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/lazy.nvim" ]] && queue "Neovim plugins" nvim step_nvim
