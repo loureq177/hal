@@ -121,43 +121,28 @@ LauncherPane {
 	hints: {
 		if (!pane.visible)
 			return [];
-		var reset = current !== null && Settings.changed(current) && mode !== "arrange" && mode !== "bind" && !railFocused ? [["Ctrl+R", "Reset"]] : [];
 		if (mode === "arrange")
 			return [["HJKL", "Move screen"], ["Tab", "Next screen"], ["↵", "Apply"], ["Esc", "Cancel"]];
 		if (mode === "bind")
 			return [["A–Z", "Assign shortcut"], ["Esc", "Cancel"]];
 		if (mode === "choose") {
 			if (searchMode)
-				return [["↑↓", "Select"], ["↵", "Pick"], ["Esc", "Browse"]].concat(reset);
-			return [["J / K", "Select"], ["↵ / L", "Pick"], ["/", "Filter"], ["H / Esc", "Back"]].concat(reset);
+				return [["↑↓", "Select"], ["↵", "Pick"], ["Esc", "Browse"]];
+			return [["J / K", "Select"], ["↵ / L", "Pick"], ["/", "Filter"], ["H / Esc", "Back"]];
 		}
 		if (mode === "type") {
 			if (Settings.hasSlider(liveEditing))
-				return [["HJKL", "Adjust"], ["↵ / Esc", "Done"]].concat(reset);
-			return (Settings.canStep(liveEditing) ? [["J / K", "Step value"]] : []).concat([["↵", "Apply"], ["Esc", "Cancel"]], reset);
+				return [["HJKL", "Adjust"], ["Ctrl+R", "Reset"], ["↵ / Esc", "Done"]];
+			return (Settings.canStep(liveEditing) ? [["J / K", "Step value"]] : []).concat([["↵", "Apply"], ["Esc", "Cancel"]]);
 		}
-		if (searchMode) {
-			var searchVerb = current?.kind === "bool" ? "Toggle" : "Open";
-			var stepHint = current && Settings.canStep(current)
-				? (rowFocused ? [["←→", "Adjust"]] : [["↓", "Focus to adjust"]])
-				: [];
-			return [["↑↓", "Browse"], ["↵", searchVerb]].concat(stepHint, reset, [["Esc", "Browse"]]);
-		}
+		if (searchMode)
+			return [["↑↓", "Browse"], ["↵", "Open / toggle"], ["←→", "Adjust"], ["Ctrl+R", "Reset"], ["Esc", "Browse"]];
 		if (railFocused)
 			return [["J / K", "Categories"], ["L / ↵", "Open section"], ["/", "Search"]];
 		var out = showRail ? [["H", "Categories"]] : [];
 		if (showMonitorTabs)
 			out = out.concat([["Tab", "Next display"]]);
-		if (!current)
-			return (currentRow ? out.concat([["↵", "Open"]]) : out).concat([["/", "Search"]]);
-		if (current.kind === "shortcut")
-			return out.concat(current.readOnly ? [] : [["↵", "Rebind"]], current.stepCustom ? [["Ctrl+E", "Switch app"]] : [], current.remove ? [["Del×2", "Remove"]] : [], [["/", "Search"]]);
-		var verb = current.kind === "bool" ? "Toggle"
-			: Settings.hasSlider(current) ? "Adjust"
-			: current.kind === "arrange" ? "Arrange"
-			: Settings.canStep(current) ? (current.kind === "enum" ? "List" : "Edit")
-			: "Edit";
-		return out.concat([["J / K", "Navigate"], ["L / ↵", verb]], reset, [["/", "Search"]]);
+		return out.concat([["J / K", "Navigate"], ["L / ↵", "Edit / toggle"], ["Ctrl+R", "Reset"], ["/", "Search"]]);
 	}
 
 	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : mode === "bind" ? "keyboard" : "pencil"
