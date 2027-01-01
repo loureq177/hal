@@ -121,7 +121,7 @@ Singleton {
 		"font.family": { section: "appearance", sub: "Text", label: "Shell font", icon: "type", desc: "The bar, the panels and the lock screen" },
 		"font.size": { section: "appearance", sub: "Text", label: "Shell font size", icon: "type", min: 10, max: 22, step: 1, unit: "px", keywords: "font size text scale", desc: "Base text size for the bar, launcher and drawers" },
 		"font.mono": { section: "appearance", sub: "Text", label: "Monospace font", icon: "type", desc: "Terminals, clipboard snippets and hex values" },
-		"font.ui": { sub: "Text", label: "App font", icon: "type", desc: "GTK and Qt apps: the family and its size, as \"Adwaita Sans 12\"" },
+		"font.ui": { sub: "Text", label: "App font", icon: "type", desc: "Font family for GTK and Qt apps (keeps App font size)" },
 		"theme.name": { section: "appearance", sub: "Theme", label: "Theme", icon: "palette", keywords: "colors palette accents appearance style", desc: "Sets desktop colors, accents, apps, terminal and Neovim together" },
 		"theme.cursor": { section: "appearance", sub: "Pointer", label: "Cursor theme", icon: "mouse-pointer-2" },
 		"font.size_cursor": { section: "appearance", sub: "Pointer", label: "Cursor size", icon: "mouse-pointer-2", sizes: [16, 20, 24, 32, 40, 48, 64] },
@@ -147,13 +147,14 @@ Singleton {
 	})
 
 	readonly property var accentPresets: uiChoices.accents ?? []
+	readonly property bool uiChoicesLoaded: Array.isArray(uiChoices["font.family"]) && Array.isArray(uiChoices["theme.name"])
 
 	function refresh(): void {
 		if (!hyprDescribe.busy && hyprOptions.length === 0)
 			hyprDescribe.run();
 		Hyprland.refreshMonitors();
 		_refreshMonitors();
-		refreshUi(Object.keys(root.uiChoices).length === 0);
+		refreshUi(!root.uiChoicesLoaded);
 		Theme.refreshWallpapers();
 		if (!bedtimeGet.busy)
 			bedtimeGet.run();
@@ -215,6 +216,7 @@ Singleton {
 		var name = v.section + "." + v.key;
 		var meta = uiMeta[name] ?? { sub: humanize(v.section), label: humanize(v.key) };
 		var section = meta.section ?? "advanced";
+		var uiFontSize = name === "font.ui" ? ((/\s+(\d+(?:\.\d+)?)$/.exec(String(v.value ?? "").trim()) ?? [])[1] ?? "12") : "";
 		var choices = uiChoices[name] ? uiChoices[name].map(c => {
 				if (typeof c !== "object")
 					return { label: c, value: c };
@@ -228,6 +230,8 @@ Singleton {
 				}
 				return c;
 			})
+			: name === "font.ui" && Array.isArray(uiChoices["font.family"])
+				? _makeChoices(uiChoices["font.family"], v.value, f => ({ label: f, value: f + " " + uiFontSize }), null, val => ({ label: String(val).replace(/\s+\d+(?:\.\d+)?$/, ""), value: val }))
 			: meta.sizes ? _makeChoices(meta.sizes, v.value, n => ({ label: n + " px", value: n }), (a, b) => a.value - b.value)
 			: meta.presets ? _makeChoices(accentPresets, v.value, p => ({ label: p[1], value: p[0], swatch: p[0] }), null, val => ({ label: "Custom", value: val, swatch: val }))
 			: null;
@@ -923,7 +927,7 @@ Singleton {
 		onSettled: code => {
 			if (code !== 0)
 				uiDump.answer = undefined;
-			root.refreshUi(Object.keys(root.uiChoices).length === 0);
+			root.refreshUi(!root.uiChoicesLoaded);
 		}
 	}
 	ApplyRunner { id: bedtimeSet; onSettled: { if (!bedtimeGet.busy) bedtimeGet.run(); } }

@@ -182,6 +182,7 @@ SelectList {
 		property string glyph: ""
 		property bool show: false
 		property bool active: false
+		property bool staticIndicator: false
 		signal clicked()
 		visible: show
 		anchors.verticalCenter: parent.verticalCenter
@@ -192,7 +193,7 @@ SelectList {
 			anchors.centerIn: parent
 			text: wrap.glyph
 			color: arrowArea.containsMouse ? Theme.textMain : Theme.textDim
-			opacity: wrap.active ? 1 : 0
+			opacity: wrap.active ? 1 : wrap.staticIndicator ? 0.75 : 0
 		}
 		MouseArea {
 			id: arrowArea
@@ -284,7 +285,7 @@ SelectList {
 			font.bold: svRoot.editing
 			color: svRoot.tint
 		}
-		StepArrow { id: nextWrap; glyph: "›"; show: svRoot.kind === "enum" && !svRoot.choiceSlider; active: svRoot.selected && svRoot.steppable; onClicked: svRoot.stepRequested(1) }
+		StepArrow { id: nextWrap; glyph: "›"; show: svRoot.kind === "enum" && !svRoot.choiceSlider; active: svRoot.selected && svRoot.steppable; staticIndicator: !svRoot.steppable; onClicked: svRoot.stepRequested(1) }
 
 		ScrubSlider {
 			visible: svRoot.fraction >= 0
