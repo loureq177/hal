@@ -426,6 +426,7 @@ classes:
     test_ids:
       - "tests/tools/py/test_apply_apps.py::TestApplyApps.test_set_webapp_browser_and_dump_roundtrip"
       - "tests/tools/py/test_apply_apps.py::TestApplyApps.test_webapp_browser_rewrites_webapps_at_render_time_only"
+      - "tests/tools/py/test_apply_apps.py::TestApplyApps.test_catalog_webapp_exec_isolates_ardia_webapps_and_respects_overrides"
       - "tests/tools/py/test_apply_apps.py::TestApplyApps.test_packages_includes_and_deduplicates_webapp_browser"
       - "tests/tools/py/test_apply_apps.py::TestApplyApps.test_ensure_chromium_compositing_injects_flag_once"
       - "tests/tools/py/test_apply_apps.py::TestApplyApps.test_add_desktop_converts_chromium_app_id_pwa_to_chromeless_app_url"
