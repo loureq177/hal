@@ -90,7 +90,7 @@ hl.config({
 			noise = 0,
 		},
 	},
-	dwindle = { preserve_split = true },
+	dwindle = { preserve_split = true, use_active_for_splits = true },
 	xwayland = { enabled = false },
 	misc = {
 		force_default_wallpaper = 0,
