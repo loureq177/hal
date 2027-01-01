@@ -98,6 +98,16 @@ PanelWindow {
 	readonly property int keyFontSize: Theme.fontSizeTiny
 	readonly property int headerFontSize: Theme.fontSizeTiny
 
+	function groupAccent(title: string): string {
+		if (title === "Windows")
+			return Theme.accentPurple;
+		if (title === "Quick Apps")
+			return Theme.accentGreen;
+		if (title === "System")
+			return Theme.warning;
+		return Theme.accentBlue;
+	}
+
 	function balanceGroups(groups: var): var {
 		if (!groups || groups.length === 0)
 			return [];
@@ -164,7 +174,7 @@ PanelWindow {
 		fadeAnim.stop();
 		fadeAnim.to = shown ? 1 : 0;
 		fadeAnim.duration = shown ? Theme.animFast : Math.min(140, Theme.animFast);
-		fadeAnim.easing.type = shown ? Easing.OutCubic : Easing.InCubic;
+		fadeAnim.easing.type = shown ? Easing.BezierSpline : Easing.InCubic;
 		fadeAnim.start();
 	}
 	onOpenChanged: {
@@ -185,6 +195,7 @@ PanelWindow {
 		id: fadeAnim
 		target: win
 		property: "progress"
+		easing.bezierCurve: Theme.easeOutQuint
 		onRunningChanged: System.boostGpu("whichkey", running)
 	}
 	Component.onDestruction: System.boostGpu("whichkey", false)
@@ -209,6 +220,7 @@ PanelWindow {
 
 		property string title: ""
 		property var rows: []
+		readonly property string accent: win.groupAccent(title)
 		readonly property int keyWidth: win.columnKeyWidth(rows)
 		readonly property int keyPadH: 6
 		readonly property int keySlotWidth: keyWidth > 0 ? Math.max(22, keyWidth + keyPadH * 2) : 0
@@ -217,7 +229,7 @@ PanelWindow {
 
 		radius: Theme.roundingSubtle
 		color: Theme.raised
-		border.color: Theme.tileBorder
+		border.color: title !== "" ? Theme.tintBorder(accent) : Theme.tileBorder
 		border.width: 1
 		implicitWidth: groupCol.implicitWidth + padH * 2
 		implicitHeight: groupCol.implicitHeight + padV * 2
@@ -228,15 +240,28 @@ PanelWindow {
 			y: groupBox.padV
 			spacing: 5
 
-			StyledText {
+			Row {
 				visible: groupBox.title !== ""
-				text: groupBox.title.toUpperCase()
-				font.pixelSize: win.headerFontSize
-				font.bold: true
-				font.letterSpacing: 0.7
-				color: Theme.textDim
-				textFormat: Text.PlainText
+				spacing: 6
 				bottomPadding: 2
+
+				Rectangle {
+					anchors.verticalCenter: parent.verticalCenter
+					width: 6
+					height: 6
+					radius: 3
+					color: groupBox.accent
+				}
+
+				StyledText {
+					anchors.verticalCenter: parent.verticalCenter
+					text: groupBox.title.toUpperCase()
+					font.pixelSize: win.headerFontSize
+					font.bold: true
+					font.letterSpacing: 0.7
+					color: groupBox.accent
+					textFormat: Text.PlainText
+				}
 			}
 
 			Repeater {
@@ -259,8 +284,8 @@ PanelWindow {
 							width: Math.max(22, Math.ceil(keyLabel.implicitWidth) + groupBox.keyPadH * 2)
 							height: Math.max(19, keyLabel.implicitHeight + 4)
 							radius: Math.min(4, Theme.roundingSubtle)
-							color: Theme.raisedBg
-							border.color: Theme.tileBorder
+							color: Theme.tint(groupBox.accent)
+							border.color: Theme.tintBorder(groupBox.accent)
 							border.width: 1
 
 							StyledText {
@@ -270,7 +295,7 @@ PanelWindow {
 								mono: true
 								font.pixelSize: win.keyFontSize
 								font.bold: true
-								color: Theme.textMain
+								color: groupBox.accent
 								textFormat: Text.PlainText
 							}
 						}
@@ -280,7 +305,7 @@ PanelWindow {
 						anchors.verticalCenter: parent.verticalCenter
 						text: hintRow.modelData[1]
 						font.pixelSize: win.rowFontSize
-						color: Theme.alpha(Theme.textMain, 0.86)
+						color: Theme.textMain
 						textFormat: Text.PlainText
 					}
 				}
@@ -297,7 +322,7 @@ PanelWindow {
 		y: win.height - height - win.bottomOffset
 		width: contentCol.contentWidth + padH * 2
 		height: contentCol.implicitHeight + padV * 2
-		opacity: win.progress * (win.shownInPanel && !Panels.whichKeyHeld ? 0.90 : 1.0)
+		opacity: win.progress
 		transform: Translate { y: (1 - win.progress) * 10 }
 
 		Squircle {
@@ -330,8 +355,8 @@ PanelWindow {
 					anchors.left: parent.left
 					anchors.verticalCenter: parent.verticalCenter
 					spacing: 6
-					LineIcon { anchors.verticalCenter: parent.verticalCenter; name: "keyboard"; size: win.headerFontSize; color: Theme.textDim }
-					StyledText { anchors.verticalCenter: parent.verticalCenter; text: win.shownTitle.toUpperCase(); font.pixelSize: win.headerFontSize; font.bold: true; font.letterSpacing: 0.8; color: Theme.textDim; textFormat: Text.PlainText }
+					LineIcon { anchors.verticalCenter: parent.verticalCenter; name: "keyboard"; size: win.headerFontSize; color: Theme.accentBlue }
+					StyledText { anchors.verticalCenter: parent.verticalCenter; text: win.shownTitle.toUpperCase(); font.pixelSize: win.headerFontSize; font.bold: true; font.letterSpacing: 0.8; color: Theme.textMain; textFormat: Text.PlainText }
 				}
 
 				StyledText { id: headerMeta; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: win.shownMeta; mono: true; font.pixelSize: win.headerFontSize; color: Theme.textMuted; textFormat: Text.PlainText }

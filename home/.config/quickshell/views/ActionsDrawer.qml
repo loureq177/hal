@@ -50,13 +50,10 @@ Drawer {
 		if (!win.shown)
 			return [];
 		if (editing)
-			return [["HJKL", "Move selection"], ["Shift+HJKL", "Reorder tile"], ["↵ / Space", editInAvailable ? "Add tile" : "Remove tile"]]
+			return [["HJKL", "Move selection"], ["Shift+HJKL", "Reorder tile"], ["↵ / Space", "Add / remove"]]
 				.concat(Prefs.changed("quickActions") ? [["R", "Reset default"]] : [], [["Esc / E", "Done"]]);
 		if (subView === "main")
-			return (navRow < sliders.length
-				? [["←→", "Adjust level"]].concat(navRow === 0 ? [["Space", "Mute"]] : [])
-				: [["HJKL", "Navigate"], ["Space", "Toggle switch"]]
-			).concat([["↵ / O", "Open page"], ["Shift+key", "Quick flip tile"], ["E", "Edit tiles"]]);
+			return [["HJKL", "Navigate / adjust"], ["Space", "Toggle / mute"], ["↵ / O", "Open page"], ["Shift+key", "Quick flip"], ["E", "Edit tiles"]];
 		var backHint = [["Esc", win.directSubView ? "Close" : "Back"]];
 		if (subView === "record")
 			return [["JK", "Navigate"]].concat(Modes.recording ? [] : [["Tab", "Switch target"]],

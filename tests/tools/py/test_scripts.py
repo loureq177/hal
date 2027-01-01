@@ -761,6 +761,33 @@ class TestNetwork(unittest.TestCase):
         self.assertEqual(self.net.detect_dns_preset(True, "8.8.8.8 8.8.4.4"), "google")
         self.assertEqual(self.net.detect_dns_preset(True, "10.0.0.53"), "custom")
 
+    def test_describe_dns_server_and_auto_display(self):
+        self.assertEqual(self.net.describe_dns_server("192.168.1.1"), "Router (192.168.1.1)")
+        self.assertEqual(self.net.describe_dns_server("1.1.1.1"), "Cloudflare (1.1.1.1)")
+        self.assertEqual(self.net.describe_dns_server("9.9.9.9#dns.quad9.net"), "Quad9 (9.9.9.9)")
+        self.assertEqual(self.net.describe_dns_server("100.100.100.100"), "Tailscale (100.100.100.100)")
+        self.assertEqual(self.net.describe_dns_server("127.0.0.53"), "127.0.0.53")
+        self.assertEqual(self.net.describe_dns_server("4.2.2.1"), "4.2.2.1")
+
+        conns = [{"uuid": "u1", "name": "Home", "type": "802-11-wireless", "active": True, "device": "wlan0"}]
+
+        def fake_run(argv, timeout=15):
+            if "ipv4.ignore-auto-dns,ipv4.dns" in argv:
+                return subprocess.CompletedProcess(argv, 0, "no\n\n", "")
+            if "IP4.DNS,IP6.DNS" in argv:
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            if argv[:2] == ["resolvectl", "dns"]:
+                return subprocess.CompletedProcess(argv, 0, "Link 3 (wlan0): 192.168.1.1\n", "")
+            return subprocess.CompletedProcess(argv, 1, "", "")
+
+        with mock.patch.object(self.net, "_run", side_effect=fake_run), mock.patch.object(
+            self.net.shutil, "which", return_value="/usr/bin/resolvectl"
+        ):
+            st = self.net.dns_status(conns)
+        self.assertEqual(st["preset"], "auto")
+        self.assertEqual(st["servers"], ["192.168.1.1"])
+        self.assertEqual(st["display"], "Router (192.168.1.1)")
+
 
 
 class TestDefaultApps(unittest.TestCase):
