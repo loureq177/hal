@@ -88,10 +88,11 @@ PanelWindow {
 	property string shownTitle: ""
 	property string shownMeta: ""
 	property bool shownInPanel: false
+	property int shownBottomOffset: 0
 	property real progress: 0
 	readonly property bool open: !Panels.locked && (shown || progress > 0)
 	readonly property bool covered: Hypr.fullscreenOn(Panels.screen)
-	readonly property int bottomOffset: win.panelBottomOffset > 0 ? win.panelBottomOffset : (win.barBottom ? Theme.panelTop : Theme.panelMargin)
+	readonly property int bottomOffset: win.shownBottomOffset > 0 ? win.shownBottomOffset : (win.barBottom ? Theme.panelTop : Theme.panelMargin)
 	readonly property int shadowPad: 24
 	readonly property var shownColumns: balanceGroups(shownGroups)
 	readonly property int rowFontSize: Theme.fontSizeSmall
@@ -144,11 +145,12 @@ PanelWindow {
 		shownTitle = liveSnapshot.title;
 		shownMeta = liveSnapshot.meta;
 		shownInPanel = liveSnapshot.inPanel;
+		shownBottomOffset = panelBottomOffset;
 	}
 
 	Timer {
 		id: panelDelay
-		interval: 260
+		interval: Math.max(Theme.animNormal + 40, 260)
 		onTriggered: win.panelReady = true
 	}
 
@@ -171,11 +173,7 @@ PanelWindow {
 			}
 			syncSnapshot();
 		}
-		fadeAnim.stop();
-		fadeAnim.to = shown ? 1 : 0;
-		fadeAnim.duration = shown ? Theme.animFast : Math.min(140, Theme.animFast);
-		fadeAnim.easing.type = shown ? Easing.BezierSpline : Easing.InCubic;
-		fadeAnim.start();
+		fadeAnim.run(shown ? 1 : 0, shown ? Theme.animFast : Math.min(140, Theme.animFast), shown ? "easeOutQuint" : "inCubic", shown && progress === 0);
 	}
 	onOpenChanged: {
 		if (!open)
@@ -191,17 +189,18 @@ PanelWindow {
 	}
 
 	FontMetrics { id: keyMetrics; font.family: Theme.fontMono; font.pixelSize: win.keyFontSize; font.bold: true }
-	NumberAnimation {
+	VsyncAnim {
 		id: fadeAnim
+		host: card
 		target: win
 		property: "progress"
-		easing.bezierCurve: Theme.easeOutQuint
 		onRunningChanged: System.boostGpu("whichkey", running)
 	}
 	Component.onDestruction: System.boostGpu("whichkey", false)
 
-	// Stay mapped at 1x1 while idle (like StandbyWindow) and size tightly to the card when
-	// open so opening panels on multi-GPU external displays avoids a 2nd full-screen surface.
+	// Stay mapped at 1x1 while idle (like StandbyWindow) and defer shrinking until active
+	// panels finish closing so wl_egl_window_resize never stalls a panel's close animation.
+	readonly property bool holdSize: open || Panels.windowsShown > 0
 	visible: open || !covered
 	color: "transparent"
 	exclusionMode: ExclusionMode.Ignore
@@ -212,8 +211,8 @@ PanelWindow {
 	WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 	screen: Panels.screen
 	anchors { bottom: true; left: true }
-	implicitWidth: open ? Math.ceil(card.width + Theme.panelMargin + shadowPad) : 1
-	implicitHeight: open ? Math.ceil(card.height + bottomOffset + shadowPad) : 1
+	implicitWidth: holdSize ? Math.ceil(card.width + Theme.panelMargin + shadowPad) : 1
+	implicitHeight: holdSize ? Math.ceil(card.height + bottomOffset + shadowPad) : 1
 
 	component GroupCard: Rectangle {
 		id: groupBox

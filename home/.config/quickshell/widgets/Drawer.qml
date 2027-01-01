@@ -42,10 +42,7 @@ FocusScope {
 		} else {
 			handoff = Panels.active !== "" && Panels.drawers.includes(Panels.active);
 		}
-		anim.to = shown ? 1 : 0;
-		anim.duration = handoff ? Theme.animFast : Theme.animNormal;
-		anim.easing.type = shown ? Easing.BezierSpline : handoff ? Easing.OutCubic : Easing.InCubic;
-		anim.start();
+		anim.run(shown ? 1 : 0, handoff ? Theme.animFast : Theme.animNormal, shown ? "easeOutQuint" : handoff ? "outCubic" : "inCubic", shown && progress === 0 && !handoff);
 	}
 
 	Connections {
@@ -63,11 +60,11 @@ FocusScope {
 		}
 	}
 
-	NumberAnimation {
+	VsyncAnim {
 		id: anim
+		host: root
 		target: root
 		property: "progress"
-		easing.bezierCurve: Theme.easeOutQuint
 		onRunningChanged: System.boostGpu("drawer " + root.name, running)
 	}
 	Component.onDestruction: {

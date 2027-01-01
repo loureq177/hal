@@ -26,7 +26,7 @@ OverlayPanel {
 	readonly property var activeEntry: isAccent ? accentEntry : mode === "theme" ? themeEntry : wallpaperEntry
 
 	readonly property var items: {
-		if (!root.open || !Array.isArray(root.activeEntry?.choices))
+		if (!Array.isArray(root.activeEntry?.choices))
 			return [];
 		return root.activeEntry.choices.map(c => ({
 			label: String(c.label),
@@ -86,8 +86,9 @@ OverlayPanel {
 
 	onOpened: newMode => {
 		var next = newMode === "wallpaper" || newMode === "accent" || newMode === "accent2" ? newMode : "theme";
-		Settings.refreshUi(!Settings.uiChoicesLoaded);
-		if (next === "wallpaper" || Theme.wallpapers.length === 0)
+		if (!Settings.uiChoicesLoaded)
+			Settings.refreshUi(true);
+		if (Theme.wallpapers.length === 0)
 			Theme.refreshWallpapers();
 		root.editingHex = false;
 		root.mode = next;

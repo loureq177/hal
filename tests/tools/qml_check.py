@@ -317,8 +317,26 @@ def _run_qmllint(qs: Path, qmllint: str) -> list[str]:
     return problems
 
 
-def _check_surface_perf_guards(repo: Path, qs: Path, qml: dict[Path, str]) -> list[str]:
+def _check_anim_pacing_guards(repo: Path, qs: Path, qml: dict[Path, str]) -> list[str]:
     problems: list[str] = []
+    svc = repo / "home/.config/systemd/user/quickshell.service"
+    if svc.is_file() and "QSG_USE_SIMPLE_ANIMATION_DRIVER" in svc.read_text(encoding="utf-8"):
+        problems.append("quickshell.service: QSG_USE_SIMPLE_ANIMATION_DRIVER breaks Qt vsync frame pacing")
+    checks = (
+        ("widgets/StandbyWindow.qml", "unmapWhenClosed", False, "keep standby surfaces mapped at 1x1 while closed (unmapping recreates QRhi on open)"),
+        ("widgets/OverlayPanel.qml", "VsyncAnim", True, "must drive panel progress with VsyncAnim (NumberAnimation locks to primaryScreen Hz)"),
+        ("widgets/Drawer.qml", "VsyncAnim", True, "must drive panel progress with VsyncAnim (NumberAnimation locks to primaryScreen Hz)"),
+        ("views/Bar.qml", "panelHere", True, "scope panel-active pill highlights to panelHere so slower peer monitors never throttle panels"),
+    )
+    for rel_name, needle, must_contain, msg in checks:
+        txt = qml.get(qs / rel_name, "")
+        if txt and ((needle in txt) != must_contain):
+            problems.append(f"{rel_name}: {msg}")
+    return problems
+
+
+def _check_surface_perf_guards(repo: Path, qs: Path, qml: dict[Path, str]) -> list[str]:
+    problems = _check_anim_pacing_guards(repo, qs, qml)
     blurred_ns = {"quickshell", "quickshell-panel"}
     for path, text in qml.items():
         rel = path.relative_to(qs).as_posix()
@@ -333,9 +351,6 @@ def _check_surface_perf_guards(repo: Path, qs: Path, qml: dict[Path, str]) -> li
                     )
         if re.search(r"\bfullscreenSurface\s*:\s*true\b", text) and ns_match and ns_match.group(1) in blurred_ns:
             problems.append(f"{rel}: fullscreenSurface: true must use unblurred namespace 'quickshell-noblur'")
-    svc = repo / "home/.config/systemd/user/quickshell.service"
-    if svc.is_file() and "QSG_USE_SIMPLE_ANIMATION_DRIVER" in svc.read_text(encoding="utf-8"):
-        problems.append("quickshell.service: QSG_USE_SIMPLE_ANIMATION_DRIVER breaks Qt vsync frame pacing")
     look = repo / "home/.config/hypr/hyprland/look.lua"
     if look.is_file():
         look_txt = look.read_text(encoding="utf-8")

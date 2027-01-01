@@ -42,7 +42,7 @@ PanelWindow {
 	}
 	onRoomChanged: Qt.callLater(fit)
 
-	visible: shown || slideOut.running
+	visible: shown || slideAnim.running
 	color: "transparent"
 	exclusionMode: ExclusionMode.Ignore
 	exclusiveZone: 0
@@ -78,38 +78,25 @@ PanelWindow {
 			screen = Panels.screen;
 		else
 			overflowIds = ({});
-		slideIn.stop();
-		slideOut.stop();
 		if (shown)
-			slideIn.start();
-		else if (Panels.active !== "")
+			slideAnim.run(0, Theme.animNormal, "easeOutQuint", false);
+		else if (Panels.active !== "") {
 			// A panel opens, maybe a drawer into the same spot: leave at once.
+			slideAnim.stop();
 			win.slide = win.offscreen;
-		else
-			slideOut.start();
+		} else
+			slideAnim.run(win.offscreen, Theme.animNormal, "inCubic", false);
 	}
 
-	readonly property bool animating: slideIn.running || slideOut.running
+	readonly property bool animating: slideAnim.running
 	onAnimatingChanged: System.boostGpu("toasts", animating)
 	Component.onDestruction: System.boostGpu("toasts", false)
 
-	NumberAnimation {
-		id: slideIn
+	VsyncAnim {
+		id: slideAnim
+		host: stack
 		target: win
 		property: "slide"
-		to: 0
-		duration: Theme.animNormal
-		easing.type: Easing.BezierSpline
-		easing.bezierCurve: Theme.easeOutQuint
-	}
-
-	NumberAnimation {
-		id: slideOut
-		target: win
-		property: "slide"
-		to: win.offscreen
-		duration: Theme.animNormal
-		easing.type: Easing.InCubic
 	}
 
 	// Nothing shows past the far edge, not for the frame before fit() takes it.
