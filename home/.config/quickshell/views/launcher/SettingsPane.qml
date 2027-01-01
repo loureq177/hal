@@ -502,8 +502,16 @@ LauncherPane {
 		if (nextMode === "arrange")
 			arrangement.load();
 		mode = nextMode;
-		if (nextMode === "choose")
+		if (nextMode === "choose") {
 			list.currentIndex = 0;
+			Qt.callLater(() => {
+				if (pane.mode !== "choose" || pane.q !== "")
+					return;
+				var activeIdx = list.items.findIndex(it => it.active === true);
+				if (activeIdx > 0)
+					list.jumpTo(activeIdx);
+			});
+		}
 		Settings.clearError();
 		if (nextQuery !== undefined)
 			pane.queryRequested(nextQuery);
@@ -772,6 +780,7 @@ LauncherPane {
 							heading: pane.q !== "" ? "" : (c.heading ?? ""),
 							icon: c.appIcon ?? "",
 							lineIcon: c.lineIcon ? c.lineIcon : active ? "check" : "",
+							active: active,
 							confirm: c.confirm,
 							run: () => {
 								pane.pick(c.value);

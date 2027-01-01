@@ -559,6 +559,20 @@ ShellRoot {
 					&& sampleSettingsPane.hints.some(h => h[0] === "HJKL");
 				sampleSettingsPane.leave();
 			}
+			var shellFont = Settings.entries.find(e => e.id === "ui:font.family");
+			var monoFont = Settings.entries.find(e => e.id === "ui:font.mono");
+			var appFont = Settings.entries.find(e => e.id === "ui:font.ui");
+			var fontChooseOk = false;
+			if (shellFont) {
+				sampleSettingsPane.enter(shellFont);
+				fontChooseOk = sampleSettingsPane.mode === "choose" && sampleSettingsPane.editing?.id === "ui:font.family";
+				sampleSettingsPane.leave();
+			}
+			var fontPickersOk = Settings.uiChoicesLoaded
+				&& shellFont?.kind === "enum" && (shellFont?.choices?.length ?? 0) > 0
+				&& monoFont?.kind === "enum" && (monoFont?.choices?.length ?? 0) > 0
+				&& appFont?.kind === "enum" && (appFont?.choices?.length ?? 0) > 0
+				&& fontChooseOk;
 			sampleSettingsPane.visible = false;
 
 			sampleKeysPane.visible = true;
@@ -605,6 +619,7 @@ ShellRoot {
 				browseNavOk: settingsBrowseInit && settingsSearchOn && settingsEscExitsSearch && settingsSecondEscCloses
 					&& sliderStepCaptured && keysBrowseInit && keysSearchToggle
 					&& clipBrowseInit && clipExpandToggle && clipCollapseOk && clipSearchToggle && appsTypeToSearch,
+				fontPickersOk: fontPickersOk,
 			});
 		}
 	}

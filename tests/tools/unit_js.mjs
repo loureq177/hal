@@ -140,6 +140,11 @@ test("Search.settingScore requires all whitespace-separated words to match", () 
 	assert.equal(Search.settingScore(entry, "blur missing", true), -1);
 	assert.equal(Search.settingScore(entry, "strength", false), -1);
 	assert.ok(Search.settingScore(entry, "strength", true) >= 0);
+	const curated = { label: "Shell font", name: "font.family", group: "Appearance › Text", section: "appearance" };
+	const advanced = { label: "Font family", name: "group:groupbar:font_family", group: "Advanced › Group", section: "advanced" };
+	const weakCurated = { label: "Blur", name: "decoration:blur:enabled", group: "Appearance › Effects", desc: "Frosted glass behind fonts", section: "appearance" };
+	assert.ok(Search.settingScore(curated, "font", true) < Search.settingScore(advanced, "font", true));
+	assert.ok(Search.settingScore(advanced, "font", true) < Search.settingScore(weakCurated, "font", true));
 });
 
 test("Search.calculate evaluates arithmetic, units, functions, and rejects invalid/unsafe input", () => {

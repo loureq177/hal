@@ -305,9 +305,9 @@ function itemScore(item, q) {
 }
 
 // A setting: every word typed matches somewhere ("blur passes"), the best fields first;
-// `desc` also looks in what it does.
+// `desc` also looks in what it does. Curated settings rank ahead of raw Advanced options.
 /**
- * @param {{ label?: string, name?: string, group?: string, desc?: string, keywords?: string }} e
+ * @param {{ label?: string, name?: string, group?: string, desc?: string, keywords?: string, section?: string }} e
  * @param {string} q
  * @param {boolean} desc
  * @returns {number}
@@ -320,7 +320,7 @@ function settingScore(e, q, desc) {
 			return -1;
 		total += s;
 	}
-	return total;
+	return e.section === "advanced" ? total + 8 : total;
 }
 
 // What a formula may call, by the name it is typed with.
