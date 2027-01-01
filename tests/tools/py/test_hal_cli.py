@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from _common import HAL_LIB_DIR, LIBEXEC_DIR, REPO, _mcp_python, load_module
+from _common import LIBEXEC_DIR, REPO, load_module
 
 
 class TestHal(unittest.TestCase):
@@ -215,7 +215,7 @@ class TestHal(unittest.TestCase):
         rc, listed, _ = self._run_cli(["_complete", "commands"])
         self.assertEqual(rc, 0)
         cmd_names = {ln.split(":", 1)[0] for ln in listed.splitlines() if ln.strip()}
-        self.assertTrue({"window", "workspace", "panel", "mode", "audio", "mcp", "update", "cleanup", "theme", "accent", "lock", "help"} <= cmd_names)
+        self.assertTrue({"window", "workspace", "panel", "mode", "audio", "update", "cleanup", "theme", "accent", "lock", "help"} <= cmd_names)
         for name in cmd_names:
             self.assertIn(f"    '{name}:", comp_out)
 
@@ -456,75 +456,6 @@ class TestHal(unittest.TestCase):
                 Proc(pid=501, ppid=1, comm="qs", argv=("qs", "-p", "home/.config/quickshell/shell.qml"), cwd=str(root / "other")),
             ])
             self._assert_issue(non_live, "501", "non-live checkout")
-
-    def test_fastmcp_server_instructions_schemas_annotations_and_dispatch(self):
-        mcp_py = _mcp_python(self)
-        probe = r"""
-import asyncio, contextlib, json, sys
-from unittest import mock
-
-sys.path.insert(0, sys.argv[1])
-from fastmcp.exceptions import ToolError
-from hal import health, mcp_server, shell, system
-
-srv = mcp_server.create_server()
-assert srv.instructions and "hal_health" in srv.instructions and "confirm=true" in srv.instructions
-
-async def run():
-    tools = await srv.list_tools()
-    by_name = {t.name: t for t in tools}
-    expected = {"hal_state", "hal_health", "hal_window", "hal_workspace", "hal_panel", "hal_mode", "hal_now", "hal_audio", "hal_notifications", "hal_system", "hal_power", "hal_capture"}
-    assert set(by_name) == expected, sorted(by_name)
-    assert by_name["hal_health"].annotations.readOnlyHint is True
-    assert by_name["hal_system"].annotations.destructiveHint is False
-    assert by_name["hal_power"].annotations.destructiveHint is True
-    sys_sub = by_name["hal_system"].parameters["properties"]["subsystem"]["enum"]
-    assert "eval" not in sys_sub and "power" not in sys_sub
-    assert "eval" not in (by_name["hal_system"].description or "").lower()
-
-    resources = await srv.list_resources()
-    assert {str(r.uri) for r in resources} == {"hal://state", "hal://health"}
-
-    with mock.patch.object(health, "op_state", return_value={"shell": {"panel": "none"}}), \
-         mock.patch.object(health, "op_health", return_value={"healthy": True, "issues": [], "runtimeErrors": {"source": "daemon", "errors": 0}}), \
-         mock.patch.object(shell, "op_panel", return_value={"active": "none"}):
-        res_state = await srv.read_resource("hal://state")
-        assert json.loads(res_state.contents[0].content)["shell"]["panel"] == "none"
-        res_health = await srv.call_tool("hal_health", {})
-        assert json.loads(res_health.content[0].text)["healthy"] is True
-        res_panel = await srv.call_tool("hal_panel", {"action": "status"})
-        assert json.loads(res_panel.content[0].text)["active"] == "none"
-
-        # Destructive poweroff without confirm=True must raise ToolError with HAL quote.
-        try:
-            await srv.call_tool("hal_power", {"action": "poweroff"})
-            raise AssertionError("expected ToolError for unconfirmed poweroff")
-        except ToolError as exc:
-            assert "I'm sorry" in str(exc)
-
-        # vpn with empty target must fail rather than toggling a vpn named 'status'.
-        try:
-            await srv.call_tool("hal_system", {"subsystem": "net", "action": "vpn", "target": ""})
-            raise AssertionError("expected ToolError for missing vpn id")
-        except ToolError as exc:
-            assert "vpn id required" in str(exc)
-
-        # Every advertised hal_system subsystem dispatches cleanly.
-        with contextlib.ExitStack() as stack:
-            for mod, attr in (
-                (shell, "op_look"), (system, "op_net"), (shell, "op_prefs"),
-                (system, "op_clipboard"), (shell, "op_weather"), (health, "op_debug"),
-                (shell, "op_keys"), (shell, "op_cmd"), (shell, "op_app"),
-                (system, "op_cloud"), (system, "op_sys"),
-            ):
-                stack.enter_context(mock.patch.object(mod, attr, return_value={}))
-            for sub in sys_sub:
-                await srv.call_tool("hal_system", {"subsystem": sub, "action": "status"})
-
-asyncio.run(run())
-"""
-        proc = subprocess.run([str(mcp_py), "-B", "-c", probe, str(HAL_LIB_DIR)], capture_output=True, text=True, check=False)
-        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
     def test_numeric_arg_validation(self):
         with self.assertRaises(self.hal_pkg.HalError) as ctx:
@@ -809,200 +740,6 @@ asyncio.run(run())
             self.assertEqual(payload["alerts"][0]["location"], "Launcher.qml:22")
             self.assertIn("alert:", err)
             self.assertIn("Launcher.qml:22", err)
-
-    def test_mcp_stdio_automatically_surfaces_new_alerts_and_omits_when_clean(self):
-        mcp_py = _mcp_python(self)
-        with tempfile.TemporaryDirectory(prefix="test-hal-mcp-alerts-") as td:
-            state_dir = Path(td) / "state"
-            # Seed a pre-existing historical error that must NOT fire on the first tool call.
-            log_path = self._make_shell_debug_log(
-                state_dir,
-                [{"fingerprint": "hist", "source": "quickshell", "severity": "error", "location": "Old.qml:1", "message": "historical"}],
-            )
-            runner = (
-                "import sys; from unittest import mock; sys.path.insert(0, sys.argv[1]); "
-                "from hal import health, ipc, mcp_server, shell; "
-                "mcp_server.ALERT_SETTLE_SEC = 0; "
-                "p1 = mock.patch.object(shell, 'op_panel', return_value={'active': 'launcher'}); "
-                "p2 = mock.patch.object(ipc, 'hypr_socket_query', return_value=None); "
-                "p3 = mock.patch.object(health, 'op_state', return_value={'shell': {}, 'hyprland': {}}); "
-                "p1.start(); p2.start(); p3.start(); mcp_server.run_mcp_stdio()"
-            )
-            env = {**os.environ, "XDG_STATE_HOME": str(state_dir)}
-            env.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
-            proc = subprocess.Popen(
-                [str(mcp_py), "-B", "-c", runner, str(HAL_LIB_DIR)],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                env=env,
-            )
-            try:
-                stdin, stdout = proc.stdin, proc.stdout
-                assert stdin is not None and stdout is not None
-
-                def send(msg: dict) -> None:
-                    stdin.write(json.dumps(msg) + "\n")
-                    stdin.flush()
-
-                def recv_until_id(req_id: int) -> tuple[dict, list[dict]]:
-                    notifs: list[dict] = []
-                    while True:
-                        line = stdout.readline()
-                        assert line, "MCP server exited early"
-                        data = json.loads(line)
-                        if data.get("id") == req_id:
-                            return data, notifs
-                        notifs.append(data)
-
-                send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}})
-                init_resp, _ = recv_until_id(1)
-                self.assertIn("alerts", init_resp["result"]["instructions"])
-                send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-
-                # Call 1 (clean): historical error is skipped; no alerts key and no notification.
-                send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "hal_panel", "arguments": {"action": "open", "name": "launcher"}}})
-                r1, n1 = recv_until_id(2)
-                self.assertEqual(json.loads(r1["result"]["content"][0]["text"]), {"active": "launcher"})
-                self.assertEqual(n1, [])
-
-                # Call 2: warning alert surfaced on a READ-ONLY tool (`hal_state`) with warning notification!
-                warn_ev = {"fingerprint": "live_warn", "source": "quickshell", "severity": "warn", "location": "shell.qml:77", "message": "Unable to assign [undefined] to int"}
-                with log_path.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(warn_ev) + "\n")
-                send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "hal_state", "arguments": {}}})
-                r_warn, n_warn = recv_until_id(3)
-                p_warn = json.loads(r_warn["result"]["content"][0]["text"])
-                self.assertEqual(len(p_warn["alerts"]), 1)
-                self.assertEqual(p_warn["alerts"][0]["severity"], "warning")
-                self.assertEqual(p_warn["alerts"][0]["location"], "shell.qml:77")
-                self.assertTrue(any(n.get("method") == "notifications/message" and n["params"]["level"] == "warning" for n in n_warn), n_warn)
-
-                # Inject a new live error into errors.jsonl.
-                live_ev = {"fingerprint": "live1", "source": "quickshell", "severity": "error", "location": "Bar.qml:77", "message": "TypeError: undefined"}
-                with log_path.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(live_ev) + "\n")
-
-                # Call 3: alerts automatically surfaced in tool response AND MCP log notification.
-                send({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "hal_panel", "arguments": {"action": "close"}}})
-                r2, n2 = recv_until_id(4)
-                p2 = json.loads(r2["result"]["content"][0]["text"])
-                self.assertEqual(p2["active"], "launcher")
-                self.assertEqual(len(p2["alerts"]), 1)
-                self.assertEqual(p2["alerts"][0]["location"], "Bar.qml:77")
-                self.assertTrue(any(n.get("method") == "notifications/message" and n["params"]["level"] == "error" for n in n2), n2)
-
-                # Call 4 (no new errors): alerts omitted again.
-                send({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "hal_panel", "arguments": {"action": "status"}}})
-                r3, n3 = recv_until_id(5)
-                self.assertNotIn("alerts", json.loads(r3["result"]["content"][0]["text"]))
-                self.assertEqual(n3, [])
-            finally:
-                for stream in (proc.stdin, proc.stdout, proc.stderr):
-                    if stream:
-                        stream.close()
-                proc.wait(timeout=5)
-
-    def test_agent_hooks_zero_spam_baseline_delta_stop_and_install(self):
-        from hal import hooks
-
-        with tempfile.TemporaryDirectory(prefix="test-hal-hooks-") as td:
-            root = Path(td)
-            state_dir = root / "state"
-            sd_dir = state_dir / "shell-debug"
-            sd_dir.mkdir(parents=True)
-            log_path = sd_dir / "errors.jsonl"
-            art_dir = root / "artifacts"
-
-            # Seed pre-existing error + warning before the turn starts.
-            old_ev = {"fingerprint": "old", "source": "quickshell", "severity": "error", "location": "Old.qml:1", "message": "old"}
-            log_path.write_text(json.dumps(old_ev) + "\n", encoding="utf-8")
-
-            hypr_cfg = "pre-existing config error\n"
-            monitors_payload = json.dumps([{"name": "eDP-1", "solitaryBlockedBy": []}])
-
-            def fake_sock(cmd: str, **_kw):
-                if cmd == "/configerrors":
-                    return hypr_cfg
-                if cmd == "j/monitors":
-                    return monitors_payload
-                return ""
-
-            base_payload = {"conversationId": "conv-1", "artifactDirectoryPath": str(art_dir)}
-            with mock.patch.object(self.ipc, "state_dir", return_value=state_dir), mock.patch.object(
-                self.ipc, "hypr_socket_query", side_effect=fake_sock
-            ):
-                # 1. invocationNum=0 sets baseline and stays silent on pre-existing errors.
-                res0 = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "PreInvocation", "invocationNum": 0}))
-                self.assertEqual(res0, {})
-
-                # 2. Both warnings and errors trigger one-shot systemMessage injection (never repeated).
-                warn_ev = {"fingerprint": "w1", "source": "quickshell", "severity": "warn", "location": "shell.qml:77", "message": "Unable to assign [undefined] to int"}
-                with log_path.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(warn_ev) + "\n")
-                res1 = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "PreInvocation", "invocationNum": 1}))
-                msg1 = res1["injectSteps"][0]["systemMessage"]["systemMessage"]
-                self.assertIn("shell.qml:77", msg1)
-                self.assertEqual(
-                    hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "PreInvocation", "invocationNum": 1})),
-                    {},
-                )
-
-                err_ev = {"fingerprint": "e1", "source": "quickshell", "severity": "error", "location": "Bar.qml:99", "message": "ReferenceError: boom"}
-                with log_path.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(err_ev) + "\n")
-                hypr_cfg = "pre-existing config error\nnew hyprctl dispatch error\n"
-                res2 = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "PreInvocation", "invocationNum": 2}))
-                msg2 = res2["injectSteps"][0]["systemMessage"]["systemMessage"]
-                self.assertIn("Bar.qml:99", msg2)
-                self.assertIn("new hyprctl dispatch error", msg2)
-                self.assertNotIn("pre-existing config error", msg2)
-
-                # 3. Same errors are never re-injected on the next invocation (zero duplicate spam).
-                self.assertEqual(
-                    hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "PreInvocation", "invocationNum": 3})),
-                    {},
-                )
-
-                # 4. Stop catches late-arriving error once, and never loops when continuationActive=true or canceled.
-                late_ev = {"fingerprint": "e2", "source": "hyprland", "severity": "error", "location": "hyprctl:configerrors", "message": "late error"}
-                with log_path.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(late_ev) + "\n")
-                stop_cancel = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "Stop", "terminationReason": "USER_CANCELED"}))
-                self.assertEqual(stop_cancel, {})
-                stop_cont = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "Stop", "continuationActive": True}))
-                self.assertEqual(stop_cont, {})
-                stop_hit = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL"}))
-                self.assertEqual(stop_hit["decision"], "continue")
-                self.assertIn("late error", stop_hit["reason"])
-                self.assertEqual(
-                    hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL"})),
-                    {},
-                )
-
-                # 5. Active Hyprland CONFIGERROR emergency banner surfaces even at invocationNum=0.
-                monitors_payload = json.dumps([{"name": "eDP-1", "solitaryBlockedBy": ["CONFIGERROR"]}])
-                res_emerg = hooks.run_hook(raw_stdin=json.dumps({**base_payload, "hookEventName": "PreInvocation", "invocationNum": 0}))
-                self.assertIn("CONFIGERROR", res_emerg["injectSteps"][0]["systemMessage"]["systemMessage"])
-
-            # 6. install_hooks preserves existing hooks and symlinks T3 provider dirs idempotently.
-            fake_home = root / "home"
-            gemini_cfg = fake_home / ".gemini/config"
-            gemini_cfg.mkdir(parents=True)
-            (gemini_cfg / "hooks.json").write_text(json.dumps({"user-hook": {"enabled": False}}), encoding="utf-8")
-            t3_cfg = fake_home / ".t3/userdata/providers/antigravity/abc123/config"
-            t3_cfg.mkdir(parents=True)
-
-            installed = hooks.install_hooks(home=fake_home)
-            self.assertTrue(installed["ok"])
-            merged = json.loads((gemini_cfg / "hooks.json").read_text(encoding="utf-8"))
-            self.assertIn("user-hook", merged)
-            self.assertEqual(merged["hal-health"]["PreInvocation"][0]["command"], "hal hook")
-            self.assertTrue((t3_cfg / "hooks.json").is_symlink())
-            self.assertEqual((t3_cfg / "hooks.json").resolve(), (gemini_cfg / "hooks.json").resolve())
-            # Idempotent second install.
-            self.assertTrue(hooks.install_hooks(home=fake_home)["ok"])
 
     def test_sandbox_health_scans_sandbox_quickshell_log_instead_of_host_journal(self):
         from hal import sandbox

@@ -65,8 +65,6 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("eval", (), "hal eval <LUA>", "Evaluate Lua inside running Hyprland"),
     CmdSpec("sandbox", ("sb",), "hal sandbox <start|stop|status|exec|capture|peek|smoke> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
     CmdSpec("completions", (), "hal completions [zsh]", "Print zsh completion script"),
-    CmdSpec("hook", (), "hal hook [pre-invocation|stop|install]", "Agent lifecycle desktop-health hook (Antigravity hooks.json)"),
-    CmdSpec("mcp", (), "hal mcp", "Run self-steering FastMCP stdio server"),
 )
 COMMAND_BY_NAME: dict[str, CmdSpec] = {cmd.name: cmd for cmd in COMMANDS}
 ALIAS_MAP: dict[str, str] = {
@@ -132,7 +130,7 @@ def render_main_help(style: Style) -> str:
             common_pairs.append((name, LIBEXEC_PASSTHROUGH[name][1]))
     control_pairs = [(", ".join((cmd.name, *cmd.aliases)), cmd.summary) for cmd in COMMANDS if cmd.name not in common_set]
     lines = [
-        "Unified CLI & MCP server for your Hyprland + Quickshell desktop",
+        "Unified CLI for your Hyprland + Quickshell desktop",
         "",
         f"{style.header}Usage:{style.reset} {style.literal}hal{style.reset} [OPTIONS] <COMMAND>",
         "",

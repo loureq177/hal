@@ -1,5 +1,5 @@
 {
-  "$comment": "Single canonical IPC/CLI/Help/MCP/Completion contract verified across HalIpc.qml, cli.py, help.py, mcp_server.py, and _hal.",
+  "$comment": "Single canonical IPC/CLI/Help/Completion contract verified across HalIpc.qml, cli.py, help.py, and _hal.",
   "hal_ipc_handlers": {
     "state": { "params": [] },
     "panel": { "params": ["action", "name", "mode"], "actions": ["status", "open", "close", "toggle", "back", "lock"] },
@@ -52,27 +52,11 @@
     "events": { "aliases": [] },
     "eval": { "aliases": [] },
     "sandbox": { "aliases": ["sb"], "actions": ["start", "stop", "status", "exec", "capture", "peek", "smoke"] },
-    "completions": { "aliases": [] },
-    "hook": { "aliases": [] },
-    "mcp": { "aliases": [] }
+    "completions": { "aliases": [] }
   },
   "shorthands": {
     "mode": ["awake", "battery-care", "dictation", "dnd", "focus", "nightlight", "record", "timer"],
     "look": ["accent", "theme"],
     "power": ["lock"]
-  },
-  "mcp_tools": {
-    "hal_state": {},
-    "hal_health": {},
-    "hal_window": { "action": ["list", "active", "focus", "close", "float", "pin", "center", "swap", "fullscreen", "move", "resize"] },
-    "hal_workspace": { "kind": ["workspace", "monitor"] },
-    "hal_panel": { "action": ["status", "open", "close", "toggle", "back"] },
-    "hal_mode": { "domain": ["status", "focus", "dnd", "nightlight", "awake", "battery-care", "timer", "record", "dictation", "debug"] },
-    "hal_now": { "action": ["status", "set", "done", "clear", "add", "next", "drop", "pull"] },
-    "hal_audio": { "kind": ["audio", "brightness"] },
-    "hal_notifications": { "action": ["list", "dismiss", "dismiss-app", "activate", "invoke", "clear"] },
-    "hal_system": { "subsystem": ["look", "net", "prefs", "clipboard", "agents", "weather", "debug", "keys", "cmd", "app", "cloud", "sys"] },
-    "hal_power": { "action": ["status", "cancel", "lock", "suspend", "logout", "reboot", "poweroff"] },
-    "hal_capture": { "kind": ["screen", "window", "region", "ocr"] }
   }
 }

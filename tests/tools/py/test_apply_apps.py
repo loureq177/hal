@@ -502,19 +502,4 @@ class TestApplyApps(unittest.TestCase):
         self.assertEqual(dedup.count("pacman chromium"), 1)
 
 
-def require_or_skip(test: unittest.TestCase, reason: str) -> None:
-    if os.environ.get("HAL_REQUIRE_ALL_TOOLS") == "1":
-        test.fail(f"required by HAL_REQUIRE_ALL_TOOLS=1: {reason}")
-    test.skipTest(reason)
-
-
-def _mcp_python(test: unittest.TestCase) -> Path:
-    mcp_py = Path(
-        os.environ.get("HAL_MCP_PYTHON")
-        or (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "hal/mcp-venv/bin/python")
-    )
-    if not mcp_py.is_file():
-        require_or_skip(test, "FastMCP venv not installed in this environment")
-    return mcp_py
-
 

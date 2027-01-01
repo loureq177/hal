@@ -54,8 +54,6 @@ _hal() {
     'eval:Evaluate a Lua expression inside running Hyprland'
     'sandbox:Manage isolated headless Hyprland + Quickshell agent sandbox'
     'completions:Print shell completion script (zsh)'
-    'hook:Agent lifecycle desktop-health hook (pre-invocation, stop, install)'
-    'mcp:Run FastMCP stdio server for AI agents (12 tools + live resources)'
     'screenshot:Interactive screenshot capture (region, fullscreen)'
     'record-screen:Screen recording capture and controls'
     'ocr:Interactive screen OCR to clipboard'
@@ -335,7 +333,6 @@ _hal() {
     update) compadd -- --self -h --help ;;
     cleanup) compadd -- --auto --all -h --help ;;
     completions) (( ${#pos} == 1 )) && compadd zsh ;;
-    hook) (( ${#pos} == 1 )) && compadd pre-invocation stop install ;;
     sandbox)
       case ${#pos} in
         1) _hal_acts 'start:Start isolated headless Hyprland + Quickshell sandbox' 'stop:Stop running sandbox and close peek viewer' 'status:Inspect running sandbox status' 'exec:Run a command inside the running sandbox' 'capture:Capture a PNG screenshot from the sandbox' 'peek:Toggle live peek window on special:sandbox' 'smoke:Run headless panel and notification smoke tour' ;;
