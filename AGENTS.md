@@ -6,6 +6,7 @@ Read [docs/STANDARDS.md](./docs/STANDARDS.md) and [docs/DECISIONS.md](./docs/DEC
 
 - **Challenge scope violations immediately**: stop and ask the user before implementing anything that fails the Feature Bar in `docs/STANDARDS.md`, adds an abbreviated/duplicate CLI command, introduces an idle polling timer or background daemon, or pulls personal apps/storage into `hal` (those belong in `FreshArchLinux` or `.files`).
 - **Delete before adding**: prefer removing weak features, redundant wrappers, and stale config over adding compatibility shims.
+- **Strict one-way baselines**: `tests/baselines.json` may only tighten, never loosen, and repo ceilings (`max_prod_loc`, `max_files_over_400_loc`, `max_cli_top_level_commands`) have no bypass. Never add `allow-*` PR labels (`allow-large-pr`, `allow-test-removal`, `allow-no-test`) without explicit user approval.
 - **No unprompted meta-QA sprawl**: do not add new CI linters, typecheckers, or test harnesses unless they directly guard a specific recurring bug.
 
 ## Repo & Sources of Truth
@@ -37,6 +38,7 @@ Keep verification fast and proportional — never run heavy visual/video loops f
   - Short local recording (`gpu-screen-recorder`) + `hal bench-anim` — run **only** when changing animations, gestures, blur, scrims, or scroll physics (never for static UI, text, or CLI/logic edits).
 - **Test hygiene**: never mock internal `hal` scripts (`apply-ui`, `apply-apps`, `hal`, `HalIpc`) when real execution in a temp `HOME` is possible, and never swallow internal tool errors with `stderr=DEVNULL` + `check=False`. Keep PR titles at most 65 chars so GitHub's squash-merge ` (#NNN)` stays within `.githooks/commit-msg`'s 72-char limit.
 - **Isolated sandbox commands (`hal sandbox`)**:
+  - Never spawn test windows, nested Hyprland compositors, or Quickshell on the live `WAYLAND_DISPLAY` — use `hal sandbox` off-screen.
   - `hal sandbox smoke --repo <repo>` | `hal sandbox start --repo <repo>` | `hal sandbox exec <cmd>` | `hal sandbox capture /tmp/shot.png` | `hal sandbox stop`
   - While running, a bar icon or `SUPER + SHIFT + A` (`hal sandbox peek`) toggles read-only preview on `special:sandbox`.
 - **Host-only checks** (physical multi-monitor hotplug or systemd units): run live (`qs -p <repo>/home/.config/quickshell/shell.qml` with `quickshell.service` stopped), confirm `hal health` reports **0 errors and 0 warnings**, and restart `quickshell.service`.

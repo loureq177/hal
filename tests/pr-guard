@@ -172,15 +172,13 @@ def _is_num(val: object) -> TypeGuard[int | float]:
     return isinstance(val, (int, float)) and not isinstance(val, bool)
 
 
-def _check_baselines(repo: Path, base: str, working_tree: bool, labels: set[str]) -> list[str]:
-    if "allow-baseline-change" in labels:
-        return []
+def _check_baselines(repo: Path, base: str, working_tree: bool) -> list[str]:
     base_data = _load_json_ref(repo, base, BASELINES_REL)
     if base_data is None:
         return []
     cur_data = _load_json_current(repo, BASELINES_REL, working_tree)
     if cur_data is None:
-        return [f"{BASELINES_REL} was deleted; restore it or add label 'allow-baseline-change'."]
+        return [f"{BASELINES_REL} was deleted; restore it (baselines are a strict one-way ratchet)."]
     problems: list[str] = []
     for key, base_val in base_data.items():
         if not _is_num(base_val):
@@ -188,19 +186,17 @@ def _check_baselines(repo: Path, base: str, working_tree: bool, labels: set[str]
         cur_val = cur_data.get(key)
         if not _is_num(cur_val):
             problems.append(
-                f"{BASELINES_REL}: key '{key}' removed (was {base_val}); add label 'allow-baseline-change'."
+                f"{BASELINES_REL}: key '{key}' removed (was {base_val}); baselines may only tighten, never remove keys."
             )
         elif cur_val > base_val:
             problems.append(
                 f"{BASELINES_REL}: threshold '{key}' loosened {base_val} -> {cur_val}. "
-                "Fix the regression instead of raising the budget (or add label 'allow-baseline-change')."
+                "Baselines are a strict one-way ratchet; fix the regression instead of raising the budget."
             )
     return problems
 
 
-def _check_repo_ceilings(repo: Path, working_tree: bool, doc: dict[str, object], labels: set[str]) -> list[str]:
-    if "allow-baseline-change" in labels:
-        return []
+def _check_repo_ceilings(repo: Path, working_tree: bool, doc: dict[str, object]) -> list[str]:
     problems: list[str] = []
     max_total = doc.get("max_prod_loc")
     max_big = doc.get("max_files_over_400_loc")
@@ -211,7 +207,7 @@ def _check_repo_ceilings(repo: Path, working_tree: bool, doc: dict[str, object],
             if total > int(max_total):
                 problems.append(
                     f"Total prod code is {total} LOC (ceiling {int(max_total)}). "
-                    "Delete/simplify code before adding more (or add label 'allow-baseline-change')."
+                    "Delete or simplify production code before adding more."
                 )
         if _is_num(max_big):
             big = sorted([(n, rel) for n, rel in counts if n > GOD_FILE_LINE_LIMIT], reverse=True)
@@ -219,7 +215,7 @@ def _check_repo_ceilings(repo: Path, working_tree: bool, doc: dict[str, object],
                 top = ", ".join(f"{rel} ({n})" for n, rel in big[:5])
                 problems.append(
                     f"{len(big)} prod files exceed {GOD_FILE_LINE_LIMIT} LOC (ceiling {int(max_big)}). "
-                    f"Split or shrink files before growing new god-files (or add label 'allow-baseline-change'). Top: {top}"
+                    f"Split or shrink files before growing new god-files. Top: {top}"
                 )
     max_cli = doc.get("max_cli_top_level_commands")
     if _is_num(max_cli) and (help_src := _load_text(repo, HELP_REGISTRY_REL, working_tree)) is not None:
@@ -227,7 +223,7 @@ def _check_repo_ceilings(repo: Path, working_tree: bool, doc: dict[str, object],
         if cli_count > int(max_cli):
             problems.append(
                 f"CLI exposes {cli_count} top-level commands (ceiling {int(max_cli)}). "
-                "Merge or delete an existing command instead of growing the CLI (or add label 'allow-baseline-change')."
+                "Merge or delete an existing command instead of growing the CLI."
             )
     return problems
 
@@ -250,13 +246,13 @@ def _count_test_deltas(diff: str) -> dict[str, list[int]]:
 
 
 def _check_deleted_tests(repo: Path, diff_spec: list[str], labels: set[str]) -> list[str]:
-    if "allow-baseline-change" in labels:
+    if "allow-test-removal" in labels:
         return []
     diff = _git(repo, "diff", "-U0", *diff_spec, "--", "tests").stdout
     return [
         (
             f"{rel}: removed {removed - added} test case(s) (removed={removed}, added={added}). "
-            "Keep existing regression guards or add label 'allow-baseline-change'."
+            "Keep existing regression guards (or, when deleting a removed feature's tests, add user-approved label 'allow-test-removal')."
         )
         for rel, (added, removed) in sorted(_count_test_deltas(diff).items())
         if removed > added
@@ -311,8 +307,8 @@ def main() -> int:
 
     problems = [
         *_check_prod_loc(repo, diff_spec, max_loc, labels),
-        *_check_baselines(repo, base, args.working_tree, labels),
-        *_check_repo_ceilings(repo, args.working_tree, effective_doc, labels),
+        *_check_baselines(repo, base, args.working_tree),
+        *_check_repo_ceilings(repo, args.working_tree, effective_doc),
         *_check_deleted_tests(repo, diff_spec, labels),
         *_check_fix_has_test(repo, diff_spec, branch, labels),
     ]

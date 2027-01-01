@@ -40,15 +40,17 @@ _init_guard_repo() {
     run "$REPO/tests/pr-guard" --repo "$r" --base main --working-tree
     [[ "$status" -ne 0 ]]
     [[ "$output" == *"dp2_anim_p95_max_ms"* ]]
-    run "$REPO/tests/pr-guard" --repo "$r" --base main --working-tree --labels allow-baseline-change
-    assert_status 0
+    # Loosening baselines has no label bypass.
+    run "$REPO/tests/pr-guard" --repo "$r" --base main --working-tree --labels allow-baseline-change,allow-test-removal,allow-large-pr
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"dp2_anim_p95_max_ms"* ]]
     git -C "$r" checkout -- tests/baselines.json
 
     rm "$r/tests/sample.bats"
     run "$REPO/tests/pr-guard" --repo "$r" --base main --working-tree
     [[ "$status" -ne 0 ]]
     [[ "$output" == *"removed 1 test case"* ]]
-    run "$REPO/tests/pr-guard" --repo "$r" --base main --working-tree --labels allow-baseline-change
+    run "$REPO/tests/pr-guard" --repo "$r" --base main --working-tree --labels allow-test-removal
     assert_status 0
 }
 
@@ -127,14 +129,16 @@ PY
     [[ "$output" == *"5 top-level commands (ceiling 4)"* ]]
     git -C "$r" checkout -- home/.local/lib/hal/help.py
 
-    # Exceeding total prod LOC and creating a >400 LOC file both fail until overridden.
+    # Exceeding total prod LOC and creating a >400 LOC file both fail with no label bypass.
     seq 1 405 | sed 's/^/# /' >"$r/home/.local/bin/giant.sh"
     run "$REPO/tests/pr-guard" --repo "$r" --base main --working-tree
     [[ "$status" -ne 0 ]]
     [[ "$output" == *"Total prod code is"* ]]
     [[ "$output" == *"exceed 400 LOC (ceiling 0)"* ]]
-    run "$REPO/tests/pr-guard" --repo "$r" --base main --working-tree --labels allow-baseline-change
-    assert_status 0
+    run "$REPO/tests/pr-guard" --repo "$r" --base main --working-tree --labels allow-baseline-change,allow-test-removal,allow-large-pr
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"Total prod code is"* ]]
+    [[ "$output" == *"exceed 400 LOC (ceiling 0)"* ]]
 }
 
 @test "tests/gate skips sandbox smoke by default, runs it with --live, and honors hal-tested-tree stamp" {
