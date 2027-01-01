@@ -1197,17 +1197,17 @@ PanelWindow {
 				onRightClicked: Commands.cancelPendingPower(true)
 			}
 
-			// A call: the microphone, red while it is on, a click mutes it for every app; the camera and the screen while shared.
+			// A call: the microphone, red while it is on, a click mutes it for every app; the camera while active.
 			Pill {
 				id: callPill
 				readonly property bool live: Audio.micInUse && !Audio.inputMuted
-				shown: Modes.inCall
+				shown: Audio.micInUse || Modes.camera
 				custom: true
-				isActive: live || Modes.camera || Modes.sharing
+				isActive: live || Modes.camera
 				tone: live ? Theme.critical : Theme.accentPurple
 				interactive: Audio.micInUse
 				tipEnabled: shown
-				tipText: [Audio.micInUse ? (Audio.inputMuted ? "Mic muted · click to unmute" : "Mic active · click to mute") : "", Modes.camera ? "Camera active" : "", Modes.sharing ? "Screen shared" : ""].filter(t => t !== "").join("\n")
+				tipText: [Audio.micInUse ? (Audio.inputMuted ? "Mic muted · click to unmute" : "Mic active · click to mute") : "", Modes.camera ? "Camera active" : ""].filter(t => t !== "").join("\n")
 				onActivated: Audio.toggleCallMute()
 
 				LineIcon {
@@ -1223,13 +1223,19 @@ PanelWindow {
 					name: "webcam"
 					color: callPill.ink(Theme.accentPurple)
 				}
+			}
 
-				LineIcon {
-					anchors.verticalCenter: parent.verticalCenter
-					visible: Modes.sharing
-					name: "screen-share"
-					color: callPill.ink(Theme.accentPurple)
-				}
+			Pill {
+				id: sharePill
+				shown: Modes.sharing
+				icon: "screen-share"
+				isActive: true
+				tone: Theme.accentPurple
+				textColor: Theme.accentPurple
+				tipEnabled: shown
+				tipText: "Screen shared · click to stop"
+				onActivated: Modes.stopSharing()
+				onRightClicked: Modes.stopSharing()
 			}
 
 			// Active non-system audio: mini source app icon(s) + wider 5-bar reactive green equalizer.

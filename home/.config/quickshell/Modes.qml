@@ -321,7 +321,8 @@ Singleton {
 	readonly property var dictationWave: dictationWaveState.samples
 	property int screencasts: 0
 	// A screenshot is a capture too, over in a moment: a share is one that lasts a second.
-	// Hyprland ends and restarts a share whose screen stands still: a gap under half a second is none.
+	// Hyprland emits screencastv2>>0 after 500ms without a frame, so once sharing is active
+	// hold across gaps up to 1.5s to avoid flickering on ~1Hz static-screen updates.
 	property bool sharing: false
 	// An app holding the camera open, two looks in a row (a browser opens it a moment to list it).
 	// Nothing tells when, so it is looked for only during a call.
@@ -336,6 +337,19 @@ Singleton {
 			if (!sharing && !shareStart.running)
 				shareStart.start();
 		}
+	}
+
+	function stopSharing(): void {
+		shareStopControl.run([Commands.libexec + "stop-screenshare"], {
+			done: code => {
+				if (code === 0) {
+					shareStart.stop();
+					shareGap.stop();
+					root.screencasts = 0;
+					root.sharing = false;
+				}
+			}
+		});
 	}
 	// The countdown of ~/.local/libexec/hal/timer: seconds left, 0 while off.
 	readonly property real timerStart: timerMarker.loaded ? timerMarker.start : 0
@@ -610,11 +624,16 @@ Singleton {
 
 	Timer {
 		id: shareGap
-		interval: 500
+		// Stay below shareStart (1000ms) before sharing latches so quick screenshots don't trip it.
+		interval: root.sharing ? 1500 : 400
 		onTriggered: {
 			shareStart.stop();
 			root.sharing = false;
 		}
+	}
+
+	CommandRunner {
+		id: shareStopControl
 	}
 
 	// On each whole second left.
