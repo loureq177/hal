@@ -1729,3 +1729,21 @@ EOF
     grep -q 'key: "R"' "$REPO/home/.config/quickshell/views/WeatherView.qml"
     grep -q 'onClicked: Weather.refresh()' "$REPO/home/.config/quickshell/views/WeatherView.qml"
 }
+
+@test "sysupdate runs sysupdate.d hooks before Neovim plugins so lockfiles stay clean" {
+    setup_sysupdate_env
+    local order="$BATS_TEST_TMPDIR/order.log"
+    mkdir -p "$fakehome/.local/share/nvim/lazy/lazy.nvim" "$fakehome/.config/sysupdate.d"
+    : >"$order"
+
+    make_stub "$fakebin" sudo 'exit 0'
+    make_stub "$fakehome/.config/sysupdate.d" dotfiles.sh "sleep 0.1; printf 'dotfiles\n' >>\"$order\"; echo 'Up to date'"
+    make_stub "$fakebin" nvim "printf 'nvim\n' >>\"$order\""
+    for noop in flatpak uv zsh tldr notify-send fwupdmgr pacdiff hyprctl systemctl; do
+        make_stub "$fakebin" "$noop" 'exit 0'
+    done
+
+    run_sysupdate
+    assert_status 0
+    [[ "$(tr '\n' ',' <"$order")" == "dotfiles,nvim," ]] || fail "expected dotfiles hook to finish before nvim:" "$(cat "$order")"
+}
