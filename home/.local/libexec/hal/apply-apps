@@ -612,12 +612,36 @@ def _webapp_url(exe):
     return None
 
 
+def _data_home():
+    xdg = os.environ.get("XDG_DATA_HOME", "")
+    return str(Path(xdg) if os.path.isabs(xdg) else Path.home() / ".local/share")
+
+
+def _command_bin(command):
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return ""
+    return Path(tokens[0]).name if tokens else ""
+
+
+def _catalog_webapp_browser_for_exec(catalog, exe):
+    exe_bin = _command_bin(exe)
+    if not exe_bin:
+        return None
+    return next(
+        (b for b in catalog.get("browsers", []) if b.get("webapp_exec") and _command_bin(b.get("exec", "")) == exe_bin),
+        None,
+    )
+
+
 def rewrite_webapp_browser(exe, webapp_browser):
     url = _webapp_url(exe)
     if not url:
         return None
+    raw_exec = webapp_browser.get("webapp_exec") or webapp_browser.get("exec", "")
     try:
-        base_tokens = shlex.split(webapp_browser["exec"])
+        base_tokens = [tok.replace("{data_home}", _data_home()) for tok in shlex.split(raw_exec)]
     except ValueError:
         return None
     if not base_tokens:
@@ -637,7 +661,8 @@ def resolve_specials(choices, catalog=None):
             merged = {**desktop_entry(s["exec"], desktop_index), **s}
             if pwa := normalize_chromium_pwa(merged["exec"], find_desktop_path(merged.get("desktop"))):
                 merged = {**merged, "exec": pwa[0], "class": regex_literal(pwa[1])}
-            if webapp_browser and (rewritten := rewrite_webapp_browser(merged["exec"], webapp_browser)):
+            target_browser = webapp_browser or (_catalog_webapp_browser_for_exec(catalog, merged["exec"]) if catalog else None)
+            if target_browser and (rewritten := rewrite_webapp_browser(merged["exec"], target_browser)):
                 merged = {**merged, "exec": rewritten[0], "class": regex_literal(rewritten[1])}
             merged["exec"] = ensure_chromium_compositing(merged["exec"])
             specials.append(merged)
