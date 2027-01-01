@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Cut off active Wayland screen shares (portal PipeWire streams and wayvnc)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from typing import Any
+
+PORTAL_BINARIES = frozenset({"xdg-desktop-portal-hyprland", "xdg-desktop-portal-wlr"})
+PORTAL_NODE_PREFIXES = ("xdph-streaming-",)
+CMD_TIMEOUT_S = 5.0
+
+
+def find_portal_screencast_nodes(objects: list[dict[str, Any]]) -> list[int]:
+    """Return PipeWire node IDs for active portal screen-share Video/Source streams."""
+    client_bins: dict[int, str] = {}
+    for obj in objects:
+        if obj.get("type") != "PipeWire:Interface:Client":
+            continue
+        cid = obj.get("id")
+        binary = (obj.get("info") or {}).get("props", {}).get("application.process.binary")
+        if isinstance(cid, int) and isinstance(binary, str):
+            client_bins[cid] = binary
+
+    node_ids: list[int] = []
+    for obj in objects:
+        if obj.get("type") != "PipeWire:Interface:Node":
+            continue
+        nid = obj.get("id")
+        props = (obj.get("info") or {}).get("props") or {}
+        if not isinstance(nid, int) or props.get("media.class") != "Video/Source":
+            continue
+        node_name = str(props.get("node.name") or "")
+        client_id = props.get("client.id")
+        binary = str(props.get("application.process.binary") or client_bins.get(client_id, ""))
+        if node_name.startswith(PORTAL_NODE_PREFIXES) or binary in PORTAL_BINARIES:
+            node_ids.append(nid)
+    return node_ids
+
+
+def parse_wayvnc_client_ids(raw: str) -> list[str]:
+    """Extract client IDs from `wayvncctl -j client-list` JSON output."""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, list):
+        return []
+    ids: list[str] = []
+    for entry in data:
+        if isinstance(entry, dict) and entry.get("id") is not None:
+            ids.append(str(entry["id"]))
+    return ids
+
+
+def _run(cmd: list[str], timeout_s: float = CMD_TIMEOUT_S) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=timeout_s)
+
+
+def stop_pipewire_screencasts() -> list[str]:
+    if not shutil.which("pw-dump") or not shutil.which("pw-cli"):
+        return []
+    dump = _run(["pw-dump"])
+    if dump.returncode != 0:
+        return [f"pw-dump failed: {dump.stderr.strip() or dump.returncode}"]
+    try:
+        objects = json.loads(dump.stdout)
+    except json.JSONDecodeError as exc:
+        return [f"pw-dump returned invalid JSON: {exc}"]
+    if not isinstance(objects, list):
+        return []
+
+    errors: list[str] = []
+    for nid in find_portal_screencast_nodes(objects):
+        res = _run(["pw-cli", "destroy", str(nid)])
+        if res.returncode != 0:
+            errors.append(f"pw-cli destroy {nid} failed: {res.stderr.strip() or res.returncode}")
+    return errors
+
+
+def _disconnect_wayvnc_clients(raw: str | None = None) -> list[str]:
+    if not shutil.which("wayvncctl"):
+        return []
+    if raw is None:
+        listed = _run(["wayvncctl", "-j", "client-list"])
+        if listed.returncode != 0:
+            return []
+        raw = listed.stdout
+    errors: list[str] = []
+    for cid in parse_wayvnc_client_ids(raw):
+        res = _run(["wayvncctl", "client-disconnect", cid])
+        if res.returncode != 0:
+            errors.append(f"wayvncctl client-disconnect {cid} failed: {res.stderr.strip() or res.returncode}")
+    return errors
+
+
+def stop_wayvnc() -> list[str]:
+    systemctl = shutil.which("systemctl")
+    service_active = (
+        bool(systemctl)
+        and _run(["systemctl", "--user", "is-active", "--quiet", "wayvnc.service"]).returncode == 0
+    )
+    if service_active:
+        errors = _disconnect_wayvnc_clients()
+        # Restart clears upstream wayvnc v0.10.x stuck-capture races after last client disconnect.
+        res = _run(["systemctl", "--user", "restart", "wayvnc.service"], timeout_s=10.0)
+        if res.returncode != 0:
+            errors.append(f"systemctl restart wayvnc.service failed: {res.stderr.strip() or res.returncode}")
+        return errors
+
+    if not shutil.which("wayvncctl"):
+        return []
+    listed = _run(["wayvncctl", "-j", "client-list"])
+    if listed.returncode != 0:
+        return []
+    errors = _disconnect_wayvnc_clients(listed.stdout)
+    detach = _run(["wayvncctl", "detach"])
+    if detach.returncode != 0:
+        errors.append(f"wayvncctl detach failed: {detach.stderr.strip() or detach.returncode}")
+    return errors
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) > 1 and argv[1] in ("-h", "--help"):
+        print("Usage: stop-screenshare")
+        print("Cut off active portal PipeWire screen shares and wayvnc sessions.")
+        return 0
+    if len(argv) > 1:
+        print("Usage: stop-screenshare", file=sys.stderr)
+        return 2
+
+    errors = stop_pipewire_screencasts() + stop_wayvnc()
+    for err in errors:
+        print(f"stop-screenshare: {err}", file=sys.stderr)
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
