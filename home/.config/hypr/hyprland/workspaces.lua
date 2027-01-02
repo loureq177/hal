@@ -23,13 +23,9 @@ local function acpi_lid_closed()
 			p:close()
 		end
 	end
-	if lid_path == nil then
-		return false
-	end
+	if lid_path == nil then return false end
 	local f = io.open(lid_path, "r")
-	if f == nil then
-		return false
-	end
+	if f == nil then return false end
 	local out = f:read("*a") or ""
 	f:close()
 	return out:find("closed", 1, true) ~= nil
@@ -51,10 +47,8 @@ function M.create(env)
 		return {}
 	end
 
-	local applied = nil
-	local applied_layout = nil
-	local parked = nil
-	local syncing = false
+	local applied, applied_layout, parked, syncing = nil, nil, nil, false
+	local ws_home, mon_state, known_monitors, pulled = {}, {}, {}, {}
 
 	local S = { PARKED_WS = PARKED_WS }
 
@@ -67,29 +61,15 @@ function M.create(env)
 	end
 
 	local function monitor_output(m)
-		if m.description ~= nil and m.description ~= "" then
-			return "desc:" .. m.description
-		end
-		return m.name
+		return (m.description ~= nil and m.description ~= "") and ("desc:" .. m.description) or m.name
 	end
 
 	local function active_outputs_of(monitors, include_parked)
 		local out = {}
 		for _, m in ipairs(monitors) do
-			if is_live_monitor(m, include_parked) then
-				table.insert(out, monitor_output(m))
-			end
+			if is_live_monitor(m, include_parked) then table.insert(out, monitor_output(m)) end
 		end
 		return out
-	end
-
-	local function layout_key(outputs)
-		local copy = {}
-		for i, o in ipairs(outputs) do
-			copy[i] = o
-		end
-		table.sort(copy)
-		return "layout:" .. table.concat(copy, "|")
 	end
 
 	local function parse_pos(pos)
@@ -147,7 +127,10 @@ function M.create(env)
 		if #active_outputs < 2 then
 			return {}
 		end
-		local keyed = saved[layout_key(active_outputs)]
+		local copy = {}
+		for i, o in ipairs(active_outputs) do copy[i] = o end
+		table.sort(copy)
+		local keyed = saved["layout:" .. table.concat(copy, "|")]
 		if type(keyed) == "table" then
 			return keyed
 		end
@@ -384,22 +367,12 @@ function M.create(env)
 		return used
 	end
 
-	local function max_id(workspaces)
-		local top = 0
-		for _, ws in ipairs(workspaces) do
-			if ws.id ~= nil and ws.id < PARKED_WS then
-				top = math.max(top, ws.id)
-			end
-		end
-		return top
-	end
-
 	local function next_free_id(workspaces)
-		local used = taken_ids()
-		local id = max_id(workspaces) + 1
-		while used[id] do
-			id = id + 1
+		local used, id = taken_ids(), 1
+		for _, ws in ipairs(workspaces) do
+			if ws.id ~= nil and ws.id < PARKED_WS and ws.id >= id then id = ws.id + 1 end
 		end
+		while used[id] do id = id + 1 end
 		return id
 	end
 
@@ -518,9 +491,26 @@ function M.create(env)
 		return next_free_id(workspaces)
 	end
 
+	-- Captures steady-state workspace ownership and active views for reconnect snapback.
+	function S.snapshot(force)
+		if syncing or pulled[1] ~= nil then return end
+		local homes, states, known = {}, {}, {}
+		for _, m in ipairs(api.get_monitors()) do
+			if is_live_monitor(m, true) then
+				if force ~= true and (m.active_workspace == nil or not known_monitors[m.name]) then return end
+				known[m.name] = true
+				if is_live_monitor(m) then states[m.name] = { ws = m.active_workspace, special = m.active_special_workspace } end
+			end
+		end
+		for _, ws in ipairs(api.get_workspaces()) do
+			if not ws.special and ws.id ~= nil and ws.monitor ~= nil and is_live_monitor(ws.monitor) then homes[ws.id] = ws.monitor.name end
+		end
+		ws_home, mon_state, known_monitors = homes, states, known
+	end
+
 	-- Compacts visible workspaces to 1..N in physical monitor row order, skipping ids locked by excluded monitors.
 	function S.compact()
-		if syncing then
+		if syncing or pulled[1] ~= nil then
 			return
 		end
 		local workspaces = row()
@@ -576,13 +566,14 @@ function M.create(env)
 			end
 		end
 		syncing = false
+		S.snapshot()
 	end
 
 	-- Live non-parked monitors indexed by name, plus the best target to adopt orphaned workspaces.
-	local function live_monitors()
+	local function live_monitors(exclude_name)
 		local by_name, target = {}, nil
 		for _, m in ipairs(api.get_monitors()) do
-			if is_live_monitor(m) then
+			if is_live_monitor(m) and m.name ~= exclude_name then
 				by_name[m.name] = m
 				if target == nil or m.focused then
 					target = m
@@ -594,7 +585,7 @@ function M.create(env)
 
 	-- Collects matching non-special workspaces before dispatching: moving onto `target_name`
 	-- destroys its previous empty workspace synchronously, expiring its userdata mid-iteration.
-	local function move_workspaces(pred, target_name)
+	local function move_workspaces(pred, target_name, silent)
 		local list = {}
 		for _, ws in ipairs(api.get_workspaces()) do
 			if ws.id ~= nil and not ws.special and pred(ws) then
@@ -609,12 +600,64 @@ function M.create(env)
 			for _, ws in ipairs(list) do
 				local id = ws.id
 				if id ~= nil then
-					api.dispatch(api.dsp.workspace.move({ workspace = id, monitor = target_name }))
+					api.dispatch(api.dsp.workspace.move({ workspace = id, monitor = target_name, silent = silent }))
 					moved = true
 				end
 			end
 			return moved
 		end)
+	end
+
+	-- Records workspaces Hyprland pulls onto a connecting monitor (`m_lastMonitor` recovery).
+	function S.on_workspace_move(ws)
+		local dst = ws ~= nil and ws.monitor or nil
+		if ws ~= nil and ws.id ~= nil and not ws.special and dst ~= nil and is_live_monitor(dst) and (dst.active_workspace == nil or not known_monitors[dst.name]) then
+			local src = ws_home[ws.id]
+			if src ~= nil and src ~= dst.name then table.insert(pulled, { ws = ws, from = src, to = dst.name }) end
+			return
+		end
+		S.snapshot()
+	end
+
+	-- Returns workspaces pulled onto a newly enabled/plugged monitor to their active monitors.
+	function S.restore_pulled()
+		if pulled[1] == nil then S.snapshot(true); return false end
+		local batch, by_name, touched = pulled, live_monitors(), {}
+		pulled = {}
+		with_syncing(function()
+			for _, p in ipairs(batch) do
+				local ws, src_mon = p.ws, by_name[p.from]
+				if src_mon ~= nil and ws.id ~= nil and ws.monitor ~= nil and ws.monitor.name == p.to then
+					api.dispatch(api.dsp.workspace.move({ workspace = ws.id, monitor = p.from, silent = true }))
+					touched[p.from] = src_mon
+				end
+			end
+			for name, mon in pairs(touched) do
+				local prev = mon_state[name]
+				local pws, psp = prev and prev.ws, prev and prev.special
+				if pws ~= nil and pws.id ~= nil and not pws.special and pws.monitor ~= nil and pws.monitor.name == name
+					and (mon.active_workspace == nil or mon.active_workspace.id ~= pws.id) then
+					if mon.set_workspace ~= nil then mon:set_workspace(pws) else api.dispatch(api.dsp.focus({ workspace = pws.id })) end
+				end
+				if psp ~= nil and psp.name ~= nil and mon.active_special_workspace == nil
+					and mon.set_special_workspace ~= nil and api.get_workspace(psp.name) ~= nil then mon:set_special_workspace(psp) end
+			end
+		end)
+		if next(touched) ~= nil then S.compact() end
+		S.snapshot(true)
+		return next(touched) ~= nil
+	end
+
+	-- Moves occupied workspaces off `output` before disabling so Hyprland never tags them with `m_lastMonitor`.
+	function S.disable(output)
+		local m = api.get_monitor(output)
+		if m ~= nil and is_live_monitor(m) then
+			local _, target = live_monitors(m.name)
+			if target == nil then return false end
+			move_workspaces(function(ws) return (ws.windows or 0) > 0 and ws.monitor ~= nil and ws.monitor.name == m.name end, target.name, true)
+		end
+		api.monitor({ output = output, disabled = true })
+		return true
 	end
 
 	-- Moves any non-special workspace orphaned by an unplugged monitor (ws.monitor == nil
@@ -856,6 +899,7 @@ function M.create(env)
 			if changed then
 				S.compact()
 			end
+			S.snapshot(true)
 		end
 		if ensure_visible_monitor(saved, closed) then
 			S.adopt_orphans()
@@ -892,12 +936,8 @@ function M.create(env)
 			elseif parse_pos(default_pos) ~= nil and panel_fits(p, others, default_pos, nil, saved) then
 				applied_layout = nil
 				position = default_pos
-			elseif
-				parse_pos(default_pos) == nil
-				and p ~= nil
-				and (p.x == nil or p.x > -10000)
-				and validate_layout_rects(all_mons, nil, saved)
-			then
+			elseif parse_pos(default_pos) == nil and p ~= nil and (p.x == nil or p.x > -10000)
+				and validate_layout_rects(all_mons, nil, saved) then
 				applied_layout = nil
 				position = "auto"
 			elseif p ~= nil then
@@ -950,38 +990,24 @@ function M.create(env)
 
 	-- A dock's outputs share one link: turned on together, the second one keeps no picture while
 	-- the driver says it is on. One at a time they all get one.
-	local function one_by_one(names, step_fn)
-		for i, name in ipairs(names) do
-			api.timer(function()
-				step_fn(name)
-			end, { timeout = 1 + (i - 1) * GAP, type = "oneshot" })
+	local function one_by_one(mons, step_fn)
+		for i, m in ipairs(mons) do
+			local name = m.name
+			api.timer(function() step_fn(name) end, { timeout = 1 + (i - 1) * GAP, type = "oneshot" })
 		end
-	end
-
-	local function external_names()
-		local names = {}
-		for _, m in ipairs(externals()) do
-			table.insert(names, m.name)
-		end
-		return names
 	end
 
 	-- Brings screens back (hypridle.conf), all but a panel under a closed lid.
 	-- Nudges cursor focus so Hyprland re-binds keyboard focus to any active lock surface.
 	local function nudge_focus()
-		if api.get_cursor_pos == nil or api.dsp == nil or api.dsp.cursor == nil then
-			return
-		end
-		local c = api.get_cursor_pos()
-		if c ~= nil then
-			api.dispatch(api.dsp.cursor.move({ x = c.x, y = c.y }))
-		end
+		local c = api.get_cursor_pos and api.dsp and api.dsp.cursor and api.get_cursor_pos() or nil
+		if c ~= nil then api.dispatch(api.dsp.cursor.move({ x = c.x, y = c.y })) end
 	end
 
 	function S.wake(cycle, closed_override)
 		S.place(closed_override)
 		nudge_focus()
-		one_by_one(external_names(), function(name)
+		one_by_one(externals(), function(name)
 			local function on()
 				dpms("on", name)
 				nudge_focus()
@@ -1016,15 +1042,8 @@ function M.create(env)
 	-- Whether Hyprland's focus and swap find a window on that side: a tiled one past `win`'s
 	-- edge and level with it. Not from a floating or fullscreen `win`; floating ones never count.
 	local function anything_beyond(win, dir)
-		if
-			entry_side[dir] == nil
-			or win == nil
-			or win.workspace == nil
-			or win.floating
-			or (win.fullscreen or 0) > 0
-			or type(win.at) ~= "table"
-			or type(win.size) ~= "table"
-		then
+		if entry_side[dir] == nil or win == nil or win.workspace == nil or win.floating
+			or (win.fullscreen or 0) > 0 or type(win.at) ~= "table" or type(win.size) ~= "table" then
 			return false
 		end
 		local horiz = dir == "left" or dir == "right"
@@ -1343,6 +1362,7 @@ function M.create(env)
 		end
 	end
 
+	S.snapshot(true)
 	return S
 end
 
@@ -1359,61 +1379,40 @@ local live = M.create({
 
 live.init_rules()
 
+local schedule_compact
 local settling = 0
 hl.on("monitor.added", function()
 	live.place()
+	schedule_compact()
 	settling = settling + 1
 	local mine = settling
-	hl.timer(function()
-		if mine == settling then
-			live.place()
-		end
-	end, { timeout = 1000, type = "oneshot" })
+	hl.timer(function() if mine == settling then live.place() end end, { timeout = 1000, type = "oneshot" })
 end)
 
 hl.on("monitor.removed", function()
-	hl.timer(function()
-		live.place()
-		live.adopt_orphans()
-		live.compact()
-	end, { timeout = 100, type = "oneshot" })
+	hl.timer(function() live.place(); live.adopt_orphans(); live.compact() end, { timeout = 100, type = "oneshot" })
 	live.adopt_orphans()
 	live.compact()
+	live.snapshot(true)
 end)
 
-hl.on("hyprland.start", function()
-	hl.timer(function()
-		live.place()
-	end, { timeout = 1500, type = "oneshot" })
-end)
+hl.on("hyprland.start", function() hl.timer(live.place, { timeout = 1500, type = "oneshot" }) end)
+hl.bind("switch:on:Lid Switch", function() live.place(true) end, { locked = true })
+hl.bind("switch:off:Lid Switch", function() live.wake(false, false) end, { locked = true })
 
-hl.bind("switch:on:Lid Switch", function()
-	live.place(true)
-end, { locked = true })
-
-hl.bind("switch:off:Lid Switch", function()
-	live.wake(false, false)
-end, { locked = true })
-
--- Defer compaction by one tick so Hyprland finishes window/workspace transitions
--- before any workspace.change_id runs.
+-- Defer restore + compaction by one tick so Hyprland finishes CMonitor::onConnect first.
 local compact_pending = false
-local function schedule_compact()
-	if compact_pending then
-		return
-	end
+schedule_compact = function()
+	if compact_pending then return end
 	compact_pending = true
 	hl.timer(function()
 		compact_pending = false
-		live.compact()
+		if not live.restore_pulled() then live.compact() end
 	end, { timeout = 1, type = "oneshot" })
 end
-for _, event in ipairs({
-	"workspace.removed",
-	"workspace.move_to_monitor",
-}) do
-	hl.on(event, schedule_compact)
-end
+hl.on("workspace.move_to_monitor", function(ws) live.on_workspace_move(ws); schedule_compact() end)
+hl.on("workspace.removed", function() live.snapshot(); schedule_compact() end)
+for _, ev in ipairs({ "workspace.active", "workspace.created", "workspace.special_active" }) do hl.on(ev, live.snapshot) end
 
 hl.on("window.update_state", function(w, changes)
 	if w ~= nil and changes ~= nil and changes.float and w.floating then
@@ -1478,5 +1477,6 @@ M.send_nth = live.send_nth
 M.toggle_floating = live.toggle_floating
 M.wake = live.wake
 M.forget = live.forget
+M.disable = live.disable
 
 return M

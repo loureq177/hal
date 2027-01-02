@@ -594,18 +594,20 @@ local function handle_dispatch(cmd)
 					end
 				end
 				local prev_dst_active = dst.active_workspace
-				dst.active_workspace = ws
+				if not a.silent or prev_dst_active == nil or prev_dst_active.windows == 0 then
+					dst.active_workspace = ws
+				end
 				if src and src ~= dst and src.active_workspace == ws then
 					src.active_workspace = nil
 					ensure_monitor_active_workspace(src)
 				end
-				if prev_dst_active and prev_dst_active ~= ws and prev_dst_active.windows == 0 then
+				if dst.active_workspace == ws and prev_dst_active and prev_dst_active ~= ws and prev_dst_active.windows == 0 then
 					-- Hyprland destroys the previous empty workspace synchronously, expiring its userdata.
 					remove_from(sim.workspaces, prev_dst_active)
 					expire_obj(prev_dst_active)
 				end
 				prune_empty_workspaces()
-				emit("workspace.move_to_monitor")
+				emit("workspace.move_to_monitor", ws)
 			end
 		elseif kind == "workspace.toggle_special" then
 			local name = tostring(a or "")
@@ -856,6 +858,15 @@ local function mk_monitor(name, desc, x, y, w, h, scale, focused)
 		focused = focused or false,
 		reserved = { top = 34, right = 0, bottom = 0, left = 0 },
 	}
+	function m:set_workspace(ws)
+		if type(ws) == "table" and ws.id ~= nil and not ws.special then
+			self.active_workspace = ws
+			prune_empty_workspaces()
+		end
+	end
+	function m:set_special_workspace(sp)
+		self.active_special_workspace = sp
+	end
 	table.insert(sim.monitors, m)
 	ensure_monitor_active_workspace(m)
 	return m
@@ -1251,6 +1262,87 @@ local function op_stale_restore()
 	end
 end
 
+local function op_disable_enable()
+	local live = enabled_monitors(false)
+	if #live < 2 then
+		return
+	end
+	local victim = rng_pick(live)
+	local keeper = nil
+	for _, m in ipairs(live) do
+		if m ~= victim then
+			keeper = m
+			break
+		end
+	end
+	if not keeper then
+		return
+	end
+	local out = victim.description and ("desc:" .. victim.description) or victim.name
+	local raw_mode = rng_int(1, 2) == 1
+	local tagged = {}
+	if raw_mode then
+		-- Model raw disable (e.g. hyprctl/unplug): Hyprland moves victim's workspaces to keeper and tags m_lastMonitor.
+		victim.enabled, victim.focused = false, false
+		for _, ws in ipairs(sim.workspaces) do
+			if not ws.special and ws.monitor == victim and ws.windows > 0 then
+				ws.monitor = keeper
+				for _, w in ipairs(sim.windows) do
+					if w.workspace == ws then w.monitor = keeper end
+				end
+				tagged[ws] = true
+				emit("workspace.move_to_monitor", ws)
+			end
+		end
+		victim.active_workspace = nil
+		set_focused_monitor(keeper)
+		prune_empty_workspaces()
+		emit("monitor.removed")
+	else
+		-- Settings / hal monitor disable path: workspaces.disable moves workspaces silently before disabling.
+		workspaces.disable(out)
+		victim.active_workspace = nil
+		set_focused_monitor(keeper)
+		prune_empty_workspaces()
+		emit("monitor.removed")
+	end
+	advance_timers(200)
+	-- Snapshot keeper's occupied workspaces before re-enabling victim.
+	local keeper_before = {}
+	for _, ws in ipairs(sim.workspaces) do
+		if not ws.special and ws.monitor == keeper and ws.windows > 0 then
+			keeper_before[ws] = true
+		end
+	end
+	-- Re-enable victim, modeling Hyprland's onConnect m_lastMonitor pull when raw_mode tagged workspaces.
+	victim.enabled = true
+	victim.active_workspace = nil
+	for ws in pairs(tagged) do
+		if ws.id ~= nil and ws.monitor == keeper then
+			if keeper.active_workspace == ws then
+				keeper.active_workspace = nil
+				ensure_monitor_active_workspace(keeper)
+				emit("workspace.active", keeper.active_workspace)
+			end
+			ws.monitor = victim
+			for _, w in ipairs(sim.windows) do
+				if w.workspace == ws then w.monitor = victim end
+			end
+			emit("workspace.move_to_monitor", ws)
+		end
+	end
+	ensure_monitor_active_workspace(victim)
+	emit("monitor.added")
+	advance_timers(1100)
+	-- HAL-417 invariant: re-enabling a monitor must not steal occupied workspaces from the active monitor.
+	for ws in pairs(keeper_before) do
+		if ws.id ~= nil and ws.windows > 0 and ws.monitor == victim then
+			fail(string.format("HAL-417: re-enabling %s stole occupied workspace %d from %s (raw=%s)",
+				victim.name, ws.id, keeper.name, tostring(raw_mode)))
+		end
+	end
+end
+
 local OPS = {
 	{ name = "spawn", fn = op_spawn },
 	{ name = "spawn", fn = op_spawn },
@@ -1263,6 +1355,7 @@ local OPS = {
 	{ name = "drag_edge", fn = op_drag_edge },
 	{ name = "unplug", fn = op_unplug },
 	{ name = "plug", fn = op_plug },
+	{ name = "disable_enable", fn = op_disable_enable },
 	{ name = "lid", fn = op_lid },
 	{ name = "stale_restore", fn = op_stale_restore },
 }
@@ -1289,7 +1382,7 @@ for step = 1, STEPS do
 	check_invariants()
 end
 
-for _, name in ipairs({ "spawn", "close", "move_monitor", "fullscreen", "special", "drag_edge", "unplug", "plug", "lid", "stale_restore" }) do
+for _, name in ipairs({ "spawn", "close", "move_monitor", "fullscreen", "special", "drag_edge", "unplug", "plug", "disable_enable", "lid", "stale_restore" }) do
 	if (op_counts[name] or 0) == 0 then
 		fail("simulator never exercised op: " .. name)
 	end
