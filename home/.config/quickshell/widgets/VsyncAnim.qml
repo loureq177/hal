@@ -18,6 +18,8 @@ QtObject {
 	property bool _armed: false
 	readonly property var _win: host ? host.Window.window : null
 
+	function _needsResize(w): bool { return !w || w.width <= 1 || w.height <= 1; }
+
 	function run(targetVal: real, dur: int, easing: string, awaitResize: bool): void {
 		stop();
 		if (!target || property === "") return;
@@ -25,14 +27,20 @@ QtObject {
 		_to = targetVal; _dur = dur; _curve = easing;
 		if (_dur <= 0 || Math.abs(_to - _from) < 1e-6) { target[property] = _to; return; }
 		var w = _win;
-		_armed = awaitResize && (!w || w.width <= 1 || w.height <= 1);
+		_armed = awaitResize && _needsResize(w);
 		_startMs = Date.now();
 		running = true;
 		_fallback.restart();
-		if (w) w.requestUpdate();
+		// Keep render thread idle during 1x1 -> full Wayland resize so expose doesn't stall behind a swap.
+		if (w && !_armed) w.requestUpdate();
 	}
 
 	function stop(): void { running = false; _armed = false; _fallback.stop(); }
+
+	function _onResized(): void {
+		if (!running || !_armed || _needsResize(_win)) return;
+		_armed = false; _startMs = Date.now(); _fallback.restart(); _win.requestUpdate();
+	}
 
 	function _ease(t: real): real {
 		if (t <= 0) return 0;
@@ -47,10 +55,8 @@ QtObject {
 		if (!running) return;
 		var w = _win, now = Date.now();
 		if (_armed) {
-			if (!fromFallback && now - _startMs < 50 && (!w || w.width <= 1 || w.height <= 1)) {
-				if (w) w.requestUpdate();
+			if (!fromFallback && now - _startMs < 50 && _needsResize(w))
 				return;
-			}
 			_armed = false; _startMs = now;
 			if (!fromFallback) { _fallback.restart(); if (w) w.requestUpdate(); return; }
 		}
@@ -65,7 +71,13 @@ QtObject {
 		}
 	}
 
-	property Connections _conn: Connections { target: anim._win; enabled: anim.running; function onBeforeSynchronizing(): void { anim._step(false); } }
+	property Connections _conn: Connections {
+		target: anim._win
+		enabled: anim.running
+		function onBeforeSynchronizing(): void { anim._step(false); }
+		function onWidthChanged(): void { anim._onResized(); }
+		function onHeightChanged(): void { anim._onResized(); }
+	}
 	// Completes animations cleanly when offscreen or DPMS-off surfaces do not swap.
 	property Timer _fallback: Timer { interval: 50; onTriggered: anim._step(true) }
 }
