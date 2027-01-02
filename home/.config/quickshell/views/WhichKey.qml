@@ -17,7 +17,7 @@ PanelWindow {
 	property int panelBottomOffset: 0
 	readonly property bool inPanel: Panels.active !== "" || Panels.recordOverlayActive
 	readonly property bool barBottom: Prefs.values.barPosition === "bottom"
-	readonly property string excludedDesktopBind: "Apps & Launcher: Shortcuts"
+	readonly property string excludedDesktopBind: "Essentials: Shortcuts"
 
 	// Active desktop modifier list in Keybinds.modifiers order (SUPER, CTRL, ALT, SHIFT).
 	readonly property var activeMods: {
@@ -53,10 +53,10 @@ PanelWindow {
 			if (/SHIFT|CTRL|ALT|DRAG|SCROLL/.test(rest))
 				continue;
 			var act = e.action
-				.replace(/^Toggle |^Switch to /, "")
-				.replace(/^Focus previous /, "Prev ")
-				.replace(/notification center$/i, "Notifications")
-				.replace(/latest notification$/i, "notification");
+				.replace(/^Toggle |^Switch to | & wallpaper$/gi, "")
+				.replace(/^Focus previous window$/, "Previous")
+				.replace(/^Move window to /, "To ").replace(/^window | window$/gi, "")
+				.replace(/latest notification$/i, "notif");
 			var cat = e.category || "Shortcuts";
 			if (!byCategory[cat]) {
 				byCategory[cat] = { title: cat, rows: [] };
@@ -104,7 +104,7 @@ PanelWindow {
 			return Theme.accentPurple;
 		if (title === "Quick Apps")
 			return Theme.accentGreen;
-		if (title === "System")
+		if (title === "Panels")
 			return Theme.warning;
 		return Theme.accentBlue;
 	}

@@ -439,7 +439,7 @@ ShellRoot {
 				&& stA.join(",") === "12,90,42"
 				&& plOrder.join(",") === pBr.dbusName + "," + pSp.dbusName
 				&& plPrimary?.dbusName === pSp.dbusName;
-			var launcherShellEntries = Keybinds.shellEntries.filter(e => e.category === "Apps & Launcher").length;
+			var launcherShellEntries = Keybinds.shellEntries.filter(e => e.category === "Apps & Launcher" || e.category === "System").length;
 			// Regression check (HAL-411): VsyncAnim easing, zero-duration snap, stop, and AppsPane defaultRows stability.
 			sampleVsyncTarget.progress = 0;
 			sampleVsyncAnim.run(1, 0, "easeOutQuint", false);
