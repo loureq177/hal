@@ -140,6 +140,7 @@ assert d["notifActivationOk"] is True, d
 assert d["whichKeyDefault"] is True and d["keysOpenedOverPanel"] is True and d["whichKeyReset"] is True, d
 assert d["autoPauseDefaultOff"] is True and d["actionsToggleSwitchOk"] is True and d["btErrOk"] is True, d
 assert d["vsyncAnimOk"] is True, d
+assert d["notifOpenAnimSuppressed"] is True, d
 assert d["soundOrderStable"] is True, d
 assert d["launcherShellEntries"] == 0, d
 assert d["notifActionsModel"] == 1 and d["notifActionsArray"] == 1, d
