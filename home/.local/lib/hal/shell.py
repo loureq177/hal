@@ -1,4 +1,4 @@
-"""Quickshell panels, modes, audio, media, brightness, notifications, look, and apps."""
+"""Quickshell panels, focus/timer/session modes, audio, brightness, theme, settings, and apps."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import subprocess
 import threading
 from typing import Any
 
-from hal import HalError, health, ipc
+from hal import HalError, ipc
 
 _LOCKED_MEDIA_BLOCKED = frozenset({"play", "toggle", "play-pause", "next", "prev", "previous", "seek"})
 _DURATION_UNITS = {
@@ -30,14 +30,15 @@ def _resolve_toggle(act: str, current: bool, label: str) -> bool:
         return act == "on"
     if act == "toggle":
         return not current
-    raise HalError(f"unknown {label} action: {act}")
+    raise HalError(f"unknown {label} action: {act}", code=2)
 
 
 def _awake_active() -> bool:
     return ipc.run(["systemctl", "--user", "is-active", "--quiet", "awake-inhibit.service"]).returncode == 0
 
 
-def _mode_awake(act: str) -> dict[str, Any]:
+def op_awake(action: str = "status") -> dict[str, Any]:
+    act = (action or "status").strip().lower()
     is_on = _awake_active()
     if act == "status":
         return {"awake": is_on}
@@ -46,15 +47,26 @@ def _mode_awake(act: str) -> dict[str, Any]:
     return {"awake": _awake_active()}
 
 
-def _mode_battery_care(act: str) -> dict[str, Any]:
+def _battery_care(act: str) -> dict[str, Any]:
     cur = ipc.qs_hal("mode", "status", "", "")
     is_on = bool(cur.get("batteryCare"))
     if act == "status":
         return {"batteryCare": is_on, "supported": bool(cur.get("batteryCareSupported"))}
-    want = _resolve_toggle(act, is_on, "battery-care")
+    want = _resolve_toggle(act, is_on, "battery care")
     if want != is_on:
         ipc.run([ipc.libexec("battery-care"), "on" if want else "off"], check=True)
     return {"batteryCare": want}
+
+
+def op_battery(action: str = "status", target: str = "") -> dict[str, Any]:
+    act = (action or "status").strip().lower()
+    if act == "status":
+        state = ipc.qs_hal("state")
+        modes = state.get("modes") or {}
+        return {**(state.get("battery") or {}), "care": bool(modes.get("batteryCare")), "careSupported": bool(modes.get("batteryCareSupported"))}
+    if act == "care":
+        return _battery_care((target or "status").strip().lower())
+    raise HalError(f"unknown battery action: {action} (expected status|care [on|off|toggle])", code=2)
 
 
 def _parse_duration_chunk(low: str, prev_unit: int) -> tuple[int, int, bool] | None:
@@ -121,7 +133,8 @@ def parse_duration_prefix(raw: str) -> tuple[int, str, bool]:
     return secs, rest, True
 
 
-def _mode_timer(act: str, raw_action: str, value: str, *, name: str = "") -> dict[str, Any]:
+def op_timer(action: str = "status", value: str = "", *, name: str = "") -> dict[str, Any]:
+    act = (action or "status").lower()
     state_file = ipc.runtime_dir() / "timer"
     if act == "status":
         cur = ipc.qs_hal("mode", "status", "", "")
@@ -137,7 +150,7 @@ def _mode_timer(act: str, raw_action: str, value: str, *, name: str = "") -> dic
     if act in {"stop", "off"}:
         ipc.run([ipc.libexec("timer"), "stop"], check=True)
         return {"active": False}
-    raw_spec = value if act == "set" else f"{raw_action} {value}".strip()
+    raw_spec = value if act == "set" else f"{action} {value}".strip()
     secs, trailing, ok = parse_duration_prefix(raw_spec)
     if not ok or secs <= 0:
         raise HalError("timer duration required (e.g. 25m, 90s Tea, 1h30m Roast)", code=2)
@@ -147,7 +160,10 @@ def _mode_timer(act: str, raw_action: str, value: str, *, name: str = "") -> dic
     return {"active": True, "seconds": secs, "spec": f"{secs}s", **({"name": label} if label else {})}
 
 
-def _mode_focus(act: str, raw_action: str, value: str, *, goal: str = "") -> Any:
+def op_focus(action: str = "status", value: str = "", *, goal: str = "") -> Any:
+    act = (action or "status").lower()
+    if act == "status" and goal:
+        act, action, value = "on", "on", ""
     if act in _FOCUS_ACTIONS:
         return ipc.qs_hal("mode", "focus", act, value)
     if act == "goal":
@@ -155,7 +171,7 @@ def _mode_focus(act: str, raw_action: str, value: str, *, goal: str = "") -> Any
         if clean.lower() in {"clear", "off", "none"}:
             clean = ""
         return ipc.qs_hal("mode", "focus", "goal", clean)
-    raw_spec = value.strip() if act == "on" else f"{raw_action} {value}".strip()
+    raw_spec = value.strip() if act == "on" else f"{action} {value}".strip()
     secs, trailing, ok = parse_duration_prefix(raw_spec)
     if not ok:
         raise HalError(f"invalid focus duration or goal: {raw_spec}", code=2)
@@ -165,12 +181,21 @@ def _mode_focus(act: str, raw_action: str, value: str, *, goal: str = "") -> Any
     return ipc.qs_hal("mode", "focus", "on", payload)
 
 
-def _mode_dictation(act: str) -> dict[str, Any]:
+def op_nightlight(action: str = "status", value: str = "") -> Any:
+    return ipc.qs_hal("mode", "nightlight", (action or "status").lower(), value)
+
+
+def op_record(action: str = "status", value: str = "") -> Any:
+    return ipc.qs_hal("mode", "record", (action or "status").lower(), value)
+
+
+def op_dictation(action: str = "status") -> dict[str, Any]:
+    act = (action or "status").strip().lower()
     state_file = ipc.runtime_dir() / "dictation"
     if act == "status":
         return {"state": state_file.read_text().strip() if state_file.is_file() else "idle"}
     if act not in {"toggle", "stop", "cancel"}:
-        raise HalError(f"unknown dictation action: {act}")
+        raise HalError(f"unknown dictation action: {action} (expected status|toggle|stop|cancel)", code=2)
     proc = subprocess.Popen(
         [ipc.libexec("dictation"), *([] if act == "toggle" else [act])],
         stdin=subprocess.DEVNULL,
@@ -182,33 +207,65 @@ def _mode_dictation(act: str) -> dict[str, Any]:
     return {"action": act}
 
 
-def op_mode(domain: str = "status", action: str = "status", value: str = "", *, name: str = "", goal: str = "") -> Any:
-    dom, act = domain.lower(), action.lower()
-    if dom in {"focus", "dnd"}:
-        if act == "status" and goal:
-            return _mode_focus("on", "on", "", goal=goal)
-        return _mode_focus(act, action, value, goal=goal)
-    if dom in {"status", "nightlight", "record", "recording"}:
-        return ipc.qs_hal("mode", dom, act, value)
-    handlers = {
-        "debug": lambda: health.op_debug(act),
-        "awake": lambda: _mode_awake(act),
-        "battery-care": lambda: _mode_battery_care(act),
-        "timer": lambda: _mode_timer(act, action, value, name=name),
-        "dictation": lambda: _mode_dictation(act),
-    }
-    if (handler := handlers.get(dom)) is not None:
-        return handler()
-    raise HalError(f"unknown mode domain: {domain}")
+def _volume_stream(target: str, action: str, value: str) -> Any:
+    if not target or target.lower() == "list":
+        return {"streams": ipc.qs_hal("audio", "status", "", "").get("streams") or []}
+    sub = action.strip().lower()
+    if not sub:
+        raise HalError("stream action required (expected <pct|±N>|mute|unmute|focus)", code=2)
+    if sub in {"mute", "on", "off", "toggle"}:
+        return ipc.qs_hal("audio", "stream-mute", target, value if sub == "mute" else sub)
+    if sub == "unmute":
+        return ipc.qs_hal("audio", "stream-mute", target, "off")
+    if sub == "focus":
+        return ipc.qs_hal("audio", "stream-focus", target, "")
+    if sub in {"set", "step", "volume"}:
+        return ipc.qs_hal("audio", "stream-volume", target, value)
+    if sub.lstrip("+-").isdigit():
+        return ipc.qs_hal("audio", "stream-volume", target, sub)
+    raise HalError(f"unknown stream action: {action} (expected <pct|±N>|mute|unmute|focus)", code=2)
 
 
-def op_audio(action: str = "status", target: str = "", value: str = "") -> Any:
+def _audio_endpoint(action: str, target: str, *, vol_op: str, mute_op: str, dev_op: str, dev_key: str) -> Any | None:
     act = action.strip()
-    if act and act.lstrip("+-").isdigit():
-        return ipc.qs_hal("audio", "vol", act, "")
-    if act.lower() == "media":
-        return op_media(target or "status", value)
-    return ipc.qs_hal("audio", act or "status", target, value)
+    low = act.lower()
+    if act.lstrip("+-").isdigit():
+        return ipc.qs_hal("audio", vol_op, act, "")
+    if low in {"set", "step"}:
+        return ipc.qs_hal("audio", vol_op, target, "")
+    if low == "mute":
+        return ipc.qs_hal("audio", mute_op, target, "")
+    if low == "unmute":
+        return ipc.qs_hal("audio", mute_op, "off", "")
+    if low == "device":
+        if not target or target.lower() in {"list", "status"}:
+            return {"devices": ipc.qs_hal("audio", "status", "", "").get(dev_key) or []}
+        return ipc.qs_hal("audio", dev_op, target, "")
+    return None
+
+
+def op_volume(action: str = "status", target: str = "", value: str = "", extra: str = "") -> Any:
+    low = (action or "status").strip().lower()
+    if low == "status":
+        snap = ipc.qs_hal("audio", "status", "", "")
+        return {"volume": snap.get("volume"), "muted": snap.get("muted"), "devices": snap.get("sinks") or [], "streams": snap.get("streams") or []}
+    if low == "stream":
+        return _volume_stream(target, value, extra)
+    if (res := _audio_endpoint(action, target, vol_op="vol", mute_op="mute", dev_op="sink", dev_key="sinks")) is not None:
+        return res
+    raise HalError(f"unknown volume action: {action} (expected status|<pct>|±N|mute|unmute|device|stream)", code=2)
+
+
+def op_microphone(action: str = "status", target: str = "") -> Any:
+    low = (action or "status").strip().lower()
+    if low == "status":
+        snap = ipc.qs_hal("audio", "status", "", "")
+        return {"volume": snap.get("inputVolume"), "muted": snap.get("inputMuted"), "inUse": snap.get("micInUse"), "mutedForCall": snap.get("mutedForCall"), "devices": snap.get("sources") or []}
+    if low == "call-mute":
+        return ipc.qs_hal("audio", "call-mute", target, "")
+    if (res := _audio_endpoint(action, target, vol_op="mic", mute_op="mic-mute", dev_op="source", dev_key="sources")) is not None:
+        return res
+    raise HalError(f"unknown microphone action: {action} (expected status|<pct>|±N|mute|unmute|call-mute|device)", code=2)
 
 
 def op_media(action: str = "status", value: str = "") -> Any:
@@ -225,16 +282,16 @@ def op_brightness(action: str = "status", value: str = "") -> Any:
     return ipc.qs_hal("brightness", act or "status", value)
 
 
-def op_notif(action: str = "list", target: str = "", arg: str = "") -> Any:
+def op_notifications(action: str = "list", target: str = "", arg: str = "") -> Any:
     return ipc.qs_hal("notifications", action, target, arg)
 
 
-def _look_dump() -> dict[str, Any]:
+def _theme_dump() -> dict[str, Any]:
     return ipc.run_json([ipc.libexec("apply-ui"), "--dump"])
 
 
-def _look_themes() -> dict[str, Any]:
-    raw = (_look_dump().get("choices") or {}).get("theme.name", [])
+def _theme_list() -> dict[str, Any]:
+    raw = (_theme_dump().get("choices") or {}).get("theme.name", [])
     themes = [
         {"value": t["value"], "label": t.get("label", t["value"]), "swatch": t.get("swatch", ""), "wallpaper": t.get("wallpaper", "")}
         if isinstance(t, dict)
@@ -244,9 +301,9 @@ def _look_themes() -> dict[str, Any]:
     return {"themes": themes, "current": ipc.qs_hal("look", "status", "").get("theme")}
 
 
-def _look_accent(value: str) -> dict[str, Any]:
+def _theme_accent(value: str) -> dict[str, Any]:
     if not value:
-        data = _look_dump()
+        data = _theme_dump()
         cur = next((v.get("value", "") for v in (data.get("values") or []) if v.get("section") == "colors" and v.get("key") == "accent_blue"), "")
         choices = [
             {"hex": c[0], "label": c[1]} if isinstance(c, list) and len(c) >= 2 else {"hex": str(c), "label": str(c)}
@@ -258,44 +315,55 @@ def _look_accent(value: str) -> dict[str, Any]:
     return {"accent": "default" if value == "reset" else value}
 
 
-def _look_apply(flag: str, value: str, key: str, err_msg: str) -> dict[str, Any]:
+def _theme_apply_flag(flag: str, value: str, key: str, err_msg: str) -> dict[str, Any]:
     if not value:
-        raise HalError(err_msg)
+        raise HalError(err_msg, code=2)
     ipc.run([ipc.libexec("apply-ui"), f"{flag}{value}"], check=True)
     return {key: value}
 
 
-def _look_set_wallpaper(value: str) -> dict[str, Any]:
-    if not value:
-        raise HalError("wallpaper path or name required")
-    ipc.run([ipc.libexec("wallpaper"), "set", value], check=True)
-    return {"wallpaper": value}
+def op_theme(action: str = "status", target: str = "", extra: tuple[str, ...] = ()) -> Any:
+    act = (action or "status").strip()
+    low = act.lower()
+    if low == "status":
+        return ipc.qs_hal("look", "status", "")
+    if low == "list":
+        return _theme_list()
+    if low == "dump":
+        return _theme_dump()
+    if low == "accent":
+        return _theme_accent(target)
+    if low == "set":
+        return _theme_apply_flag("--set=", target if "=" in target else "", "set", "set expects section.key=value")
+    if low == "reset":
+        return _theme_apply_flag("--reset=", target, "reset", "reset expects section.key")
+    if low == "apply":
+        out = ipc.run([ipc.libexec("apply-ui"), *([target] if target else []), *extra], check=True).stdout.decode(errors="replace").strip()
+        return {"applied": True, **({"output": out} if out else {})}
+    return _theme_apply_flag("--set=theme.name=", act, "theme", "theme name required")
 
 
-def _look_wallpapers() -> dict[str, Any]:
-    proc = ipc.run([ipc.libexec("wallpaper"), "list"], check=True)
-    items = [line.strip() for line in proc.stdout.decode(errors="replace").splitlines() if line.strip()]
-    return {"wallpapers": items, "current": ipc.qs_hal("look", "status", "").get("wallpaper")}
+def op_wallpaper(action: str = "status", target: str = "") -> dict[str, Any]:
+    act = (action or "status").strip()
+    low = act.lower()
+    if low in {"status", "list"}:
+        items = [ln.strip() for ln in ipc.run([ipc.libexec("wallpaper"), "list"], check=True).stdout.decode(errors="replace").splitlines() if ln.strip()]
+        try:
+            cur = ipc.qs_hal("look", "status", "").get("wallpaper")
+        except HalError:
+            cur = None
+        return {"current": cur, "wallpapers": items}
+    if low in {"init", "thumbs"}:
+        out = ipc.run([ipc.libexec("wallpaper"), low], check=True).stdout.decode(errors="replace").strip()
+        return {"action": low, **({"output": out} if out else {"ok": True})}
+    chosen = target if low == "set" else act
+    if not chosen:
+        raise HalError("wallpaper path or name required", code=2)
+    ipc.run([ipc.libexec("wallpaper"), "set", chosen], check=True)
+    return {"wallpaper": chosen}
 
 
-def op_look(action: str = "status", value: str = "") -> Any:
-    handlers: dict[str, Any] = {
-        "status": lambda: ipc.qs_hal("look", "status", ""),
-        "dump": _look_dump,
-        "themes": _look_themes,
-        "theme": lambda: _look_apply("--set=theme.name=", value, "theme", "theme name required"),
-        "accent": lambda: _look_accent(value),
-        "wallpapers": _look_wallpapers,
-        "wallpaper": lambda: _look_set_wallpaper(value),
-        "set": lambda: _look_apply("--set=", value if "=" in value else "", "set", "set expects section.key=value"),
-        "reset": lambda: _look_apply("--reset=", value, "reset", "reset expects section.key"),
-    }
-    if (handler := handlers.get(action.lower())) is not None:
-        return handler()
-    raise HalError(f"unknown look action: {action}")
-
-
-def op_prefs(action: str = "list", key: str = "", value: str = "") -> Any:
+def op_settings(action: str = "list", key: str = "", value: str = "") -> Any:
     return ipc.qs_hal("prefs", action, key, value)
 
 
@@ -307,19 +375,18 @@ def op_keys(filter_text: str = "") -> Any:
     return ipc.qs_hal("keybinds", filter_text)
 
 
-def op_cmd(action: str = "list", target: str = "") -> Any:
-    return ipc.qs_hal("commands", action, target)
-
-
-def op_app(action: str = "list", target: str = "", extra: str = "") -> Any:
-    act = action.lower()
+def op_apps(action: str = "list", target: str = "", extra: str = "", *, apply_args: tuple[str, ...] = ()) -> Any:
+    act = (action or "list").lower()
     if act in {"list", "launch"}:
         return ipc.qs_hal("apps", act, target)
     if act == "defaults":
         return ipc.run_json([ipc.libexec("default-apps"), "dump"])
     if act == "default":
         if not target or not extra:
-            raise HalError("default expects <role> <app.desktop>")
+            raise HalError("default expects <role> <app.desktop>", code=2)
         ipc.run([ipc.libexec("default-apps"), "set", target, extra], check=True)
         return {"role": target, "desktop": extra}
-    raise HalError(f"unknown app action: {action} (expected list|launch|defaults|default)")
+    if act == "apply":
+        out = ipc.run([ipc.libexec("apply-apps"), *apply_args], check=True).stdout.decode(errors="replace").strip()
+        return {"applied": True, **({"output": out} if out else {})}
+    raise HalError(f"unknown apps action: {action} (expected list|launch|defaults|default|apply)", code=2)

@@ -105,7 +105,7 @@ hal_restow_home() {
     local repo=$1 verbose=${2:-0} cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}" rendered moved name plan
 
     mkdir -p "$HOME/.config" "$HOME/.local/share" "$HOME/.local/state" \
-        "$HOME/.local/bin" "$HOME/.local/libexec/hal" "$HOME/.cache"
+        "$HOME/.local/bin" "$HOME/.local/libexec/hal" "$HOME/.cache" "$HOME/.agents/skills"
     _hal_preserve_local_file "$repo/home/.config/hypr/hyprsunset.conf.example" "$cfg_dir/hypr/hyprsunset.conf"
     _hal_preserve_local_file "$repo/home/.config/mimeapps.list" "$cfg_dir/mimeapps.list"
     _hal_preserve_local_file "$repo/home/.config/ui/ui.toml" "$cfg_dir/ui/ui.toml"
@@ -136,6 +136,12 @@ hal_restow_home() {
         return 1
     fi
     _hal_apply_stow_plan "$HOME" "$plan" "$verbose"
+    local harness_dir
+    for harness_dir in "$HOME/.gemini/config" "$cfg_dir/opencode"; do
+        [[ -d "$harness_dir" && -d "$HOME/.agents/skills/hal" ]] || continue
+        mkdir -p "$harness_dir/skills"
+        ln -sfn "$HOME/.agents/skills/hal" "$harness_dir/skills/hal"
+    done
 }
 
 # Safely swaps the stowed checkout to `target_repo` without letting Hyprland's

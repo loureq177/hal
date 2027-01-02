@@ -1406,9 +1406,14 @@ mod.swap(choices, {"files": "nautilus-old", "notes": "notes-same", "mail": "gmai
     need stow
     local fakehome="$BATS_TEST_TMPDIR/home" fakebin="$BATS_TEST_TMPDIR/bin"
     mkdir -p "$fakehome/.config/ui" "$fakehome/.config/apps" "$fakehome/.config/hypr" \
+        "$fakehome/.gemini/config" "$fakehome/.config/opencode" \
         "$fakehome/.local/bin" "$fakehome/.local/share/hal/dictation" "$fakehome/.local/share/hal/mcp-venv" "$fakebin"
     make_stub "$fakebin" systemctl 'exit 0'
-    (cd "$REPO" && stow --target "$fakehome" home)
+    run env HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" bash -c 'source "$1/home/.local/lib/dotfiles/hal-update.sh" && hal_restow_home "$1"' _ "$REPO"
+    assert_status 0
+    [[ -L "$fakehome/.agents/skills/hal/SKILL.md" ]] || fail "SKILL.md was not stowed"
+    [[ "$(readlink "$fakehome/.gemini/config/skills/hal")" == "$fakehome/.agents/skills/hal" ]] || fail "Antigravity skill link missing"
+    [[ "$(readlink "$fakehome/.config/opencode/skills/hal")" == "$fakehome/.agents/skills/hal" ]] || fail "OpenCode skill link missing"
     # Simulate machine-local (non-symlink) user configs as created by install.sh / hal_restow_home.
     rm -f "$fakehome/.config/ui/ui.toml" "$fakehome/.config/apps/apps.toml" "$fakehome/.config/hypr/ui.lua"
     printf '[theme]\nname = "github"\n' >"$fakehome/.config/ui/ui.toml"
@@ -1428,6 +1433,8 @@ mod.swap(choices, {"files": "nautilus-old", "notes": "notes-same", "mail": "gmai
         PATH="$fakebin:$PATH" "$REPO/uninstall.sh" --user-only --yes
     assert_status 0
     [[ ! -e "$fakehome/.local/bin/hal" ]] || fail "hal symlink was not unstowed"
+    [[ ! -L "$fakehome/.gemini/config/skills/hal" ]] || fail "Antigravity skill link was not removed"
+    [[ ! -L "$fakehome/.config/opencode/skills/hal" ]] || fail "OpenCode skill link was not removed"
     [[ ! -e "$fakehome/.local/share/hal/dictation" ]] || fail "dictation dir was not removed"
     [[ ! -e "$fakehome/.config/hypr/ui.lua" ]] || fail "generated ui.lua was not removed"
     [[ -f "$fakehome/.config/ui/ui.toml" ]] || fail "user ui.toml was deleted without --purge"

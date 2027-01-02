@@ -100,6 +100,10 @@ uninstall_user_files() {
     remove_path "$data_home/hal/dictation-venv"
     remove_path "$data_home/hal/dictation"
     remove_path "$data_home/parakeet"
+    local skill_link
+    for skill_link in "$HOME/.gemini/config/skills/hal" "$cfg_dir/opencode/skills/hal"; do
+        [[ -L "$skill_link" && "$(readlink "$skill_link")" == "$HOME/.agents/skills/hal" ]] && remove_path "$skill_link"
+    done
 
     for rel in \
         ui/ui.sh hypr/ui.lua hypr/hyprtoolkit.conf \

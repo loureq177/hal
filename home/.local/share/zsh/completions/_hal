@@ -1,5 +1,5 @@
 #compdef hal
-# Zsh completion for hal — Hyprland + Quickshell desktop CLI & MCP server.
+# Zsh completion for hal — Hyprland + Quickshell desktop CLI.
 
 _hal_dyn() {
   local topic="$1" label="$2"
@@ -15,64 +15,52 @@ _hal() {
   global_opts=(
     '(-j --json)'{-j,--json}'[Output raw JSON instead of formatted text]'
     '--color[Coloring mode]:when:(auto always never)'
-    '--list[List all available commands and aliases]'
+    '--list[List all available commands]'
+    '--completions[Print shell completion script]:shell:(zsh)'
     '(-V --version)'{-V,--version}'[Print version info and exit]'
     '(-h --help)'{-h,--help}'[Print help]'
   )
   commands=(
-    'state:Show full live snapshot of shell & Hyprland'
+    'state:Full live snapshot of shell & Hyprland'
     'health:Check Hyprland, Lua, Quickshell IPC, runtime logs, monitors & systemd'
-    'panel:Open, close, toggle, or inspect Quickshell panels'
-    'mode:Control desktop modes (focus, nightlight, awake, battery-care, timer, record, dictation, debug)'
-    'audio:Master/mic volume, per-app streams, output & input devices'
-    'media:Control MPRIS media playback (play, pause, next, prev, seek)'
-    'brightness:Get or set display backlight level'
-    'window:List, focus, move, float, pin, swap, resize, or close windows'
-    'workspace:Switch workspaces, step left/right, and manage specials'
-    'monitor:Inspect monitors, check layout validity, toggle DPMS, reload'
-    'notif:Read, dismiss, activate, invoke, or clear notifications'
-    'look:Switch themes, accents, wallpapers, and ui.toml tokens'
-    'net:Manage Wi-Fi, Bluetooth, DNS, Tailscale, and VPN'
-    'capture:Non-blocking screenshot (screen, window, region) & OCR'
-    'clipboard:Inspect, decode, copy, or wipe clipboard history'
-    'agents:Report or inspect AI-Agent Attention Queue status'
-    'keys:Search Hyprland and shell keyboard shortcuts'
-    'cmd:List or execute Quickshell launcher commands'
-    'app:List/launch desktop applications and default app roles'
-    'debug:Track, inspect, scan, or clear runtime shell/system errors'
-    'prefs:Read, modify, or reset Quickshell preferences'
-    'weather:Show or refresh local weather forecast'
-    'cloud:List, mount, or remove rclone cloud drives'
-    'sys:System info, pending updates, battery details & reloads'
-    'reload:Reload HAL (Quickshell), Hyprland, or both'
-    'power:Inspect blockers, cancel deferred power, or lock/suspend/reboot/poweroff'
+    'reload:Reload Quickshell, Hyprland, or both'
+    'update:Update hal, Arch, Flatpak, firmware, Neovim, uv & zsh'
+    'cleanup:Clean caches, orphans, logs, clipboard & trash'
+    'volume:Speaker volume, mute, output devices & per-app streams'
+    'microphone:Microphone level, mute & input devices'
+    'media:MPRIS playback controls'
+    'brightness:Display backlight level'
+    'theme:Color theme, accent & ui.toml tokens'
+    'wallpaper:Desktop wallpaper & thumbnails'
+    'screenshot:Take a screenshot (interactive or non-blocking)'
+    'record:Screen recording controls'
+    'ocr:Extract text from the screen (interactive or non-blocking)'
+    'dictation:Voice dictation controls'
+    'focus:Focus / Do Not Disturb mode'
+    'timer:Countdown timer'
+    'nightlight:Warm screen color temperature'
+    'awake:Keep system awake (inhibit idle & sleep)'
+    'battery:Battery status & charge-limit care'
+    'lock:Lock the screen'
+    'power:Session, deferred power & sleep blockers'
+    'panel:Control Quickshell panels'
+    'network:Wi-Fi, Bluetooth, DNS, Tailscale & VPN'
+    'notifications:Manage desktop notifications'
+    'clipboard:Clipboard history'
+    'window:Manage Hyprland windows'
+    'workspace:Switch workspaces & specials'
+    'monitor:Inspect monitors, disable/enable & DPMS'
+    'settings:Quickshell settings'
+    'apps:Desktop apps, default roles & apps.toml'
+    'agents:AI-Agent Attention Queue status'
+    'keys:Search Hyprland & shell keybinds'
+    'weather:Local weather forecast'
+    'cloud:Manage rclone cloud drives'
+    'sandbox:Isolated headless Hyprland + Quickshell agent sandbox'
+    'bench:Measure Quickshell panel animation frame pacing per monitor'
+    'debug:Track or scan shell/system runtime errors'
     'run:Run a command while holding a sleep inhibitor'
-    'update:Update hal, Arch, Flatpak, firmware, Neovim, uv, and zsh'
-    'cleanup:Clean package caches, orphans, logs, clipboard, and trash'
-    'events:Stream live Hyprland socket2 events as NDJSON'
-    'eval:Evaluate a Lua expression inside running Hyprland'
-    'sandbox:Manage isolated headless Hyprland + Quickshell agent sandbox'
-    'completions:Print shell completion script (zsh)'
-    'screenshot:Interactive screenshot capture (region, fullscreen)'
-    'record-screen:Screen recording capture and controls'
-    'ocr:Interactive screen OCR to clipboard'
-    'wallpaper:List, set, or build thumbnails for wallpapers'
-    'wifi:Join, share, or inspect Wi-Fi networks'
-    'apply-ui:Render theme and ui.toml tokens across apps'
-    'apply-apps:Render apps.toml browser and special workspace configs'
-    'bench-anim:Measure Quickshell panel animation frame pacing per monitor'
-    'help:Show help for a specific command'
-    'accent:Shorthand for look accent'
-    'awake:Shorthand for mode awake'
-    'battery-care:Shorthand for mode battery-care'
-    'dictation:Shorthand for mode dictation'
-    'dnd:Shorthand for mode dnd'
-    'focus:Shorthand for mode focus'
-    'nightlight:Shorthand for mode nightlight'
-    'record:Shorthand for mode record'
-    'theme:Shorthand for look theme'
-    'timer:Shorthand for mode timer'
-    'lock:Shorthand for power lock'
+    'help:Show help for a command'
   )
 
   # Strip leading global flags to find the active subcommand and relative position.
@@ -80,8 +68,8 @@ _hal() {
   local -a pos
   while (( i < CURRENT )); do
     case "${words[i]}" in
-      -j|--json|--list|-V|--version|-h|--help|--color=*) ;;
-      --color) (( i++ )) ;;
+      -j|--json|--list|-V|--version|-h|--help|--color=*|--completions=*) ;;
+      --color|--completions) (( i++ )) ;;
       -*) ;;
       *) pos+=("${words[i]}") ;;
     esac
@@ -98,21 +86,6 @@ _hal() {
   fi
 
   cmd="${pos[1]}"
-  case "$cmd" in
-    s) cmd=state ;; h) cmd=health ;; p) cmd=panel ;; a) cmd=audio ;;
-    bri|b) cmd=brightness ;; w) cmd=window ;; ws) cmd=workspace ;; m) cmd=monitor ;;
-    n|notifications) cmd=notif ;; l) cmd=look ;; bluetooth) cmd=net ;; c) cmd=capture ;;
-    cb) cmd=clipboard ;; ag) cmd=agents ;; k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;;
-    sb) cmd=sandbox ;; sysupdate) cmd=update ;; clean|sysclean) cmd=cleanup ;;
-    focus|dnd|nightlight|awake|battery-care|timer|record|dictation)
-      pos=(mode "$cmd" "${pos[@]:1}")
-      cmd=mode
-      ;;
-    theme|accent)
-      pos=(look "$cmd" "${pos[@]:1}")
-      cmd=look
-      ;;
-  esac
   sub="${pos[2]:-}"
   arg1="${pos[3]:-}"
 
@@ -133,44 +106,28 @@ _hal() {
           ;;
       esac
       ;;
-    mode)
+    volume)
       case ${#pos} in
-        1) _hal_dyn modes 'domain' ;;
+        1) _hal_acts 'status:Show speaker volume, devices & streams' 'mute:Mute or toggle speaker' 'unmute:Unmute speaker' 'device:List or switch output device' 'stream:Control per-app audio stream' ;;
         2)
           case "$sub" in
-            focus|dnd) compadd status on off toggle goal dim wallpaper ;;
-            nightlight) compadd status on off toggle kelvin schedule ;;
-            awake|battery-care) compadd status on off toggle ;;
-            timer) compadd status set stop 5m 10m 15m 25m 45m 1h ;;
-            record) compadd status start stop audio mic cam ;;
-            dictation) compadd status toggle stop cancel ;;
-            debug) compadd status on off toggle log scan clear ;;
+            mute) compadd on off toggle ;;
+            device) _hal_dyn output-devices 'output device' ;;
+            stream) _hal_dyn streams 'audio stream' ;;
           esac
           ;;
-        3)
-          case "$sub" in
-            focus|dnd) compadd 15 25 45 60 on off ;;
-            nightlight) [[ "$arg1" == "kelvin" ]] && compadd 2700 3200 3800 4000 4500 5000 ;;
-            record) [[ "$arg1" == (audio|mic|cam) ]] && compadd on off ;;
-            *) compadd on off ;;
-          esac
-          ;;
+        3) [[ "$sub" == "stream" ]] && compadd +5 -5 50 75 100 mute unmute focus ;;
       esac
       ;;
-    audio)
+    microphone)
       case ${#pos} in
-        1) _hal_acts 'status:Show audio mixer & devices' 'vol:Set or step master volume' 'mute:Mute/unmute output' 'mic:Set mic volume' 'mic-mute:Mute/unmute mic' 'call-mute:Toggle call mute' 'stream:Control per-app stream' 'sink:Switch output device' 'source:Switch input device' 'media:Control MPRIS media' ;;
+        1) _hal_acts 'status:Show microphone volume & devices' 'mute:Mute or toggle microphone' 'unmute:Unmute microphone' 'call-mute:Toggle call mute' 'device:List or switch input device' ;;
         2)
           case "$sub" in
-            mute|mic-mute|call-mute) compadd on off toggle ;;
-            vol) compadd +5 -5 +10 -10 25 50 75 100 ;;
-            stream|stream-volume|stream-mute|stream-focus) _hal_dyn streams 'audio stream' ;;
-            sink) _hal_dyn sinks 'output sink' ;;
-            source) _hal_dyn sources 'input source' ;;
-            media) compadd status play pause toggle next prev seek ;;
+            mute|call-mute) compadd on off toggle ;;
+            device) _hal_dyn input-devices 'input device' ;;
           esac
           ;;
-        3) [[ "$sub" == "stream" ]] && compadd +5 -5 50 75 100 mute focus ;;
       esac
       ;;
     media)
@@ -179,6 +136,92 @@ _hal() {
       ;;
     brightness)
       (( ${#pos} == 1 )) && compadd status set step +10 -10 20 40 60 80 100
+      ;;
+    theme)
+      case ${#pos} in
+        1) _hal_acts 'status:Show active theme & wallpaper' 'list:List available themes' 'accent:Show, set, or reset accent' 'set:Set ui.toml key=val' 'reset:Reset ui.toml key' 'dump:Dump ui.toml choices' 'apply:Render ui.toml across apps' ;;
+        2)
+          case "$sub" in
+            accent) _hal_dyn accents 'accent' ;;
+            apply) compadd -- --no-reload --gtk --reset-all ;;
+            *) _hal_dyn themes 'theme' ;;
+          esac
+          ;;
+      esac
+      ;;
+    wallpaper)
+      (( ${#pos} == 1 )) && _hal_acts 'status:Show current & available wallpapers' 'list:List wallpapers' 'set:Apply wallpaper' 'init:Restore cached wallpaper' 'thumbs:Build wallpaper thumbnails'
+      (( ${#pos} == 2 )) && [[ "$sub" == "set" ]] && _hal_dyn wallpapers 'wallpaper'
+      ;;
+    screenshot)
+      if [[ "${words[CURRENT]}" == -* ]]; then
+        local -a opts=(
+          '--monitor[Monitor name]:monitor:->mon'
+          '--geom[Region geometry X,Y WxH]:geom:'
+          '--window[Window selector]:window:->win'
+          '--output[Output PNG path]:file:_files'
+          '--clipboard[Copy image to clipboard]'
+          '(-j --json)'{-j,--json}'[Output raw JSON]'
+          '(-h --help)'{-h,--help}'[Print help]'
+        )
+        _arguments -s $opts
+        case "$state" in
+          mon) _hal_dyn monitors 'monitor' ;;
+          win) _hal_dyn windows 'window' ;;
+        esac
+      elif (( ${#pos} == 1 )); then
+        _hal_acts 'screen:Capture full screen or monitor' 'window:Capture active or named window' 'region:Capture interactive or --geom region' 'fullscreen:Interactive fullscreen capture'
+      elif (( ${#pos} == 2 )) && [[ "$sub" == "window" ]]; then
+        _hal_dyn windows 'window'
+      fi
+      ;;
+    ocr)
+      if [[ "${words[CURRENT]}" == -* ]]; then
+        local -a opts=(
+          '--monitor[Monitor name]:monitor:->mon'
+          '--geom[Region geometry X,Y WxH]:geom:'
+          '--window[Window selector]:window:->win'
+          '--lang[OCR language(s)]:lang:(eng pol pol+eng)'
+          '--clipboard[Copy text to clipboard]'
+          '(-j --json)'{-j,--json}'[Output raw JSON]'
+          '(-h --help)'{-h,--help}'[Print help]'
+        )
+        _arguments -s $opts
+        case "$state" in
+          mon) _hal_dyn monitors 'monitor' ;;
+          win) _hal_dyn windows 'window' ;;
+        esac
+      elif (( ${#pos} == 1 )); then
+        _hal_acts 'screen:OCR full screen or monitor' 'window:OCR active or named window' 'region:OCR interactive or --geom region'
+      elif (( ${#pos} == 2 )) && [[ "$sub" == "window" ]]; then
+        _hal_dyn windows 'window'
+      fi
+      ;;
+    record)
+      (( ${#pos} == 1 )) && _hal_acts 'status:Show recording status' 'start:Start recording' 'stop:Stop recording' 'audio:Toggle desktop audio capture' 'mic:Toggle microphone capture' 'cam:Toggle webcam overlay'
+      (( ${#pos} == 2 )) && [[ "$sub" == (audio|mic|cam) ]] && compadd on off
+      ;;
+    dictation)
+      (( ${#pos} == 1 )) && compadd status toggle stop cancel
+      ;;
+    focus)
+      (( ${#pos} == 1 )) && compadd status on off toggle goal dim wallpaper 15m 25m 45m 1h
+      (( ${#pos} == 2 )) && [[ "$sub" == (dim|wallpaper) ]] && compadd on off
+      (( ${#pos} == 2 )) && [[ "$sub" == "goal" ]] && compadd clear
+      ;;
+    timer)
+      (( ${#pos} == 1 )) && compadd status set stop 5m 10m 15m 25m 45m 1h
+      ;;
+    nightlight)
+      (( ${#pos} == 1 )) && compadd status on off toggle kelvin schedule
+      (( ${#pos} == 2 )) && [[ "$sub" == "kelvin" ]] && compadd 2700 3200 3800 4000 4500 5000
+      ;;
+    awake)
+      (( ${#pos} == 1 )) && compadd status on off toggle
+      ;;
+    battery)
+      (( ${#pos} == 1 )) && _hal_acts 'status:Show battery level & charge care' 'care:Toggle battery charge-limit care'
+      (( ${#pos} == 2 )) && [[ "$sub" == "care" ]] && compadd status on off toggle
       ;;
     window)
       case ${#pos} in
@@ -220,87 +263,48 @@ _hal() {
         3) [[ "$sub" == "dpms" ]] && _hal_dyn monitors 'monitor' ;;
       esac
       ;;
-    notif)
+    notifications)
       (( ${#pos} == 1 )) && _hal_acts 'list:List notifications' 'dismiss:Dismiss by ID' 'dismiss-app:Dismiss all from app' 'activate:Focus notification app' 'invoke:Invoke action' 'clear:Clear all'
-      (( ${#pos} == 2 )) && [[ "$sub" == (dismiss|activate|invoke) ]] && _hal_dyn notifs 'notification'
+      (( ${#pos} == 2 )) && [[ "$sub" == (dismiss|activate|invoke) ]] && _hal_dyn notifications 'notification'
       ;;
-    look)
+    network)
       case ${#pos} in
-        1) _hal_acts 'status:Show theme & wallpaper' 'dump:Dump ui.toml choices' 'themes:List themes' 'theme:Switch theme' 'accent:Show/set/reset accent' 'wallpapers:List wallpapers' 'wallpaper:Apply wallpaper' 'set:Set ui.toml key=val' 'reset:Reset ui.toml key' ;;
+        1) _hal_acts 'status:Network & Bluetooth summary' 'wifi:Wi-Fi controls' 'bluetooth:Bluetooth controls' 'dns:DNS settings' 'tailscale:Toggle Tailscale' 'vpn:Toggle VPN' ;;
         2)
           case "$sub" in
-            theme) _hal_dyn themes 'theme' ;;
-            accent) _hal_dyn accents 'accent' ;;
-            wallpaper) _hal_dyn wallpapers 'wallpaper' ;;
-          esac
-          ;;
-      esac
-      ;;
-    net)
-      case ${#pos} in
-        1) local -a a=('status:Network & Bluetooth summary' 'wifi:Wi-Fi controls' 'bt:Bluetooth controls' 'dns:DNS settings' 'tailscale:Toggle Tailscale' 'vpn:Toggle VPN'); _describe 'domain' a ;;
-        2)
-          case "$sub" in
-            wifi) compadd status list on off toggle ;;
-            bt|bluetooth) compadd status list on off toggle connect disconnect ;;
+            wifi) compadd status list on off toggle join share ;;
+            bluetooth) compadd status list on off toggle connect disconnect ;;
             dns) compadd status auto cloudflare quad9 ;;
-            tailscale) compadd toggle ;;
+            tailscale) compadd status toggle ;;
           esac
           ;;
-        3) [[ "$sub" == (bt|bluetooth) && "$arg1" == (connect|disconnect) ]] && _hal_dyn bt 'bluetooth device' ;;
+        3) [[ "$sub" == "bluetooth" && "$arg1" == (connect|disconnect) ]] && _hal_dyn bluetooth 'bluetooth device' ;;
       esac
-      ;;
-    capture)
-      if [[ "${words[CURRENT]}" == -* ]]; then
-        local -a opts=(
-          '--monitor[Monitor name]:monitor:->mon'
-          '--geom[Region geometry X,Y WxH]:geom:'
-          '--window[Window selector]:window:->win'
-          '--output[Output PNG path]:file:_files'
-          '--lang[OCR language(s)]:lang:(eng pol pol+eng)'
-          '--clipboard[Copy result to clipboard]'
-          '(-j --json)'{-j,--json}'[Output raw JSON]'
-          '(-h --help)'{-h,--help}'[Print help]'
-        )
-        _arguments -s $opts
-        case "$state" in
-          mon) _hal_dyn monitors 'monitor' ;;
-          win) _hal_dyn windows 'window' ;;
-        esac
-      elif (( ${#pos} == 1 )); then
-        local -a a=('screen:Capture screen or monitor' 'window:Capture active or named window' 'region:Capture --geom rectangle' 'ocr:Extract text with tesseract')
-        _describe 'kind' a
-      elif (( ${#pos} == 2 )) && [[ "$sub" == "window" ]]; then
-        _hal_dyn windows 'window'
-      fi
       ;;
     clipboard) (( ${#pos} == 1 )) && compadd list get copy wipe ;;
-    cmd)
-      (( ${#pos} == 1 )) && compadd list run
-      (( ${#pos} == 2 )) && [[ "$sub" == "run" ]] && _hal_dyn launcher-cmds 'launcher command'
-      ;;
-    app)
-      (( ${#pos} == 1 )) && _hal_acts 'list:List desktop apps' 'launch:Launch app' 'defaults:Show default apps' 'default:Set default app for role'
+    apps)
+      (( ${#pos} == 1 )) && _hal_acts 'list:List desktop apps' 'launch:Launch app' 'defaults:Show default apps' 'default:Set default app for role' 'apply:Render apps.toml configs'
       (( ${#pos} == 2 )) && [[ "$sub" == "launch" ]] && _hal_dyn apps 'application'
+      (( ${#pos} == 2 )) && [[ "$sub" == "apply" ]] && compadd -- --no-reload --defaults --packages
       ;;
-    debug) (( ${#pos} == 1 )) && compadd status on off toggle log scan clear ;;
-    prefs)
+    settings)
       case ${#pos} in
         1) compadd list get set reset hidden-apps hide-app unhide-app ;;
         2)
           case "$sub" in
-            get|set|reset) _hal_dyn prefs 'preference key' ;;
+            get|set|reset) _hal_dyn settings 'setting key' ;;
             hide-app|unhide-app) _hal_dyn apps 'application' ;;
           esac
           ;;
       esac
       ;;
-    weather) (( ${#pos} == 1 )) && compadd status refresh ;;
-    cloud) (( ${#pos} == 1 )) && compadd list add remove ;;
-    sys)
-      (( ${#pos} == 1 )) && compadd info battery updates reload
-      (( ${#pos} == 2 )) && [[ "$sub" == "reload" ]] && compadd hyprland quickshell all
+    agents)
+      (( ${#pos} == 1 )) && _hal_acts 'status:Show agent queue summary' 'list:List tracked agents' 'set:Update an agent state' 'remove:Remove an agent entry' 'clear:Clear finished or all agents'
+      (( ${#pos} == 2 )) && [[ "$sub" == "clear" ]] && compadd done all
       ;;
+    debug) (( ${#pos} == 1 )) && compadd status on off toggle log scan clear ;;
+    weather) (( ${#pos} == 1 )) && compadd status refresh ;;
+    cloud) (( ${#pos} == 1 )) && compadd list add client remove ;;
     reload) (( ${#pos} == 1 )) && compadd quickshell hyprland all ;;
     power)
       if [[ "${words[CURRENT]}" == -* ]]; then
@@ -321,14 +325,8 @@ _hal() {
         _command_names -e
       fi
       ;;
-    screenshot) (( ${#pos} == 1 )) && compadd region fullscreen ;;
-    wallpaper)
-      (( ${#pos} == 1 )) && compadd list set init thumbs
-      (( ${#pos} == 2 )) && [[ "$sub" == "set" ]] && _hal_dyn wallpapers 'wallpaper'
-      ;;
     update) compadd -- --self -h --help ;;
     cleanup) compadd -- --auto --all -h --help ;;
-    completions) (( ${#pos} == 1 )) && compadd zsh ;;
     sandbox)
       case ${#pos} in
         1) _hal_acts 'start:Start isolated headless Hyprland + Quickshell sandbox' 'stop:Stop running sandbox and close peek viewer' 'status:Inspect running sandbox status' 'exec:Run a command inside the running sandbox' 'capture:Capture a PNG screenshot from the sandbox' 'peek:Toggle live peek window on special:sandbox' 'smoke:Run headless panel and notification smoke tour' ;;

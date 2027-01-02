@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hal — thin Omarchy-style dispatcher for HAL desktop tools and Python CLI.
+# hal — thin dispatcher for HAL desktop tools and Python CLI.
 set -euo pipefail
 
 SELF="$(readlink -f "$0")"
@@ -9,18 +9,17 @@ HAL_LIB="$PREFIX/lib"
 
 # Fast-path direct standalone tools (~1 ms, zero Python startup).
 case "${1:-}" in
-update | sysupdate)
+update)
     shift
     exec "$LIBEXEC/sysupdate" "$@"
     ;;
-cleanup | clean | sysclean)
+cleanup)
     shift
     exec "$LIBEXEC/sysclean" "$@"
     ;;
-screenshot | record-screen | ocr | wallpaper | wifi | apply-ui | apply-apps | bench-anim)
-    cmd="$1"
+bench)
     shift
-    exec "$LIBEXEC/$cmd" "$@"
+    exec "$LIBEXEC/bench-anim" "$@"
     ;;
 esac
 

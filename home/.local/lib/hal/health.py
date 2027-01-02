@@ -1,17 +1,15 @@
-"""Live state snapshot, one-shot health diagnostics, debug tracking, reload, and events."""
+"""Live state snapshot, one-shot health diagnostics, debug tracking, and reload."""
 
 from __future__ import annotations
 
 import contextlib
 import json
 import os
-import socket
 import time
 from collections import OrderedDict
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -662,21 +660,3 @@ def op_reload(target: str = "quickshell", *, settle_sec: float = RELOAD_SETTLE_S
     if alerts:
         result["alerts"] = alerts
     return result
-
-
-def op_events(count: int = 0) -> None:
-    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
-    if not sig:
-        raise HalError("HYPRLAND_INSTANCE_SIGNATURE not set")
-    sock_path = ipc.runtime_dir() / "hypr" / sig / ".socket2.sock"
-    if not sock_path.exists():
-        raise HalError(f"Hyprland event socket not found: {sock_path}")
-    emitted = 0
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.connect(str(sock_path))
-        for line in sock.makefile("r", encoding="utf-8", errors="replace"):
-            ev, _, data = line.rstrip("\n").partition(">>")
-            print(json.dumps({"ts": datetime.now(UTC).astimezone().isoformat(timespec="milliseconds"), "event": ev, "data": data}), flush=True)
-            emitted += 1
-            if count > 0 and emitted >= count:
-                break

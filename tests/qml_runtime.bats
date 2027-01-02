@@ -150,7 +150,7 @@ assert d["wifiStatus"] == "Sandbox", d
 assert d["settingsError"] == "", d
 EOF
 
-    # 2. Exercise all 15 real HalIpc targets (read-only + error handling).
+    # 2. Exercise all 14 real HalIpc targets (read-only + error handling).
     local -a ipc_checks=(
         "state"
         "panel|status||"
@@ -162,13 +162,12 @@ EOF
         "brightness|status|"
         "notifications|list||"
         "net|wifi|list|"
-        "net|bt|list|"
+        "net|bluetooth|list|"
         "special|list||"
         "look|status|"
         "prefs|list||"
         "weather|status"
         "keybinds|"
-        "commands|list|"
         "apps|list|"
     )
     local out call
@@ -208,9 +207,9 @@ EOF
     jq -e '.ok == true and .data.focus == false and .data.focusGoal == ""' >/dev/null <<<"$out" \
         || qs_fail "focus off failed: $out"
 
-    # 2b. Exercise real `hal` Python CLI end-to-end against live HalIpc.qml (no mocks).
+    # 2b. Exercise real `hal` Python CLI end-to-end against live HalIpc.qml (no mocks, bare noun reads).
     local cli_cmd
-    for cli_cmd in "state" "panel status" "mode" "focus status" "timer status" "notifications list" "power status" "look status" "prefs list"; do
+    for cli_cmd in "state" "panel" "volume" "microphone" "brightness" "focus" "timer" "notifications" "power" "theme" "settings" "network" "battery" "apps"; do
         IFS=' ' read -r -a cli_argv <<<"$cli_cmd"
         out="$(qs_env "$QS_TMP/.local/bin/hal" "${cli_argv[@]}" --json 2>&1)" \
             || qs_fail "hal ${cli_argv[*]} --json failed against live offscreen HalIpc: $out"

@@ -13,7 +13,7 @@ Read [docs/STANDARDS.md](./docs/STANDARDS.md) and [docs/DECISIONS.md](./docs/DEC
 
 - Live shell is stowed from `~/.local/share/hal/home`; develop in `~/Projects/hal` (never edit `~/.local/share/hal` directly).
 - Keep `hal` hardware-portable: gate machine-specific behavior on runtime detection so it no-ops elsewhere.
-- Edit `home/.config/ui/` (`hal apply-ui --no-reload`) and `home/.config/apps/catalog.toml` (`hal apply-apps`), never rendered outputs.
+- Edit `home/.config/ui/` (`hal theme apply --no-reload`) and `home/.config/apps/catalog.toml` (`hal apps apply`), never rendered outputs.
 
 ## Shell UX
 
@@ -35,7 +35,7 @@ Keep verification fast and proportional — never run heavy visual/video loops f
 - **Conditional live checks (only when relevant)**:
   - `./tests/gate --live` (adds `hal sandbox smoke`) — run **only** when changing window/panel layout, keyboard navigation/focus, monitor topology, or `sandbox.py`.
   - `hal sandbox capture /tmp/shot.png` — run for visual/layout/theme PRs (isolated dummy-data sandbox captures are safe on public PRs; never upload live host captures from `grim`, `hal_capture`, or host `gpu-screen-recorder` to public PRs, issues, or gists).
-  - Short local recording (`gpu-screen-recorder`) + `hal bench-anim` — run **only** when changing animations, gestures, blur, scrims, or scroll physics (never for static UI, text, or CLI/logic edits).
+  - Short local recording (`gpu-screen-recorder`) + `hal bench` — run **only** when changing animations, gestures, blur, scrims, or scroll physics (never for static UI, text, or CLI/logic edits).
 - **Test hygiene**: never mock internal `hal` scripts (`apply-ui`, `apply-apps`, `hal`, `HalIpc`) when real execution in a temp `HOME` is possible, and never swallow internal tool errors with `stderr=DEVNULL` + `check=False`. Keep PR titles at most 65 chars so GitHub's squash-merge ` (#NNN)` stays within `.githooks/commit-msg`'s 72-char limit.
 - **Isolated sandbox commands (`hal sandbox`)**:
   - Never spawn test windows, nested Hyprland compositors, or Quickshell on the live `WAYLAND_DISPLAY` — use `hal sandbox` off-screen.

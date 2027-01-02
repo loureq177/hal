@@ -54,7 +54,7 @@ class Style:
 
 
 def _row(style: Style, label: str, text: str) -> str:
-    return f"{style.literal}{label}{style.reset}{' ' * max(1, 11 - len(label))}{text}"
+    return f"{style.literal}{label}{style.reset}{' ' * max(1, 14 - len(label))}{text}"
 
 
 def _active_mode_labels(modes: dict[str, Any]) -> list[str]:
@@ -65,7 +65,7 @@ def _active_mode_labels(modes: dict[str, Any]) -> list[str]:
         (modes.get("focus"), f"focus({focus_goal})" if focus_goal else "focus"),
         (modes.get("nightLight"), f"nightlight({modes.get('nightLightKelvin')}K)"),
         (modes.get("awake"), "awake"),
-        (modes.get("batteryCare"), "battery-care"),
+        (modes.get("batteryCare"), "battery care"),
         (modes.get("timerActive"), f"timer({timer_detail})"),
         (modes.get("recording"), "recording"),
         (modes.get("dictation"), f"dictation({modes.get('dictation')})"),
@@ -96,9 +96,9 @@ def _fmt_shell_state(shell_data: dict[str, Any], style: Style) -> list[str]:
     lines.append(
         _row(
             style,
-            "audio",
+            "volume",
             f"{style.bar(volume, muted=bool(audio.get('muted')))} {volume}%{' (muted)' if audio.get('muted') else ''}"
-            f" · mic {audio.get('inputVolume', '?')}%{' (muted)' if audio.get('inputMuted') else ''}",
+            f" · microphone {audio.get('inputVolume', '?')}%{' (muted)' if audio.get('inputMuted') else ''}",
         )
     )
     if brightness.get("available"):
@@ -112,8 +112,8 @@ def _fmt_shell_state(shell_data: dict[str, Any], style: Style) -> list[str]:
     if battery.get("present"):
         lines.append(_row(style, "battery", f"{style.bar(battery.get('percent', 0))} {battery.get('percent')}% ({battery.get('status')})"))
     bt = ", ".join(d.get("name", "") for d in (net.get("btConnected") or [])) or net.get("btStatus") or ("on" if net.get("btEnabled") else "off")
-    lines.append(_row(style, "net", f"wifi {net.get('wifiStatus')} · bt {bt}"))
-    lines.append(_row(style, "notifs", f"{notifs.get('count', 0)} in history ({notifs.get('toastsCount', 0)} active)"))
+    lines.append(_row(style, "network", f"wifi {net.get('wifiStatus')} · bluetooth {bt}"))
+    lines.append(_row(style, "notifications", f"{notifs.get('count', 0)} in history ({notifs.get('toastsCount', 0)} active)"))
     return lines
 
 
