@@ -20,6 +20,7 @@ void main() {
 	float a = c.a;
 	vec3 rgb = a > 0.0001 ? c.rgb / a : vec3(0.0);
 	float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+	// Qt passes color uniforms premultiplied (`tint.rgb` already includes `tint.a`).
 	vec3 outRgb = tint.rgb * pow(clamp(luma, 0.0, 1.0), 0.7);
-	fragColor = vec4(outRgb * a, a) * qt_Opacity;
+	fragColor = vec4(outRgb * a, a * tint.a) * qt_Opacity;
 }

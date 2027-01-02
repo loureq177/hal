@@ -178,7 +178,7 @@ ShellRoot {
 		height: 360
 
 		StyledText { text: "Runtime smoke" }
-		LineIcon { name: "terminal" }
+		LineIcon { id: sampleLineIcon; name: "terminal" }
 		AppIcon { lineIcon: "terminal" }
 		HotkeyHint { key: "K" }
 		TextButton { text: "Apply"; icon: "check"; key: "A" }
@@ -548,6 +548,30 @@ ShellRoot {
 			var devLongTruncated = !!(longText && longText.truncated);
 			var devShortNotTruncated = !!(shortText && !shortText.truncated && shortText.width > 0);
 
+			// 7. Regression check (HAL-412): tinting LineIcon across hover colors updates ShaderEffect
+			// uniform without changing Image.source or dropping Image.status out of Ready.
+			var lineImg = null, lineEff = null;
+			for (var li = 0; li < sampleLineIcon.children.length; li++) {
+				var ch = sampleLineIcon.children[li];
+				if (ch.hasOwnProperty("source") && ch.hasOwnProperty("status") && ch.hasOwnProperty("retainWhileLoading"))
+					lineImg = ch;
+				else if (ch.hasOwnProperty("tint") && ch.hasOwnProperty("fragmentShader"))
+					lineEff = ch;
+			}
+			var lineIconTintStable = false;
+			if (lineImg && lineEff) {
+				for (var tw = 0; tw < 20 && lineImg.status !== Image.Ready; tw++)
+					uiEvents.wait(10);
+				var origSrc = String(lineImg.source);
+				var steps = [Theme.textDim, Theme.textMain, Theme.textStrong, Qt.rgba(0.6, 0.7, 0.9, 0.5)];
+				lineIconTintStable = origSrc.startsWith("data:image/svg+xml") && lineImg.status === Image.Ready;
+				for (var si = 0; si < steps.length && lineIconTintStable; si++) {
+					sampleLineIcon.color = steps[si];
+					if (String(lineImg.source) !== origSrc || lineImg.status !== Image.Ready || !Qt.colorEqual(lineEff.tint, steps[si]))
+						lineIconTintStable = false;
+				}
+			}
+
 			return JSON.stringify({
 				sliderHits: sliderHits,
 				sliderStoleScroll: sliderStoleScroll,
@@ -560,6 +584,7 @@ ShellRoot {
 				devRowFits: devRowFits,
 				devLongTruncated: devLongTruncated,
 				devShortNotTruncated: devShortNotTruncated,
+				lineIconTintStable: lineIconTintStable,
 			});
 		}
 
