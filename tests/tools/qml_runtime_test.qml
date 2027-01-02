@@ -514,11 +514,10 @@ ShellRoot {
 
 		function lockHudStatus(): string {
 			return JSON.stringify({
-				hasAgents: sampleLockStatusHud.hasAgents,
-				agentsTinted: sampleLockStatusHud.agentsTinted,
-				agentsPulsing: sampleLockStatusHud.agentsPulsing,
-				agentsTone: sampleLockStatusHud.agentsTone,
-				agentsLabel: sampleLockStatusHud.agentsInfo?.label ?? "",
+				hasActivity: sampleLockStatusHud.hasActivity,
+				activityTone: sampleLockStatusHud.activityTone,
+				activityPulsing: sampleLockStatusHud.activityInfo?.pulsing ?? false,
+				activityLabel: sampleLockStatusHud.activityInfo?.label ?? "",
 				visible: sampleLockStatusHud.visible,
 				modesWorking: Modes.agentsWorking,
 				modesNeedsYou: Modes.agentsNeedsYou,

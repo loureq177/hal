@@ -136,20 +136,41 @@ function formatAgentsBadge(working, needsYou, done) {
 	if (w === 0 && ny === 0 && d === 0)
 		return null;
 
-	/** @type {string[]} */
-	var parts = [];
-	if (ny > 0)
-		parts.push(ny + (ny === 1 ? " needs you" : " need you"));
-	if (w > 0)
-		parts.push(w + " working");
-	if (parts.length === 0 && d > 0)
-		parts.push(d + " done");
+	var label = ny > 0 && w > 0
+		? ny + " needs you · " + w + " working"
+		: ny > 0
+			? ny + (ny === 1 ? " agent needs you" : " agents need you")
+			: w > 0
+				? w + (w === 1 ? " agent working" : " agents working")
+				: d + (d === 1 ? " agent done" : " agents done");
 
 	return {
-		label: parts.join(" · "),
+		label: label,
 		tone: ny > 0 ? "warning" : w > 0 ? "working" : "done",
 		pulsing: w > 0
 	};
+}
+
+// Unifies AI-agent counts and active sleep-blocking work into one clean activity chip.
+// Active agents (needs-you or working) take precedence over generic sleep blockers so the
+// lock screen never shows duplicate working pills side by side; active sleep blockers take
+// precedence over passive "done" agent counts.
+/**
+ * @param {string | null | undefined} workingLabel
+ * @param {number | null | undefined} agentsWorking
+ * @param {number | null | undefined} agentsNeedsYou
+ * @param {number | null | undefined} [agentsDone]
+ * @param {boolean} [hasPendingPower]
+ * @returns {{ label: string, tone: string, pulsing: boolean } | null}
+ */
+function formatActivity(workingLabel, agentsWorking, agentsNeedsYou, agentsDone, hasPendingPower) {
+	var agents = formatAgentsBadge(agentsWorking, agentsNeedsYou, agentsDone);
+	var work = !hasPendingPower && typeof workingLabel === "string" ? workingLabel.trim() : "";
+	if (agents && (agents.tone === "warning" || agents.tone === "working"))
+		return agents;
+	if (work !== "")
+		return { label: work, tone: "working", pulsing: true };
+	return agents;
 }
 
 /**
