@@ -420,6 +420,10 @@ local function make_fake_hl(init)
 					end
 				elseif a.window then
 					f.active_win = a.window
+					if a.window.workspace then
+						f.active_ws = a.window.workspace
+						if a.window.workspace.monitor then a.window.workspace.monitor.active_workspace = a.window.workspace end
+					end
 				end
 			elseif cmd.kind == "window.float" and a.window then
 				if a.action ~= nil and a.action ~= "enable" and a.action ~= "disable" and a.action ~= "on" and a.action ~= "off" and a.action ~= "toggle" then
@@ -1019,21 +1023,37 @@ do
 	eng_off.carry(w_dp5, "right")
 	expect(fake_off.moved_win["0x51"] and fake_off.moved_win["0x51"].follow == false, "carry() did not pass follow = false to hl.dsp.window.move")
 
-	-- Cross-monitor and cross-workspace focus() delegates window focus to Hyprland
-	-- (matching focus_nth / step) instead of overriding onto the entry-edge window.
+	-- Cross-monitor and cross-workspace directional focus() lands on the entry-side window
+	-- (matching throw() spatial order: right -> leftmost, left -> rightmost, up -> bottommost),
+	-- while fullscreen targets still delegate to focus_workspace().
 	local w_dp6_left = mk_win("0x6a", ws_dp6_a, { at = { x = 10, y = 40 }, size = { x = 940, y = 1030 } })
 	local w_dp6_right = mk_win("0x6b", ws_dp6_a, { at = { x = 960, y = 40 }, size = { x = 940, y = 1030 } })
 	dp6.active_workspace = ws_dp6_a
-	local fake_preserve = make_fake_hl({
-		monitors = { edp, dp6 }, workspaces = { ws_edp, ws_dp6_a, ws_dp6_b },
-		windows = { w_edp_left, w_dp6_left, w_dp6_right }, active_ws = ws_edp, active_win = w_edp_left,
+	dp5.active_workspace = ws_dp5
+	ws_dp6_a.visible = true
+	local fake_entry = make_fake_hl({
+		monitors = { edp, dp6, dp5 }, workspaces = { ws_edp, ws_dp6_a, ws_dp6_b, ws_dp5 },
+		windows = { w_edp_left, w_dp6_left, w_dp6_right, w_dp5 }, active_ws = ws_edp, active_win = w_edp_left,
 	})
-	local eng_preserve = ws_mod.create({ hl = fake_preserve.hl })
-	eng_preserve.focus("up")
-	expect(#fake_preserve.focus_calls == 1 and fake_preserve.focus_calls[1].workspace == ws_dp6_a.id, "focus('up') across monitors overrode window focus instead of focusing workspace only")
-	fake_preserve.focus_calls, fake_preserve.active_ws, fake_preserve.active_win = {}, ws_dp6_b, nil
-	eng_preserve.focus("left")
-	expect(#fake_preserve.focus_calls == 1 and fake_preserve.focus_calls[1].workspace == ws_dp6_a.id, "focus('left') across workspaces overrode window focus instead of focusing workspace only")
+	local eng_entry = ws_mod.create({ hl = fake_entry.hl })
+	-- Moving right from DP-6 onto DP-5's [left | right] focuses the leftmost window directly (HAL-426).
+	local w_dp5_left = mk_win("0x5a", ws_dp5, { at = { x = 1930, y = 40 }, size = { x = 940, y = 1030 } })
+	local w_dp5_right = mk_win("0x5b", ws_dp5, { at = { x = 2880, y = 40 }, size = { x = 940, y = 1030 } })
+	fake_entry.windows = { w_edp_left, w_dp6_left, w_dp6_right, w_dp5_left, w_dp5_right }
+	fake_entry.active_ws, fake_entry.active_win, fake_entry.focus_calls = ws_dp6_b, nil, {}
+	eng_entry.focus("right")
+	expect(#fake_entry.focus_calls == 1 and fake_entry.focus_calls[1].window == w_dp5_left, "HAL-426: focus('right') across monitors did not focus leftmost window on target monitor")
+	-- Moving left across workspaces onto non-visible ws_dp6_a switches workspace then focuses rightmost window.
+	ws_dp6_a.visible = false
+	fake_entry.focus_calls, fake_entry.active_ws, fake_entry.active_win = {}, ws_dp6_b, nil
+	eng_entry.focus("left")
+	expect(#fake_entry.focus_calls == 2 and fake_entry.focus_calls[1].workspace == ws_dp6_a.id and fake_entry.focus_calls[2].window == w_dp6_right, "HAL-426: focus('left') across workspaces did not focus rightmost window")
+	-- Fullscreen target workspace falls back to focus_workspace instead of overriding window focus.
+	ws_dp5.has_fullscreen = true
+	fake_entry.focus_calls, fake_entry.active_ws, fake_entry.active_win = {}, ws_dp6_b, nil
+	eng_entry.focus("right")
+	expect(#fake_entry.focus_calls == 1 and fake_entry.focus_calls[1].workspace == ws_dp5.id, "HAL-426: fullscreen target should focus workspace directly")
+	ws_dp5.has_fullscreen = false
 
 	-- Regression (HAL-306): if Hyprland leaves a neighbor monitor's `active_workspace` pointing at
 	-- a foreign workspace owned by the current monitor, focus(), throw(), and step() must ignore
