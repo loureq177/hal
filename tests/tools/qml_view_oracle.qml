@@ -244,7 +244,7 @@ ShellRoot {
 			}
 			// Regression (HAL-366): WhichKey preserves per-category accent colors.
 			if (spec.path === "views/WhichKey.qml" && typeof obj.groupAccent === "function") {
-				if (obj.groupAccent("Windows") !== Theme.accentPurple || obj.groupAccent("Quick Apps") !== Theme.accentGreen)
+				if (obj.groupAccent("Windows") !== Theme.accentPurple || obj.groupAccent("Quick Apps") !== Theme.accentGreen || obj.groupAccent("Panels") !== Theme.warning)
 					errs.push(label + ": HAL-366 WhichKey lost category accent colors");
 			}
 		}

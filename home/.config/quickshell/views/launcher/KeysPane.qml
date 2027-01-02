@@ -21,23 +21,23 @@ LauncherPane {
 	preferredHeight: showRail ? Theme.listHeight : Math.min(Theme.listHeight, list.preferredHeight + layout.footerHeight)
 
 	readonly property var categoryIcons: ({
-		"Apps & Launcher": "search",
+		"Essentials": "sparkles",
 		"Windows": "app-window",
-		"Quick Apps": "sparkles",
-		"System": "sliders-horizontal",
+		"Panels": "sliders-horizontal",
+		"Quick Apps": "zap",
 		"Capture": "camera",
 		"Media": "volume-2"
 	})
 
 	readonly property var actionIcons: ({
-		"Apps & Launcher: Browser": "globe", "Apps & Launcher: Terminal": "terminal", "Apps & Launcher: Launcher": "search",
+		"Essentials: Browser": "globe", "Essentials: Terminal": "terminal", "Essentials: Launcher": "search",
+		"Essentials: Toggle quick app": "zap", "Essentials: Lock screen": "lock",
 		"Windows: Focus window": "app-window", "Windows: Move window": "move", "Windows: Resize window": "maximize-2",
 		"Windows: Focus previous window": "rotate-ccw", "Windows: Switch to workspace": "layout-grid",
 		"Windows: Move window to workspace": "move", "Windows: Close window": "x", "Windows: Kill window": "circle-x",
 		"Windows: Toggle fullscreen": "maximize", "Windows: Toggle window split": "columns-2", "Windows: Toggle floating": "copy",
 		"Windows: Previous workspace": "mouse", "Windows: Next workspace": "mouse",
-		"System: Open latest notification": "message-square", "System: Close latest notification": "x",
-		"System: Lock screen": "lock",
+		"Panels: Open latest notification": "message-square", "Panels: Close latest notification": "x",
 		"Capture: Screenshot of the screen": "monitor",
 		"Media: Volume up": "volume-2", "Media: Volume down": "volume-1",
 		"Media: Volume up, fine": "volume-2", "Media: Volume down, fine": "volume-1",
@@ -75,7 +75,7 @@ LauncherPane {
 	}
 
 	function actionFor(e: var): var {
-		if (!e?.id || e.id === "Apps & Launcher: Shortcuts" || e.id === "Apps & Launcher: Launcher")
+		if (!e?.id || e.id === "Essentials: Shortcuts" || e.id === "Essentials: Launcher")
 			return null;
 		var cmd = Commands.all.find(c => c.bind === e.id);
 		if (cmd)
