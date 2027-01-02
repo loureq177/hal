@@ -30,9 +30,14 @@ Scope {
 		: kind === "focus-blocked" ? "shield"
 		: kind === "kill" ? "circle-x"
 		: muted ? "volume-x" : Audio.icon
-	readonly property color tone: muted || (kind === "media" && mediaAction === "pause") ? Theme.textDim
-		: (kind === "focus" && Modes.focus) || kind === "focus-blocked" ? Theme.warning
+	readonly property bool amplified: kind === "volume" && !muted && value > 100
+	readonly property bool dimState: muted || (kind === "media" && mediaAction === "pause")
+	readonly property bool warnState: amplified || (kind === "focus" && Modes.focus) || kind === "focus-blocked"
+		|| (kind === "timer" && Modes.timerLeft > 0 && Modes.timerLeft <= 60)
+	readonly property color tone: dimState ? Theme.textDim
 		: kind === "kill" ? Theme.critical
+		: warnState ? Theme.warning
+		: kind === "mic" ? Theme.accentGreen
 		: Theme.accentBlue
 	readonly property bool hasLevel: kind === "volume" || kind === "brightness" || kind === "timer"
 	readonly property bool fixedNumeric: kind === "volume" || kind === "brightness"
@@ -103,13 +108,13 @@ Scope {
 			readonly property bool barBottom: Prefs.values.barPosition === "bottom"
 			readonly property bool belowBar: !overFullscreen && Modes.dictation !== ""
 			readonly property bool floatingCard: overFullscreen || belowBar
+			readonly property int edgeY: belowBar ? Theme.panelTop : overFullscreen ? Theme.panelMargin : Theme.barMarginY
+			readonly property int faceHeight: floatingCard ? Theme.barHeight + 10 : Theme.barHeight
+			readonly property int padH: floatingCard ? Theme.paddingCard : 10
 
 			screen: modelData
 			visible: screenShown || revealed > 0
-			onVisibleChanged: {
-				if (!visible)
-					drawn = false;
-			}
+			onVisibleChanged: if (!visible) drawn = false
 			// In as the drawers come in, out as the bar's pills go.
 			onOpenChanged: reveal.run(open ? 1 : 0, Theme.animNormal, open ? "easeOutQuint" : "outCubic", false)
 			color: "transparent"
@@ -117,36 +122,21 @@ Scope {
 			exclusiveZone: 0
 			// It only shows: clicks go through to what is under it.
 			mask: Region {}
-
 			WlrLayershell.layer: WlrLayer.Overlay
 			WlrLayershell.namespace: "quickshell"
-
-			anchors {
-				top: !barBottom
-				bottom: barBottom
-				left: true
-				right: true
-			}
-
-			implicitHeight: (belowBar ? Theme.panelTop : Theme.barMarginY) + Theme.barHeight + (floatingCard ? 24 : 0)
+			anchors { top: !barBottom; bottom: barBottom; left: true; right: true }
+			implicitHeight: edgeY + faceHeight + (floatingCard ? 28 : 0)
 
 			readonly property bool animating: reveal.running || nudge.running
 			onAnimatingChanged: System.boostGpu("osd " + win.screenName, animating)
 			Component.onDestruction: System.boostGpu("osd " + win.screenName, false)
 
-			VsyncAnim {
-				id: reveal
-				host: face
-				target: win
-				property: "revealed"
-			}
+			VsyncAnim { id: reveal; host: face; target: win; property: "revealed" }
 
 			Connections {
 				target: face.Window.window
 				enabled: win.visible && !win.drawn
-				function onFrameSwapped() {
-					win.drawn = true;
-				}
+				function onFrameSwapped() { win.drawn = true; }
 			}
 
 			Connections {
@@ -169,50 +159,62 @@ Scope {
 			Item {
 				id: face
 				anchors.horizontalCenter: parent.horizontalCenter
-				y: win.barBottom
-					? parent.height - height - (win.belowBar ? Theme.panelTop : Theme.barMarginY)
-					: (win.belowBar ? Theme.panelTop : Theme.barMarginY)
+				y: win.barBottom ? parent.height - height - win.edgeY : win.edgeY
 				transform: Translate { id: shift }
-				width: (line.width + 2 * Theme.paddingCard) * win.revealed
-				height: Theme.barHeight
+				width: (line.width + 2 * win.padH) * win.revealed
+				height: win.faceHeight
 				scale: win.floatingCard ? 0.94 + 0.06 * win.revealed : 1
 				opacity: win.revealed
+				readonly property color edgeTone: root.dimState ? Theme.tileBorderHover : Theme.tintBorder(root.tone)
 
 				Squircle {
-					visible: win.floatingCard
 					anchors.fill: parent
 					radius: Theme.roundingElement
-					shadow: true
-					shadowOffsetY: 6
-					shadowBlur: 20
-					shadowOpacity: 0.42
+					color: Theme.surface
+					borderColor: face.edgeTone
+					borderWidth: win.floatingCard ? Math.max(Theme.hairline, Theme.borderSize) : Theme.hairline
+					shadow: win.floatingCard
+					shadowOffsetY: 8
+					shadowBlur: 24
+					shadowOpacity: 0.48
+					Behavior on borderColor { ColorAnimation { duration: Theme.animFast } }
 				}
 
 				Item {
 					anchors.fill: parent
 					clip: win.revealed < 1
 
-					Halo {
-						anchors.fill: line
-						source: line
-					}
-
 					Row {
 						id: line
 						anchors.centerIn: parent
 						height: parent.height
-						spacing: 10
+						spacing: win.floatingCard ? 12 : 9
 
-						LineIcon {
+						Rectangle {
 							anchors.verticalCenter: parent.verticalCenter
-							name: root.icon
-							color: root.tone
+							readonly property int box: win.floatingCard ? 26 : Math.max(20, Theme.barHeight - 8)
+							width: box
+							height: box
+							radius: Theme.roundingSubtle
+							color: root.dimState ? Theme.raisedBg : Theme.tint(root.tone)
+							border.width: Theme.hairline
+							border.color: face.edgeTone
+							Behavior on color { ColorAnimation { duration: Theme.animFast } }
+							Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+
+							LineIcon {
+								anchors.centerIn: parent
+								size: win.floatingCard ? 15 : 14
+								name: root.icon
+								color: root.tone
+							}
 						}
 
 						Level {
 							anchors.verticalCenter: parent.verticalCenter
 							visible: root.hasLevel
-							height: root.kind === "timer" ? 6 : 4
+							width: win.floatingCard ? 196 : 168
+							height: win.floatingCard ? 7 : 6
 							radius: height / 2
 							value: root.kind === "timer" ? Modes.timerFraction : root.value / 100
 							fill: root.tone
@@ -221,13 +223,15 @@ Scope {
 						// Fixed width for numeric levels so 9% -> 10% -> "Muted" never shifts the bar.
 						StyledText {
 							anchors.verticalCenter: parent.verticalCenter
-							readonly property int cap: root.kind === "kill" ? 640 : root.kind === "focus-blocked" || root.kind === "focus" || root.kind === "timer" ? 360 : root.kind === "media" ? 320 : root.kind === "wallpaper" ? 300 : 0
-							width: root.fixedNumeric ? Math.round(50 * Theme.fontSizeBar / 15) : cap > 0 ? Math.min(implicitWidth, cap) : implicitWidth
+							readonly property int maxCap: Math.max(180, Math.round((win.modelData?.width ?? 1920) * 0.45))
+							readonly property int cap: Math.min(maxCap, root.kind === "kill" ? 640 : root.kind === "focus-blocked" || root.kind === "focus" || root.kind === "timer" ? 360 : root.kind === "media" ? 320 : root.kind === "wallpaper" ? 300 : 0)
+							width: root.fixedNumeric ? Math.round(54 * Theme.fontSizeBar / 15) : cap > 0 ? Math.min(implicitWidth, cap) : implicitWidth
 							horizontalAlignment: root.fixedNumeric ? Text.AlignRight : Text.AlignLeft
-							elide: root.kind === "media" ? Text.ElideRight : cap > 0 ? Text.ElideMiddle : Text.ElideNone
+							elide: root.kind === "kill" || root.kind === "focus-blocked" ? Text.ElideMiddle : cap > 0 ? Text.ElideRight : Text.ElideNone
 							textFormat: Text.PlainText
 							text: root.labelText
-							tabular: root.hasLevel
+							tabular: root.hasLevel || root.kind === "focus"
+							color: root.kind === "kill" ? Theme.critical : root.dimState ? Theme.textDim : root.warnState && root.fixedNumeric ? Theme.warning : Theme.textStrong
 							font.bold: true
 							font.pixelSize: Theme.fontSizeBar
 						}
@@ -278,38 +282,16 @@ Scope {
 
 	Connections {
 		target: Modes
-		function onTimerMoment() {
-			if (Quickshell.screens.some(s => Hypr.fullscreenOn(s)))
-				root.show("timer");
-		}
-	}
-
-	Connections {
-		target: Modes
-		function onFocusChanged() {
-			if (Panels.active !== "actions")
-				root.show("focus");
-		}
-		function onFocusUntilChanged() {
-			if (Modes.focus && Panels.active !== "actions")
-				root.show("focus");
-		}
-		function onFocusBlocked(label) {
-			root.blockedLabel = label;
-			root.show("focus-blocked");
-		}
+		function onTimerMoment() { if (Quickshell.screens.some(s => Hypr.fullscreenOn(s))) root.show("timer"); }
+		function onFocusChanged() { if (Panels.active !== "actions") root.show("focus"); }
+		function onFocusUntilChanged() { if (Modes.focus && Panels.active !== "actions") root.show("focus"); }
+		function onFocusBlocked(label) { root.blockedLabel = label; root.show("focus-blocked"); }
 	}
 
 	Connections {
 		target: Hypr
-		function onKillPrompt(appName) {
-			root.killName = appName;
-			root.show("kill");
-		}
-		function onKillCleared() {
-			if (root.kind === "kill")
-				root.shown = false;
-		}
+		function onKillPrompt(appName) { root.killName = appName; root.show("kill"); }
+		function onKillCleared() { if (root.kind === "kill") root.shown = false; }
 	}
 
 	Connections {

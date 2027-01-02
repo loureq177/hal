@@ -39,10 +39,7 @@ hl.window_rule({
 })
 
 local function name_of(ws)
-	if ws == nil or type(ws.name) ~= "string" then
-		return ""
-	end
-	return (ws.name:gsub("^special:", ""))
+	return ws ~= nil and type(ws.name) == "string" and (ws.name:gsub("^special:", "")) or ""
 end
 
 local function lua_escape(ch)
@@ -56,17 +53,11 @@ local function pcre_to_lua(pat)
 	while i <= n do
 		local c, nxt = pat:sub(i, i), pat:sub(i + 1, i + 1)
 		if c == "\\" and i < n then
-			table.insert(out, lua_escape(nxt))
-			i = i + 2
+			out[#out + 1], i = lua_escape(nxt), i + 2
 		elseif c == "." and (nxt == "*" or nxt == "+" or nxt == "?") then
-			table.insert(out, "." .. nxt)
-			i = i + 2
-		elseif c == "." or c == "^" or c == "$" then
-			table.insert(out, c)
-			i = i + 1
+			out[#out + 1], i = "." .. nxt, i + 2
 		else
-			table.insert(out, lua_escape(c))
-			i = i + 1
+			out[#out + 1], i = (c == "." or c == "^" or c == "$") and c or lua_escape(c), i + 1
 		end
 	end
 	return table.concat(out)
@@ -76,39 +67,32 @@ local function class_matches(w, app)
 	if w == nil or app == nil or type(app.class) ~= "string" or app.class == "" then
 		return false
 	end
-	local wclass = type(w.class) == "string" and w.class or ""
-	return wclass ~= "" and wclass:find(pcre_to_lua(app.class)) ~= nil
+	return type(w.class) == "string" and w.class ~= "" and w.class:find(pcre_to_lua(app.class)) ~= nil
 end
 
 local function matches_app(w, app)
 	if w == nil or not w.mapped or not class_matches(w, app) then
 		return false
 	end
-	if type(app.title) == "string" and app.title ~= "" then
-		local wtitle = type(w.title) == "string" and w.title or ""
-		if wtitle:find(pcre_to_lua(app.title)) == nil then
-			return false
-		end
+	if type(app.title) ~= "string" or app.title == "" then
+		return true
 	end
-	return true
+	return (type(w.title) == "string" and w.title or ""):find(pcre_to_lua(app.title)) ~= nil
 end
 
 local function regular_workspace_id(ws, w)
-	local m = (ws ~= nil and ws.monitor) or (w ~= nil and w.monitor) or nil
-	local target = (m ~= nil and m.active_workspace) or hl.get_active_workspace()
-	if target ~= nil and not target.special and target.id ~= nil then
-		return target.id
-	end
-	return nil
+	local m = (ws and ws.monitor) or (w and w.monitor)
+	local target = (m and m.active_workspace) or hl.get_active_workspace()
+	return target and not target.special and target.id or nil
 end
 
-local function has_special_window(name)
+local function first_special_window(name)
 	for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name }) or {}) do
 		if w.mapped then
-			return true
+			return w
 		end
 	end
-	return false
+	return nil
 end
 
 local function find_regular_window(name)
@@ -137,11 +121,9 @@ local function settle_open(name)
 		end
 		local active = hl.get_active_window()
 		if active == nil or active.workspace == nil or not active.workspace.special or name_of(active.workspace) ~= name then
-			for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name }) or {}) do
-				if w.mapped then
-					hl.dispatch(hl.dsp.focus({ window = w }))
-					return
-				end
+			local target = first_special_window(name)
+			if target ~= nil then
+				hl.dispatch(hl.dsp.focus({ window = target }))
 			end
 		end
 	end)
@@ -152,24 +134,11 @@ local no_anim_generations = {}
 
 local function is_special_visible(name)
 	for _, m in ipairs(hl.get_monitors() or {}) do
-		if m.enabled ~= false then
-			local sp = m.active_special_workspace
-			if sp ~= nil and name_of(sp) == name then
-				return true
-			end
+		if m.enabled ~= false and m.active_special_workspace ~= nil and name_of(m.active_special_workspace) == name then
+			return true
 		end
 	end
 	return false
-end
-
-local function clear_window_anim_suppression(windows)
-	for _, w in ipairs(windows) do
-		local addr = w.address
-		if addr ~= nil and no_anim_generations[addr] ~= nil then
-			no_anim_generations[addr] = nil
-			hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "unset", window = w }))
-		end
-	end
 end
 
 -- Moving a hidden special workspace onto a different monitor animates its windows
@@ -183,7 +152,12 @@ local function suppress_cross_monitor_window_anim(name, target_mon)
 	end
 	local windows = hl.get_windows({ workspace = "special:" .. name }) or {}
 	if is_special_visible(name) then
-		clear_window_anim_suppression(windows)
+		for _, w in ipairs(windows) do
+			if w.address ~= nil and no_anim_generations[w.address] ~= nil then
+				no_anim_generations[w.address] = nil
+				hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "unset", window = w }))
+			end
+		end
 		return
 	end
 	local moved = {}
@@ -192,16 +166,16 @@ local function suppress_cross_monitor_window_anim(name, target_mon)
 			local gen = (no_anim_generations[w.address] or 0) + 1
 			no_anim_generations[w.address] = gen
 			hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "1", window = w }))
-			table.insert(moved, { window = w, address = w.address, gen = gen })
+			moved[#moved + 1] = { window = w, address = w.address, gen = gen }
 		end
 	end
 	if moved[1] ~= nil then
 		hl.timer(function()
-			for _, entry in ipairs(moved) do
-				if no_anim_generations[entry.address] == entry.gen then
-					no_anim_generations[entry.address] = nil
-					if entry.window.address ~= nil then
-						hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "unset", window = entry.window }))
+			for _, e in ipairs(moved) do
+				if no_anim_generations[e.address] == e.gen then
+					no_anim_generations[e.address] = nil
+					if e.window.address ~= nil then
+						hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "unset", window = e.window }))
 					end
 				end
 			end
@@ -222,26 +196,18 @@ local function mark_launching(name)
 	end, { timeout = LAUNCH_GRACE_MS, type = "oneshot" })
 end
 
-local function sandbox_marker_path()
-	local rt = os.getenv("XDG_RUNTIME_DIR")
-	local path = rt and rt ~= "" and (rt .. "/hal_sandbox") or nil
-	return path and util.file_exists(path) and path or nil
-end
-
 -- Hiding one over an empty workspace leaves the keyboard on its window, and the next
 -- panel to close brings it back, unless the cursor is over no surface: for that moment, it is.
 -- If `monitor_name` currently shows `name`, focus it first so toggle_special hides it there
 -- instead of pulling the special onto another focused monitor.
 local function toggle(name, monitor_name)
-	if monitor_name ~= nil and monitor_name ~= "" then
+	if monitor_name and monitor_name ~= "" then
 		local target = hl.get_monitor(monitor_name)
-		local on_target = target ~= nil and target.active_special_workspace or nil
-		if target ~= nil and on_target ~= nil and name_of(on_target) == name and not target.focused then
+		if target and target.active_special_workspace and name_of(target.active_special_workspace) == name and not target.focused then
 			hl.dispatch(hl.dsp.focus({ monitor = target.name }))
 		end
 	end
-	local showing = hl.get_active_special_workspace()
-	local ws = hl.get_active_workspace()
+	local showing, ws = hl.get_active_special_workspace(), hl.get_active_workspace()
 	local opening = showing == nil or name_of(showing) ~= name
 	if opening and name ~= "sandbox" and name ~= "focus-held" then
 		local sp_app = specials[name]
@@ -251,18 +217,15 @@ local function toggle(name, monitor_name)
 			return
 		end
 	end
-	if name == "sandbox" and opening and not has_special_window(name) then
-		if sandbox_marker_path() == nil then
+	if opening and first_special_window(name) == nil then
+		if name == "sandbox" then
+			local rt = os.getenv("XDG_RUNTIME_DIR")
+			if rt and rt ~= "" and util.file_exists(rt .. "/hal_sandbox") and launching[name] == nil then
+				mark_launching(name)
+				hl.exec_cmd(string.format("%q sandbox peek", (os.getenv("HOME") or "") .. "/.local/bin/hal"))
+			end
 			return
 		end
-		if launching[name] == nil then
-			mark_launching(name)
-			local home = os.getenv("HOME") or ""
-			hl.exec_cmd(string.format("%q sandbox peek", home .. "/.local/bin/hal"))
-		end
-		return
-	end
-	if opening and not has_special_window(name) then
 		local existing = find_regular_window(name)
 		if existing ~= nil then
 			if showing ~= nil then
@@ -304,11 +267,8 @@ end
 
 -- A swipe skips hide_special_on_workspace_change (hyprland.lua): the special goes as with the keys.
 hl.on("workspace.active", function(ws)
-	if ws == nil or ws.id == nil then
-		return
-	end
 	local showing, current = hl.get_active_special_workspace(), hl.get_active_workspace()
-	if showing ~= nil and current ~= nil and current.id ~= nil and current.id == ws.id then
+	if ws and ws.id and showing and current and current.id == ws.id then
 		toggle(name_of(showing))
 	end
 end)
@@ -317,22 +277,15 @@ end)
 -- focus, once the opening is done (that hands the focus back first). The rule's tag is
 -- only there this early.
 hl.on("window.open_early", function(w)
-	if w == nil then
-		return
-	end
-	local m = w.monitor
-	local showing = m and m.active_special_workspace
-	if w.workspace == nil or w.workspace.special or showing == nil then
+	local showing = w and w.monitor and w.monitor.active_special_workspace
+	if showing == nil or w.workspace == nil or w.workspace.special then
 		return
 	end
 	local moved = false
 	for _, tag in ipairs(w.tags or {}) do
 		moved = moved or tag:find("^under%-special") ~= nil
 	end
-	if not moved then
-		return
-	end
-	local showing_name = name_of(showing)
+	local showing_name = moved and name_of(showing) or ""
 	if showing_name == "" or launching[showing_name] ~= nil then
 		return
 	end
@@ -350,39 +303,34 @@ end)
 -- match class only (not title) so Firefox webapps stay while their page title loads,
 -- and leave empty initial classes and floating dialogs alone.
 local evicting = false
+local function evict_window(w, workspace)
+	evicting = true
+	hl.dispatch(hl.dsp.window.move({ workspace = workspace, window = w, follow = false }))
+	evicting = false
+end
+
 hl.on("window.open", function(w)
-	if evicting or w == nil or w.floating or w.address == nil then
+	local ws = w and w.workspace
+	if evicting or w == nil or w.floating or w.address == nil or ws == nil then
 		return
 	end
-	local ws = w.workspace
-	if ws ~= nil and not ws.special then
+	if not ws.special then
 		local blocked = util.focus_block_match("", w.class, w.title)
 		if blocked ~= nil then
-			evicting = true
-			hl.dispatch(hl.dsp.window.move({ workspace = "special:focus-held", window = w, follow = false }))
-			evicting = false
+			evict_window(w, "special:focus-held")
 			util.focus_block_notify(blocked)
-			return
 		end
-	end
-	if ws == nil or not ws.special then
 		return
 	end
 	local app = specials[name_of(ws)]
-	if app == nil or type(app.class) ~= "string" or app.class == "" then
-		return
-	end
 	local wclass = type(w.class) == "string" and w.class or ""
-	if wclass == "" or class_matches(w, app) then
+	if app == nil or type(app.class) ~= "string" or app.class == "" or wclass == "" or class_matches(w, app) then
 		return
 	end
 	local target_id = regular_workspace_id(ws, w)
-	if target_id == nil then
-		return
+	if target_id ~= nil then
+		evict_window(w, target_id)
 	end
-	evicting = true
-	hl.dispatch(hl.dsp.window.move({ workspace = target_id, window = w, follow = false }))
-	evicting = false
 end)
 
 -- A special workspace opened empty starts its app. The event comes once the
@@ -402,23 +350,16 @@ hl.on("workspace.created", function(ws)
 	hl.exec_cmd(app.exe)
 end)
 
-local function last_special()
+local function open_last()
 	local last
 	for _, w in ipairs(hl.get_windows()) do
 		local age = w.focus_history_id
-		if w.workspace ~= nil and w.workspace.special and age ~= nil and age >= 0 then
-			if last == nil or age < last.focus_history_id then
-				last = w
-			end
+		if w.workspace and w.workspace.special and age ~= nil and age >= 0 and (last == nil or age < last.focus_history_id) then
+			last = w
 		end
 	end
-	return last and name_of(last.workspace) or nil
-end
-
-local function open_last()
-	local name = last_special()
-	if name ~= nil then
-		toggle(name)
+	if last ~= nil then
+		toggle(name_of(last.workspace))
 	end
 end
 
@@ -439,15 +380,7 @@ local function toggle_last()
 end
 
 -- Three fingers up bring back the special workspace used last, down put away the showing one.
-hl.gesture({
-	fingers = 3,
-	direction = "up",
-	action = function()
-		if hl.get_active_special_workspace() == nil then
-			open_last()
-		end
-	end,
-})
+hl.gesture({ fingers = 3, direction = "up", action = function() if hl.get_active_special_workspace() == nil then open_last() end end })
 hl.gesture({ fingers = 3, direction = "down", action = hide_showing })
 
 return { list = specials, toggle = toggle, show = show, toggle_last = toggle_last }
