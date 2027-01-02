@@ -273,10 +273,10 @@ _hal_apply_changes() {
     if _hal_need system '^(packages(-laptop)?\.txt|etc/|install\.sh)' || _hal_system_drifted "$repo"; then
         _HAL_DID_WORK=1; task_status "Syncing system config"
         if _hal_ensure_sudo; then
-            sudo -n env XDG_CONFIG_HOME="$cfg_dir" "$repo/install.sh" --system --account "$USER" --no-upgrade --no-autologin ||
-                _hal_fail_step system "system config sync failed — run: sudo $repo/install.sh --system --account $USER --no-upgrade --no-autologin"
+            sudo -n env XDG_CONFIG_HOME="$cfg_dir" "$repo/install.sh" --system --account "$USER" --no-upgrade ||
+                _hal_fail_step system "system config sync failed — run: sudo $repo/install.sh --system --account $USER --no-upgrade"
         else
-            _hal_fail_step system "system files changed — run: sudo $repo/install.sh --system --account $USER --no-upgrade --no-autologin"
+            _hal_fail_step system "system files changed — run: sudo $repo/install.sh --system --account $USER --no-upgrade"
         fi
     fi
     if [[ -x "$repo/install.sh" ]] && command -v makepkg >/dev/null 2>&1 && _hal_need pkgbuilds '^home/\.local/share/pkgbuilds/'; then

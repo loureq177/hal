@@ -13,21 +13,21 @@ ONLY=""
 ACCOUNT=""
 NO_UPGRADE=0
 DEFAULTS=0
-DOTFILES=1
-AUTOLOGIN=1
+DOTFILES=0
+AUTOLOGIN=0
 EXTRA_PKGS=()
 
 usage() {
     cat <<'EOF'
 Usage: install.sh [OPTIONS] [PACKAGE...]
-  --system          run root system setup only (packages, /etc, autologin)
+  --system          run root system setup only (packages, /etc)
   --account NAME    target login user for --system (default: $SUDO_USER)
-  --user            run user setup only (pkgbuilds, dotfiles, links, runtimes, units)
+  --user            run user setup only (pkgbuilds, links, runtimes, units)
   --only STEP       run one user step: dictation, links, units, pkgbuilds, dotfiles
   --no-upgrade      skip pacman -Syu before installing packages
   --defaults        reset apps.toml to the standard set, skip confirmation
-  --no-dotfiles     leave out .files (zsh, Ghostty, nvim and terminal tools)
-  --no-autologin    leave getty@tty1 alone (use your existing display manager)
+  --dotfiles        also install .files (zsh, Ghostty, nvim and terminal tools)
+  --autologin       configure getty@tty1 autologin (skipped if a display manager is enabled)
   -h, --help        show this help
 EOF
 }
@@ -37,27 +37,14 @@ parse_args() {
         case "$1" in
         --system) MODE="system" ;;
         --user) MODE="user" ;;
-        --account)
-            ACCOUNT=${2:?--account needs a username}
-            shift
-            ;;
-        --only)
-            MODE="only"
-            ONLY=${2:?--only needs a step name}
-            shift
-            ;;
+        --account) ACCOUNT=${2:?--account needs a username}; shift ;;
+        --only) MODE="only"; ONLY=${2:?--only needs a step name}; shift ;;
         --no-upgrade) NO_UPGRADE=1 ;;
         --defaults) DEFAULTS=1 ;;
-        --no-dotfiles) DOTFILES=0 ;;
-        --no-autologin) AUTOLOGIN=0 ;;
-        -h | --help)
-            usage
-            exit 0
-            ;;
-        -*)
-            _log_error "Unknown argument: $1 (see --help)"
-            exit 2
-            ;;
+        --dotfiles) DOTFILES=1 ;;
+        --autologin) AUTOLOGIN=1 ;;
+        -h | --help) usage; exit 0 ;;
+        -*) _log_error "Unknown argument: $1 (see --help)"; exit 2 ;;
         *) EXTRA_PKGS+=("$1") ;;
         esac
         shift
@@ -112,21 +99,16 @@ install_etc_file() {
 }
 
 setup_system() {
-    local user="${ACCOUNT:-${SUDO_USER:-}}"
-    if [ "$(id -u)" -ne 0 ]; then
-        _log_error "install.sh --system runs as root: sudo ./install.sh --system --account NAME"
-        exit 1
-    fi
-    if [ -z "$user" ] || ! id "$user" &>/dev/null; then
-        _log_error "--account names the user that logs in on tty1."
-        exit 2
-    fi
+    local user="${ACCOUNT:-${SUDO_USER:-}}" root="${HAL_SYSTEM_ROOT:-}"
+    root=${root%/}
+    [ "$(id -u)" -eq 0 ] || { _log_error "install.sh --system runs as root: sudo ./install.sh --system --account NAME"; exit 1; }
+    if [ -z "$user" ] || ! id "$user" &>/dev/null; then _log_error "--account names the target login user."; exit 2; fi
 
-    _log_info "Updating the system and installing official packages..."
     if [ "$NO_UPGRADE" -eq 0 ]; then
+        _log_info "Updating the system and installing official packages..."
         pacman -Syu --noconfirm
     else
-        _log_info "Skipping full system upgrade (--no-upgrade)."
+        _log_info "Installing official packages (--no-upgrade)..."
     fi
     local -a pkgs=()
     mapfile -t pkgs < <(pkglist packages.txt)
@@ -142,7 +124,7 @@ setup_system() {
     fi
 
     if [ "$AUTOLOGIN" -eq 0 ]; then
-        _log_info "Skipping tty1 autologin (--no-autologin)."
+        _log_info "Leaving getty@tty1 untouched (pass --autologin to enable tty1 autologin)."
     elif systemctl is-enabled --quiet display-manager.service 2>/dev/null; then
         _log_warn "An existing display manager is enabled; skipping tty1 autologin to avoid a conflict."
     else
@@ -157,7 +139,7 @@ TTYVTDisallocate=no
 ExecStart=
 ExecStart=-/usr/bin/login -f $user
 EOF
-        install_etc_file "$autologin_conf" /etc/systemd/system/getty@tty1.service.d/autologin.conf
+        install_etc_file "$autologin_conf" "$root/etc/systemd/system/getty@tty1.service.d/autologin.conf"
         rm -f "$autologin_conf"
         systemctl unmask getty@tty1.service
         systemctl enable getty@tty1.service || _log_warn "Failed to enable getty@tty1."
@@ -169,29 +151,25 @@ EOF
     has_gpu_vendor 0x1002 && has_amd=1
     while IFS= read -r -d '' src; do
         should_install_etc "$src" "$has_nvidia" "$has_amd" || continue
-        install_etc_file "$src" "/$src"
+        install_etc_file "$src" "$root/$src"
     done < <(find etc -type f -print0 | sort -z)
-    rm -f /etc/profile.d/hyprland-tty1.sh
+    rm -f "$root/etc/profile.d/hyprland-tty1.sh"
     # dbus-broker-launch reloads via inotify; the stock pacman hook's SIGHUP races and times out.
-    mkdir -p /etc/pacman.d/hooks
-    ln -sfn /dev/null /etc/pacman.d/hooks/dbus-reload.hook
+    mkdir -p "$root/etc/pacman.d/hooks"
+    ln -sfn /dev/null "$root/etc/pacman.d/hooks/dbus-reload.hook"
 
     if booted; then
-        systemd-tmpfiles --create /etc/tmpfiles.d/memory.conf || _log_warn "Failed to turn zswap off."
-        sysctl --quiet --load /etc/sysctl.d/99-zram.conf /etc/sysctl.d/99-hardening.conf || _log_warn "Failed to apply sysctls."
+        systemd-tmpfiles --create "$root/etc/tmpfiles.d/memory.conf" || _log_warn "Failed to turn zswap off."
+        sysctl --quiet --load "$root/etc/sysctl.d/99-zram.conf" "$root/etc/sysctl.d/99-hardening.conf" || _log_warn "Failed to apply sysctls."
         systemctl restart systemd-journald || _log_warn "Failed to restart journald."
         systemctl daemon-reload 2>/dev/null || true
     fi
-    if [ "$has_nvidia" -eq 1 ]; then
-        systemctl enable suspend-settle.service || _log_warn "Failed to enable suspend-settle."
-    fi
+    ((has_nvidia == 0)) || systemctl enable suspend-settle.service || _log_warn "Failed to enable suspend-settle."
     systemctl enable reflector.timer || _log_warn "Failed to enable reflector.timer."
-    if [ "$has_amd" -eq 1 ]; then
-        usermod -aG video "$user" || _log_warn "Failed to add $user to video group."
-    fi
+    ((has_amd == 0)) || usermod -aG video "$user" || _log_warn "Failed to add $user to video group."
     usermod -aG systemd-journal "$user" || _log_warn "Failed to add $user to systemd-journal group."
-    install -d -m 755 /var/lib/wifi-certs
-    install -d -o "$user" -g "$(id -gn "$user")" -m 700 "/var/lib/wifi-certs/$user"
+    install -d -m 755 "$root/var/lib/wifi-certs"
+    install -d -o "$user" -g "$(id -gn "$user")" -m 700 "$root/var/lib/wifi-certs/$user"
     if booted; then
         udevadm control --reload-rules 2>/dev/null || true
         systemctl start systemd-zram-setup@zram0.service 2>/dev/null || _log_warn "zram starts on the next boot."
@@ -239,9 +217,7 @@ setup_pkgbuilds() {
     mapfile -t chosen < <(picked pkgbuild)
     while IFS= read -r name; do
         pkgbuild_already_installed "$name" && continue
-        if [[ " ${offered[*]} " == *" $name "* && " ${chosen[*]} " != *" $name "* ]]; then
-            continue
-        fi
+        [[ " ${offered[*]} " == *" $name "* && " ${chosen[*]} " != *" $name "* ]] && continue
         pkgbuild_install "$name" "$(pkgbuild_latest "$name" 2>/dev/null || true)" || _log_warn "Could not build $name."
     done < <(pkgbuild_names)
 
@@ -336,10 +312,7 @@ setup_units() {
 }
 
 setup_user() {
-    if [ "$(id -u)" -eq 0 ]; then
-        _log_error "User setup runs as the login user, not as root."
-        exit 1
-    fi
+    [ "$(id -u)" -ne 0 ] || { _log_error "User setup runs as the login user, not as root."; exit 1; }
     setup_pkgbuilds
     setup_dotfiles
     setup_links
@@ -348,56 +321,42 @@ setup_user() {
 }
 
 run_only() {
-    if [ "$(id -u)" -eq 0 ]; then
-        _log_error "--only $ONLY runs as the login user, not as root."
-        exit 1
-    fi
+    [ "$(id -u)" -ne 0 ] || { _log_error "--only $ONLY runs as the login user, not as root."; exit 1; }
     case "$ONLY" in
     pkgbuilds) setup_pkgbuilds ;;
-    dotfiles) setup_dotfiles ;;
+    dotfiles) DOTFILES=1; setup_dotfiles ;;
     links) setup_links ;;
     dictation) setup_dictation ;;
     units) setup_units ;;
-    *)
-        _log_error "Unknown --only step: $ONLY (expected: dictation, links, units, pkgbuilds, dotfiles)"
-        exit 2
-        ;;
+    *) _log_error "Unknown --only step: $ONLY (expected: dictation, links, units, pkgbuilds, dotfiles)"; exit 2 ;;
     esac
 }
 
 show_plan() {
     local dim="$_C_DIM" nc="$_C_NC"
     _log_info "This installs the desktop on this machine"
-    printf '\n  Needed for it to work:\n'
-    printf '    · a system upgrade, then Hyprland, Quickshell and their packages\n'
-    printf '    · home/ linked into ~, its services enabled\n'
-    printf '    · /etc: the session and autologin on tty1, zram, sysctl hardening, lock screen PAM\n'
-    printf '\n%s  Up to you:\n' "$dim"
-    printf '    · browser and special workspaces: edit ~/.config/apps/apps.toml and run apply-apps\n'
-    printf '    · .files: zsh, Ghostty, nvim and the terminal tools (--no-dotfiles leaves it out)\n'
-    printf '    · the speech model for dictation (0.5–1.4 GB depending on hardware), if the download works\n%s' "$nc"
+    printf '\n  Will do:\n'
+    printf '    · system upgrade (unless --no-upgrade), Hyprland, Quickshell and their packages\n'
+    printf '    · home/ linked into ~, hal user services enabled\n'
+    printf '    · /etc: tty1 session hook, zram, sysctl hardening, lock screen PAM\n'
+    [ "$AUTOLOGIN" -eq 0 ] || printf '    · getty@tty1 autologin (--autologin, skipped if a display manager is enabled)\n'
+    [ "$DOTFILES" -eq 0 ] || printf '    · .files: zsh, Ghostty, nvim and terminal tools (--dotfiles)\n'
+    printf '\n%s  Optional / untouched by default:\n' "$dim"
+    [ "$DOTFILES" -eq 1 ] || printf '    · .files (zsh, Ghostty, nvim, terminal tools): untouched — pass --dotfiles to install\n'
+    [ "$AUTOLOGIN" -eq 1 ] || printf '    · getty@tty1 / display manager: untouched — pass --autologin to enable tty1 autologin\n'
+    printf '    · browser and special workspaces: edit ~/.config/apps/apps.toml and run hal apps apply\n'
+    printf '    · speech model for dictation (0.5–1.4 GB depending on hardware), if the download works\n%s' "$nc"
     printf '\n  Enter starts, Ctrl+C stops.'
     read -r _
 }
 
 run_all() {
-    if [ "${EUID:-$(id -u)}" -eq 0 ]; then
-        _log_error "Do not run this script as root/sudo directly. It runs sudo for the system step."
-        exit 1
-    fi
-    if [ ! -f /etc/arch-release ]; then
-        _log_error "This desktop is for Arch Linux only."
-        exit 1
-    fi
-    if [ -t 0 ] && [ "$DEFAULTS" -eq 0 ]; then
-        show_plan
-    fi
+    [ "${EUID:-$(id -u)}" -ne 0 ] || { _log_error "Do not run this script as root/sudo directly. It runs sudo for the system step."; exit 1; }
+    [ -f /etc/arch-release ] || { _log_error "This desktop is for Arch Linux only."; exit 1; }
+    if [ -t 0 ] && [ "$DEFAULTS" -eq 0 ]; then show_plan; fi
     if [ -t 0 ]; then
         sudo -v
-        (while kill -0 "$$" 2>/dev/null; do
-            sudo -n true 2>/dev/null
-            sleep 60
-        done) &
+        (while kill -0 "$$" 2>/dev/null; do sudo -n true 2>/dev/null; sleep 60; done) &
         SUDO_KEEPALIVE=$!
         trap '[[ -n "${SUDO_KEEPALIVE:-}" ]] && { pkill -P "$SUDO_KEEPALIVE" 2>/dev/null || true; kill "$SUDO_KEEPALIVE" 2>/dev/null || true; }' EXIT
     fi
@@ -409,12 +368,12 @@ run_all() {
 
     local -a sys_args=(--system --account "$USER") picked_pkgs=()
     [ "$NO_UPGRADE" -eq 0 ] || sys_args+=(--no-upgrade)
-    [ "$AUTOLOGIN" -eq 1 ] || sys_args+=(--no-autologin)
+    [ "$AUTOLOGIN" -eq 0 ] || sys_args+=(--autologin)
     mapfile -t picked_pkgs < <(home/.local/libexec/hal/apply-apps --packages | awk '$1 == "pacman" { print $2 }')
     sudo env XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}" ./install.sh "${sys_args[@]}" "${picked_pkgs[@]}"
 
     setup_user
-    _log_ok "Desktop installed. Reboot, or log in on tty1."
+    _log_ok "Desktop installed. Pick Hyprland at login, or log in on tty1."
 }
 
 main() {
@@ -427,6 +386,4 @@ main() {
     esac
 }
 
-if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-    main "$@"
-fi
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi
