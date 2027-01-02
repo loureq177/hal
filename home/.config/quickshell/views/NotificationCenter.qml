@@ -26,6 +26,7 @@ Drawer {
 	property int closingHeight: 140
 	property bool closeWhenCleared: false
 	property bool suppressAnim: true
+	readonly property bool liveAnim: win.shown && win.settled && !win.suppressAnim
 	property bool animateNewGroups: false
 	property bool syncQueued: false
 	property real targetContentHeight: 0
@@ -236,7 +237,7 @@ Drawer {
 		if (syncQueued)
 			return;
 		syncQueued = true;
-		Qt.callLater(() => win.syncAll(win.visible && !win.suppressAnim));
+		Qt.callLater(() => win.syncAll(win.liveAnim));
 	}
 
 	function purgeLeaving(): void {
@@ -600,7 +601,7 @@ Drawer {
 
 						readonly property ListModel itemsModel: ListModel {}
 
-						readonly property bool animEnabled: ready && win.visible && !win.suppressAnim
+						readonly property bool animEnabled: ready && win.liveAnim
 						readonly property bool moreShown: !leaving && liveCount > win.maxPerApp
 						readonly property int hiddenCount: Math.max(0, liveCount - win.maxPerApp)
 						readonly property real topGapHeight: hasTopGap ? win.groupSpacing : 0
@@ -878,7 +879,7 @@ Drawer {
 										visible: height > 0.5 || shown
 
 										Behavior on height {
-											enabled: slot.ready && win.visible && !win.suppressAnim
+											enabled: slot.ready && win.liveAnim
 											NumberAnimation {
 												duration: slot.collapsedAfterLeave ? Theme.animFast : Theme.animNormal
 												easing.type: slot.collapsedAfterLeave ? Easing.OutCubic : Easing.BezierSpline
@@ -887,7 +888,7 @@ Drawer {
 										}
 
 										Behavior on opacity {
-											enabled: slot.ready && win.visible && !win.suppressAnim
+											enabled: slot.ready && win.liveAnim
 											NumberAnimation {
 												duration: Theme.animNormal
 												easing.type: Easing.OutCubic
@@ -911,7 +912,7 @@ Drawer {
 										}
 
 										Component.onCompleted: {
-											if (slot.entering && win.visible && !win.suppressAnim) {
+											if (slot.entering && win.liveAnim) {
 												card.x = 40;
 												card.opacity = 0;
 												Qt.callLater(() => {

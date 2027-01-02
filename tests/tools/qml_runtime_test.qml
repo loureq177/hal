@@ -4,6 +4,7 @@ import QtQuick
 import QtTest
 import "AudioModel.js" as AudioModel
 import "widgets"
+import "views"
 import "views/actionmenu"
 import "views/launcher"
 
@@ -239,6 +240,11 @@ ShellRoot {
 			width: 820
 			height: 460
 		}
+		NotificationCenter {
+			id: sampleNotifCenter
+			width: 480
+			height: 600
+		}
 	}
 
 	IpcHandler {
@@ -445,11 +451,18 @@ ShellRoot {
 			sampleAppsPane.visible = false;
 			var vsyncAnimOk = Math.abs(easeMid - 0.96875) < 1e-6 && Math.abs(easeInMid - 0.125) < 1e-6
 				&& snapOk && startedOk && !sampleVsyncAnim.running && appsRowsCached;
+			// Regression check (HAL-424): NotificationCenter suppresses inner card/drawer height animations while sliding open.
+			var ncClosedAnimOff = !sampleNotifCenter.liveAnim;
+			Panels.open("notifications");
+			var ncOpeningAnimOff = sampleNotifCenter.shown && !sampleNotifCenter.settled && !sampleNotifCenter.liveAnim;
+			Panels.close("notifications");
+			var notifOpenAnimSuppressed = ncClosedAnimOff && ncOpeningAnimOff && !sampleNotifCenter.liveAnim;
 			return JSON.stringify({
 				ok: true,
 				singletonCount: singletons.length,
 				widgetCount: widgetStage.children.length,
 				vsyncAnimOk: vsyncAnimOk,
+				notifOpenAnimSuppressed: notifOpenAnimSuppressed,
 				specialFsOn: specialFsOn,
 				specialFsHidden: specialFsHidden,
 				specialOverRegularFs: specialOverRegularFs,
