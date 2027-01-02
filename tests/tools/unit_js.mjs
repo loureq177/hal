@@ -1467,22 +1467,32 @@ test("LockHudModel formats privacy-safe unread notification badge count", () => 
 		assert.equal(LockHudModel.formatUnreadCount(input), want);
 });
 
-test("LockHudModel formats privacy-safe AI-agent status badge counts", () => {
+test("LockHudModel formats privacy-safe AI-agent counts and unifies activity pill", () => {
 	// Idle / zero / invalid counts stay hidden.
 	for (const args of [[0, 0, 0], [-1, 0, 0], [null, undefined, NaN], [0, 0]])
 		assert.equal(LockHudModel.formatAgentsBadge(...args), null);
 
-	// Needs-you triggers amber warning tone; working enables pulsing; done only shows when idle.
+	// Clean natural-English labels matching the existing working pill style.
 	for (const [args, want] of [
-		[[2, 0, 0], { label: "2 working", tone: "working", pulsing: true }],
-		[[2, 0, 3], { label: "2 working", tone: "working", pulsing: true }],
-		[[0, 1, 0], { label: "1 needs you", tone: "warning", pulsing: false }],
-		[[0, 2, 1], { label: "2 need you", tone: "warning", pulsing: false }],
+		[[1, 0, 0], { label: "1 agent working", tone: "working", pulsing: true }],
+		[[2, 0, 3], { label: "2 agents working", tone: "working", pulsing: true }],
+		[[0, 1, 0], { label: "1 agent needs you", tone: "warning", pulsing: false }],
+		[[0, 2, 1], { label: "2 agents need you", tone: "warning", pulsing: false }],
 		[[1, 1, 0], { label: "1 needs you · 1 working", tone: "warning", pulsing: true }],
-		[[3, 2, 4], { label: "2 need you · 3 working", tone: "warning", pulsing: true }],
-		[[0, 0, 1], { label: "1 done", tone: "done", pulsing: false }],
-		[[1.9, 0.2, 2.7], { label: "1 working", tone: "working", pulsing: true }],
+		[[3, 2, 4], { label: "2 needs you · 3 working", tone: "warning", pulsing: true }],
+		[[0, 0, 1], { label: "1 agent done", tone: "done", pulsing: false }],
+		[[0, 0, 2], { label: "2 agents done", tone: "done", pulsing: false }],
+		[[1.9, 0.2, 2.7], { label: "1 agent working", tone: "working", pulsing: true }],
 	]) same(LockHudModel.formatAgentsBadge(...args), want);
+
+	// Unified activity pill: active agents replace duplicate sleep-blocker chip; active
+	// sleep blocker wins over passive done count; falls back to workingLabel when idle.
+	same(LockHudModel.formatActivity("T3 Code working", 1, 0, 0, false), { label: "1 agent working", tone: "working", pulsing: true });
+	same(LockHudModel.formatActivity("T3 Code working", 1, 1, 0, false), { label: "1 needs you · 1 working", tone: "warning", pulsing: true });
+	same(LockHudModel.formatActivity("sysupdate working", 0, 0, 1, false), { label: "sysupdate working", tone: "working", pulsing: true });
+	same(LockHudModel.formatActivity("sysupdate working", 0, 0, 1, true), { label: "1 agent done", tone: "done", pulsing: false });
+	same(LockHudModel.formatActivity("T3 Code working", 0, 0, 0, false), { label: "T3 Code working", tone: "working", pulsing: true });
+	assert.equal(LockHudModel.formatActivity("T3 Code working", 0, 0, 0, true), null);
 });
 
 test("LockHudModel formats logind sleep-block inhibitors and ignores delay and awake idle locks", () => {
