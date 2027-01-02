@@ -19,7 +19,7 @@ class CmdSpec(NamedTuple):
 LIBEXEC_PASSTHROUGH: dict[str, tuple[str, str, list[str]]] = {
     "update": ("sysupdate", "Update hal, Arch, Flatpak, firmware, Neovim, uv & zsh", []),
     "cleanup": ("sysclean", "Clean caches, orphans, logs, clipboard & trash", []),
-    "bench": ("bench-anim", "Measure Quickshell panel animation frame pacing per monitor", []),
+    "bench": ("bench-anim", "Measure Quickshell panel animation latency & frame pacing", []),
 }
 
 COMMANDS: tuple[CmdSpec, ...] = (
@@ -64,8 +64,8 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("weather", "hal weather [status|refresh]", "Local weather forecast"),
     # Developer
     CmdSpec("sandbox", "hal sandbox <start|stop|status|list|exec|capture|peek|smoke> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
-    CmdSpec("bench", "hal bench [ARGS...]", "Measure Quickshell panel animation frame pacing per monitor"),
-    CmdSpec("debug", "hal debug [status|on|off|toggle|log|scan|clear]", "Track or scan shell/system runtime errors"),
+    CmdSpec("bench", "hal bench [--panels [LIST]] [--monitor M] [--duration-ms N] [--budget-ms N] [--json]", "Measure Quickshell panel animation latency & frame pacing"),
+    CmdSpec("debug", "hal debug [status|on|off|toggle|log|scan|clear|visualize [changes|overdraw|batches|off]]", "Track runtime errors or toggle Qt scenegraph repaint highlight"),
     CmdSpec("run", "hal run [--who NAME] [--why REASON] -- <CMD...>", "Run a command while holding a sleep inhibitor"),
 )
 COMMAND_BY_NAME: dict[str, CmdSpec] = {cmd.name: cmd for cmd in COMMANDS}

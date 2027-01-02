@@ -50,7 +50,7 @@ _POS_DISPATCH: dict[str, tuple[Any, str, tuple[str, ...]]] = {
     "monitor": (hypr, "op_monitor", ("list", "", "")),
     "settings": (shell, "op_settings", ("list", "", "")),
     "weather": (shell, "op_weather", ("status",)),
-    "debug": (health, "op_debug", ("status",)),
+    "debug": (health, "op_debug", ("status", "")),
 }
 
 

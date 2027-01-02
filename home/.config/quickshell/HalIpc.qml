@@ -80,8 +80,27 @@ Scope {
 		return key in Prefs.defaults ? "" : "unknown pref key: " + key;
 	}
 
+	property bool benchRunning: false
+	property var _bench: ({ deltas: [], startMs: 0, firstMs: -1 })
+	function _benchReset(mark: bool): void { _bench.deltas = []; _bench.startMs = mark ? Date.now() : 0; _bench.firstMs = -1; }
+	function _panelBench(op: string): string {
+		var act = String(op || "sample").toLowerCase();
+		if (act === "start") { _benchReset(false); benchRunning = true; return ok({ running: true, windowsShown: Panels.windowsShown }); }
+		if (act !== "sample" && act !== "stop") return err("unknown panel bench op: " + act);
+		var snap = { running: act !== "stop", frames: _bench.deltas.length, deltas: _bench.deltas.slice(), firstFrameMs: _bench.firstMs, windowsShown: Panels.windowsShown };
+		_benchReset(false); if (act === "stop") benchRunning = false;
+		return ok(snap);
+	}
+	FrameAnimation {
+		running: root.benchRunning
+		onTriggered: {
+			if (root._bench.startMs > 0 && root._bench.firstMs < 0) root._bench.firstMs = Math.round((Date.now() - root._bench.startMs) * 10) / 10;
+			if (frameTime > 0.001) root._bench.deltas.push(Math.round(frameTime * 10000) / 10);
+		}
+	}
+
 	function panelSnapshot(): var {
-		return { active: Panels.active, mode: Panels.mode, locked: Panels.locked };
+		return { active: Panels.active, mode: Panels.mode, locked: Panels.locked, windowsShown: Panels.windowsShown };
 	}
 
 	function powerSnapshot(): var {
@@ -235,7 +254,9 @@ Scope {
 			var act = String(action || "status").toLowerCase();
 			if (act === "status")
 				return root.ok(root.panelSnapshot());
+			if (act === "bench") return root._panelBench(name);
 			if (act === "close") {
+				if (root.benchRunning) root._benchReset(true);
 				Panels.close(name || undefined);
 				return root.ok({ active: Panels.active, mode: Panels.mode });
 			}
@@ -246,6 +267,7 @@ Scope {
 					return root.err("panel name required");
 				if (!Panels.validPanels.includes(name))
 					return root.err("unknown panel: " + name + " (expected " + Panels.validPanels.join("|") + ")");
+				if (root.benchRunning) root._benchReset(true);
 				if (act === "open")
 					Panels.open(name, mode || "");
 				else

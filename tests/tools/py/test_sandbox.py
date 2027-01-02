@@ -397,4 +397,49 @@ class TestAgentSandbox(unittest.TestCase):
         with mock.patch.object(spec.subprocess, "Popen", return_value=fake_proc):
             self.assertEqual(spec.main(), 1)
 
+    def test_sandbox_start_visualize_sets_qsg_env_and_rejects_invalid(self):
+        import argparse
+
+        for mode in ("changes", "overdraw", "batches"):
+            ns = self.sb._parse_subargs("hal sandbox start", self.sb._START_ARGS, ["--visualize", mode])
+            self.assertEqual(ns.visualize, mode)
+        with self.assertRaises(self.sb.HalError) as ctx:
+            self.sb._parse_subargs("hal sandbox start", self.sb._START_ARGS, ["--visualize", "bogus"])
+        self.assertEqual(ctx.exception.code, 2)
+
+        spawned: list[tuple[list[str], dict[str, str]]] = []
+
+        def fake_spawn(argv, env, _log):
+            spawned.append((argv, dict(env)))
+            return mock.Mock(pid=1000 + len(spawned), poll=lambda: None)
+
+        with tempfile.TemporaryDirectory(prefix="test-sb-vis-") as td:
+            rt = Path(td)
+            ns = argparse.Namespace(
+                id="vis", monitors="1920x1080", repo=str(REPO), wallpaper="none", theme=self.sb.DEFAULT_THEME,
+                visualize="overdraw", no_shell=False, no_peek=True, no_record=True, reuse=False,
+            )
+            with (
+                mock.patch.object(self.sb, "_resolve_host_wayland", return_value=rt / "wayland-0"),
+                mock.patch.object(self.sb, "_seed_configs"),
+                mock.patch.object(self.sb, "_start_private_dbus", return_value=(mock.Mock(pid=999), "unix:path=/tmp/b")),
+                mock.patch.object(self.sb, "_spawn_logged", side_effect=fake_spawn),
+                mock.patch.object(self.sb, "_wait_hyprland", return_value=("sig", "wayland-1")),
+                mock.patch.object(self.sb, "_configure_headless_monitors", return_value=["HEADLESS-1:1920x1080@60@1"]),
+                mock.patch.object(self.sb, "_wait_quickshell"),
+                mock.patch.object(self.sb.ipc, "find_bin", side_effect=lambda n: n),
+            ):
+                state = self.sb._launch_sandbox(ns, self.sb.parse_monitors("1920x1080"), REPO, rt, session_id="vis")
+            self.addCleanup(shutil.rmtree, state.root, True)
+
+        self.assertEqual(state.visualize, "overdraw")
+        self.assertNotIn("QSG_VISUALIZE", state.env)
+        hypr_call, qs_call = spawned[0], spawned[1]
+        self.assertNotIn("QSG_VISUALIZE", hypr_call[1])
+        self.assertEqual(qs_call[1].get("QSG_VISUALIZE"), "overdraw")
+        with mock.patch.object(self.sb, "is_pid_alive", return_value=True), mock.patch.object(self.sb, "_is_peeking", return_value=False):
+            self.assertEqual(self.sb._status_payload(state, Path("/tmp"))["visualize"], "overdraw")
+            self.assertNotIn("visualize", self.sb._status_payload(dataclasses.replace(state, visualize=None), Path("/tmp")))
+
+
 

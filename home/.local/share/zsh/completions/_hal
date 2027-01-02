@@ -301,7 +301,11 @@ _hal() {
       (( ${#pos} == 1 )) && _hal_acts 'status:Show agent queue summary' 'list:List tracked agents' 'set:Update an agent state' 'remove:Remove an agent entry' 'clear:Clear finished or all agents'
       (( ${#pos} == 2 )) && [[ "$sub" == "clear" ]] && compadd done all
       ;;
-    debug) (( ${#pos} == 1 )) && compadd status on off toggle log scan clear ;;
+    bench) compadd -- --panels --monitor --duration-ms --budget-ms --json -h --help ;;
+    debug)
+      (( ${#pos} == 1 )) && compadd status on off toggle log scan clear visualize
+      (( ${#pos} == 2 )) && [[ "$sub" == "visualize" ]] && compadd changes overdraw batches off status
+      ;;
     weather) (( ${#pos} == 1 )) && compadd status refresh ;;
     reload) (( ${#pos} == 1 )) && compadd quickshell hyprland all ;;
     power)
@@ -330,7 +334,7 @@ _hal() {
         1) _hal_acts 'start:Start isolated headless Hyprland + Quickshell sandbox' 'stop:Stop running sandbox and close peek viewer' 'status:Inspect running sandbox status' 'exec:Run a command inside the running sandbox' 'capture:Capture a PNG screenshot from the sandbox' 'peek:Toggle live peek window on special:sandbox' 'smoke:Run headless panel and notification smoke tour' ;;
         2)
           case "$sub" in
-            start) compadd -- --monitors --repo --wallpaper --theme --no-shell --no-peek --no-record --reuse ;;
+            start) compadd -- --monitors --repo --wallpaper --theme --visualize --no-shell --no-peek --no-record --reuse ;;
             capture) compadd -- --monitor --geom ;;
             peek) compadd -- --close ;;
             smoke) compadd -- --monitors --repo --keep --reuse --visual-dir --update-baselines --ssim-min ;;
