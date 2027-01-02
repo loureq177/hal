@@ -211,7 +211,7 @@ def op_monitor(action: str = "list", target: str = "", extra: str = "") -> Any:
             active = [m for m in mons if not m.get("disabled") and m.get("x", 0) > -10000]
             if not mon.get("disabled") and len(active) <= 1:
                 raise HalError("cannot disable the only active display")
-            ipc.hypr_dispatch(f"function() hl.monitor({{ output = {ipc.lua_quote(out)}, disabled = true }}) end")
+            ipc.hypr_dispatch(f'function() require("hyprland.workspaces").disable({ipc.lua_quote(out)}) end')
             return {"monitor": mon.get("name"), "disabled": True}
         w, h, hz = mon.get("width") or 0, mon.get("height") or 0, mon.get("refreshRate") or 0
         mode = f"{w}x{h}@{hz:.2f}" if w > 0 and h > 0 and hz > 0 else "preferred"

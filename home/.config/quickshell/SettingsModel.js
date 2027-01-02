@@ -201,7 +201,7 @@ function luaTree(name, value) {
 function monitorCall(m, savedDisplays, change) {
 	var out = displayOutput(m);
 	if (change && change.disabled === true)
-		return "hl.monitor({ output = " + quote(out) + ", disabled = true })";
+		return 'require("hyprland.workspaces").disable(' + quote(out) + ")";
 	var saved = savedDisplays && savedDisplays[out];
 	var f = Object.assign({ mode: currentMode(m), position: m.x + "x" + m.y, scale: m.scale, transform: m.transform },
 		saved && saved.vrr !== undefined ? { vrr: saved.vrr } : {}, change);

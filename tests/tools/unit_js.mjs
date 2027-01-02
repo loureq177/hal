@@ -444,7 +444,7 @@ test("SettingsModel quotes, formats, and round-trips flat, raw, and nested Lua t
 	);
 	assert.equal(
 		SettingsModel.monitorCall(mon, {}, { disabled: true }),
-		'hl.monitor({ output = "desc:Monitor B", disabled = true })'
+		'require("hyprland.workspaces").disable("desc:Monitor B")'
 	);
 	assert.equal(SettingsModel.isActiveMonitor({ x: 0, disabled: false }), true);
 	assert.equal(SettingsModel.isActiveMonitor({ x: 0, disabled: true }), false);
