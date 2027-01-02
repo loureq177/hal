@@ -60,12 +60,6 @@ compromise on functionality.
   the look (wallpaper, theme, accent, gaps, fonts), the bar, keyboard, mouse and
   touchpad, sleep, default apps; every other Hyprland option in Advanced; searchable,
   changed on the spot, each change undone in one place
-- **LocalSend** for files to and from the phone: started from the launcher, in
-  the tray while it runs
-- **Cloud drive** (`hal cloud add`, or `/cloud` in the launcher): mounts
-  Google Drive, OneDrive, Dropbox, Nextcloud/WebDAV, Proton Drive, or any
-  `rclone` remote as `~/Folder` via `cloud-drive@.service`, with a guided
-  personal OAuth walkthrough for Google Drive
 - **Keys** under `SUPER + /`: searchable cheatsheet of every bind and shell key
 - `hal update`, `hal cleanup`, and `hal debug` for maintenance and diagnostics
 - A notification when the system runs out of RAM and kills an app
@@ -98,14 +92,13 @@ Useful flags:
 - `--no-dotfiles` — leave out [`.files`](https://github.com/loureq177/.files) (zsh, Ghostty, nvim and terminal tools); the desktop still starts
 - `--no-autologin` — leave `getty@tty1` alone (also skipped automatically if a display manager is already enabled)
 - `--no-upgrade` — skip `pacman -Syu` before installing packages
-- `--system` / `--user` / `--only <step>` — run only the root system step, user step, or one user step (`dictation`, `links`, `units`, `flatpak`, `pkgbuilds`, `dotfiles`)
+- `--system` / `--user` / `--only <step>` — run only the root system step, user step, or one user step (`dictation`, `links`, `units`, `pkgbuilds`, `dotfiles`)
 
-The installer changes the system: packages (official, flatpak, and a few built
-from their makers' own releases in `home/.local/share/pkgbuilds`, never from the
-AUR), `/etc` (the session on tty1, zram, sysctl hardening, the lock screen's
-PAM), and autologin on tty1 when no display manager is enabled. It also clones
-and installs [`.files`](https://github.com/loureq177/.files) unless
-`--no-dotfiles` is passed.
+The installer changes the system: packages (official, and a few built from their
+makers' own releases in `home/.local/share/pkgbuilds`, never from the AUR),
+`/etc` (the session on tty1, zram, sysctl hardening, the lock screen's PAM), and
+autologin on tty1 when no display manager is enabled. It also clones and installs
+[`.files`](https://github.com/loureq177/.files) unless `--no-dotfiles` is passed.
 
 ### Uninstall
 

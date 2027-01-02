@@ -62,7 +62,6 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("agents", "hal agents [status|list|set <ID> <working|needs-you|done> [SUMMARY] [--name N] [--target T]|remove <ID>|clear [done|all]]", "AI-Agent Attention Queue status"),
     CmdSpec("keys", "hal keys [FILTER]", "Search Hyprland & shell keybinds"),
     CmdSpec("weather", "hal weather [status|refresh]", "Local weather forecast"),
-    CmdSpec("cloud", "hal cloud [list|add|client|remove] [ARGS...]", "Manage rclone cloud drives"),
     # Developer
     CmdSpec("sandbox", "hal sandbox <start|stop|status|exec|capture|peek|smoke> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
     CmdSpec("bench", "hal bench [ARGS...]", "Measure Quickshell panel animation frame pacing per monitor"),
@@ -78,7 +77,7 @@ _HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Focus & Session", ("focus", "timer", "nightlight", "awake", "battery", "lock", "power")),
     (
         "Desktop & Layout",
-        ("panel", "network", "notifications", "clipboard", "window", "workspace", "monitor", "settings", "apps", "agents", "keys", "weather", "cloud"),
+        ("panel", "network", "notifications", "clipboard", "window", "workspace", "monitor", "settings", "apps", "agents", "keys", "weather"),
     ),
     ("Developer", ("sandbox", "bench", "debug", "run")),
 )

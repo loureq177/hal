@@ -597,8 +597,7 @@ function parseSlashCommand(raw, cliCommands) {
 	var args = tokens.slice(1);
 	var sub = args.length > 0 ? args[0].toLowerCase() : "";
 	var terminal = !!SLASH_TERMINAL_COMMANDS[cmd]
-		|| (cmd === "debug" && (sub === "log" || sub === "scan"))
-		|| (cmd === "cloud" && (sub === "add" || sub === "client"));
+		|| (cmd === "debug" && (sub === "log" || sub === "scan"));
 	var powerAction = cmd === "power" && args.length === 1 && (sub === "lock" || !!DESTRUCTIVE_POWER[sub]) ? sub : "";
 	var confirm = cmd === "power" && DESTRUCTIVE_POWER[sub] ? sub : "";
 	var argv = [cmd].concat(args);

@@ -492,9 +492,9 @@ class TestApplyApps(unittest.TestCase):
         self.assertNotIn("--ardia-shell=webui", cal_tokens)
 
     def test_packages_includes_and_deduplicates_webapp_browser(self):
-        self.apps.save({"browser": "ardia", "webapp_browser": "chromium", "special": []})
+        self.apps.save({"browser": "firefox", "webapp_browser": "chromium", "special": []})
         lines = self._apply_ok("--packages").stdout.splitlines()
-        self.assertIn("pkgbuild ardia-browser", lines)
+        self.assertIn("pacman firefox", lines)
         self.assertIn("pacman chromium", lines)
 
         self.apps.save({"browser": "chromium", "webapp_browser": "chromium", "special": []})

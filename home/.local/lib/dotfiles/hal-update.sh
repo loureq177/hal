@@ -279,11 +279,6 @@ _hal_apply_changes() {
             _hal_fail_step system "system files changed — run: sudo $repo/install.sh --system --account $USER --no-upgrade --no-autologin"
         fi
     fi
-    if command -v flatpak >/dev/null 2>&1 && _hal_need flatpak '^flatpak\.txt$'; then
-        task_status "Syncing Flatpaks"
-        pkglist "$repo/flatpak.txt" | xargs -r -d '\n' flatpak install --user -y --or-update flathub ||
-            _hal_fail_step flatpak "Flatpak sync failed"
-    fi
     if [[ -x "$repo/install.sh" ]] && command -v makepkg >/dev/null 2>&1 && _hal_need pkgbuilds '^home/\.local/share/pkgbuilds/'; then
         task_status "Syncing PKGBUILDs"
         if _hal_ensure_sudo; then

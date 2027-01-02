@@ -3,7 +3,6 @@ import io
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -931,29 +930,14 @@ class Hal286RegressionTests(unittest.TestCase):
                 self.assertTrue(cleared["ok"])
                 self.assertEqual(hosts.read_text(encoding="utf-8"), original)
 
-    def test_op_cloud_list_string_and_client_passthrough(self):
-        from hal import ipc, system
+    def test_removed_cloud_command_fails_loudly(self):
+        from hal import cli
 
-        with mock.patch.object(ipc, "run", return_value=subprocess.CompletedProcess([], 0, b"gdrive\nonedrive\n", b"")):
-            res = system.op_cloud("list")
-        self.assertEqual(res["mounts"], ["gdrive", "onedrive"])
-        self.assertEqual(res["output"], "gdrive\nonedrive")
-        with (
-            mock.patch.object(sys.stdin, "isatty", return_value=True),
-            mock.patch.object(sys.stdout, "isatty", return_value=True),
-            mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sp_run,
-        ):
-            res = system.op_cloud("add", "gdrive")
-        self.assertTrue(res["ok"])
-        self.assertEqual(sp_run.call_args.args[0][-2:], ["add", "gdrive"])
-        with (
-            mock.patch.object(sys.stdin, "isatty", return_value=True),
-            mock.patch.object(sys.stdout, "isatty", return_value=True),
-            mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sp_run,
-        ):
-            res = system.op_cloud("client", "gdrive")
-        self.assertEqual(res["action"], "client")
-        self.assertEqual(sp_run.call_args.args[0][-2:], ["client", "gdrive"])
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            rc = cli.main(["--color=never", "cloud"])
+        self.assertEqual(rc, 2)
+        self.assertIn("unknown command 'cloud'", buf.getvalue())
 
     def test_default_apps_launch_prefers_xdg_default(self):
         da = load_module("default_apps_launch", LIBEXEC_DIR / "default-apps")

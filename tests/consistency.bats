@@ -373,8 +373,6 @@ listed_packages() {
     local odd
     odd="$(listed_packages "${lists[@]}" | grep -vE '^[a-z0-9@._+-]+$' || true)"
     [[ -z "$odd" ]] || fail "not a package name:" "$odd"
-    odd="$(listed_packages "$REPO/flatpak.txt" | grep -vE '^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}$' || true)"
-    [[ -z "$odd" ]] || fail "not a flatpak app id:" "$odd"
 }
 
 @test "official packages exist in the pacman repositories" {
@@ -416,7 +414,7 @@ listed_packages() {
         qs notify-send nmcli brightnessctl checkupdates pacdiff paccache cliphist wl-copy wl-paste
         hyprctl Hyprland hypridle hyprsunset hyprpicker pw-record sox uv flock jq grim slurp socat
         tesseract canberra-gtk-play satty gpu-screen-recorder gsr-cli pactl wpctl v4l2-ctl powerprofilesctl
-        curl playerctl stow python3 dconf systemd-inhibit xdg-open ghostty flatpak git
+        curl playerctl stow python3 dconf systemd-inhibit xdg-open ghostty git
     )
     # Not here: the browser and the specials' apps (catalog.toml, checked above) and
     # the terminal's tools (.files' packages-arch.txt).

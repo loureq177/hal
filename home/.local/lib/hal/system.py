@@ -1,21 +1,16 @@
-"""Network, screenshot/OCR, clipboard, cloud drives, sleep inhibition, and power."""
+"""Network, screenshot/OCR, clipboard, sleep inhibition, and power."""
 
 from __future__ import annotations
 
 import json
 import os
 import subprocess
-import sys
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from hal import DESTRUCTIVE_POWER, HalError, hypr, ipc
-
-
-def _stdout_lines(proc: Any) -> list[str]:
-    return [line.strip() for line in proc.stdout.decode(errors="replace").splitlines() if line.strip()]
 
 
 def _run_wifi_tool(act: str, target: str, extra: tuple[str, ...]) -> dict[str, Any]:
@@ -172,28 +167,6 @@ def op_clipboard(action: str = "list", arg: str = "") -> Any:
         ipc.run([ipc.find_bin("cliphist"), "wipe"], check=True)
         return {"wiped": True}
     raise HalError(f"unknown clipboard action: {action}", code=2)
-
-
-def op_cloud(action: str = "list", name: str = "", extra: str = "") -> Any:
-    act = action.lower()
-    if act == "list":
-        lines = _stdout_lines(ipc.run([ipc.libexec("cloud-drive")], check=True))
-        return {"mounts": lines, "output": "\n".join(lines)}
-    if act in ("add", "client"):
-        argv = [ipc.libexec("cloud-drive"), act, *(a for a in (name, extra) if a)]
-        if sys.stdin.isatty() and sys.stdout.isatty():
-            res = subprocess.run(argv, check=False)
-            if res.returncode != 0:
-                raise HalError(f"cloud {act} failed (exit {res.returncode})", code=res.returncode)
-            return {"action": act, "ok": True}
-        out = ipc.run(argv, timeout=30.0, check=True).stdout.decode(errors="replace").strip()
-        return {"action": act, "output": out}
-    if act == "remove":
-        if not name:
-            raise HalError("cloud remove requires mount name", code=2)
-        out = ipc.run([ipc.libexec("cloud-drive"), "remove", name], check=True).stdout.decode(errors="replace").strip()
-        return {"action": "remove", "name": name, "output": out}
-    raise HalError(f"unknown cloud action: {action} (expected list|add|client|remove)", code=2)
 
 
 def parse_sleep_blockers(raw_json: str) -> list[dict[str, Any]]:

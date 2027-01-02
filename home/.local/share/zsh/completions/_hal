@@ -55,7 +55,6 @@ _hal() {
     'agents:AI-Agent Attention Queue status'
     'keys:Search Hyprland & shell keybinds'
     'weather:Local weather forecast'
-    'cloud:Manage rclone cloud drives'
     'sandbox:Isolated headless Hyprland + Quickshell agent sandbox'
     'bench:Measure Quickshell panel animation frame pacing per monitor'
     'debug:Track or scan shell/system runtime errors'
@@ -304,7 +303,6 @@ _hal() {
       ;;
     debug) (( ${#pos} == 1 )) && compadd status on off toggle log scan clear ;;
     weather) (( ${#pos} == 1 )) && compadd status refresh ;;
-    cloud) (( ${#pos} == 1 )) && compadd list add client remove ;;
     reload) (( ${#pos} == 1 )) && compadd quickshell hyprland all ;;
     power)
       if [[ "${words[CURRENT]}" == -* ]]; then
