@@ -28,7 +28,7 @@ Singleton {
 	})
 
 	readonly property var shellEntries: [
-		{ category: "System", chord: "HOLD SUPER", action: "Peek shortcut hints", icon: "keyboard" },
+		{ category: "Essentials", chord: "HOLD SUPER", action: "Peek shortcut hints", icon: "keyboard" },
 		{ category: "Quick Apps", chord: "RIGHT-CLICK BAR ICON", action: "Close a quick app", icon: "mouse", special: true },
 		{ category: "Windows", chord: "3 FINGERS ↔", action: "Switch workspace", icon: "hand" },
 		{ category: "Quick Apps", chord: "3 FINGERS ↑", action: "Open the last quick app", icon: "hand", special: true },
@@ -66,7 +66,7 @@ Singleton {
 			var desc = (b.description || "").trim();
 			var key = (b.key || "").trim();
 			var cut = desc.indexOf(": ");
-			if (cut < 0 || !key || b.submap || desc === "Capture: Cancel dictation")
+			if (cut < 0 || !key || b.submap || desc === "Essentials: Cancel dictation")
 				continue;
 			var name = (b.modmask || 0) + desc;
 			if (!byName[name]) {

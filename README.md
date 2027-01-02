@@ -130,13 +130,16 @@ hal update --self   # update only hal
 
 | Keys                     | Action        |
 | ------------------------ | ------------- |
-| `SUPER + /`              | All keys      |
+| `SUPER + /`              | Shortcuts     |
 | `SUPER + Space`          | Launcher      |
+| `SUPER + Return`         | Terminal      |
+| `SUPER + D`              | Dictation     |
+| `SUPER + Tab`            | Quick app     |
 | `SUPER + A`              | Actions       |
-| `SUPER + S`              | Sound & Media |
+| `SUPER + S`              | Sound         |
 | `SUPER + N`              | Notifications |
 | `SUPER + W`              | Weather       |
-| `SUPER + D`              | Dictation     |
+| `SUPER + ,`              | Settings      |
 | `SUPER + V`              | Clipboard     |
 | `SUPER + E`              | Emoji         |
 | `SUPER + Escape`         | Lock screen   |

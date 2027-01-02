@@ -33,13 +33,26 @@ local function calls(fn, arg)
 end
 
 do
-	local bind = section("Apps & Launcher")
+	local bind = section("Essentials")
+	bind("SUPER + space", "Launcher", panel("launcher-apps"))
+	bind("SUPER + RETURN", "Terminal", exec("gapplication action com.mitchellh.ghostty new-window || ghostty"))
 	-- SHIFT, as the specials: B is reserved for it in catalog.toml.
 	bind("SUPER + SHIFT + B", "Browser", exec("~/.local/libexec/hal/default-apps launch browser " .. string.format("%q", apps.browser.exec)))
-	bind("SUPER + RETURN", "Terminal", exec("gapplication action com.mitchellh.ghostty new-window || ghostty"))
-	bind("SUPER + space", "Launcher", panel("launcher-apps"))
-	bind("SUPER + E", "Emoji", panel("launcher-emoji"))
-	bind("SUPER + V", "Clipboard", panel("launcher-clipboard"))
+	bind("SUPER + D", "Dictation", exec("~/.local/libexec/hal/dictation"))
+	-- Only while dictation runs: the script turns it on and off (M.dictation_cancel).
+	local cancel = bind("escape", "Cancel dictation", exec("~/.local/libexec/hal/dictation cancel"))
+	if cancel then
+		cancel:set_enabled(false)
+	end
+	function M.dictation_cancel(on)
+		if cancel then
+			cancel:set_enabled(on)
+		end
+	end
+	bind("SUPER + TAB", "Toggle quick app", quickapps.toggle_last)
+	-- Left-hand lock chord; Power menu takes Shift so destructive actions stay guarded.
+	bind("SUPER + escape", "Lock screen", panel("lock"))
+	bind("SUPER + SHIFT + escape", "Power menu", panel("power"))
 	bind("SUPER + slash", "Shortcuts", panel("launcher-keys"))
 	-- Hold Super without another key: peeks live panel shortcuts or top-level Super chords.
 	-- Non-consuming modifier binds switch the live WhichKey card to Super+Shift / Ctrl / Alt.
@@ -87,13 +100,13 @@ do
 	each("SUPER + CTRL + ", "Resize window", function(d)
 		return hl.dsp.window.resize({ x = d.x * 25, y = d.y * 25, relative = true })
 	end, { repeating = true })
-	bind("SUPER + grave", "Focus previous window", hl.dsp.focus({ last = true }))
 	for i = 1, 9 do
 		bind("SUPER + " .. i, "Switch to workspace", calls(workspaces.focus_nth, i))
 	end
 	for i = 1, 9 do
 		bind("SUPER + SHIFT + " .. i, "Move window to workspace", calls(workspaces.send_nth, i))
 	end
+	bind("SUPER + grave", "Focus previous window", hl.dsp.focus({ last = true }))
 	bind("SUPER + Q", "Close window", hl.dsp.window.close())
 	-- SIGKILL to its process: every window of it goes (all of Ghostty, a browser's web apps).
 	-- The shell asks for a second press (Osd.qml): Q sits beside W, Messages.
@@ -113,9 +126,25 @@ do
 end
 
 do
+	local bind = section("Panels")
+	bind("SUPER + A", "Actions", panel("actions"))
+	bind("SUPER + S", "Sound", panel("actions-sound"))
+	bind("SUPER + B", "Bluetooth", panel("actions-bluetooth"))
+	bind("SUPER + I", "Network", panel("actions-network"))
+	bind("SUPER + Z", "Focus", panel("actions-focus"))
+	bind("SUPER + N", "Notifications", panel("notifications"))
+	bind("SUPER + period", "Open latest notification", panel("notification-open"))
+	bind("SUPER + X", "Close latest notification", panel("notification-close"))
+	bind("SUPER + W", "Weather", panel("weather"))
+	bind("SUPER + T", "Theme & wallpaper", panel("look-theme"))
+	bind("SUPER + comma", "Settings", panel("launcher-settings"))
+	bind("SUPER + V", "Clipboard", panel("launcher-clipboard"))
+	bind("SUPER + E", "Emoji", panel("launcher-emoji"))
+end
+
+do
 	-- In the order of their keys.
 	local bind = section("Quick Apps")
-	bind("SUPER + TAB", "Toggle quick app", quickapps.toggle_last)
 	bind("SUPER + SHIFT + A", "Agent sandbox", calls(quickapps.toggle, "sandbox"))
 	local keyed = {}
 	for name, app in pairs(quickapps.list) do
@@ -132,39 +161,10 @@ do
 end
 
 do
-	local bind = section("System")
-	bind("SUPER + A", "Actions", panel("actions"))
-	bind("SUPER + S", "Sound", panel("actions-sound"))
-	bind("SUPER + B", "Bluetooth", panel("actions-bluetooth"))
-	bind("SUPER + I", "Network", panel("actions-network"))
-	bind("SUPER + Z", "Focus", panel("actions-focus"))
-	bind("SUPER + T", "Theme & wallpaper", panel("look-theme"))
-	bind("SUPER + W", "Weather", panel("weather"))
-	bind("SUPER + comma", "Settings", panel("launcher-settings"))
-	bind("SUPER + N", "Toggle notification center", panel("notifications"))
-	bind("SUPER + period", "Open latest notification", panel("notification-open"))
-	bind("SUPER + X", "Close latest notification", panel("notification-close"))
-	-- Left-hand lock chord; Power menu takes Shift so destructive actions stay guarded.
-	bind("SUPER + escape", "Lock screen", panel("lock"))
-	bind("SUPER + SHIFT + escape", "Power menu", panel("power"))
-end
-
-do
 	local bind = section("Capture")
 	bind("print", "Screenshot", exec("~/.local/libexec/hal/screenshot region"))
 	bind("SHIFT + print", "Screenshot of the screen", exec("~/.local/libexec/hal/screenshot fullscreen"))
 	util.machine.binds(bind, exec)
-	bind("SUPER + D", "Dictation", exec("~/.local/libexec/hal/dictation"))
-	-- Only while dictation runs: the script turns it on and off (M.dictation_cancel).
-	local cancel = bind("escape", "Cancel dictation", exec("~/.local/libexec/hal/dictation cancel"))
-	if cancel then
-		cancel:set_enabled(false)
-	end
-	function M.dictation_cancel(on)
-		if cancel then
-			cancel:set_enabled(on)
-		end
-	end
 end
 
 do
