@@ -10,6 +10,7 @@ Rectangle {
 	property string icon: ""
 	property string key: ""
 	property bool primary: false
+	property bool accent: false
 	property bool subtle: false
 	property bool danger: false
 	property bool outlined: true
@@ -25,10 +26,11 @@ Rectangle {
 	radius: Theme.roundingSubtle
 	color: primary ? (hovered ? Theme.hoverOn(Theme.accentBlue) : Theme.accentBlue)
 		: danger ? (hovered ? Theme.tintHover(Theme.critical) : Theme.tint(Theme.critical))
+		: accent ? (hovered ? Theme.tintHover(Theme.accentBlue) : Theme.tint(Theme.accentBlue))
 		: subtle ? (hovered ? Theme.raisedBg : Theme.raised)
 		: outlined && Theme.hairline === 0 ? (hovered ? Theme.raisedBg : Theme.hoverBg)
 		: (hovered ? Theme.hoverBg : "transparent")
-	border.color: !outlined || primary ? "transparent" : danger ? Theme.tintBorder(Theme.critical) : (hovered ? Theme.tileBorderHover : Theme.tileBorder)
+	border.color: !outlined || primary ? "transparent" : danger ? Theme.tintBorder(Theme.critical) : accent ? Theme.tintBorder(Theme.accentBlue) : (hovered ? Theme.tileBorderHover : Theme.tileBorder)
 	border.width: !outlined || primary ? 0 : Theme.hairline
 
 	Behavior on color { ColorAnimation { duration: Theme.animFast } }
@@ -57,8 +59,8 @@ Rectangle {
 			elide: Text.ElideRight
 			text: root.text
 			font.pixelSize: Theme.fontSizeSmall
-			font.bold: root.primary
-			color: root.primary ? Theme.bgMain : root.danger ? Theme.critical : root.hovered ? Theme.textMain : Theme.textDim
+			font.bold: root.primary || root.accent || root.danger
+			color: root.primary ? Theme.bgMain : root.danger ? Theme.critical : root.accent ? (root.hovered ? Theme.textStrong : Theme.accentBlue) : root.hovered ? Theme.textMain : Theme.textDim
 
 			Behavior on color { ColorAnimation { duration: Theme.animFast } }
 		}
@@ -70,7 +72,7 @@ Rectangle {
 			anchors.verticalCenter: parent.verticalCenter
 			key: root.key
 			lit: root.hovered
-			color: root.primary ? Theme.bgMain : root.danger ? Theme.critical : root.hovered ? Theme.textMain : Theme.textDim
+			color: label.color
 		}
 	}
 

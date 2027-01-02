@@ -115,16 +115,22 @@ PanelWindow {
 			onCountChanged: Qt.callLater(win.fit)
 			interactive: false
 			cacheBuffer: 0
-			spacing: 10
+			spacing: 12
 			model: Notifications.toasts
 
 			delegate: NotificationCard {
 				id: card
+				required property int timeout
+				required property double shownAt
+				required property bool held
 				// 0 to 1 as an overflowed card sinks away under the others.
 				property real sink: 0
 
 				width: stack.width
 				isToast: true
+				toastTimeout: timeout
+				toastShownAt: shownAt
+				toastHeld: held
 				// A picture loads late: the card grows after it came.
 				onHeightChanged: Qt.callLater(win.fit)
 				onHoveredChanged: Notifications.holdToast(nid, hovered)
@@ -176,11 +182,12 @@ PanelWindow {
 				ParallelAnimation {
 					id: enter
 					NumberAnimation { target: card; property: "opacity"; from: 0; to: 1; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
-					NumberAnimation { target: card; property: "x"; from: 60; to: 0; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+					NumberAnimation { target: card; property: "x"; from: 48; to: 0; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
 				}
 
 				// Kept in its place till it has gone: then the others close up.
 				ListView.onRemove: {
+					card.leaving = true;
 					enterWait.stop();
 					enter.stop();
 					// Cut by the bottom: gone at once, not a cut card fading out.

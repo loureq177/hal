@@ -438,7 +438,8 @@ Singleton {
 				return spPath;
 		}
 		var entry = (desktopEntry !== "" ? DesktopEntries.byId(desktopEntry) : null) ?? (appName !== "" ? DesktopEntries.heuristicLookup(appName) : null);
-		var name = entry?.icon || (appIcon !== "" && !appIcon.includes("/") && !appIcon.startsWith("image:") ? appIcon : "");
+		var rawIcon = appIcon.startsWith("image://icon/") ? appIcon.slice("image://icon/".length) : appIcon;
+		var name = entry?.icon || (rawIcon !== "" && !rawIcon.includes("/") && !rawIcon.startsWith("image:") && !rawIcon.startsWith("file:") ? rawIcon : "");
 		return name !== "" ? Quickshell.iconPath(name, true) : "";
 	}
 
