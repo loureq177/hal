@@ -1,9 +1,0 @@
-[Unit]
-Description=Watch ~/Applications for new AppImages
-
-[Path]
-PathChanged=%h/Applications
-MakeDirectory=true
-
-[Install]
-WantedBy=paths.target

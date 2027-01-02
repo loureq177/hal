@@ -51,7 +51,6 @@
     "agents": {},
     "keys": {},
     "weather": {},
-    "cloud": {},
     "sandbox": { "actions": ["start", "stop", "status", "exec", "capture", "peek", "smoke"] },
     "bench": {},
     "debug": {},

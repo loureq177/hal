@@ -31,7 +31,7 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 - `home/.local/bin/`: only `hal` (thin bash dispatcher) and `prime-run` (GPU launch wrapper) sit on `PATH`.
 - `home/.local/lib/hal/`: modular Python CLI package (`ipc`, `agents`, `health`, `hypr`, `sandbox`, `shell`, `system`, `fmt`, `help`, `cli`).
 - `home/.agents/skills/hal/SKILL.md`: global AI-agent skill for `hal` CLI discovery across projects (stowed to `~/.agents/skills/hal` and symlinked for Antigravity/OpenCode when present).
-- `home/.local/libexec/hal/`: 23 standalone tools and session helpers dispatched by `hal <cmd>` or invoked directly by Quickshell (`Commands.libexec`), Hyprland, and systemd (`apply-ui`, `apply-apps`, `screenshot`, `record-screen`, `dictation`, `ocr`, `clipboard`, `timer`, `wallpaper`, `network`, `wifi`, `cloud-drive`, `default-apps`, `shell-debug`, `sysupdate`, `sysclean`, `lock-screen`, `awake-toggle`, `battery-care`, `check-updates`, `appimage-sync`, `bt-agent`, `oom-notify`).
+- `home/.local/libexec/hal/`: standalone tools and session helpers dispatched by `hal <cmd>` or invoked directly by Quickshell (`Commands.libexec`), Hyprland, and systemd (`apply-ui`, `apply-apps`, `screenshot`, `record-screen`, `dictation`, `ocr`, `clipboard`, `timer`, `wallpaper`, `network`, `wifi`, `default-apps`, `shell-debug`, `sysupdate`, `sysclean`, `lock-screen`, `awake-toggle`, `battery-care`, `check-updates`, `bt-agent`, `oom-notify`).
 - `home/.local/lib/dotfiles/`: shared shell/Python helpers (`common.sh`, `tasks.sh`, `capture.sh`, `pkgbuilds.sh`, `hal-update.sh`, `audio-devices.py`, `audio-spectrum.py`, `dictation-model.py`, `sandbox-peek.py`, `webcam-overlay.py`).
 
 ### 4. Single Sources of Truth
