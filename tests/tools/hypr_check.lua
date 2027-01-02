@@ -1628,6 +1628,11 @@ do
 	local peek_rule = lookup_by(state.window_rules, "name", "sandbox-peek")
 	expect(peek_rule ~= nil and peek_rule.workspace == "special:sandbox silent" and peek_rule.no_initial_focus,
 		"HAL-293: sandbox-peek rule must open silently with no_initial_focus for pre-warming")
+	expect(peek_rule.match and peek_rule.match.title == "^(aquamarine - PEEK-.*)$",
+		"HAL-415: sandbox-peek title regex must full-match PEEK-<id> for Hyprland regex_match")
+	local init_rule = lookup_by(state.window_rules, "name", "sandbox-nested-hyprland")
+	expect(init_rule ~= nil and init_rule.match and init_rule.match.title == "^(aquamarine - WAYLAND-.*|)$",
+		"HAL-415: sandbox-nested-hyprland title regex must full-match WAYLAND-<n> for Hyprland regex_match")
 
 	-- Regression test (HAL-309): Focus hard blocker matches configured apps/specials and clears on Focus off.
 	util_mod.focus_block_sync(true, "messages,steam")

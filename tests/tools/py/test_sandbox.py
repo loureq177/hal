@@ -122,6 +122,10 @@ class TestAgentSandbox(unittest.TestCase):
         with self.assertRaises(self.sb.HalError):
             self.sb._validate_session_id("../escape")
         self.assertTrue(self.sb._validate_session_id("auto", allow_auto=True).startswith("s-"))
+        # Regression: temp root must stay short regardless of session_id so Hyprland .socket2.sock fits AF_UNIX 108-byte sun_path.
+        long_id = "a" * 32
+        self.assertEqual(self.sb._validate_session_id(long_id), long_id)
+        self.assertNotIn('f"hs-{session_id}-"', (REPO / "home/.local/lib/hal/sandbox.py").read_text(encoding="utf-8"))
 
         with tempfile.TemporaryDirectory() as tmp:
             rt = Path(tmp)
