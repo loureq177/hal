@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, SettingsModel.js, AudioModel.js, BatteryModel.js, DebugLogModel.js, LockHudModel.js, Input.js, CommandQueue.js).
+// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, SettingsModel.js, AudioModel.js, BatteryModel.js, DebugLogModel.js, LockHudModel.js, Input.js, CommandQueue.js, LauncherKeys.js).
 // Zero external dependencies: uses Node's built-in assert + vm to evaluate QML JS libraries.
 
 import assert from "node:assert/strict";
@@ -349,15 +349,90 @@ const Qt = {
 	Key_K: 75,
 	Key_G: 71,
 	Key_H: 72,
+	Key_L: 76,
 	Key_Q: 81,
+	Key_R: 82,
+	Key_E: 69,
+	Key_P: 80,
+	Key_Slash: 47,
 	Key_Down: 100,
 	Key_Up: 101,
 	Key_Left: 102,
+	Key_Right: 105,
+	Key_Tab: 106,
+	Key_Backtab: 107,
+	Key_Return: 108,
+	Key_Enter: 109,
+	Key_Delete: 110,
+	Key_Home: 111,
+	Key_End: 112,
 	Key_Escape: 103,
 	Key_Backspace: 104,
 	ShiftModifier: 1,
+	ControlModifier: 2,
+	AltModifier: 4,
+	MetaModifier: 8,
 };
 const ListNav = loadQmlJs("widgets/Input.js", { Qt });
+const LauncherKeys = loadQmlJs("views/launcher/LauncherKeys.js", { Qt });
+
+test("LauncherKeys.handle dispatches vim/arrow nav, pane actions, and panel switches", () => {
+	const log = [];
+	const makePane = (overrides = {}) => ({
+		editable: false,
+		searchable: true,
+		grid: false,
+		rowFocused: true,
+		captureKey: () => false,
+		enterSearch: () => log.push("search"),
+		step: (d, h) => log.push(["step", d, h]),
+		stepColumn: (d, h) => log.push(["col", d, h]),
+		tab: (d, h) => log.push(["tab", d, h]),
+		back: () => false,
+		activate: () => log.push("act"),
+		resetValue: () => log.push("reset"),
+		editValue: () => log.push("edit"),
+		copyPath: () => log.push("copy"),
+		removeValue: () => log.push("remove"),
+		...overrides,
+	});
+	const send = (key, opts = {}, paneOverrides = {}, scope = "emoji", input = { text: "", cursorPosition: 0 }) => {
+		const ev = { key, modifiers: opts.mods || 0, isAutoRepeat: !!opts.held, accepted: false };
+		const pane = makePane(paneOverrides);
+		const action = LauncherKeys.handle(ev, pane, scope, input);
+		return { ev, pane, action, input };
+	};
+
+	// Slash enters search when non-editable & searchable; auto-repeat suppresses side-effect.
+	assert.equal(send(Qt.Key_Slash).ev.accepted, true);
+	send(Qt.Key_Slash, { held: true });
+	same(log.splice(0), ["search"]);
+
+	// Plain vim J/K/H/L in non-editable grid mode; Ctrl+H/L moves cursor in editable mode.
+	send(Qt.Key_J, {}, { grid: true });
+	send(Qt.Key_L, {}, { grid: true });
+	same(log.splice(0), [["step", 1, false], ["col", 1, false]]);
+	const cur = send(Qt.Key_H, { mods: Qt.ControlModifier }, { editable: true }, "apps", { text: "abc", cursorPosition: 2 });
+	assert.equal(cur.ev.accepted, true);
+	assert.equal(cur.input.cursorPosition, 1);
+
+	// Empty Backspace switches non-apps scope back to apps; Escape closes when pane.back() is false.
+	assert.equal(send(Qt.Key_Backspace, {}, {}, "emoji", { text: "", cursorPosition: 0 }).action, "apps");
+	assert.equal(send(Qt.Key_Backspace, {}, {}, "apps", { text: "", cursorPosition: 0 }).action, "");
+	assert.equal(send(Qt.Key_Escape, {}, { back: () => true }).action, "");
+	assert.equal(send(Qt.Key_Escape).action, "close");
+
+	// Ctrl+R/E/P, Delete at end, Tab/Shift+Tab, and unaccepted Left clearing rowFocused.
+	send(Qt.Key_R, { mods: Qt.ControlModifier });
+	send(Qt.Key_E, { mods: Qt.ControlModifier });
+	send(Qt.Key_P, { mods: Qt.ControlModifier });
+	send(Qt.Key_Delete, {}, {}, "apps", { text: "ab", cursorPosition: 2 });
+	send(Qt.Key_Tab, { mods: Qt.ShiftModifier });
+	same(log.splice(0), ["reset", "edit", "copy", "remove", ["tab", -1, false]]);
+	const nav = send(Qt.Key_Left, {}, { editable: true });
+	assert.equal(nav.ev.accepted, false);
+	assert.equal(nav.pane.rowFocused, false);
+});
 
 test("ListNav.step, wrap, and back handle boundaries and modifiers", () => {
 	assert.equal(ListNav.step({ key: Qt.Key_J, modifiers: 0 }, 5, 0), 1);

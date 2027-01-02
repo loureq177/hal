@@ -52,13 +52,9 @@ FocusScope {
 		: items.length === 0 ? 150 + (errorBanner.visible ? errorBanner.implicitHeight + 12 : 0)
 		: Math.max(190, items.length * (Theme.rowHeightDrawer + list.spacing) + (errorBanner.visible ? errorBanner.implicitHeight + 12 : 0))
 
-	function isPending(item): bool {
-		return item !== null && pendingKey === item.key && pendingKind !== "";
-	}
-
-	function canRetry(item): bool {
-		return !isPending(item) || (Date.now() - pendingAt) >= pendingRetryDelayMs;
-	}
+	function isPending(item): bool { return item !== null && pendingKey === item.key && pendingKind !== ""; }
+	function canRetry(item): bool { return !isPending(item) || (Date.now() - pendingAt) >= pendingRetryDelayMs; }
+	function focusList(): void { list.forceActiveFocus(); }
 
 	function startPending(key: string, kind: string, status: string): void {
 		errorMessage = "";
@@ -71,14 +67,8 @@ FocusScope {
 
 	function clearPending(): void {
 		pendingTimer.stop();
-		pendingKey = "";
-		pendingKind = "";
-		pendingStatus = "";
+		pendingKey = pendingKind = pendingStatus = "";
 		pendingAt = 0;
-	}
-
-	function focusList(): void {
-		list.forceActiveFocus();
 	}
 
 	function resetSelection(): void {
@@ -97,9 +87,7 @@ FocusScope {
 	}
 
 	function forget(item, pointer): void {
-		if (!item)
-			return;
-		if (!forgetConfirm.ask(item.key, pointer === true))
+		if (!item || !forgetConfirm.ask(item.key, pointer === true))
 			return;
 		if (pendingKey === item.key)
 			clearPending();
@@ -131,25 +119,21 @@ FocusScope {
 		}
 	}
 
-	Confirm {
-		id: forgetConfirm
-	}
+	Confirm { id: forgetConfirm }
 
 	Keys.onPressed: event => {
 		var key = event.key;
+		var item = event.isAutoRepeat ? null : root.currentItem;
 		if (root.hasAbove && (key === Qt.Key_Backtab || key === Qt.Key_Tab || ((!root.radioOn || root.items.length === 0) && (key === Qt.Key_Up || key === Qt.Key_K)))) {
 			root.escapeTop();
 		} else if (key === root.radioKey || (!root.radioOn && (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space))) {
 			event.isAutoRepeat || root.radioToggled();
 		} else if (key === Qt.Key_Space) {
-			if (!event.isAutoRepeat && root.currentItem)
-				root.toggleConnection(root.currentItem);
+			if (item) root.toggleConnection(item);
 		} else if (key === Qt.Key_X || key === Qt.Key_Delete) {
-			if (!event.isAutoRepeat && root.currentItem && (root.currentItem.saved || root.currentItem.connected))
-				root.forget(root.currentItem);
+			if (item && (item.saved || item.connected)) root.forget(item);
 		} else if (root.extraAction && key === root.extraAction.key) {
-			if (!event.isAutoRepeat && root.currentItem && root.extraAction.canShow(root.currentItem))
-				root.extraAction.run(root.currentItem);
+			if (item && root.extraAction.canShow(item)) root.extraAction.run(item);
 		} else if (ListNav.back(event)) {
 			if (root.direct && (key === Qt.Key_Escape || key === Qt.Key_Q))
 				return;
@@ -231,9 +215,7 @@ FocusScope {
 
 				Behavior on color { ColorAnimation { duration: Theme.animFast } }
 
-				ListHighlight {
-					selected: row.selected && root.listActive
-				}
+				ListHighlight { selected: row.selected && root.listActive }
 
 				RowLayout {
 					anchors.fill: parent
@@ -247,7 +229,6 @@ FocusScope {
 
 						LineIcon {
 							anchors.centerIn: parent
-							visible: !!row.modelData.iconBase
 							name: row.modelData.iconBase ?? ""
 							size: 20
 							color: Theme.textMuted
@@ -288,10 +269,7 @@ FocusScope {
 								color: Theme.textDim
 							}
 
-							Item {
-								Layout.fillWidth: true
-								Layout.minimumWidth: 0
-							}
+							Item { Layout.fillWidth: true; Layout.minimumWidth: 0 }
 						}
 
 						RowLayout {
@@ -312,15 +290,15 @@ FocusScope {
 								elide: Text.ElideRight
 							}
 
-							Row {
+							RowLayout {
 								id: battery
 								readonly property real level: row.modelData.battery
 								readonly property color tint: level <= 0.20 ? Theme.critical : (level <= 0.40 ? Theme.warning : Theme.accentGreen)
 								visible: level >= 0
+								Layout.fillWidth: false
 								spacing: 4
 
 								StyledText {
-									anchors.verticalCenter: parent.verticalCenter
 									visible: status.visible
 									text: "·"
 									font.pixelSize: Theme.fontSizeTiny
@@ -328,14 +306,12 @@ FocusScope {
 								}
 
 								LineIcon {
-									anchors.verticalCenter: parent.verticalCenter
 									name: "battery-medium"
 									size: Theme.fontSizeSmall
 									color: battery.tint
 								}
 
 								StyledText {
-									anchors.verticalCenter: parent.verticalCenter
 									text: Math.round(battery.level * 100) + "%"
 									tabular: true
 									font.pixelSize: Theme.fontSizeTiny
@@ -343,10 +319,7 @@ FocusScope {
 								}
 							}
 
-							Item {
-								Layout.fillWidth: true
-								Layout.minimumWidth: 0
-							}
+							Item { Layout.fillWidth: true; Layout.minimumWidth: 0 }
 						}
 					}
 
