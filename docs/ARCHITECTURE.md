@@ -16,7 +16,11 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 - `hyprland.lua`: entry point; loads `ui.lua`, `apps.lua`, `settings.lua`, `displays.lua`, and optional machine-local `local.lua`.
 - `hyprland/look.lua`: animations, gaps, borders, window/layer rules, lone-window (`fill_single`) rules.
 - `hyprland/binds.lua`: keyboard/mouse binds; routes shell actions through `hl.dsp.global("shell:<name>")` and Lua helpers.
-- `hyprland/workspaces.lua`: dynamic per-monitor workspace rows, display topology, lid/dock wake, focus/throw, drag-edge carry.
+- `hyprland/workspaces.lua`: public facade and live Hyprland event/lid/drag-edge wiring composing:
+  - `hyprland/monitor_layout.lua`: pure 2D monitor rectangle geometry, saved-layout validation, deterministic packing, and neighbor lookup.
+  - `hyprland/monitors.lua`: monitor rules, clamshell panel parking/unparking, DPMS wake, `forget`, and graceful `disable`.
+  - `hyprland/workspace_row.lua`: physical-order workspace rows, ID allocation, compaction, ownership snapshots, reconnect restore, and orphan adoption.
+  - `hyprland/navigation.lua`: 2D directional `focus`/`throw`, `step`, `focus_nth`/`send_nth`, floating clamp/toggle, and drag-edge `carry`.
 - `hyprland/quickapps.lua`: Quick Apps special workspace show/hide/toggle and window-routing rules.
 - `hyprland/util.lua`: shared helpers (`set_bar_position`, `focus_dim`, cursor/monitor queries).
 
