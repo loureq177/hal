@@ -5,7 +5,7 @@ import QtQuick
 
 // Bottom-right contextual lock-screen status HUD aligned with CornerClock's visual baseline.
 // Renders nothing when idle on single-layout desktops and shows only active contextual chips
-// (active sleep-blocking work, privacy-safe unread count, multi-layout code, laptop battery).
+// (privacy-safe AI-agent counts, active sleep-blocking work, unread count, layout code, battery).
 Column {
 	id: root
 
@@ -23,6 +23,9 @@ Column {
 	property bool batteryCareHeld: false
 
 	property int unreadCount: 0
+	property int agentsWorking: 0
+	property int agentsNeedsYou: 0
+	property int agentsDone: 0
 	property string workingLabel: ""
 	property string layoutCode: ""
 	property string pendingPowerLabel: ""
@@ -31,14 +34,26 @@ Column {
 	readonly property var batteryInfo: LockHudModel.formatBattery(
 		batteryPresent, batteryPercent, batteryPlugged, batteryCharging, batteryCareHeld
 	)
+	readonly property var agentsInfo: LockHudModel.formatAgentsBadge(agentsWorking, agentsNeedsYou, agentsDone)
 	readonly property string unreadText: LockHudModel.formatUnreadCount(unreadCount)
 	readonly property bool hasPendingPower: pendingPowerLabel !== ""
+	readonly property bool hasAgents: agentsInfo !== null
 	readonly property bool hasWorking: !hasPendingPower && workingLabel !== ""
 	readonly property bool hasUnread: unreadText !== ""
 	readonly property bool hasLayout: layoutCode !== ""
 	readonly property bool hasBattery: batteryInfo !== null
-	readonly property bool hasAnyChip: hasWorking || hasUnread || hasLayout || hasBattery
+	readonly property bool hasAnyChip: hasAgents || hasWorking || hasUnread || hasLayout || hasBattery
 	readonly property bool showCaps: capsLock && !inputOpen
+
+	readonly property string agentsTone: agentsInfo ? agentsInfo.tone : "done"
+	readonly property bool agentsTinted: agentsTone === "warning"
+	readonly property bool agentsPulsing: agentsInfo ? agentsInfo.pulsing : false
+	readonly property color agentsColor: agentsTone === "warning" ? Theme.warning
+		: agentsTone === "working" ? Theme.textStrong
+		: Theme.textMain
+	readonly property color agentsIconColor: agentsTone === "warning" ? Theme.warning
+		: agentsTone === "working" ? Theme.accentBlue
+		: Theme.accentGreen
 
 	readonly property string batteryTone: batteryInfo ? batteryInfo.tone : "normal"
 	readonly property color batteryColor: batteryTone === "critical" ? Theme.critical
@@ -89,13 +104,14 @@ Column {
 
 		property bool tinted: false
 		property color toneColor: Theme.accentBlue
+		property bool showDot: false
+		property bool dotPulse: false
 		property string icon: ""
 		property color iconColor: Theme.textMain
 		property string text: ""
 		property color textColor: Theme.textMain
 		property bool tabular: false
 		property bool bold: false
-		default property alias leading: leadingSlot.data
 
 		implicitWidth: innerRow.implicitWidth + 28
 		implicitHeight: 38
@@ -119,11 +135,23 @@ Column {
 			anchors.centerIn: parent
 			spacing: 8
 
-			Row {
-				id: leadingSlot
-				visible: children.length > 0
+			Rectangle {
+				id: statusDot
+				visible: chip.showDot
 				anchors.verticalCenter: parent.verticalCenter
-				spacing: 8
+				width: 8
+				height: 8
+				radius: 4
+				color: Theme.accentGreen
+				opacity: 0.9
+
+				SequentialAnimation on opacity {
+					running: chip.visible && chip.showDot && chip.dotPulse
+					loops: Animation.Infinite
+					onRunningChanged: if (!running) statusDot.opacity = 0.9
+					NumberAnimation { from: 0.95; to: 0.30; duration: 1050; easing.type: Easing.InOutSine }
+					NumberAnimation { from: 0.30; to: 0.95; duration: 1050; easing.type: Easing.InOutSine }
+				}
 			}
 
 			LineIcon {
@@ -165,27 +193,26 @@ Column {
 		visible: root.hasAnyChip
 		spacing: 10
 
-		// Active sleep-blocking task / agent chip.
+		// Privacy-safe AI-agent status badge (counts only, never task titles or prompts).
+		StatusChip {
+			visible: root.hasAgents
+			tinted: root.agentsTinted
+			toneColor: Theme.warning
+			showDot: root.agentsPulsing
+			dotPulse: root.pulseActive
+			icon: "bot"
+			iconColor: root.agentsIconColor
+			text: root.agentsInfo?.label ?? ""
+			textColor: root.agentsColor
+			tabular: true
+		}
+
+		// Active sleep-blocking task chip.
 		StatusChip {
 			visible: root.hasWorking
+			showDot: true
+			dotPulse: root.pulseActive
 			text: root.workingLabel
-
-			Rectangle {
-				id: workDot
-				anchors.verticalCenter: parent.verticalCenter
-				width: 8
-				height: 8
-				radius: 4
-				color: Theme.accentGreen
-				opacity: 0.9
-
-				SequentialAnimation on opacity {
-					running: root.pulseActive && root.hasWorking
-					loops: Animation.Infinite
-					NumberAnimation { from: 0.95; to: 0.30; duration: 1050; easing.type: Easing.InOutSine }
-					NumberAnimation { from: 0.30; to: 0.95; duration: 1050; easing.type: Easing.InOutSine }
-				}
-			}
 		}
 
 		// Privacy-safe unread notification badge (count only, never titles or bodies).

@@ -202,7 +202,13 @@ ShellRoot {
 			}
 		}
 		CornerClock {}
-		LockStatusHud {}
+		LockStatusHud {
+			id: sampleLockStatusHud
+			pulseActive: true
+			agentsWorking: Modes.agentsWorking
+			agentsNeedsYou: Modes.agentsNeedsYou
+			agentsDone: Modes.agentsDone
+		}
 		Confirm { armed: "test" }
 		BluetoothSubView {
 			id: sampleBtSubView
@@ -504,6 +510,20 @@ ShellRoot {
 		function refreshSettings(): string {
 			Settings.refresh();
 			return JSON.stringify({ ok: true });
+		}
+
+		function lockHudStatus(): string {
+			return JSON.stringify({
+				hasAgents: sampleLockStatusHud.hasAgents,
+				agentsTinted: sampleLockStatusHud.agentsTinted,
+				agentsPulsing: sampleLockStatusHud.agentsPulsing,
+				agentsTone: sampleLockStatusHud.agentsTone,
+				agentsLabel: sampleLockStatusHud.agentsInfo?.label ?? "",
+				visible: sampleLockStatusHud.visible,
+				modesWorking: Modes.agentsWorking,
+				modesNeedsYou: Modes.agentsNeedsYou,
+				modesDone: Modes.agentsDone,
+			});
 		}
 
 		function testReentrantRunner(): string {

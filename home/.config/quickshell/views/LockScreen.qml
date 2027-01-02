@@ -860,6 +860,9 @@ Scope {
 					batteryCharging: Battery.charging
 					batteryCareHeld: Battery.plugged && Modes.batteryCare && !Battery.charging
 					unreadCount: Notifications.history.count
+					agentsWorking: Modes.agentsWorking
+					agentsNeedsYou: Modes.agentsNeedsYou
+					agentsDone: Modes.agentsDone
 					workingLabel: root.workingLabel
 					layoutCode: root.keyboardLayoutCode
 					pendingPowerLabel: Commands.pendingPowerAction !== ""

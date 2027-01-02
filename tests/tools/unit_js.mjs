@@ -1392,6 +1392,24 @@ test("LockHudModel formats privacy-safe unread notification badge count", () => 
 		assert.equal(LockHudModel.formatUnreadCount(input), want);
 });
 
+test("LockHudModel formats privacy-safe AI-agent status badge counts", () => {
+	// Idle / zero / invalid counts stay hidden.
+	for (const args of [[0, 0, 0], [-1, 0, 0], [null, undefined, NaN], [0, 0]])
+		assert.equal(LockHudModel.formatAgentsBadge(...args), null);
+
+	// Needs-you triggers amber warning tone; working enables pulsing; done only shows when idle.
+	for (const [args, want] of [
+		[[2, 0, 0], { label: "2 working", tone: "working", pulsing: true }],
+		[[2, 0, 3], { label: "2 working", tone: "working", pulsing: true }],
+		[[0, 1, 0], { label: "1 needs you", tone: "warning", pulsing: false }],
+		[[0, 2, 1], { label: "2 need you", tone: "warning", pulsing: false }],
+		[[1, 1, 0], { label: "1 needs you · 1 working", tone: "warning", pulsing: true }],
+		[[3, 2, 4], { label: "2 need you · 3 working", tone: "warning", pulsing: true }],
+		[[0, 0, 1], { label: "1 done", tone: "done", pulsing: false }],
+		[[1.9, 0.2, 2.7], { label: "1 working", tone: "working", pulsing: true }],
+	]) same(LockHudModel.formatAgentsBadge(...args), want);
+});
+
 test("LockHudModel formats logind sleep-block inhibitors and ignores delay and awake idle locks", () => {
 	const working = (raw) => LockHudModel.formatWorkingLabel(PowerModel.parseSleepBlockers(raw).blockers);
 	const idleOnly = busctlJson([
