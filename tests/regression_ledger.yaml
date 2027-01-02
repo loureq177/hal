@@ -298,7 +298,7 @@ classes:
       - "tests/tools/py/test_hal_cli.py::TestHal.test_alert_cursor_delta_reads_truncation_rotation_and_corrupt_lines"
       - "tests/tools/py/test_hal_cli.py::TestHal.test_reload_surfaces_config_and_runtime_errors_with_nonzero_exit"
       - "tests/tools/py/test_hal_cli.py::TestHal.test_cli_mutating_command_surfaces_new_alerts_in_stderr_and_json"
-      - "tests/tools/py/test_hal_cli.py::Hal286RegressionTests.test_cli_window_move_braces_bluetooth_alias_vpn_and_completions"
+      - "tests/tools/py/test_hal_cli.py::Hal286RegressionTests.test_cli_window_move_braces_network_bluetooth_vpn_and_completions"
       - "tests/consistency.bats::hyprland and quickshell control seam agrees (GlobalShortcut, bind IDs, Lua eval)"
 
   - id: shell_debug_error_watcher_filters

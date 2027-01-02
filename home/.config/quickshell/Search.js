@@ -559,9 +559,9 @@ function spokenDuration(secs) {
 }
 
 /** @type {Record<string, number>} */
-var SLASH_TERMINAL_COMMANDS = { update: 1, cleanup: 1, clean: 1, health: 1, state: 1, help: 1 };
+var SLASH_TERMINAL_COMMANDS = { update: 1, cleanup: 1, health: 1, state: 1, help: 1 };
 /** @type {Record<string, number>} */
-var SLASH_AFTER_CLOSE_COMMANDS = { screenshot: 1, ocr: 1, capture: 1 };
+var SLASH_AFTER_CLOSE_COMMANDS = { screenshot: 1, ocr: 1 };
 /** @type {Record<string, number>} */
 var DESTRUCTIVE_POWER = { suspend: 1, logout: 1, reboot: 1, poweroff: 1 };
 var SLASH_TOKEN_RE = /"((?:\\.|[^"\\])*)"|'([^']*)'|((?:\\.|[^\s"'\\])+)/g;
@@ -598,8 +598,7 @@ function parseSlashCommand(raw, cliCommands) {
 	var sub = args.length > 0 ? args[0].toLowerCase() : "";
 	var terminal = !!SLASH_TERMINAL_COMMANDS[cmd]
 		|| (cmd === "debug" && (sub === "log" || sub === "scan"))
-		|| (cmd === "cloud" && (sub === "add" || sub === "client"))
-		|| (cmd === "sys" && sub !== "reload");
+		|| (cmd === "cloud" && (sub === "add" || sub === "client"));
 	var powerAction = cmd === "power" && args.length === 1 && (sub === "lock" || !!DESTRUCTIVE_POWER[sub]) ? sub : "";
 	var confirm = cmd === "power" && DESTRUCTIVE_POWER[sub] ? sub : "";
 	var argv = [cmd].concat(args);

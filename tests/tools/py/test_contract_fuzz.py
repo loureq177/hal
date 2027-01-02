@@ -84,35 +84,26 @@ class TestIpcCliContract(unittest.TestCase):
         help_cmds = {c.name: c for c in hal_help.COMMANDS}
         self.assertEqual(set(help_cmds), set(expected_cmds), "help.COMMANDS drifted from ipc_contract.json")
 
-        for name, spec in expected_cmds.items():
-            self.assertEqual(list(help_cmds[name].aliases), spec["aliases"], f"aliases drifted for {name}")
-            for alias in (*spec["aliases"], *spec.get("extra_aliases", ())):
-                self.assertEqual(hal_help.resolve_command(alias), name, f"resolve_command({alias!r}) != {name!r}")
+        # Natural-English CLI: no single-letter aliases, no abbreviations, no duplicate alias map.
+        self.assertFalse(hasattr(hal_help, "ALIAS_MAP"), "ALIAS_MAP must not be reintroduced")
+        forbidden_abbrevs = {"vol", "net", "notif", "bri", "bt", "ws", "cb", "ag", "cfg", "sys", "cmd", "look", "prefs", "dnd", "sb"}
+        self.assertEqual(set(help_cmds) & forbidden_abbrevs, set(), "abbreviated CLI commands are forbidden")
+        self.assertTrue(all(len(name) >= 3 for name in help_cmds), "single/two-letter commands are forbidden")
 
-        self.assertEqual(sorted(hal_help.MODE_SHORTHANDS), contract["shorthands"]["mode"])
-        self.assertEqual(sorted(hal_help.LOOK_SHORTHANDS), contract["shorthands"]["look"])
-
-        # Every non-special CLI command in help.COMMANDS must be handled by cli.py dispatch or passthrough.
+        # Every command in help.COMMANDS must be handled by cli.py dispatch, passthrough, or early dispatch.
         handled = (
             set(cli._POS_DISPATCH)
-            | {"mode", "audio", "capture", "clipboard", "agents", "keys", "theme", "accent", "power", "lock", "eval"}
+            | {"theme", "screenshot", "ocr", "focus", "timer", "network", "apps", "clipboard", "agents", "keys", "power", "lock"}
             | set(hal_help.LIBEXEC_PASSTHROUGH)
-            | {"completions", "events", "run", "sandbox"}
+            | {"run", "sandbox"}
         )
         missing_dispatch = set(expected_cmds) - handled
         self.assertEqual(missing_dispatch, set(), f"COMMANDS not wired in cli.py: {sorted(missing_dispatch)}")
 
-        # Zsh completion `_hal` must list every top-level command, passthrough, and shorthand.
+        # Zsh completion `_hal` must list every top-level command plus `help`.
         comp_text = HAL_COMPLETION.read_text(encoding="utf-8")
         comp_cmds = set(re.findall(r"^\s+'([a-z0-9-]+):[^']+'$", comp_text, re.M))
-        required_comp = (
-            set(expected_cmds)
-            | set(hal_help.LIBEXEC_PASSTHROUGH)
-            | set(contract["shorthands"]["mode"])
-            | set(contract["shorthands"]["look"])
-            | set(contract["shorthands"]["power"])
-            | {"help"}
-        )
+        required_comp = set(expected_cmds) | set(hal_help.LIBEXEC_PASSTHROUGH) | {"help"}
         self.assertEqual(comp_cmds, required_comp, "zsh _hal commands drifted from contract schema")
 
 
@@ -173,12 +164,13 @@ class TestDeterministicPropertyFuzzer(unittest.TestCase):
             mock.patch.object(ipc, "hypr_dispatch", return_value=None),
             mock.patch.object(ipc, "run", return_value=subprocess.CompletedProcess(["x"], 0, b"{}", b"")),
             mock.patch.object(ipc, "run_json", return_value={}),
+            mock.patch.object(os, "execv", return_value=None),
             mock.patch.object(health, "collect_alerts", return_value=[]),
             mock.patch.object(cli, "ALERT_SETTLE_SEC", 0),
         ):
             for case_idx in range(180):
                 cmd = rng.choice(cmds)
-                if cmd in {"update", "cleanup", "events", "run", "sandbox", "completions"}:
+                if cmd in {"update", "cleanup", "bench", "run", "sandbox"}:
                     continue
                 use_json = rng.random() < 0.5
                 argv = (["--json"] if use_json else []) + [cmd] + [rng.choice(tokens) for _ in range(rng.randint(0, 3))]

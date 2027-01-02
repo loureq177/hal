@@ -161,21 +161,21 @@ class TestHal(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("Usage: hal run", out)
 
-    def test_cli_flags_route_inline_and_spaced_options_to_capture(self):
-        with mock.patch.object(self.system, "op_capture", return_value={"text": "ok"}) as cap:
+    def test_cli_flags_route_inline_and_spaced_options_to_ocr(self):
+        with mock.patch.object(self.system, "op_ocr", return_value={"text": "ok"}) as ocr:
             rc, out, _ = self._run_cli(
-                ["--json", "capture", "ocr", "--geom", "0,0 100x50", "--lang=pol+eng", "--clipboard"]
+                ["--json", "ocr", "region", "--geom", "0,0 100x50", "--lang=pol+eng", "--clipboard"]
             )
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(out), {"text": "ok"})
-        cap.assert_called_once_with(
-            "ocr",
+        ocr.assert_called_once_with(
+            "region",
             geom="0,0 100x50",
             monitor=None,
             window=None,
-            output=None,
             lang="pol+eng",
             to_clipboard=True,
+            interactive_allowed=False,
         )
 
     def _run_cli(self, argv: list[str]) -> tuple[int, str, str]:
@@ -184,43 +184,48 @@ class TestHal(unittest.TestCase):
             rc = self.cli.main(argv)
         return rc, out.getvalue(), err.getvalue()
 
-    def test_cli_public_contract_help_completions_aliases_and_json_errors(self):
+    def test_cli_public_contract_help_completions_and_json_errors(self):
         rc, out, _ = self._run_cli(["--help"])
         self.assertEqual(rc, 0)
         self.assertIn("Usage: hal [OPTIONS] <COMMAND>", out)
-        self.assertIn("Common:", out)
+        self.assertIn("System:", out)
+        self.assertIn("Developer:", out)
 
         for argv, expected in (
-            (["help", "lock"], "Usage: hal power"),
-            (["--help", "lock"], "Usage: hal power"),
-            (["help", "theme"], "Usage: hal look"),
-            (["help", "accent"], "Usage: hal look"),
-            (["help", "battery-care"], "Usage: hal mode"),
-            (["help", "record"], "Usage: hal mode"),
-            (["help", "audio"], "Aliases: a"),
+            (["help", "lock"], "Usage: hal lock"),
+            (["--help", "lock"], "Usage: hal lock"),
+            (["help", "theme"], "Usage: hal theme"),
+            (["help", "volume"], "Usage: hal volume"),
+            (["help", "microphone"], "Usage: hal microphone"),
+            (["help", "battery"], "Usage: hal battery"),
+            (["help", "record"], "Usage: hal record"),
             (["help", "update"], "Usage: hal update"),
             (["help", "cleanup"], "Usage: hal cleanup"),
-            (["help", "clean"], "Usage: hal cleanup"),
-            (["help", "screenshot"], "libexec/hal/screenshot"),
-            (["help", "help"], "Common:"),
+            (["help", "screenshot"], "Usage: hal screenshot"),
+            (["help", "help"], "System:"),
         ):
             rc, out, _ = self._run_cli(argv)
             self.assertEqual(rc, 0, argv)
             self.assertIn(expected, out)
 
-        # Committed zsh completion stays in sync with `hal completions zsh` and covers every command.
-        rc, comp_out, _ = self._run_cli(["completions", "zsh"])
+        # Committed zsh completion stays in sync with `hal --completions zsh` and covers every command.
+        rc, comp_out, _ = self._run_cli(["--completions", "zsh"])
         self.assertEqual(rc, 0)
         self.assertEqual((REPO / "home/.local/share/zsh/completions/_hal").read_text(), comp_out)
         rc, listed, _ = self._run_cli(["_complete", "commands"])
         self.assertEqual(rc, 0)
         cmd_names = {ln.split(":", 1)[0] for ln in listed.splitlines() if ln.strip()}
-        self.assertTrue({"window", "workspace", "panel", "mode", "audio", "update", "cleanup", "theme", "accent", "lock", "help"} <= cmd_names)
+        self.assertTrue({"window", "workspace", "panel", "volume", "microphone", "update", "cleanup", "theme", "wallpaper", "battery", "lock", "help"} <= cmd_names)
         for name in cmd_names:
             self.assertIn(f"    '{name}:", comp_out)
 
+        # Removed abbreviations and duplicates must fail with exit 2.
+        for dead in ("vol", "net", "notif", "bri", "w", "ws", "look", "prefs", "mode", "audio", "sys", "cmd", "eval", "events"):
+            rc, _, _ = self._run_cli(["--color=never", dead])
+            self.assertEqual(rc, 2, f"removed command '{dead}' should exit 2")
+
         # Missing option value fails loudly with code 2.
-        rc, _, err = self._run_cli(["--color=never", "capture", "region", "--geom"])
+        rc, _, err = self._run_cli(["--color=never", "screenshot", "region", "--geom"])
         self.assertEqual(rc, 2)
         self.assertIn("--geom", err)
 
@@ -232,16 +237,16 @@ class TestHal(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("window", err)
 
-    def test_cli_state_health_and_aliases_through_main(self):
+    def test_cli_state_health_and_bare_reads_through_main(self):
         fake_mon = {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0, "focused": True, "dpmsStatus": True, "activeWorkspace": {"name": "1"}}
         with mock.patch.object(self.ipc, "hypr_json", side_effect=lambda c, **_kw: [fake_mon] if c == "monitors" else []), \
              mock.patch.object(self.ipc, "qs_hal", return_value={"panel": "none"}):
             rc, out, _ = self._run_cli(["state", "--json"])
             self.assertEqual(rc, 0)
             self.assertEqual(json.loads(out)["hyprland"]["monitors"][0]["name"], "eDP-1")
-            rc_alias, out_alias, _ = self._run_cli(["w", "list", "--json"])
-            self.assertEqual(rc_alias, 0)
-            self.assertEqual(json.loads(out_alias), [])
+            rc_win, out_win, _ = self._run_cli(["window", "--json"])
+            self.assertEqual(rc_win, 0)
+            self.assertEqual(json.loads(out_win), [])
 
         with mock.patch.object(self.health, "op_health", return_value={"healthy": True, "issues": []}):
             rc, out, _ = self._run_cli(["health", "--json"])
@@ -252,16 +257,36 @@ class TestHal(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertFalse(json.loads(out)["healthy"])
 
-    def test_cli_shorthands_theme_accent_and_focus_duration(self):
-        look_calls: list[tuple[str, str]] = []
+    def test_cli_natural_english_volume_microphone_theme_and_focus(self):
+        theme_calls: list[tuple[str, str, tuple[str, ...]]] = []
         ipc_calls: list[tuple[Any, ...]] = []
-        with mock.patch.object(self.shell, "op_look", side_effect=lambda a, v="": (look_calls.append((a, v)), {"ok": True})[1]), \
-             mock.patch.object(self.ipc, "qs_hal", side_effect=lambda *args, **_kw: (ipc_calls.append(args), {"focus": True})[1]):
-            for argv in (["theme"], ["theme", "catppuccin"], ["accent", "reset"], ["focus", "25m"], ["focus", "1h", "30"]):
+        with mock.patch.object(self.shell, "op_theme", side_effect=lambda a="status", t="", e=(): (theme_calls.append((a, t, e)), {"ok": True})[1]), \
+             mock.patch.object(self.ipc, "qs_hal", side_effect=lambda *args, **_kw: (ipc_calls.append(args), {"ok": True})[1]), \
+             mock.patch.object(self.cli, "ALERT_SETTLE_SEC", 0), \
+             mock.patch.object(self.health, "collect_alerts", return_value=[]):
+            for argv in (
+                ["theme"],
+                ["theme", "catppuccin"],
+                ["theme", "accent", "reset"],
+                ["volume", "+5"],
+                ["volume", "unmute"],
+                ["microphone", "80"],
+                ["focus", "25m"],
+                ["focus", "1h", "30"],
+            ):
                 rc, _, err = self._run_cli(argv)
                 self.assertEqual(rc, 0, (argv, err))
-        self.assertEqual(look_calls, [("themes", ""), ("theme", "catppuccin"), ("accent", "reset")])
-        self.assertEqual(ipc_calls, [("mode", "focus", "on", "25"), ("mode", "focus", "on", "90")])
+        self.assertEqual(theme_calls, [("status", "", ()), ("catppuccin", "", ()), ("accent", "reset", ())])
+        self.assertEqual(
+            ipc_calls,
+            [
+                ("audio", "vol", "+5", ""),
+                ("audio", "mute", "off", ""),
+                ("audio", "mic", "80", ""),
+                ("mode", "focus", "on", "25"),
+                ("mode", "focus", "on", "90"),
+            ],
+        )
 
     _NORMAL_MON = {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0, "solitaryBlockedBy": ["WINDOWED", "CANDIDATE"]}
     _NORMAL_BINDS = [
@@ -462,11 +487,9 @@ class TestHal(unittest.TestCase):
             self.hypr.op_window("resize", "abc", "100")
         self.assertEqual(ctx.exception.code, 2)
 
-        err_buf = io.StringIO()
-        with contextlib.redirect_stderr(err_buf):
-            rc = self.cli.main(["events", "--count", "abc"])
+        rc, _, err = self._run_cli(["--color=bogus", "state"])
         self.assertEqual(rc, 2)
-        self.assertIn("--count", err_buf.getvalue())
+        self.assertIn("--color", err)
 
     def test_window_float_accepts_mode_before_or_after_selector(self):
         dispatched: list[str] = []
@@ -520,27 +543,29 @@ class TestHal(unittest.TestCase):
             self.assertFalse(res_en["disabled"])
             self.assertIn("disabled = false", dispatches[-1])
 
-    def test_op_sys_updates_queries_checkupdates_and_pacdiff(self):
-        def fake_run(argv, **_kw):
-            if argv == ["checkupdates"]:
-                return self._cp(argv, stdout=b"linux 6.12-1 -> 6.12-2\n")
-            if argv == ["pacdiff", "-o"]:
-                return self._cp(argv, stdout=b"/etc/foo.conf.pacnew\n")
-            raise AssertionError(f"unexpected call {argv}")
+    def test_op_battery_status_and_care(self):
+        state_snap = {
+            "battery": {"present": True, "percent": 78, "status": "Discharging"},
+            "modes": {"batteryCare": True, "batteryCareSupported": True},
+        }
+        with mock.patch.object(self.ipc, "qs_hal", return_value=state_snap):
+            res = self.shell.op_battery("status")
+        self.assertEqual(res["percent"], 78)
+        self.assertTrue(res["care"])
+        self.assertTrue(res["careSupported"])
 
-        with mock.patch.object(self.system.shutil, "which", side_effect=lambda c: f"/usr/bin/{c}"), \
-             mock.patch.object(self.ipc, "run", side_effect=fake_run):
-            res = self.system.op_sys("updates")
-        self.assertEqual(res["count"], 1)
-        self.assertEqual(res["pacnew"], 1)
-        self.assertEqual(res["packages"], ["linux 6.12-1 -> 6.12-2"])
-        self.assertNotIn("lines", res)
+        with mock.patch.object(self.ipc, "qs_hal", return_value={"batteryCare": False, "batteryCareSupported": True}), \
+             mock.patch.object(self.ipc, "libexec", return_value="/libexec/battery-care"), \
+             mock.patch.object(self.ipc, "run") as run_mock:
+            toggled = self.shell.op_battery("care", "on")
+        self.assertTrue(toggled["batteryCare"])
+        run_mock.assert_called_once_with(["/libexec/battery-care", "on"], check=True)
 
     def test_bare_hal_prints_grouped_help_and_fmt_renders_clean_tables(self):
         rc, out, _ = self._run_cli([])
         self.assertEqual(rc, 0)
-        self.assertIn("Common:", out)
-        self.assertIn("Desktop & Agent Control:", out)
+        self.assertIn("System:", out)
+        self.assertIn("Developer:", out)
         from hal import fmt
 
         rendered = fmt._fmt_generic(
@@ -559,7 +584,7 @@ class TestHal(unittest.TestCase):
         self.assertNotIn("{", rendered)
         self.assertNotIn("ready", rendered)
 
-    def test_op_net_tailscale_status_reads_without_toggling(self):
+    def test_op_network_tailscale_status_reads_without_toggling(self):
         seen: list[list[str]] = []
 
         def fake_run(argv, **_kw):
@@ -568,7 +593,7 @@ class TestHal(unittest.TestCase):
 
         with mock.patch.object(self.ipc, "libexec", return_value="/libexec/network"), \
              mock.patch.object(self.ipc, "run", side_effect=fake_run):
-            res = self.system.op_net("tailscale", "status")
+            res = self.system.op_network("tailscale", "status")
         self.assertEqual(seen, [["/libexec/network", "status"]])
         self.assertTrue(res["tailscale"]["connected"])
 
@@ -598,19 +623,15 @@ class TestHal(unittest.TestCase):
                     with self.assertRaises(self.hal_pkg.HalError) as ctx:
                         self.shell.op_media(act, "10" if act == "seek" else "")
                     self.assertIn("locked", str(ctx.exception))
-                    with self.assertRaises(self.hal_pkg.HalError):
-                        self.shell.op_audio("media", act, "10" if act == "seek" else "")
                 qs_mock.assert_not_called()
 
                 # Read-only status and pause still pass through while locked.
                 self.shell.op_media("status")
                 self.shell.op_media("pause")
-                self.shell.op_audio("media", "pause")
                 self.assertEqual(
                     qs_mock.call_args_list,
                     [
                         mock.call("audio", "media", "status", ""),
-                        mock.call("audio", "media", "pause", ""),
                         mock.call("audio", "media", "pause", ""),
                     ],
                 )
@@ -620,7 +641,7 @@ class TestHal(unittest.TestCase):
                 qs_mock.reset_mock()
                 self.shell.op_media("play")
                 self.shell.op_media("toggle")
-                self.shell.op_audio("media", "next")
+                self.shell.op_media("next")
                 self.assertEqual(
                     qs_mock.call_args_list,
                     [
@@ -806,7 +827,7 @@ class Hal286RegressionTests(unittest.TestCase):
             sel.close()
             r_file.close()
 
-    def test_cli_window_move_braces_bluetooth_alias_vpn_and_completions(self):
+    def test_cli_window_move_braces_network_bluetooth_vpn_and_completions(self):
         from hal import cli, hypr, ipc, system
         from hal import help as hal_help
 
@@ -821,21 +842,21 @@ class Hal286RegressionTests(unittest.TestCase):
 
         calls: list[tuple] = []
         with mock.patch.object(ipc, "qs_hal", side_effect=lambda *a, **kw: calls.append(a) or {"items": []}):
-            rc = cli.main(["bluetooth", "toggle"])
+            rc = cli.main(["network", "bluetooth", "toggle"])
             self.assertEqual(rc, 0)
-            self.assertEqual(calls[-1], ("net", "bt", "toggle", ""))
-            hal_help.complete_topic("launcher-cmds")
-            self.assertEqual(calls[-1], ("commands", "list", ""))
+            self.assertEqual(calls[-1], ("net", "bluetooth", "toggle", ""))
+            hal_help.complete_topic("settings")
+            self.assertEqual(calls[-1], ("prefs", "list", "", ""))
             hal_help.complete_topic("apps")
             self.assertEqual(calls[-1], ("apps", "list", ""))
 
         ran: list[list[str]] = []
         fake_proc = mock.Mock(stdout=b'{"vpns":[]}')
         with mock.patch.object(ipc, "run", side_effect=lambda argv, **_kw: ran.append(argv) or fake_proc):
-            system.op_net("vpn", "up", "work-vpn")
+            system.op_network("vpn", "up", "work-vpn")
             self.assertEqual(ran[-1][-3:], ["vpn", "up", "work-vpn"])
         with mock.patch.object(ipc, "run_json", side_effect=lambda argv, **_kw: ran.append(argv) or {"vpns": []}):
-            system.op_net("vpn", "status", "")
+            system.op_network("vpn", "status", "")
             self.assertEqual(ran[-1][-1], "status")
 
     def test_default_apps_duplicate_keys_and_apply_ui_toml_rollback(self):
@@ -1001,7 +1022,7 @@ class HalFocusAndTimerTests(unittest.TestCase):
                 self.assertEqual(self.cli.main(["timer", "10m", "Pasta", "sauce"]), 0)
                 self.assertEqual(self.cli.main(["timer", "90s", "--name", "Steep tea"]), 0)
                 self.assertEqual(self.cli.main(["timer", "25"]), 0)
-                status = self.shell.op_mode("timer", "status")
+                status = self.shell.op_timer("status")
 
         self.assertEqual(ran[0][-3:], ["600s", "--name", "Pasta sauce"])
         self.assertEqual(ran[1][-3:], ["90s", "--name", "Steep tea"])

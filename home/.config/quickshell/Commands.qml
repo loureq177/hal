@@ -27,7 +27,7 @@ Singleton {
 
 	// Single source of truth for CLI subcommands accepted by launcher `/` execution.
 	property var cliCommands: ({})
-	readonly property var _cliExcluded: ({ mcp: 1, hook: 1, completions: 1, run: 1 })
+	readonly property var _cliExcluded: ({ run: 1 })
 
 	CommandRunner {
 		id: cliList
@@ -333,7 +333,7 @@ Singleton {
 			: { id: "timer", group: "modes", name: "Timer", icon: "timer", keywords: "countdown alarm", query: "/timer ", argument: "duration [name]", hint: "25m, 10m Pasta, 90s Tea", run: () => hal(["timer"]) },
 		{ id: "awake", group: "modes", name: "Keep awake", icon: "coffee", active: Modes.awake, keywords: "caffeine", run: () => hal(["awake", "toggle"]) }
 	].concat(Modes.batteryCareSupported ? [
-		{ id: "battery-care", group: "modes", name: "Battery care", desc: "Stops charging short of full to preserve battery health", icon: "battery-medium", active: Modes.batteryCare, tint: Theme.accentGreen, keywords: "battery charge limit threshold conservation care", run: () => hal(["battery-care", "toggle"]) }
+		{ id: "battery-care", group: "modes", name: "Battery care", desc: "Stops charging short of full to preserve battery health", icon: "battery-medium", active: Modes.batteryCare, tint: Theme.accentGreen, keywords: "battery charge limit threshold conservation care", run: () => hal(["battery", "care", "toggle"]) }
 	] : [], Settings.powerProfiles.length > 1 ? [
 		{ id: "power-profile", group: "modes", name: "Cycle power profile", desc: () => Settings.powerProfileLabel, icon: "gauge", keywords: "power profile performance balanced saver battery cpu tdp", run: () => Settings.cyclePowerProfile() }
 	] : [], [
@@ -344,9 +344,9 @@ Singleton {
 		{ id: "bluetooth", group: "connections", bind: "System: Bluetooth", name: "Bluetooth", icon: "bluetooth", keywords: "headphones bt", run: () => open("actions", "bluetooth") },
 		{ id: "cloud", group: "connections", name: "Cloud drive", desc: "Mount cloud storage as a folder in ~", icon: "cloud", keywords: "rclone google drive onedrive dropbox nextcloud proton sync", run: () => halTerminal(["cloud", "add"]) },
 
-		{ id: "theme", group: "appearance", bind: "System: Theme & wallpaper", name: "Theme", desc: "Switch color scheme and matching wallpaper", icon: "palette", hint: "catppuccin, gruvbox, nord…", keywords: "colors palette dark look appearance", run: () => open("look", "theme") },
+		{ id: "theme", group: "appearance", bind: "System: Theme & wallpaper", name: "Theme", desc: "Switch color scheme and matching wallpaper", icon: "palette", hint: "catppuccin, gruvbox, accent #hex", keywords: "colors palette dark look appearance", run: () => open("look", "theme") },
 		{ id: "wallpaper", group: "appearance", name: "Wallpaper", desc: "Pick a desktop background", icon: "image", keywords: "background picture image look", run: () => open("look", "wallpaper") },
-		{ id: "accent", group: "appearance", name: "Accent", desc: "Change the highlight color", icon: "droplet", hint: "reset, #hex", keywords: "accent color highlight tint look", run: () => open("look", "accent") },
+		{ id: "accent", group: "appearance", name: "Accent", desc: "Change the highlight color", icon: "droplet", keywords: "accent color highlight tint look", run: () => open("look", "accent") },
 
 		{ id: "settings", group: "system", bind: "System: Settings", name: "Settings", icon: "settings", keywords: "config preferences", run: () => open("launcher", "settings") },
 		{ id: "clipboard", group: "system", bind: "Apps & Launcher: Clipboard", name: "Clipboard", icon: "clipboard", keywords: "history paste", run: () => open("launcher", "clipboard") },

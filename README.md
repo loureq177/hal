@@ -24,7 +24,7 @@ compromise on functionality.
   `SUPER + H/L` to step across workspaces), plus your apps on special workspaces under
   `SUPER + SHIFT + key` (quickly respond to a message, save a task, check the
   calendar, change music…): configured in `~/.config/apps/apps.toml` (from the catalog
-  in `home/.config/apps/catalog.toml`) and rendered with `hal apply-apps` (browser too)
+  in `home/.config/apps/catalog.toml`) and rendered with `hal apps apply` (browser too)
 - **Quickshell**:
     - Launcher (apps, `/commands` unified with `hal` CLI, clipboard, emoji, keys, settings): the
       most used first; typing also finds every command, settings and files in
@@ -37,14 +37,14 @@ compromise on functionality.
     - Tray: the apps running in the background (Discord, Steam)
 - **Lock screen**: instant Quickshell `WlSessionLock` + PAM lock screen with
   generative topographic canvas, corner clock, and deferred power status HUD
-- **Unified CLI & MCP server (`hal`)**: JSON-first control and live inspection of
-  windows, workspaces, panels, modes, audio, notifications, themes, displays, and
-  shell health (`hal --help`, `hal health`, `hal state`, `hal mcp` for AI agents),
-  with live zsh completions
+- **Natural-English CLI (`hal`)**: JSON-first control and live inspection of
+  windows, workspaces, panels, modes, volume, microphone, notifications, themes,
+  displays, and shell health (`hal --help`, `hal health`, `hal state`), with live
+  zsh completions and a bundled AI-agent skill (`~/.agents/skills/hal/SKILL.md`)
 - **Theme switcher** in Settings (search "Theme" or `/theme` in the
   launcher): instant live switching across `~/.config/ui/themes/*.toml` (GitHub,
   Catppuccin, Tokyo Night, Gruvbox, Kanagawa, Nord, Everforest, Matte Black)
-  with matching wallpapers via `hal apply-ui`: the shell, Hyprland, the lock
+  with matching wallpapers via `hal theme apply`: the shell, Hyprland, the lock
   screen, Ghostty, Neovim, GTK and Qt programs (qt6ct)
 - Screenshots with edits, screen recording with mic and camera (hardware NVENC/VA-API
   when available), OCR (`OCR_LANG=eng` by default; install extra `tesseract-data-*`
@@ -91,14 +91,14 @@ git clone https://github.com/loureq177/hal.git ~/.local/share/hal && ~/.local/sh
 
 It first shows what it will do; Enter starts it, Ctrl+C stops it. Then the sudo
 password, once. The browser and special-workspace apps start from the standard
-set in `~/.config/apps/apps.toml` (customize it anytime and run `hal apply-apps`).
+set in `~/.config/apps/apps.toml` (customize it anytime and run `hal apps apply`).
 Useful flags:
 
 - `--defaults` — reset `apps.toml` to the standard set and skip the confirmation prompt
 - `--no-dotfiles` — leave out [`.files`](https://github.com/loureq177/.files) (zsh, Ghostty, nvim and terminal tools); the desktop still starts
 - `--no-autologin` — leave `getty@tty1` alone (also skipped automatically if a display manager is already enabled)
 - `--no-upgrade` — skip `pacman -Syu` before installing packages
-- `--system` / `--user` / `--only <step>` — run only the root system step, user step, or one user step (`dictation`, `mcp`, `links`, `units`, `flatpak`, `pkgbuilds`, `dotfiles`)
+- `--system` / `--user` / `--only <step>` — run only the root system step, user step, or one user step (`dictation`, `links`, `units`, `flatpak`, `pkgbuilds`, `dotfiles`)
 
 The installer changes the system: packages (official, flatpak, and a few built
 from their makers' own releases in `home/.local/share/pkgbuilds`, never from the

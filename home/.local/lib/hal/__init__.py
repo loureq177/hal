@@ -1,4 +1,4 @@
-"""Core package for the hal CLI and MCP server."""
+"""Core package for the hal desktop CLI."""
 
 from __future__ import annotations
 

@@ -15,8 +15,6 @@ from hal.fmt import Style, print_alerts, print_result
 from hal.help import (
     COMMAND_BY_NAME,
     LIBEXEC_PASSTHROUGH,
-    LOOK_SHORTHANDS,
-    MODE_SHORTHANDS,
     complete_topic,
     read_zsh_completion,
     render_list,
@@ -25,32 +23,35 @@ from hal.help import (
     resolve_command,
 )
 
-_VALUE_FLAGS = {"--geom", "--monitor", "--output", "--lang", "--count", "--color", "--name", "--goal", "--target"}
+_VALUE_FLAGS = {"--geom", "--monitor", "--output", "--lang", "--color", "--name", "--goal", "--target"}
 _ALERT_SKIP_COMMANDS = {"health", "debug", "state", "reload"}
-_CLI_READ_ACTIONS = frozenset({"", "status", "list", "active", "info", "get", "layout", "log", "scan", "defaults", "hidden-apps", "battery", "updates"})
+_CLI_READ_ACTIONS = frozenset({"", "status", "list", "active", "get", "layout", "log", "scan", "defaults", "hidden-apps", "dump"})
 ALERT_SETTLE_SEC = 0.15
 
 # Declarative positional command dispatch: cmd -> (module, op_attr, arg_defaults).
 _POS_DISPATCH: dict[str, tuple[Any, str, tuple[str, ...]]] = {
     "state": (health, "op_state", ()),
     "health": (health, "op_health", ()),
-    "panel": (shell, "op_panel", ("status", "", "")),
+    "reload": (health, "op_reload", ("quickshell",)),
+    "volume": (shell, "op_volume", ("status", "", "", "")),
+    "microphone": (shell, "op_microphone", ("status", "")),
     "media": (shell, "op_media", ("status", "")),
     "brightness": (shell, "op_brightness", ("status", "")),
-    "notif": (shell, "op_notif", ("list", "", "")),
+    "wallpaper": (shell, "op_wallpaper", ("status", "")),
+    "record": (shell, "op_record", ("status", "")),
+    "dictation": (shell, "op_dictation", ("status",)),
+    "nightlight": (shell, "op_nightlight", ("status", "")),
+    "awake": (shell, "op_awake", ("status",)),
+    "battery": (shell, "op_battery", ("status", "")),
+    "panel": (shell, "op_panel", ("status", "", "")),
+    "notifications": (shell, "op_notifications", ("list", "", "")),
     "window": (hypr, "op_window", ("list", "", "", "")),
     "workspace": (hypr, "op_workspace", ("list", "", "")),
     "monitor": (hypr, "op_monitor", ("list", "", "")),
-    "look": (shell, "op_look", ("status", "")),
-    "net": (system, "op_net", ("status", "", "")),
-    "cmd": (shell, "op_cmd", ("list", "")),
-    "app": (shell, "op_app", ("list", "", "")),
-    "debug": (health, "op_debug", ("status",)),
-    "prefs": (shell, "op_prefs", ("list", "", "")),
+    "settings": (shell, "op_settings", ("list", "", "")),
     "weather": (shell, "op_weather", ("status",)),
     "cloud": (system, "op_cloud", ("list", "", "")),
-    "sys": (system, "op_sys", ("info", "")),
-    "reload": (health, "op_reload", ("quickshell",)),
+    "debug": (health, "op_debug", ("status",)),
 }
 
 
@@ -85,11 +86,12 @@ def _consume_flag(argv: list[str], idx: int, parsed: ParsedArgs) -> int | None:
     if arg in {"--clipboard", "--list", "--when-done", "--no-lock"}:
         parsed.options[arg[2:]] = "1"
         return 1
-    if arg == "--window":
+    if arg in {"--window", "--completions"}:
         has_val = idx + 1 < len(argv) and not argv[idx + 1].startswith("-")
-        parsed.options["window"] = argv[idx + 1] if has_val else ""
+        default = "zsh" if arg == "--completions" else ""
+        parsed.options[arg[2:]] = argv[idx + 1] if has_val else default
         return 2 if has_val else 1
-    if (opt := _read_opt(argv, idx, _VALUE_FLAGS | {"--window"})) is not None:
+    if (opt := _read_opt(argv, idx, _VALUE_FLAGS | {"--window", "--completions"})) is not None:
         parsed.options[opt[0]] = opt[1]
         return opt[2]
     return None
@@ -213,83 +215,62 @@ def _early_dispatch(argv: list[str]) -> int | None:
     head = tail[0].lower()
     if head == "run":
         return _handle_run(as_json, color_mode, want_help, tail[1:])
-    if resolve_command(head) == "sandbox":
+    if head == "sandbox":
         return _run_sandbox_cli(as_json, color_mode, want_help, tail[1:])
     return None
 
 
-def _dispatch_audio(rest: list[str]) -> Any:
-    if _arg(rest, 0) != "stream" or len(rest) < 3:
-        return shell.op_audio(_arg(rest, 0, "status"), _arg(rest, 1), _arg(rest, 2))
-    sub = rest[2].lower()
-    if sub in {"mute", "on", "off", "toggle"}:
-        return shell.op_audio("stream-mute", rest[1], _arg(rest, 3) if sub == "mute" else sub)
-    if sub == "focus":
-        return shell.op_audio("stream-focus", rest[1], "")
-    if sub in {"vol", "volume"}:
-        return shell.op_audio("stream-volume", rest[1], _arg(rest, 3))
-    if sub.lstrip("+-").isdigit():
-        return shell.op_audio("stream-volume", rest[1], sub)
-    raise HalError(f"unknown stream action: {rest[2]} (expected <pct|±N>|mute|focus)", code=2)
+def _capture_kwargs(rest: list[str], options: dict[str, str], default_kind: str, *, as_json: bool) -> tuple[str, dict[str, Any]]:
+    kind = _arg(rest, 0, default_kind)
+    win_sel = options.get("window") if "window" in options else (_arg(rest, 1) if kind.lower() == "window" else None)
+    return kind, {
+        "geom": options.get("geom"),
+        "monitor": options.get("monitor"),
+        "window": win_sel,
+        "to_clipboard": "clipboard" in options,
+        "interactive_allowed": not as_json,
+    }
 
 
-def _dispatch_capture(rest: list[str], options: dict[str, str]) -> Any:
-    kind = _arg(rest, 0, "screen")
-    win_sel = options.get("window") if "window" in options else (_arg(rest, 1) if kind == "window" else None)
-    return system.op_capture(
-        kind,
-        geom=options.get("geom"),
-        monitor=options.get("monitor"),
-        window=win_sel,
-        output=options.get("output"),
-        lang=options.get("lang"),
-        to_clipboard="clipboard" in options,
-    )
-
-
-def _dispatch_eval(rest: list[str]) -> Any:
-    if not rest:
-        raise HalError("eval requires a Lua expression", code=2)
-    return {"output": ipc.hypr_eval(" ".join(rest))}
-
-
-def _dispatch(cmd: str, rest: list[str], *, confirm: bool, options: dict[str, str]) -> tuple[bool, Any]:
-    if cmd in MODE_SHORTHANDS:
-        return True, shell.op_mode(
-            cmd,
-            _arg(rest, 0, "status"),
-            " ".join(rest[1:]),
-            name=options.get("name", ""),
-            goal=options.get("goal", ""),
-        )
+def _dispatch(cmd: str, rest: list[str], parsed: ParsedArgs) -> tuple[bool, Any]:
     if cmd in _POS_DISPATCH:
         mod, attr, defaults = _POS_DISPATCH[cmd]
         return True, getattr(mod, attr)(*(_arg(rest, i, d) for i, d in enumerate(defaults)))
+    opts = parsed.options
+
+    def _run_screenshot() -> Any:
+        kind, kw = _capture_kwargs(rest, opts, "screen", as_json=parsed.as_json)
+        return system.op_screenshot(kind, output=opts.get("output"), **kw)
+
+    def _run_ocr() -> Any:
+        kind, kw = _capture_kwargs(rest, opts, "", as_json=parsed.as_json)
+        return system.op_ocr(kind, lang=opts.get("lang"), **kw)
+
     special: dict[str, Any] = {
-        "mode": lambda: shell.op_mode(
-            _arg(rest, 0, "status"),
-            _arg(rest, 1, "status"),
-            " ".join(rest[2:]),
-            name=options.get("name", ""),
-            goal=options.get("goal", ""),
-        ),
-        "audio": lambda: _dispatch_audio(rest),
-        "capture": lambda: _dispatch_capture(rest, options),
+        "theme": lambda: shell.op_theme(_arg(rest, 0, "status"), _arg(rest, 1), tuple(rest[2:])),
+        "screenshot": _run_screenshot,
+        "ocr": _run_ocr,
+        "focus": lambda: shell.op_focus(_arg(rest, 0, "status"), " ".join(rest[1:]), goal=opts.get("goal", "")),
+        "timer": lambda: shell.op_timer(_arg(rest, 0, "status"), " ".join(rest[1:]), name=opts.get("name", "")),
+        "network": lambda: system.op_network(_arg(rest, 0, "status"), _arg(rest, 1, "status"), _arg(rest, 2), tuple(rest[3:])),
+        "apps": lambda: shell.op_apps(_arg(rest, 0, "list"), _arg(rest, 1), _arg(rest, 2), apply_args=tuple(rest[1:])),
         "clipboard": lambda: system.op_clipboard(_arg(rest, 0, "list"), " ".join(rest[1:]) if _arg(rest, 0) == "copy" else _arg(rest, 1)),
         "agents": lambda: agents.op_agents(
             _arg(rest, 0, "status"),
             _arg(rest, 1),
             _arg(rest, 2),
             " ".join(rest[3:]) if _arg(rest, 0).lower() == "set" else "",
-            name=options.get("name", ""),
-            target=options.get("target", ""),
+            name=opts.get("name", ""),
+            target=opts.get("target", ""),
         ),
         "keys": lambda: shell.op_keys(" ".join(rest)),
-        "theme": lambda: shell.op_look("theme", rest[0]) if rest else shell.op_look("themes"),
-        "accent": lambda: shell.op_look("accent", _arg(rest, 0)),
-        "power": lambda: system.op_power(_arg(rest, 0, "status"), confirm=confirm, when_done="when-done" in options, lock="no-lock" not in options),
+        "power": lambda: system.op_power(
+            _arg(rest, 0, "status"),
+            confirm=parsed.confirm,
+            when_done="when-done" in opts,
+            lock="no-lock" not in opts,
+        ),
         "lock": lambda: system.op_power("lock"),
-        "eval": lambda: _dispatch_eval(rest),
     }
     handler = special.get(cmd)
     return (True, handler()) if handler is not None else (False, None)
@@ -302,42 +283,35 @@ def _handle_meta(positional: list[str], options: dict[str, str], color_mode: str
     if "list" in options:
         print(render_list(Style(color_mode)), end="")
         return 0
+    if "completions" in options:
+        shell_name = (options["completions"] or "zsh").lower()
+        if shell_name != "zsh":
+            raise HalError(f"unsupported shell: {shell_name} (only 'zsh' is currently supported)", code=2)
+        print(read_zsh_completion(), end="")
+        return 0
     if want_help:
         return _print_help(positional[0] if positional else None, color_mode)
     return None
 
 
-def _handle_special(cmd: str, rest: list[str], options: dict[str, str]) -> int | None:
+def _handle_special(cmd: str, rest: list[str]) -> int | None:
     if cmd in LIBEXEC_PASSTHROUGH:
         script = ipc.libexec(LIBEXEC_PASSTHROUGH[cmd][0])
         os.execv(script, [script, *rest])
-    if cmd == "completions":
-        shell_name = (rest[0] if rest else "zsh").lower()
-        if shell_name != "zsh":
-            raise HalError(f"unsupported shell: {shell_name} (only 'zsh' is currently supported)", code=2)
-        print(read_zsh_completion(), end="")
-        return 0
-    if cmd == "events":
-        try:
-            count = int(options.get("count") or "0")
-        except ValueError as err:
-            raise HalError("--count must be an integer", code=2) from err
-        health.op_events(count)
-        return 0
     return None
 
 
 def _run_dispatched(cmd: str, rest: list[str], parsed: ParsedArgs, raw_cmd: str, color_mode: str) -> int:
-    is_reload = cmd == "reload" or (cmd == "sys" and _arg(rest, 0).lower() == "reload")
+    is_reload = cmd == "reload"
     cursor = health.AlertCursor(from_end=True) if (not is_reload and cmd not in _ALERT_SKIP_COMMANDS) else None
-    matched, result = _dispatch(cmd, rest, confirm=parsed.confirm, options=parsed.options)
+    matched, result = _dispatch(cmd, rest, parsed)
     if not matched:
-        candidates = list(COMMAND_BY_NAME) + list(LIBEXEC_PASSTHROUGH) + sorted(MODE_SHORTHANDS | LOOK_SHORTHANDS)
-        close = difflib.get_close_matches(raw_cmd.lower(), candidates, n=1, cutoff=0.6)
+        close = difflib.get_close_matches(raw_cmd.lower(), list(COMMAND_BY_NAME), n=1, cutoff=0.5)
         tip = f"a similar command exists: '{close[0]}'" if close else "run 'hal --help' to see available commands"
         raise HalError(f"unknown command '{raw_cmd}'", code=2, tip=tip)
 
-    if cursor is not None and cmd != "sandbox" and _arg(rest, 0).lower() not in _CLI_READ_ACTIONS and ALERT_SETTLE_SEC > 0:
+    is_read = _arg(rest, 0).lower() in _CLI_READ_ACTIONS and not parsed.options
+    if cursor is not None and cmd != "sandbox" and not is_read and ALERT_SETTLE_SEC > 0:
         time.sleep(ALERT_SETTLE_SEC)
     alerts = health.collect_alerts(cursor) if cursor is not None else []
     if isinstance(result, dict) and isinstance(result.get("alerts"), list):
@@ -373,21 +347,22 @@ def main(argv: list[str]) -> int:
 
     want_help = any(arg in {"-h", "--help"} for arg in parsed.positional)
     positional = [arg for arg in parsed.positional if arg not in {"-h", "--help"}]
-    if (meta_rc := _handle_meta(positional, parsed.options, color_mode, want_help)) is not None:
-        return meta_rc
+    try:
+        if (meta_rc := _handle_meta(positional, parsed.options, color_mode, want_help)) is not None:
+            return meta_rc
+    except HalError as exc:
+        return _print_error(exc, parsed.as_json, color_mode)
 
     if not positional and not parsed.as_json:
         return _print_help(None, color_mode)
 
     raw_cmd = positional[0] if positional else "state"
     cmd, rest = resolve_command(raw_cmd), positional[1:]
-    if raw_cmd.lower() == "bluetooth":
-        rest = ["bt", *rest]
     if cmd == "help":
         return _print_help(rest[0] if rest else None, color_mode, strict=bool(rest))
 
     try:
-        if (special_rc := _handle_special(cmd, rest, parsed.options)) is not None:
+        if (special_rc := _handle_special(cmd, rest)) is not None:
             return special_rc
         return _run_dispatched(cmd, rest, parsed, raw_cmd, color_mode)
     except HalError as exc:

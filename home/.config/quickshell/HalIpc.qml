@@ -2,7 +2,7 @@ import Quickshell
 import Quickshell.Io
 import QtQuick
 
-// Unified JSON IPC bridge (`qs ipc call hal <fn> [args...]`) for the `hal` CLI & MCP server.
+// Unified JSON IPC bridge (`qs ipc call hal <fn> [args...]`) for the `hal` CLI.
 Scope {
 	id: root
 
@@ -626,30 +626,6 @@ Scope {
 				action: String(e.action ?? ""),
 				chord: String(e.chord ?? "")
 			})));
-		}
-
-		function commands(action: string, target: string): string {
-			var act = String(action || "list").toLowerCase();
-			if (act === "list") {
-				return root.listOk((Commands.all || []).filter(Boolean).map(c => ({
-					id: String(c.id ?? ""),
-					group: String(c.group ?? ""),
-					name: Commands.label(c),
-					desc: typeof c.desc === "function" ? String(c.desc()) : String(c.desc ?? ""),
-					active: !!c.active,
-					bind: String(c.bind ?? "")
-				})));
-			}
-			if (act === "run") {
-				if (!target)
-					return root.err("command id required");
-				var cmd = Commands.get(target);
-				if (!cmd)
-					return root.err("unknown launcher command: " + target);
-				Commands.run(target);
-				return root.ok({ ran: target, name: Commands.label(cmd) });
-			}
-			return root.err("unknown commands action: " + act);
 		}
 
 		function apps(action: string, query: string): string {
