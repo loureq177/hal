@@ -386,7 +386,7 @@ OverlayPanel {
 						Image {
 							anchors.fill: parent
 							source: slot.modelData.thumb ?? ""
-							sourceSize: Qt.size(640, 360)
+							sourceSize: Qt.size(root.cardW * 2, root.cardH * 2)
 							fillMode: Image.PreserveAspectCrop
 							asynchronous: true
 							mipmap: true

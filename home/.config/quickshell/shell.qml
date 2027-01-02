@@ -20,13 +20,17 @@ ShellRoot {
 
 	// 1x1 unblurred compositor dim_around scrim: Hyprland fades it smoothly via fadeLayersIn/Out
 	// below Overlay panels (order=1) and Bar (order=0), and lifts it while adjusting brightness.
+	// Stagger map by 1 frame so EGL surface creation avoids panel 1x1 -> full resize on Frame 0.
 	PanelWindow {
 		id: scrimWindow
 
 		readonly property bool active: !Panels.locked && !Brightness.adjusting
 			&& Panels.active !== "" && Panels.active !== "look"
+		property bool mapped: false
+		onActiveChanged: { if (active) scrimDelay.restart(); else { scrimDelay.stop(); mapped = false; } }
+		Timer { id: scrimDelay; interval: 16; onTriggered: scrimWindow.mapped = scrimWindow.active }
 
-		visible: active
+		visible: mapped
 		screen: Panels.screen
 		onVisibleChanged: {
 			if (visible)
@@ -105,6 +109,10 @@ ShellRoot {
 		panelHints: activeSource ? activeSource.hints : []
 		panelTitle: activeSource ? activeSource.hintsTitle : ""
 		panelBottomOffset: activeSource ? activeSource.hintBottomOffset : 0
+		// Fixed click-through envelope avoids mid-session Wayland resizeEvent stalls
+		// (blockedForSync ~14ms x2) when WhichKey swaps between panels or dismisses.
+		implicitWidth: Math.min(screen?.width ?? 800, 760)
+		implicitHeight: Math.min(screen?.height ?? 640, 640)
 	}
 
 	LockScreen {}

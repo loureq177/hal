@@ -11,6 +11,8 @@ PanelWindow {
 
 	// What it holds is on screen, or on its way in or out.
 	property bool open: false
+	// Deferred 1x1 shrink runs on an idle render thread instead of behind the final swap.
+	property bool sized: open
 	property bool fullscreenSurface: false
 	// Full monitor logical dimensions for card sizing and clamping.
 	readonly property int fullWidth: screen?.width ?? 0
@@ -33,8 +35,8 @@ PanelWindow {
 	color: "transparent"
 	exclusionMode: ExclusionMode.Ignore
 	exclusiveZone: 0
-	implicitWidth: open ? Math.max(1, surfaceWidth) : 1
-	implicitHeight: open ? Math.max(1, surfaceHeight) : 1
+	implicitWidth: sized ? Math.max(1, surfaceWidth) : 1
+	implicitHeight: sized ? Math.max(1, surfaceHeight) : 1
 	mask: open && WlrLayershell.keyboardFocus !== WlrKeyboardFocus.None ? null : clickThrough
 
 	screen: Panels.screen
@@ -42,8 +44,8 @@ PanelWindow {
 	anchors {
 		top: fullscreenSurface
 		left: fullscreenSurface
-		bottom: fullscreenSurface && root.open
-		right: fullscreenSurface && root.open
+		bottom: fullscreenSurface && root.sized
+		right: fullscreenSurface && root.sized
 	}
 
 	Region {
@@ -52,11 +54,12 @@ PanelWindow {
 
 	onOpenChanged: {
 		Panels.windowsShown += open ? 1 : -1;
-		if (!open)
-			screen = Panels.screen;
+		if (open) { shrinkDelay.stop(); sized = true; } else { shrinkDelay.restart(); screen = Panels.screen; }
 		pointerFollows.interval = open ? Theme.animNormal : 40;
 		pointerFollows.restart();
 	}
+
+	Timer { id: shrinkDelay; interval: 24; onTriggered: if (!root.open) root.sized = false }
 
 	Timer {
 		id: comeBack
