@@ -8,10 +8,10 @@ reserved = ["A", "B", "H", "J", "K", "L", "Q"]
 # `webapp_exec` overrides `exec` for `--app=` webapps (e.g. isolating Ardia's Chromium
 # engine from its GPUI main window and session restore); `{data_home}` expands to XDG_DATA_HOME.
 browsers = [
-	{ id = "ardia", name = "Ardia", exec = "ardia --enable-prefer-compositing-to-lcd-text", webapp_exec = "ardia --enable-prefer-compositing-to-lcd-text --ardia-shell=webui --user-data-dir={data_home}/hal/ardia-webapps", desktop = "ardia.desktop", pkgbuild = ["ardia-browser"], webapp = true },
 	{ id = "firefox", name = "Firefox", exec = "firefox", desktop = "firefox.desktop", pacman = ["firefox"] },
-	{ id = "zen", name = "Zen", exec = "zen-browser", desktop = "zen.desktop", pkgbuild = ["zen-browser"] },
 	{ id = "chromium", name = "Chromium", exec = "chromium", desktop = "chromium.desktop", pacman = ["chromium"], webapp = true },
+	{ id = "ardia", name = "Ardia", exec = "ardia --enable-prefer-compositing-to-lcd-text", webapp_exec = "ardia --enable-prefer-compositing-to-lcd-text --ardia-shell=webui --user-data-dir={data_home}/hal/ardia-webapps", desktop = "ardia.desktop", webapp = true },
+	{ id = "zen", name = "Zen", exec = "zen-browser", desktop = "zen.desktop" },
 ]
 
 # `standard`: in the set the installer offers as a whole; `fixed`: always there, not

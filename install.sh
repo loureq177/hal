@@ -22,8 +22,8 @@ usage() {
 Usage: install.sh [OPTIONS] [PACKAGE...]
   --system          run root system setup only (packages, /etc, autologin)
   --account NAME    target login user for --system (default: $SUDO_USER)
-  --user            run user setup only (flatpaks, pkgbuilds, links, runtimes, units)
-  --only STEP       run one user step: dictation, links, units, flatpak, pkgbuilds, dotfiles
+  --user            run user setup only (pkgbuilds, dotfiles, links, runtimes, units)
+  --only STEP       run one user step: dictation, links, units, pkgbuilds, dotfiles
   --no-upgrade      skip pacman -Syu before installing packages
   --defaults        reset apps.toml to the standard set, skip confirmation
   --no-dotfiles     leave out .files (zsh, Ghostty, nvim and terminal tools)
@@ -225,21 +225,10 @@ hf_fetch() {
 pkgbuild_already_installed() {
     local name="$1"
     pacman -Q "$name" &>/dev/null && return 0
-    # Avoid rebuilding packages already installed outside pacman (e.g. Ardia's own installer).
     case "$name" in
-    ardia-browser) command -v ardia &>/dev/null || [ -x /usr/lib/ardia/ardia ] ;;
-    zen-browser) command -v zen-browser &>/dev/null ;;
     shellcheck-bin) command -v shellcheck &>/dev/null ;;
     *) return 1 ;;
     esac
-}
-
-setup_flatpak() {
-    command -v flatpak &>/dev/null || return 0
-    _log_info "Configuring Flatpak and installing applications..."
-    flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-    { pkglist flatpak.txt; picked flatpak; } | xargs -r -d '\n' flatpak install --user -y --or-update flathub
-    _log_ok "Flatpaks installed."
 }
 
 setup_pkgbuilds() {
@@ -351,7 +340,6 @@ setup_user() {
         _log_error "User setup runs as the login user, not as root."
         exit 1
     fi
-    setup_flatpak
     setup_pkgbuilds
     setup_dotfiles
     setup_links
@@ -365,14 +353,13 @@ run_only() {
         exit 1
     fi
     case "$ONLY" in
-    flatpak) setup_flatpak ;;
     pkgbuilds) setup_pkgbuilds ;;
     dotfiles) setup_dotfiles ;;
     links) setup_links ;;
     dictation) setup_dictation ;;
     units) setup_units ;;
     *)
-        _log_error "Unknown --only step: $ONLY (expected: dictation, links, units, flatpak, pkgbuilds, dotfiles)"
+        _log_error "Unknown --only step: $ONLY (expected: dictation, links, units, pkgbuilds, dotfiles)"
         exit 2
         ;;
     esac

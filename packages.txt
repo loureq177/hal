@@ -55,7 +55,6 @@ ttf-ibmplex-mono-nerd
 # What the scripts in ~/.local/bin call
 cliphist
 fd
-flatpak
 fwupd
 gpu-screen-recorder
 grim
@@ -77,23 +76,13 @@ v4l-utils
 wl-clip-persist
 wl-clipboard
 
-# The desktop's own applications; fuse2 runs AppImages, fuse3 + rclone mount cloud drives
-fuse2
-fuse3
-rclone
+# The desktop's core terminal and file manager
 ghostty
-gnome-calculator
-gnome-clocks
-loupe
 nautilus
 gvfs
 gvfs-gphoto2
 gvfs-mtp
 gvfs-smb
-seahorse
-showtime
-snapshot
-video-trimmer
 
 # The terminal (zsh, nvim and the tools they call) is .files' packages-arch.txt;
 # the browser and the specials' apps are what apply-apps --pick chose.

@@ -406,11 +406,9 @@ classes:
     subsystem: scripts
     commits:
       - "b786e3aa (#188, HAL-330)"
-    summary: Cloud-drive string/client passthrough and default-apps XDG default browser resolution
+    summary: Default-apps XDG default browser resolution (cloud-drive moved to FreshArchLinux in HAL-403)
     test_ids:
-      - "tests/tools/py/test_hal_cli.py::Hal286RegressionTests.test_op_cloud_list_string_and_client_passthrough"
       - "tests/tools/py/test_hal_cli.py::Hal286RegressionTests.test_default_apps_launch_prefers_xdg_default"
-      - "tests/tools/py/test_scripts.py::TestCloudDrive.test_alias_resolution_shared_client_and_save_client"
 
   - id: scripts_apply_apps_webapps_and_swap
     subsystem: scripts

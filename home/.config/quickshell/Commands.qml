@@ -342,7 +342,6 @@ Singleton {
 		{ id: "mic", group: "connections", bind: "Media: Microphone mute", name: Audio.inputMuted ? "Unmute microphone" : "Mute microphone", icon: Audio.inputMuted ? "mic" : "mic-off", keywords: "mic", run: () => Audio.toggleInputMute() },
 		{ id: "network", group: "connections", bind: "System: Network", name: "Network", icon: "wifi", keywords: "wifi wireless internet net dns vpn tailscale", run: () => open("actions", "network") },
 		{ id: "bluetooth", group: "connections", bind: "System: Bluetooth", name: "Bluetooth", icon: "bluetooth", keywords: "headphones bt", run: () => open("actions", "bluetooth") },
-		{ id: "cloud", group: "connections", name: "Cloud drive", desc: "Mount cloud storage as a folder in ~", icon: "cloud", keywords: "rclone google drive onedrive dropbox nextcloud proton sync", run: () => halTerminal(["cloud", "add"]) },
 
 		{ id: "theme", group: "appearance", bind: "System: Theme & wallpaper", name: "Theme", desc: "Switch color scheme and matching wallpaper", icon: "palette", hint: "catppuccin, gruvbox, accent #hex", keywords: "colors palette dark look appearance", run: () => open("look", "theme") },
 		{ id: "wallpaper", group: "appearance", name: "Wallpaper", desc: "Pick a desktop background", icon: "image", keywords: "background picture image look", run: () => open("look", "wallpaper") },
