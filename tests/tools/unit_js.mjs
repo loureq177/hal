@@ -343,6 +343,59 @@ test("WeatherModel parses current, hourly, daily, high/low, and chart points", (
 	assert.equal(pts[1].y, 10);
 });
 
+test("WeatherModel builds hero stats and paints Bezier temperature charts", () => {
+	same(Weather.currentStats(null), []);
+	same(Weather.currentStats({ feelsLike: "13°", wind: "11 km/h", humidity: "63%" }), [
+		{ label: "FEELS LIKE", value: "13°" },
+		{ label: "WIND", value: "11 km/h" },
+		{ label: "HUMIDITY", value: "63%" },
+	]);
+
+	const makeCtx = () => {
+		const ops = [];
+		const stops = [];
+		const ctx = {
+			fillStyle: null,
+			strokeStyle: null,
+			lineWidth: 0,
+			reset: () => ops.push(["reset"]),
+			beginPath: () => ops.push(["beginPath"]),
+			moveTo: (x, y) => ops.push(["moveTo", x, y]),
+			lineTo: (x, y) => ops.push(["lineTo", x, y]),
+			bezierCurveTo: (...a) => ops.push(["bezier", ...a]),
+			closePath: () => ops.push(["closePath"]),
+			createLinearGradient: (x0, y0, x1, y1) => {
+				ops.push(["grad", x0, y0, x1, y1]);
+				return { addColorStop: (o, c) => stops.push([o, c]) };
+			},
+			fill: () => ops.push(["fill", ctx.fillStyle]),
+			stroke: () => ops.push(["stroke", ctx.strokeStyle, ctx.lineWidth]),
+			arc: (x, y, r) => ops.push(["arc", x, y, r]),
+		};
+		return { ctx, ops, stops };
+	};
+	const colors = { stroke: "#58a6ff", fillTop: "rgba(88,166,255,0.35)", fillBottom: "rgba(88,166,255,0)", dot: "#161b22" };
+
+	Weather.paintChart(null, [{ x: 0, y: 0 }, { x: 10, y: 10 }], 78, 132, colors);
+
+	const empty = makeCtx();
+	Weather.paintChart(empty.ctx, [{ x: 27, y: 90 }], 78, 132, colors);
+	same(empty.ops, [["reset"]]);
+
+	const full = makeCtx();
+	const pts = [{ x: 27, y: 100 }, { x: 81, y: 80 }, { x: 135, y: 120 }];
+	Weather.paintChart(full.ctx, pts, 78, 132, colors);
+	same(full.stops, [[0, colors.fillTop], [1, colors.fillBottom]]);
+	assert.equal(full.ops.filter((o) => o[0] === "bezier").length, 4); // 2 segments for area + 2 for stroke
+	same(full.ops.find((o) => o[0] === "bezier"), ["bezier", 54, 100, 54, 80, 81, 80]);
+	same(full.ops.find((o) => o[0] === "stroke"), ["stroke", "#58a6ff", 2.5]);
+	same(full.ops.filter((o) => o[0] === "arc"), [
+		["arc", 27, 100, 4], ["arc", 27, 100, 2],
+		["arc", 81, 80, 4], ["arc", 81, 80, 2],
+		["arc", 135, 120, 4], ["arc", 135, 120, 2],
+	]);
+});
+
 // --- ListNav.js --------------------------------------------------------------
 const Qt = {
 	Key_J: 74,

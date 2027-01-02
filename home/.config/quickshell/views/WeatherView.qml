@@ -4,7 +4,6 @@ import "../widgets"
 import "../WeatherModel.js" as WeatherModel
 import QtQuick
 import QtQuick.Effects
-import QtQuick.Layouts
 
 Drawer {
 	id: root
@@ -58,11 +57,7 @@ Drawer {
 			width: weatherFlick.width
 			spacing: 16
 
-		ErrorBanner {
-			visible: !!Weather.current && Weather.lastError !== ""
-			width: parent.width
-			message: Weather.lastError
-		}
+		ErrorBanner { visible: Weather.lastError !== ""; width: parent.width; message: Weather.lastError }
 
 		Item {
 			visible: !!Weather.current
@@ -75,12 +70,7 @@ Drawer {
 				anchors.verticalCenter: parent.verticalCenter
 				spacing: 16
 
-				LineIcon {
-					anchors.verticalCenter: parent.verticalCenter
-					name: Weather.current?.icon ?? ""
-					color: Theme.textMain
-					size: 58
-				}
+				LineIcon { anchors.verticalCenter: parent.verticalCenter; name: Weather.current?.icon ?? ""; color: Theme.textMain; size: 58 }
 
 				Column {
 					anchors.verticalCenter: parent.verticalCenter
@@ -88,39 +78,15 @@ Drawer {
 
 					Row {
 						spacing: 2
-
-						StyledText {
-							id: tempBig
-							text: Weather.current?.tempNum ?? "—"
-							font.pixelSize: 48
-							font.bold: true
-						}
-
-						StyledText {
-							text: Weather.current ? "°C" : ""
-							color: Theme.textDim
-							font.pixelSize: Theme.fontSizeLarge
-							anchors.top: tempBig.top
-							anchors.topMargin: 6
-						}
+						StyledText { id: tempBig; text: Weather.current?.tempNum ?? "—"; font.pixelSize: 48; font.bold: true }
+						StyledText { text: "°C"; color: Theme.textDim; font.pixelSize: Theme.fontSizeLarge; anchors.top: tempBig.top; anchors.topMargin: 6 }
 					}
 
 					Row {
 						spacing: 6
 						visible: !!(Weather.today.high || Weather.today.low)
-
-						StyledText {
-							text: "↑" + (Weather.today.high || "—")
-							font.pixelSize: Theme.fontSizeSmall
-							font.bold: true
-						}
-
-						StyledText {
-							text: "↓" + (Weather.today.low || "—")
-							color: Theme.textDim
-							font.pixelSize: Theme.fontSizeSmall
-							font.bold: true
-						}
+						StyledText { text: "↑" + (Weather.today.high || "—"); font.pixelSize: Theme.fontSizeSmall; font.bold: true }
+						StyledText { text: "↓" + (Weather.today.low || "—"); color: Theme.textDim; font.pixelSize: Theme.fontSizeSmall; font.bold: true }
 					}
 				}
 			}
@@ -158,74 +124,36 @@ Drawer {
 
 				Row {
 					anchors.right: parent.right
-					visible: !!Weather.current
 					spacing: 20
 
 					Repeater {
-						model: [
-							{ label: "FEELS LIKE", value: Weather.current?.feelsLike },
-							{ label: "WIND", value: Weather.current?.wind },
-							{ label: "HUMIDITY", value: Weather.current?.humidity }
-						]
+						model: WeatherModel.currentStats(Weather.current)
 
 						Column {
 							id: statCol
 							required property var modelData
 							spacing: 4
-
-							StyledText {
-								text: statCol.modelData.label
-								color: Theme.textDim
-								font.pixelSize: Theme.fontSizeTiny
-								font.bold: true
-								font.letterSpacing: 1
-							}
-							StyledText {
-								text: statCol.modelData.value ?? ""
-								font.bold: true
-							}
+							StyledText { text: statCol.modelData.label; color: Theme.textDim; font.pixelSize: Theme.fontSizeTiny; font.bold: true; font.letterSpacing: 1 }
+							StyledText { text: statCol.modelData.value; font.bold: true }
 						}
 					}
 				}
 			}
 		}
 
-		// No forecast yet: the error as every panel says one, and a way to try again.
-		ColumnLayout {
-			visible: !Weather.current
-			width: parent.width
-			spacing: 10
-
-			ErrorBanner {
-				visible: Weather.lastError !== ""
-				Layout.fillWidth: true
-				message: Weather.lastError
-			}
-
-			StyledText {
-				visible: Weather.lastError === ""
-				Layout.alignment: Qt.AlignHCenter
-				text: "Fetching the forecast…"
-				color: Theme.textDim
-				font.pixelSize: Theme.fontSizeSmall
-			}
-
-			TextButton {
-				visible: Weather.lastError !== ""
-				Layout.alignment: Qt.AlignHCenter
-				icon: "rotate-cw"
-				key: "R"
-				text: "Retry"
-				onClicked: Weather.refresh()
-			}
+		StyledText {
+			visible: !Weather.current && Weather.lastError === ""
+			anchors.horizontalCenter: parent.horizontalCenter
+			text: "Fetching the forecast…"; color: Theme.textDim; font.pixelSize: Theme.fontSizeSmall
 		}
 
-		Rectangle {
-			visible: Weather.hourlyForecast && Weather.hourlyForecast.length > 0
-			width: parent.width
-			height: 1
-			color: Theme.border
+		TextButton {
+			visible: !Weather.current && Weather.lastError !== ""
+			anchors.horizontalCenter: parent.horizontalCenter
+			icon: "rotate-cw"; key: "R"; text: "Retry"; onClicked: Weather.refresh()
 		}
+
+		Rectangle { visible: Weather.hourlyForecast && Weather.hourlyForecast.length > 0; width: parent.width; height: 1; color: Theme.border }
 
 		Item {
 			id: hourly
@@ -295,52 +223,8 @@ Drawer {
 						id: chartCanvas
 						anchors.fill: parent
 						antialiasing: true
-
-						function traceCurve(ctx, pts) {
-							for (var i = 0; i < pts.length - 1; i++) {
-								var cx = (pts[i].x + pts[i + 1].x) / 2;
-								ctx.bezierCurveTo(cx, pts[i].y, cx, pts[i + 1].y, pts[i + 1].x, pts[i + 1].y);
-							}
-						}
-
-						onPaint: {
-							var ctx = getContext("2d");
-							ctx.reset();
-							var pts = hourlyFlick.points;
-							if (pts.length < 2)
-								return;
-							var last = pts[pts.length - 1];
-
-							ctx.beginPath();
-							ctx.moveTo(pts[0].x, hourlyFlick.chartBottom);
-							ctx.lineTo(pts[0].x, pts[0].y);
-							traceCurve(ctx, pts);
-							ctx.lineTo(last.x, hourlyFlick.chartBottom);
-							ctx.closePath();
-							var grad = ctx.createLinearGradient(0, hourlyFlick.chartTop, 0, hourlyFlick.chartBottom);
-							grad.addColorStop(0, Theme.alpha(Theme.accentBlue, 0.35));
-							grad.addColorStop(1, Theme.alpha(Theme.accentBlue, 0));
-							ctx.fillStyle = grad;
-							ctx.fill();
-
-							ctx.beginPath();
-							ctx.moveTo(pts[0].x, pts[0].y);
-							traceCurve(ctx, pts);
-							ctx.strokeStyle = Theme.accentBlue;
-							ctx.lineWidth = 2.5;
-							ctx.stroke();
-
-							for (var i = 0; i < pts.length; i++) {
-								ctx.beginPath();
-								ctx.arc(pts[i].x, pts[i].y, 4, 0, 2 * Math.PI);
-								ctx.fillStyle = Theme.accentBlue;
-								ctx.fill();
-								ctx.beginPath();
-								ctx.arc(pts[i].x, pts[i].y, 2, 0, 2 * Math.PI);
-								ctx.fillStyle = Theme.bgCard;
-								ctx.fill();
-							}
-						}
+						onPaint: WeatherModel.paintChart(getContext("2d"), hourlyFlick.points, hourlyFlick.chartTop, hourlyFlick.chartBottom,
+							{ stroke: Theme.accentBlue, fillTop: Theme.alpha(Theme.accentBlue, 0.35), fillBottom: Theme.alpha(Theme.accentBlue, 0), dot: Theme.bgCard })
 					}
 
 					Repeater {
@@ -447,12 +331,7 @@ Drawer {
 			}
 		}
 
-		Rectangle {
-			visible: Weather.forecastDays.length > 0
-			width: parent.width
-			height: 1
-			color: Theme.border
-		}
+		Rectangle { visible: Weather.forecastDays.length > 0; width: parent.width; height: 1; color: Theme.border }
 
 		Item {
 			visible: Weather.forecastDays.length > 0
@@ -470,7 +349,6 @@ Drawer {
 					Row {
 						id: daySlot
 						required property var modelData
-						required property int index
 						spacing: 10
 
 						LineIcon {
@@ -483,27 +361,11 @@ Drawer {
 						Column {
 							anchors.verticalCenter: parent.verticalCenter
 							spacing: 4
-
-							StyledText {
-								text: daySlot.modelData.dayName.toUpperCase()
-								color: Theme.textDim
-								font.pixelSize: Theme.fontSizeTiny
-								font.bold: true
-								font.letterSpacing: 1
-							}
-
+							StyledText { text: daySlot.modelData.dayName.toUpperCase(); color: Theme.textDim; font.pixelSize: Theme.fontSizeTiny; font.bold: true; font.letterSpacing: 1 }
 							Row {
 								spacing: 6
-
-								StyledText {
-									text: daySlot.modelData.maxTemp
-									font.bold: true
-								}
-
-								StyledText {
-									text: daySlot.modelData.minTemp
-									color: Theme.textDim
-								}
+								StyledText { text: daySlot.modelData.maxTemp; font.bold: true }
+								StyledText { text: daySlot.modelData.minTemp; color: Theme.textDim }
 							}
 						}
 					}
