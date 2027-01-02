@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import "../.."
 import "../../widgets"
+import "LauncherKeys.js" as LauncherKeys
 import QtQuick
 import QtQuick.Layouts
 
@@ -161,13 +162,10 @@ OverlayPanel {
 				spacing: 12
 
 				// Search field: leading icon, keyboard-driven TextInput, trailing scope buttons.
-				Rectangle {
+				Item {
 					id: search
 					property alias text: input.text
 					readonly property bool editable: root.pane.editable
-					readonly property bool leftRightNavigate: root.pane.grid
-					readonly property string placeholder: root.pane.placeholder
-					readonly property string hint: root.pane.hint
 
 					function focusInput(): void {
 						input.focus = true;
@@ -183,7 +181,6 @@ OverlayPanel {
 					function selectAll(): void { input.selectAll(); }
 
 					Layout.fillWidth: true
-					color: "transparent"
 					implicitHeight: Theme.fontSizeLarge + 30
 
 					MouseArea {
@@ -234,65 +231,16 @@ OverlayPanel {
 							}
 
 							Keys.onPressed: event => {
-								if (root.pane.captureKey(event)) {
-									event.accepted = true;
-									return;
-								}
-								var ctrl = !!(event.modifiers & Qt.ControlModifier);
-								var noMods = !(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier));
-								var noCmdMods = !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier));
-								if (!search.editable && noCmdMods && event.key === Qt.Key_Slash && root.pane.searchable) {
-									if (!event.isAutoRepeat)
-										root.pane.enterSearch();
-									event.accepted = true;
-									return;
-								}
-								var vim = (ctrl || (!search.editable && noMods))
-									? [Qt.Key_H, Qt.Key_J, Qt.Key_K, Qt.Key_L].indexOf(event.key) : -1;
-								var key = vim < 0 ? event.key : [Qt.Key_Left, Qt.Key_Down, Qt.Key_Up, Qt.Key_Right][vim];
-								var held = event.isAutoRepeat;
-								var plainOrVim = vim >= 0 || noMods;
-								if (key === Qt.Key_Down)
-									root.pane.step(1, held);
-								else if (key === Qt.Key_Up)
-									root.pane.step(-1, held);
-								else if (search.leftRightNavigate && plainOrVim && key === Qt.Key_Left)
-									root.pane.stepColumn(-1, held);
-								else if (search.leftRightNavigate && plainOrVim && key === Qt.Key_Right)
-									root.pane.stepColumn(1, held);
-								else if (vim >= 0) {
-									if (search.editable)
-										input.cursorPosition = Math.max(0, Math.min(input.text.length, input.cursorPosition + (key === Qt.Key_Right ? 1 : -1)));
-								}
-								else if (key === Qt.Key_Tab || key === Qt.Key_Backtab)
-									root.pane.tab(event.modifiers & Qt.ShiftModifier || key === Qt.Key_Backtab ? -1 : 1, held);
-								else if (key === Qt.Key_Backspace && input.text === "") {
-									if (!held && !root.pane.back() && root.scope !== "apps")
-										Panels.open("launcher", "apps");
-								} else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
-									if (!held) root.pane.activate();
-								} else if (key === Qt.Key_Escape) {
-									if (!held && !root.pane.back())
-										Panels.close("launcher");
-								} else if (ctrl && key === Qt.Key_R) {
-									if (!held) root.pane.resetValue();
-								} else if (ctrl && key === Qt.Key_E) {
-									if (!held) root.pane.editValue();
-								} else if (ctrl && key === Qt.Key_P) {
-									if (!held) root.pane.copyPath();
-								} else if (key === Qt.Key_Delete && input.cursorPosition === input.text.length) {
-									if (!held) root.pane.removeValue();
-								} else {
-									if (key === Qt.Key_Left || key === Qt.Key_Right || key === Qt.Key_Home || key === Qt.Key_End)
-										root.pane.rowFocused = false;
-									return;
-								}
-								event.accepted = true;
+								var action = LauncherKeys.handle(event, root.pane, root.scope, input);
+								if (action === "apps")
+									Panels.open("launcher", "apps");
+								else if (action === "close")
+									Panels.close("launcher");
 							}
 
 							Text {
 								anchors.fill: parent
-								text: search.placeholder
+								text: root.pane.placeholder
 								font: input.font
 								color: Theme.textDim
 								verticalAlignment: Text.AlignVCenter
@@ -304,11 +252,11 @@ OverlayPanel {
 								x: input.contentWidth + (input.text.endsWith(" ") ? 0 : fontMetrics.advanceWidth(" "))
 								width: Math.max(0, input.width - x)
 								anchors.verticalCenter: parent.verticalCenter
-								text: search.hint
+								text: root.pane.hint
 								font: input.font
 								color: Theme.textDim
 								elide: Text.ElideRight
-								visible: input.text !== "" && search.hint !== ""
+								visible: input.text !== "" && root.pane.hint !== ""
 
 								FontMetrics {
 									id: fontMetrics
