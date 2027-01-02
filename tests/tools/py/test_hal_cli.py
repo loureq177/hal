@@ -534,7 +534,7 @@ class TestHal(unittest.TestCase):
              mock.patch.object(self.ipc, "hypr_dispatch", side_effect=dispatches.append):
             res = self.hypr.op_monitor("disable", "DP-7")
             self.assertTrue(res["disabled"])
-            self.assertIn("disabled = true", dispatches[-1])
+            self.assertIn('workspaces").disable("desc:Ext")', dispatches[-1])
         with mock.patch.object(self.ipc, "hypr_json", return_value=one), \
              mock.patch.object(self.ipc, "hypr_dispatch", side_effect=dispatches.append):
             with self.assertRaises(self.hal_pkg.HalError):

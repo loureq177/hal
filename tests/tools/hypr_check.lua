@@ -1158,6 +1158,66 @@ do
 		"HAL-388: throw('right') must focus leftmost window on right workspace")
 	expect(fake_er.dispatches[2].kind == "layout" and fake_er.dispatches[2].args[1] == "preselect l",
 		"HAL-388: throw('right') must preselect left edge before moving")
+	-- Regression (HAL-417): disabling a monitor moves occupied workspaces off it silently before
+	-- disabling (avoiding m_lastMonitor tagging), and workspaces Hyprland pulls onto a re-enabled or
+	-- replugged monitor are returned to their prior active monitor without stealing focus/specials.
+	local m_off = mk_mon({ id = 0, name = "DP-1", description = "Left", x = 0, y = 0, focused = false })
+	local m_use = mk_mon({ id = 1, name = "DP-2", description = "Right", x = 1920, y = 0, focused = true })
+	local w_off = mk_ws(1, m_off, { windows = 2 })
+	local w_off_empty = mk_ws(2, m_off, { windows = 0 })
+	local w_use = mk_ws(3, m_use, { windows = 1 })
+	m_off.active_workspace, m_use.active_workspace = w_off, w_use
+	local fake_dis = make_fake_hl({ monitors = { m_off, m_use }, workspaces = { w_off, w_off_empty, w_use }, active_ws = w_use })
+	local eng_dis = ws_mod.create({ hl = fake_dis.hl })
+	expect(eng_dis.disable("desc:Left") == true, "HAL-417: disable() returned false with peer monitor active")
+	expect(w_off.monitor == m_use and w_off_empty.monitor == m_off, "HAL-417: disable() must move only occupied workspaces off disabled monitor")
+	local mv_cmd = lookup_by(fake_dis.dispatches, "kind", "workspace.move")
+	expect(mv_cmd ~= nil and mv_cmd.args[1].silent == true, "HAL-417: disable() must move workspaces with silent = true")
+	local last_mr = fake_dis.monitor_rules[#fake_dis.monitor_rules]
+	expect(last_mr ~= nil and last_mr.output == "desc:Left" and last_mr.disabled == true, "HAL-417: disable() did not apply disabled=true rule")
+	-- Refuses to disable the sole remaining active monitor.
+	fake_dis.monitors, fake_dis.monitor_rules = { m_use }, {}
+	expect(eng_dis.disable("desc:Right") == false and #fake_dis.monitor_rules == 0, "HAL-417: disable() must refuse to disable the only active display")
+
+	-- Layer 2: direct disable / physical replug where Hyprland pulls workspaces onto connecting monitor.
+	local set_ws_called, set_sp_called = nil, nil
+	local m_h2 = mk_mon({ id = 1, name = "DP-2", x = 1920, focused = true })
+	function m_h2:set_workspace(ws) set_ws_called = ws; self.active_workspace = ws end
+	function m_h2:set_special_workspace(sp) set_sp_called = sp; self.active_special_workspace = sp end
+	local ws_a, ws_b, ws_c = mk_ws(1, m_h2, { windows = 1 }), mk_ws(2, m_h2, { windows = 1 }), mk_ws(3, m_h2, { windows = 1 })
+	local sp_notes = mk_ws(nil, m_h2, { name = "special:notes", special = true, windows = 1 })
+	m_h2.active_workspace, m_h2.active_special_workspace = ws_a, sp_notes
+	local fake_pull = make_fake_hl({ monitors = { m_h2 }, workspaces = { ws_a, ws_b, ws_c, sp_notes }, active_ws = ws_a })
+	fake_pull.hl.get_workspace = function(sel)
+		if type(sel) == "string" then return lookup_by(fake_pull.workspaces, "name", sel) end
+		return lookup_by(fake_pull.workspaces, "id", sel)
+	end
+	local eng_pull = ws_mod.create({ hl = fake_pull.hl })
+	-- Simulate Hyprland CMonitor::onConnect(DP-1): DP-1 appears with active_workspace=nil,
+	-- Hyprland switches DP-2 to ws_c (closing special), and pulls ws_a & ws_b onto DP-1.
+	local m_h1 = mk_mon({ id = 0, name = "DP-1", x = 0, focused = false, active_workspace = nil })
+	table.insert(fake_pull.monitors, m_h1)
+	m_h2.active_workspace, m_h2.active_special_workspace = ws_c, nil
+	eng_pull.snapshot(ws_c) -- event payload must NOT act as force=true or clobber saved state
+	ws_a.monitor, ws_b.monitor = m_h1, m_h1
+	eng_pull.on_workspace_move(ws_a)
+	eng_pull.on_workspace_move(ws_b)
+	eng_pull.compact() -- deferred while pulled workspaces are pending
+	m_h1.active_workspace = ws_b
+	expect(eng_pull.restore_pulled() == true, "HAL-417: restore_pulled() did not return pulled workspaces")
+	expect(ws_a.monitor == m_h2 and ws_b.monitor == m_h2 and ws_c.monitor == m_h2, "HAL-417: pulled workspaces did not stay on DP-2")
+	expect(set_ws_called == ws_a and m_h2.active_workspace == ws_a, "HAL-417: DP-2 did not restore its active workspace via set_workspace")
+	expect(set_sp_called == sp_notes and m_h2.active_special_workspace == sp_notes, "HAL-417: DP-2 did not restore its active special workspace")
+	expect(#fake_pull.focus_calls == 0, "HAL-417: restore_pulled() must not dispatch focus (would warp cursor)")
+
+	-- When the prior monitor vanished (last active unplugged, disabled monitor woken), keep workspaces on the woken monitor.
+	local m_sole = mk_mon({ id = 0, name = "DP-1", x = 0, focused = true, active_workspace = nil })
+	fake_pull.monitors = { m_sole } -- DP-2 is gone
+	ws_a.monitor = m_sole
+	eng_pull.on_workspace_move(ws_a)
+	m_sole.active_workspace = ws_a
+	expect(eng_pull.restore_pulled() == false and ws_a.monitor == m_sole, "HAL-417: workspaces must stay on woken monitor when prior monitor is gone")
+	expect(type(ws_mod.disable) == "function", "HAL-417: workspaces.disable must be exported")
 end
 
 -- 8. util.focus_app prefers non-special window whose title matches the hint.
