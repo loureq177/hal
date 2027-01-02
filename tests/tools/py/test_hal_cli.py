@@ -792,6 +792,111 @@ class TestHal(unittest.TestCase):
             self.assertEqual(len(stopped.get("alerts", [])), 1)
             self.assertEqual(stopped["alerts"][0]["location"], "shell.qml:77")
 
+    def test_debug_visualize_toggles_transient_dropin_and_reloads(self):
+        with tempfile.TemporaryDirectory(prefix="test-hal-vis-") as td:
+            rt = Path(td)
+            dropin = rt / "systemd/user/quickshell.service.d/90-visualize.conf"
+            ran: list[list[str]] = []
+            reloads: list[str] = []
+
+            def fake_run(argv, **_kw):
+                ran.append(list(argv))
+                return self._cp(argv)
+
+            with (
+                mock.patch.object(self.ipc, "runtime_dir", return_value=rt),
+                mock.patch.object(self.ipc, "state_dir", return_value=rt),
+                mock.patch.object(self.ipc, "run", side_effect=fake_run),
+                mock.patch.object(self.health, "_watcher_active", return_value=False),
+                mock.patch.object(self.health, "op_reload", side_effect=lambda t: reloads.append(t) or {"reloaded": [t], "healthy": True}),
+                mock.patch.dict(os.environ, {"HAL_SANDBOX": ""}, clear=False),
+            ):
+                rc, out, _ = self._run_cli(["--json", "debug", "visualize"])
+                self.assertEqual((rc, json.loads(out)["mode"], json.loads(out)["dropIn"]), (0, "off", None))
+                self.assertEqual(ran, [])
+
+                rc, out, _ = self._run_cli(["--json", "debug", "visualize", "changes"])
+                self.assertEqual(rc, 0)
+                data = json.loads(out)
+                self.assertEqual((data["mode"], data["dropIn"], data["healthy"]), ("changes", str(dropin), True))
+                self.assertEqual(dropin.read_text(encoding="utf-8"), "[Service]\nEnvironment=QSG_VISUALIZE=changes\n")
+                self.assertEqual(ran[-1], ["systemctl", "--user", "daemon-reload"])
+                self.assertEqual(reloads, ["quickshell"])
+
+                rc_st, out_st, _ = self._run_cli(["--json", "debug", "status"])
+                self.assertEqual((rc_st, json.loads(out_st)["visualize"]), (0, "changes"))
+
+                rc_off, out_off, _ = self._run_cli(["--json", "debug", "visualize", "off"])
+                self.assertEqual(rc_off, 0)
+                self.assertEqual(json.loads(out_off)["mode"], "off")
+                self.assertFalse(dropin.exists())
+                self.assertFalse(dropin.parent.exists())
+                self.assertEqual(reloads, ["quickshell", "quickshell"])
+
+                rc_bad, _, _ = self._run_cli(["--color=never", "debug", "visualize", "bogus"])
+                self.assertEqual(rc_bad, 2)
+
+            with mock.patch.object(self.ipc, "runtime_dir", return_value=rt), mock.patch.dict(os.environ, {"HAL_SANDBOX": "1"}):
+                rc_sb, _, err_sb = self._run_cli(["--color=never", "debug", "visualize", "batches"])
+            self.assertEqual(rc_sb, 2)
+            self.assertIn("--visualize", err_sb)
+
+    def test_bench_anim_panels_mode_measures_real_panels_and_cleans_up(self):
+        bench = load_module("bench_anim_427", LIBEXEC_DIR / "bench-anim")
+        self.assertEqual(bench._parse_panels("actions, launcher, actions"), ["actions", "launcher"])
+        with self.assertRaises(ValueError):
+            bench._parse_panels("bogus")
+        with self.assertRaises(ValueError):
+            bench._parse_panels(" , ")
+
+        calls: list[list[str]] = []
+        samples = iter([
+            {"deltas": [14.0, 14.2, 16.5], "firstFrameMs": 12.4},
+            {"deltas": [14.1, 14.3, 14.0], "firstFrameMs": 8.2},
+            {"deltas": [14.0, 22.5, 14.2], "firstFrameMs": 18.0},
+            {"deltas": [14.1, 14.0, 14.4], "firstFrameMs": 9.1},
+        ])
+
+        def fake_subproc(argv, **_kw):
+            calls.append(list(argv))
+            if argv[:4] == ["qs", "ipc", "call", "hal"]:
+                op = argv[5]
+                if op == "status":
+                    return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"ok": True, "data": {"active": "", "windowsShown": 0}}), stderr="")
+                if op == "bench" and argv[6] == "sample":
+                    return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"ok": True, "data": next(samples)}), stderr="")
+                return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"ok": True, "data": {"running": op == "start"}}), stderr="")
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"active": ""}), stderr="")
+
+        mons = [{"name": "DP-2", "refreshRate": 70.0, "focused": True}]
+        buf = io.StringIO()
+        with (
+            mock.patch.object(bench, "_monitors", return_value=mons),
+            mock.patch.object(bench.subprocess, "run", side_effect=fake_subproc),
+            mock.patch.object(bench.time, "sleep"),
+            mock.patch.object(bench.sys, "argv", ["bench-anim", "--panels", "actions,look", "--json"]),
+            contextlib.redirect_stdout(buf),
+        ):
+            rc = bench.main()
+        payload = json.loads(buf.getvalue())
+        self.assertEqual(rc, 1)  # look p95=22.5 > 18.9 budget
+        self.assertEqual(payload["mode"], "panels")
+        self.assertEqual([r["panel"] for r in payload["results"]], ["actions", "look"])
+        self.assertEqual((payload["results"][0]["openMs"], payload["results"][0]["closeMs"], payload["results"][0]["ok"]), (12.4, 8.2, True))
+        self.assertEqual((payload["results"][1]["maxMs"], payload["results"][1]["ok"]), (22.5, False))
+        self.assertTrue(any(c[-3:] == ["bench", "start", ""] for c in calls))
+        self.assertTrue(any(c[-3:] == ["bench", "stop", ""] for c in calls))
+
+        # Invalid panel name fails loudly with exit 2.
+        err_buf = io.StringIO()
+        with (
+            mock.patch.object(bench, "_monitors", return_value=mons),
+            mock.patch.object(bench.sys, "argv", ["bench-anim", "--panels", "nope"]),
+            contextlib.redirect_stderr(err_buf),
+        ):
+            self.assertEqual(bench.main(), 2)
+        self.assertIn("invalid panel", err_buf.getvalue())
+
 
 
 class Hal286RegressionTests(unittest.TestCase):

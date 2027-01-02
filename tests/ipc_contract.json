@@ -2,7 +2,7 @@
   "$comment": "Single canonical IPC/CLI/Help/Completion contract verified across HalIpc.qml, cli.py, help.py, and _hal.",
   "hal_ipc_handlers": {
     "state": { "params": [] },
-    "panel": { "params": ["action", "name", "mode"], "actions": ["status", "open", "close", "toggle", "back", "lock"] },
+    "panel": { "params": ["action", "name", "mode"], "actions": ["status", "open", "close", "toggle", "back", "lock", "bench"] },
     "power": { "params": ["action", "target", "opts"], "actions": ["status", "cancel", "queue"] },
     "mode": { "params": ["domain", "action", "value"], "domains": ["status", "focus", "dnd", "nightlight", "record", "recording"] },
     "audio": { "params": ["action", "target", "value"], "actions": ["status", "vol", "volume", "mute", "mic", "mic-volume", "mic-mute", "call-mute", "stream-volume", "stream-mute", "stream-focus", "sink", "source", "media"] },

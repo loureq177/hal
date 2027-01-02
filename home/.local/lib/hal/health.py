@@ -18,6 +18,8 @@ from hal import HalError, ipc
 HEALTH_SCAN_SINCE = "15 minutes ago"
 MAX_HEALTH_RUNTIME_ITEMS = 15
 RELOAD_SETTLE_SEC = 0.3
+QSG_VISUALIZE_MODES = ("changes", "overdraw", "batches")
+_VISUALIZE_DROPIN_REL = Path("systemd/user/quickshell.service.d/90-visualize.conf")
 
 _LUA_CALLBACK_ERRS_MARKER = "HAL_LUA_ERRS:"
 _LUA_CALLBACK_ERRS_CODE = (
@@ -601,17 +603,47 @@ def op_health() -> dict[str, Any]:
     return {"healthy": not issues, "issues": issues, **report}
 
 
-def op_debug(action: str = "status") -> Any:
+def _current_visualize_mode(path: Path) -> str:
+    with contextlib.suppress(OSError):
+        for raw in path.read_text(encoding="utf-8").splitlines():
+            if (line := raw.strip()).startswith("Environment=QSG_VISUALIZE=") and (mode := line.split("=", 2)[2].strip().lower()) in QSG_VISUALIZE_MODES:
+                return mode
+    return "off"
+
+
+def _op_debug_visualize(mode: str = "") -> dict[str, Any]:
+    target, path = (mode or "status").strip().lower(), ipc.runtime_dir() / _VISUALIZE_DROPIN_REL
+    if target == "status":
+        cur = _current_visualize_mode(path)
+        return {"action": "visualize", "mode": cur, "dropIn": str(path) if cur != "off" else None}
+    if target not in (*QSG_VISUALIZE_MODES, "off"):
+        raise HalError(f"unknown visualize mode: {mode} (expected {'|'.join(QSG_VISUALIZE_MODES)}|off|status)", code=2)
+    if os.environ.get("HAL_SANDBOX") == "1":
+        raise HalError("cannot edit host systemd drop-in inside a sandbox", code=2, tip="use 'hal sandbox start --visualize <mode>'")
+    if target == "off":
+        path.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            path.parent.rmdir()
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"[Service]\nEnvironment=QSG_VISUALIZE={target}\n", encoding="utf-8")
+    ipc.run(["systemctl", "--user", "daemon-reload"], check=True)
+    return {"action": "visualize", "mode": target, "dropIn": None if target == "off" else str(path), **op_reload("quickshell")}
+
+
+def op_debug(action: str = "status", value: str = "") -> Any:
     act = action.lower()
     if act == "status":
-        return {"active": _watcher_active(), "summary": _read_json_dict(ipc.state_dir() / "shell-debug/summary.json") or {}}
+        return {"active": _watcher_active(), "visualize": _current_visualize_mode(ipc.runtime_dir() / _VISUALIZE_DROPIN_REL), "summary": _read_json_dict(ipc.state_dir() / "shell-debug/summary.json") or {}}
+    if act == "visualize":
+        return _op_debug_visualize(value)
     if act in {"on", "off", "toggle", "clear"}:
         proc = ipc.run([ipc.libexec("shell-debug"), act], check=True)
         return {"action": act, "output": proc.stdout.decode(errors="replace").strip() or "ok"}
     if act in {"log", "scan"}:
         proc = ipc.run([ipc.libexec("shell-debug"), act], timeout=15.0)
         return {"action": act, "output": proc.stdout.decode(errors="replace").strip(), "exitCode": proc.returncode}
-    raise HalError(f"unknown debug action: {action} (expected status|on|off|toggle|log|scan|clear)")
+    raise HalError(f"unknown debug action: {action} (expected status|on|off|toggle|log|scan|clear|visualize)", code=2)
 
 
 def _wait_hal_ipc(timeout: float = 5.0) -> bool:

@@ -91,6 +91,7 @@ _STATE_FIELDS: tuple[tuple[str, str, Callable[[Any], Any]], ...] = (
     ("dbus_pid", "dbusPid", _opt_pid),
     ("recording_pid", "recordingPid", _opt_pid),
     ("recording_path", "recordingPath", lambda v: str(v) if v else None),
+    ("visualize", "visualize", lambda v: str(v) if v else None),
     ("wayland_display", "waylandDisplay", lambda v: str(v or "")),
     ("hyprland_signature", "hyprlandSignature", lambda v: str(v or "")),
     ("runtime_dir", "runtimeDir", lambda v: str(v or "")),
@@ -141,6 +142,7 @@ class SandboxState:
     auto_monitors: bool = False
     recording_pid: int | None = None
     recording_path: str | None = None
+    visualize: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {"pid": self.hyprland_pid, **{key: getattr(self, attr) for attr, key, _ in _STATE_FIELDS}}
@@ -675,10 +677,11 @@ def _launch_sandbox(
         inner_env = dict(env, HYPRLAND_INSTANCE_SIGNATURE=sig, WAYLAND_DISPLAY=sock)
         monitors = _configure_headless_monitors(specs, inner_env)
 
+        vis = getattr(args, "visualize", None)
         if not args.no_shell:
             qs_proc = _spawn_logged(
                 [ipc.find_bin("qs"), "-p", str(paths.config / "quickshell/shell.qml")],
-                inner_env,
+                {**inner_env, "QSG_VISUALIZE": vis} if vis else inner_env,
                 paths.logs / "quickshell.log",
             )
             _wait_quickshell(inner_env, qs_proc)
@@ -694,6 +697,7 @@ def _launch_sandbox(
             dbus_pid=dbus_proc.pid,
             recording_pid=rec_pid,
             recording_path=rec_path,
+            visualize=vis,
             wayland_display=sock,
             hyprland_signature=sig,
             runtime_dir=str(paths.runtime),
@@ -781,6 +785,7 @@ def _status_payload(state: SandboxState | None, host_runtime: Path) -> dict[str,
         "monitors": state.monitors,
         "peeking": _is_peeking(state, host_runtime),
         "recording": state.recording_path,
+        **({"visualize": state.visualize} if state.visualize else {}),
         "repo": state.repo,
         "logDir": str(Path(state.root) / "logs"),
         "marker": str(_session_path(state.session_id, host_runtime)),
@@ -980,6 +985,7 @@ _START_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("--repo", {"default": None, "help": "Path to hal checkout (defaults to current install)"}),
     ("--wallpaper", {"default": DEFAULT_WALLPAPER, "help": "Bundled wallpaper filename/stem, 'none', or empty for theme default"}),
     ("--theme", {"default": DEFAULT_THEME, "help": f"Theme name to apply inside the sandbox (default: {DEFAULT_THEME})"}),
+    ("--visualize", {"default": None, "choices": health.QSG_VISUALIZE_MODES, "help": "Set QSG_VISUALIZE on sandbox Quickshell (changes|overdraw|batches)"}),
     ("--no-shell", {"action": "store_true", "help": "Start isolated Hyprland without Quickshell"}),
     ("--no-peek", {"action": "store_true", "help": "Skip pre-warming the hidden host peek output"}),
     ("--no-record", {"action": "store_true", "help": "Disable default MP4 session recording"}),

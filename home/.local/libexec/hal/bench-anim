@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""Measure real Quickshell panel animation frame pacing on live Hyprland monitors.
-
-Spawns an isolated temporary `quickshell-panel` surface (never disturbs quickshell.service),
-animates a 440x600 panel slide for 600 ms, and reports Qt FrameAnimation p50/p95/max ms.
-"""
+"""Benchmark Quickshell synthetic surfaces and live shell.qml panel latency/frame pacing."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from pathlib import Path
+
+DEFAULT_PANELS = ("actions", "launcher", "notifications", "look", "power")
+VALID_PANELS = frozenset((*DEFAULT_PANELS, "weather", "agents"))
 
 QML_TEMPLATE = """import Quickshell
 import Quickshell.Wayland
@@ -83,41 +86,96 @@ def _percentile(values: list[float], pct: float) -> float:
     return ordered[idx]
 
 
+def _summarize(deltas: list[float], name: str, hz: float, budget_override: float | None, **extra: object) -> dict[str, object]:
+    frame_ms = 1000.0 / hz if hz > 0 else 16.67
+    budget = budget_override if budget_override is not None else round(frame_ms * 1.25 + 1.0, 1)
+    p50, p95, worst = _percentile(deltas, 50), _percentile(deltas, 95), max(deltas, default=0.0)
+    return {
+        **extra, "monitor": name, "refreshHz": round(hz, 1), "frames": len(deltas),
+        "p50Ms": round(p50, 1), "p95Ms": round(p95, 1), "maxMs": round(worst, 1),
+        "droppedFrames": sum(1 for d in deltas if d > frame_ms * 1.5), "budgetMs": budget,
+        "ok": len(deltas) >= 5 and p95 <= budget,
+    }
+
+
 def _measure_monitor(name: str, refresh_hz: float, duration_ms: int, budget_override: float | None) -> dict[str, object]:
     qml = QML_TEMPLATE.replace("__TARGET__", json.dumps(name)).replace("__DURATION__", str(duration_ms))
     with tempfile.NamedTemporaryFile("w", suffix=".qml", prefix="hal-bench-", delete=True) as fh:
         fh.write(qml)
         fh.flush()
-        res = subprocess.run(
-            ["qs", "-p", fh.name], capture_output=True, text=True, timeout=max(5.0, duration_ms / 1000.0 + 4.0)
-        , check=False)
-    deltas: list[float] = []
-    for line in (res.stdout + "\n" + res.stderr).splitlines():
-        if "BENCH_DELTAS:" in line:
-            deltas = json.loads(line.split("BENCH_DELTAS:", 1)[1].strip())
-            break
-    frame_ms = 1000.0 / refresh_hz if refresh_hz > 0 else 16.67
-    budget = budget_override if budget_override is not None else round(frame_ms * 1.25 + 1.0, 1)
-    p50, p95, worst = _percentile(deltas, 50), _percentile(deltas, 95), max(deltas, default=0.0)
-    dropped = sum(1 for d in deltas if d > frame_ms * 1.5)
-    ok = len(deltas) >= 5 and p95 <= budget
-    return {
-        "monitor": name,
-        "refreshHz": round(refresh_hz, 1),
-        "frames": len(deltas),
-        "p50Ms": round(p50, 1),
-        "p95Ms": round(p95, 1),
-        "maxMs": round(worst, 1),
-        "droppedFrames": dropped,
-        "budgetMs": budget,
-        "ok": ok,
-    }
+        res = subprocess.run(["qs", "-p", fh.name], capture_output=True, text=True, timeout=max(5.0, duration_ms / 1000.0 + 4.0), check=False)
+    deltas = next((json.loads(ln.split("BENCH_DELTAS:", 1)[1].strip()) for ln in (res.stdout + "\n" + res.stderr).splitlines() if "BENCH_DELTAS:" in ln), [])
+    return _summarize(deltas, name, refresh_hz, budget_override)
+
+
+def _parse_panels(raw: str) -> list[str]:
+    panels = list(dict.fromkeys(p.strip().lower() for p in raw.split(",") if p.strip()))
+    if not panels or (bad := [p for p in panels if p not in VALID_PANELS]):
+        raise ValueError(f"invalid panel(s): {', '.join(bad if panels else ['(empty)'])} (expected {', '.join(sorted(VALID_PANELS))})")
+    return panels
+
+
+def _qs_panel(*args: str) -> dict[str, object]:
+    res = subprocess.run(["qs", "ipc", "call", "hal", "panel", *args], capture_output=True, text=True, timeout=5, check=False)
+    payload = json.loads(res.stdout) if res.returncode == 0 and res.stdout.strip() else {}
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        raise RuntimeError(str(payload.get("error") or res.stderr.strip() or f"hal panel {args[0]} failed"))
+    return payload["data"] if isinstance(payload.get("data"), dict) else {}
+
+
+def _bench_panels(panels: list[str], mons: list[dict[str, object]], duration_ms: int, budget_override: float | None) -> list[dict[str, object]]:
+    mon = next((m for m in mons if m.get("focused")), mons[0])
+    name, hz = str(mon["name"]), float(r) if isinstance(r := mon.get("refreshRate"), (int, float)) and r > 0 else 60.0
+    hal_bin = str(p) if (p := Path(__file__).resolve().parents[2] / "bin/hal").is_file() else (shutil.which("hal") or "hal")
+    settle_s = max(0.35, duration_ms / 1000.0)
+
+    def hal_panel(*a: str, check: bool = True) -> None:
+        subprocess.run([hal_bin, "panel", *a, "--json"], capture_output=True, text=True, timeout=5, check=check)
+
+    def wait_closed(timeout_s: float) -> None:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            st = _qs_panel("status", "", "")
+            if not st.get("windowsShown") and not st.get("active"):
+                return
+            time.sleep(0.025)
+
+    def measure(panel: str) -> dict[str, object]:
+        t0 = time.monotonic()
+        hal_panel("open", panel)
+        if (rem := settle_s - (time.monotonic() - t0)) > 0:
+            time.sleep(rem)
+        op, t1 = _qs_panel("bench", "sample", ""), time.monotonic()
+        hal_panel("close")
+        wait_closed(max(0.25, settle_s - (time.monotonic() - t1)))
+        cl = _qs_panel("bench", "sample", "")
+        deltas = [float(x) for s in (op, cl) for d in (s.get("deltas"),) if isinstance(d, list) for x in d if isinstance(x, (int, float))]
+        lat = {k: round(float(v), 1) if isinstance(v := s.get("firstFrameMs"), (int, float)) and v >= 0 else None for k, s in (("openMs", op), ("closeMs", cl))}
+        return _summarize(deltas, name, hz, budget_override, panel=panel, **lat)
+
+    hal_panel("close", check=False)
+    wait_closed(0.6)
+    _qs_panel("bench", "start", "")
+    time.sleep(0.05)
+    try:
+        return [measure(p) for p in panels]
+    finally:
+        for fn in (lambda: _qs_panel("bench", "stop", ""), lambda: hal_panel("close", check=False)):
+            with contextlib.suppress(Exception):
+                fn()
+
+
+def _format_row(r: dict[str, object]) -> str:
+    head = f"{r['panel']} ({r['monitor']} {r['refreshHz']} Hz)" if "panel" in r else f"{r['monitor']} ({r['refreshHz']} Hz)"
+    lat = f"open={r['openMs']}ms close={r['closeMs']}ms " if "panel" in r else ""
+    return f"[{'OK' if r['ok'] else 'FAIL':4s}] {head}: {lat}p50={r['p50Ms']}ms p95={r['p95Ms']}ms max={r['maxMs']}ms dropped={r['droppedFrames']}/{r['frames']} (budget<={r['budgetMs']}ms)"
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Benchmark Quickshell panel animation frame pacing per monitor.")
+    parser = argparse.ArgumentParser(description="Benchmark Quickshell panel animation latency and frame pacing.")
     parser.add_argument("--monitor", default=None, help="Specific Hyprland monitor name (default: all active)")
-    parser.add_argument("--duration-ms", type=int, default=600, help="Animation duration in ms (default: 600)")
+    parser.add_argument("--panels", nargs="?", const=",".join(DEFAULT_PANELS), default=None, help="Measure real shell.qml panels (default: actions,launcher,notifications,look,power)")
+    parser.add_argument("--duration-ms", type=int, default=600, help="Animation/settle duration in ms (default: 600)")
     parser.add_argument("--budget-ms", type=float, default=None, help="Override p95 frametime budget in ms")
     parser.add_argument("--json", action="store_true", help="Output raw JSON")
     args = parser.parse_args()
@@ -126,26 +184,23 @@ def main() -> int:
     if not mons:
         print(f"bench-anim: no matching active monitors ({args.monitor or 'any'})", file=sys.stderr)
         return 1
-    results = [
-        _measure_monitor(
-            str(m["name"]),
-            float(hz) if isinstance(hz := m.get("refreshRate"), (int, float)) and hz > 0 else 60.0,
-            args.duration_ms,
-            args.budget_ms,
-        )
-        for m in mons
-    ]
+    if args.panels is not None:
+        try:
+            results = _bench_panels(_parse_panels(args.panels), mons, args.duration_ms, args.budget_ms)
+        except ValueError as exc:
+            print(f"bench-anim: {exc}", file=sys.stderr)
+            return 2
+        except (RuntimeError, subprocess.CalledProcessError) as exc:
+            print(f"bench-anim: {exc}", file=sys.stderr)
+            return 1
+    else:
+        results = [_measure_monitor(str(m["name"]), float(hz) if isinstance(hz := m.get("refreshRate"), (int, float)) and hz > 0 else 60.0, args.duration_ms, args.budget_ms) for m in mons]
     all_ok = all(bool(r["ok"]) for r in results)
     if args.json:
-        print(json.dumps({"ok": all_ok, "results": results}, indent=2))
+        print(json.dumps({"ok": all_ok, **({"mode": "panels"} if args.panels is not None else {}), "results": results}, indent=2))
     else:
         for r in results:
-            tag = "OK" if r["ok"] else "FAIL"
-            print(
-                f"[{tag:4s}] {r['monitor']} ({r['refreshHz']} Hz): "
-                f"p50={r['p50Ms']}ms p95={r['p95Ms']}ms max={r['maxMs']}ms "
-                f"dropped={r['droppedFrames']}/{r['frames']} (budget<={r['budgetMs']}ms)"
-            )
+            print(_format_row(r))
     return 0 if all_ok else 1
 
 
