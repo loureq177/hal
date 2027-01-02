@@ -40,25 +40,17 @@ _hal_apply_stow_plan() {
 
     while IFS= read -r line; do
         case $line in
-        "MKDIR: "*)
-            mkdirs+=("${line#MKDIR: }")
-            ;;
+        "MKDIR: "*) mkdirs+=("${line#MKDIR: }") ;;
         "LINK: "*)
             rel=${line#LINK: }
             link_target=${rel#* => }
             rel=${rel%% => *}
             link_target=${link_target% \(reverts previous action\)}
-            if [[ -z "${desired[$rel]+x}" ]]; then
-                link_rels+=("$rel")
-            fi
+            [[ -z "${desired[$rel]+x}" ]] && link_rels+=("$rel")
             desired["$rel"]=$link_target
             ;;
-        "UNLINK: "*)
-            unlinks+=("${line#UNLINK: }")
-            ;;
-        "RMDIR: "*)
-            rmdirs+=("${line#RMDIR: }")
-            ;;
+        "UNLINK: "*) unlinks+=("${line#UNLINK: }") ;;
+        "RMDIR: "*) rmdirs+=("${line#RMDIR: }") ;;
         esac
     done <<<"$plan"
 
@@ -74,9 +66,7 @@ _hal_apply_stow_plan() {
     for rel in "${link_rels[@]}"; do
         dest="$target_home/$rel"
         link_target=${desired[$rel]}
-        if [[ -L "$dest" && "$(readlink "$dest")" == "$link_target" ]]; then
-            continue
-        fi
+        [[ -L "$dest" && "$(readlink "$dest")" == "$link_target" ]] && continue
         mkdir -p "$(dirname "$dest")"
         tmp=$(mktemp -u "$(dirname "$dest")/.hal-link.XXXXXX")
         ln -s "$link_target" "$tmp"
@@ -88,16 +78,13 @@ _hal_apply_stow_plan() {
     for rel in "${unlinks[@]}"; do
         [[ -n "${desired[$rel]+x}" ]] && continue
         dest="$target_home/$rel"
-        if [[ -L "$dest" ]]; then
-            rm -f "$dest"
-            _HAL_STOW_CHANGES=$((_HAL_STOW_CHANGES + 1))
-            ((verbose)) && printf 'UNLINK: %s\n' "$rel"
-        fi
+        [[ -L "$dest" ]] || continue
+        rm -f "$dest"
+        _HAL_STOW_CHANGES=$((_HAL_STOW_CHANGES + 1))
+        ((verbose)) && printf 'UNLINK: %s\n' "$rel"
     done
 
-    for rel in "${rmdirs[@]}"; do
-        rmdir "$target_home/$rel" 2>/dev/null || true
-    done
+    for rel in "${rmdirs[@]}"; do rmdir "$target_home/$rel" 2>/dev/null || true; done
 }
 
 # Shared by install.sh and hal_self_update so machine-local migration and stow stay in sync.
@@ -157,25 +144,19 @@ hal_swap_home() {
         hal_restow_home "$target"
         return $?
     fi
-
     if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && command -v hyprctl >/dev/null 2>&1; then
-        if hyprctl eval 'hl.config({ misc = { disable_autoreload = true } })' >/dev/null 2>&1; then
-            paused=1
-        fi
+        hyprctl eval 'hl.config({ misc = { disable_autoreload = true } })' >/dev/null 2>&1 && paused=1
     fi
-
     if ! (cd "$live" && stow -D --target "$HOME" home); then
-        if ((paused)); then hyprctl reload >/dev/null 2>&1 || true; fi
+        ((paused)) && hyprctl reload >/dev/null 2>&1 || true
         return 1
     fi
     if ! hal_restow_home "$target"; then
         hal_restow_home "$live" >/dev/null 2>&1 || true
-        if ((paused)); then hyprctl reload >/dev/null 2>&1 || true; fi
+        ((paused)) && hyprctl reload >/dev/null 2>&1 || true
         return 1
     fi
-    if ((paused)); then
-        hyprctl eval 'hl.config({ misc = { disable_autoreload = false } })' >/dev/null 2>&1 || true
-    fi
+    ((paused)) && hyprctl eval 'hl.config({ misc = { disable_autoreload = false } })' >/dev/null 2>&1 || true
 }
 
 _hal_any_changed() {
@@ -323,8 +304,16 @@ _hal_apply_changes() {
     fi
 }
 
+_hal_flush_warns() {
+    local warn
+    for warn in "${_HAL_WARNS[@]}"; do
+        task_detail "$(printf '%s⚠ %s%s' "$_C_YELLOW" "$warn" "$_C_NC")"
+        [[ -n "${TASKS_DIR:-}" ]] && printf '%s\n' "$warn" >>"$TASKS_DIR/hal.attention"
+    done
+}
+
 hal_self_update() {
-    local repo branch dirty old_rev target_rev diff_base old_ver new_ver count plural summary entries sha subject shown=0 warn
+    local repo branch dirty old_rev target_rev diff_base old_ver new_ver count plural summary entries sha subject shown=0
     local -a _HAL_CHANGED=() _HAL_WARNS=()
     local -A _HAL_PENDING=() _HAL_NEXT_PENDING=()
     local _HAL_SYNCED_REV="" _HAL_DID_WORK=0 _HAL_STOW_CHANGES=0
@@ -358,23 +347,13 @@ hal_self_update() {
         fi
         _hal_apply_changes "$repo" || return 1
         _hal_write_state "$target_rev"
-        for warn in "${_HAL_WARNS[@]}"; do
-            task_detail "$(printf '%s⚠ %s%s' "$_C_YELLOW" "$warn" "$_C_NC")"
-            [[ -n "${TASKS_DIR:-}" ]] && printf '%s\n' "$warn" >>"$TASKS_DIR/hal.attention"
-        done
-        if ((${#_HAL_WARNS[@]} > 0 || ${#_HAL_NEXT_PENDING[@]} > 0)); then
-            echo "⚠ Pending sync${old_ver:+ (v$old_ver)}"
-        elif ((_HAL_DID_WORK)); then
-            echo "Synced${old_ver:+ (v$old_ver)}"
-        else
-            echo "Up to date${old_ver:+ (v$old_ver)}"
-        fi
+        _hal_flush_warns
+        if ((${#_HAL_WARNS[@]} > 0 || ${#_HAL_NEXT_PENDING[@]} > 0)); then echo "⚠ Pending sync${old_ver:+ (v$old_ver)}"
+        elif ((_HAL_DID_WORK)); then echo "Synced${old_ver:+ (v$old_ver)}"
+        else echo "Up to date${old_ver:+ (v$old_ver)}"; fi
         return 0
     fi
-    if ! git -C "$repo" merge-base --is-ancestor "$old_rev" "$target_rev"; then
-        echo "⚠ local main diverged (skipped)"
-        return 0
-    fi
+    git -C "$repo" merge-base --is-ancestor "$old_rev" "$target_rev" || { echo "⚠ local main diverged (skipped)"; return 0; }
 
     task_status "Pulling changes"
     git -C "$repo" merge --ff-only --quiet "$target_rev" || return 1
@@ -402,17 +381,9 @@ hal_self_update() {
     fi
 
     _hal_write_state "$target_rev"
-    for warn in "${_HAL_WARNS[@]}"; do
-        task_detail "$(printf '%s⚠ %s%s' "$_C_YELLOW" "$warn" "$_C_NC")"
-        [[ -n "${TASKS_DIR:-}" ]] && printf '%s\n' "$warn" >>"$TASKS_DIR/hal.attention"
-    done
-
-    plural="commits"
-    ((count == 1)) && plural="commit"
-    if [[ -n "$old_ver" && -n "$new_ver" && "$old_ver" != "$new_ver" ]]; then
-        summary="v$old_ver → v$new_ver ($count $plural)"
-    else
-        summary="${old_rev:0:7} → ${target_rev:0:7} ($count $plural)"
-    fi
+    _hal_flush_warns
+    plural="commits"; ((count == 1)) && plural="commit"
+    if [[ -n "$old_ver" && -n "$new_ver" && "$old_ver" != "$new_ver" ]]; then summary="v$old_ver → v$new_ver ($count $plural)"
+    else summary="${old_rev:0:7} → ${target_rev:0:7} ($count $plural)"; fi
     ((${#_HAL_WARNS[@]} > 0)) && echo "⚠ $summary" || echo "$summary"
 }
