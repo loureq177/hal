@@ -219,44 +219,44 @@ EOF
             || qs_fail "hal ${cli_argv[*]} --json returned non-JSON: $out"
     done
 
-    # 2b-ii. Regression check (HAL-404): `hal agents` writes hal_agents.json -> Modes -> LockStatusHud
-    # live with privacy-safe counts only (never task titles, agent names, or prompts).
+    # 2b-ii. Regression check (HAL-404 / HAL-432): `hal agents` writes hal_agents.json -> Modes ->
+    # LockStatusHud live into the unified clean activity pill with privacy-safe counts only.
     local hud=""
     hud="$(qs_call test lockHudStatus)"
-    jq -e '.hasAgents == false and .agentsLabel == "" and .visible == false' >/dev/null <<<"$hud" \
+    jq -e '.hasActivity == false and .activityLabel == "" and .visible == false' >/dev/null <<<"$hud" \
         || qs_fail "LockStatusHud should be hidden with no agents: $hud"
     qs_env "$QS_TMP/.local/bin/hal" agents set demo-1 working "Secret build prompt" --name "PrivateAgent" --json >/dev/null
     for _ in $(seq 1 30); do
         hud="$(qs_call test lockHudStatus)"
-        jq -e '.hasAgents == true and .agentsLabel == "1 working"' >/dev/null <<<"$hud" && break
+        jq -e '.hasActivity == true and .activityLabel == "1 agent working"' >/dev/null <<<"$hud" && break
         sleep 0.05
     done
-    jq -e '.hasAgents == true and .agentsTone == "working" and .agentsPulsing == true and .agentsTinted == false and .agentsLabel == "1 working" and .visible == true' >/dev/null <<<"$hud" \
+    jq -e '.hasActivity == true and .activityTone == "working" and .activityPulsing == true and .activityLabel == "1 agent working" and .visible == true' >/dev/null <<<"$hud" \
         || qs_fail "LockStatusHud did not reflect working agent live: $hud"
     qs_env "$QS_TMP/.local/bin/hal" agents set demo-2 needs-you "Approve secret prod deploy" --json >/dev/null
     for _ in $(seq 1 30); do
         hud="$(qs_call test lockHudStatus)"
-        jq -e '.agentsTone == "warning" and .agentsLabel == "1 needs you · 1 working"' >/dev/null <<<"$hud" && break
+        jq -e '.activityTone == "warning" and .activityLabel == "1 needs you · 1 working"' >/dev/null <<<"$hud" && break
         sleep 0.05
     done
-    jq -e '.agentsTinted == true and .agentsPulsing == true and .agentsLabel == "1 needs you · 1 working"' >/dev/null <<<"$hud" \
-        || qs_fail "LockStatusHud did not switch to amber warning with pulsing dot: $hud"
+    jq -e '.activityTone == "warning" and .activityPulsing == true and .activityLabel == "1 needs you · 1 working"' >/dev/null <<<"$hud" \
+        || qs_fail "LockStatusHud did not switch to amber warning dot: $hud"
     qs_env "$QS_TMP/.local/bin/hal" agents remove demo-1 --json >/dev/null
     qs_env "$QS_TMP/.local/bin/hal" agents set demo-2 done "Finished" --json >/dev/null
     for _ in $(seq 1 30); do
         hud="$(qs_call test lockHudStatus)"
-        jq -e '.agentsTone == "done" and .agentsLabel == "1 done"' >/dev/null <<<"$hud" && break
+        jq -e '.activityTone == "done" and .activityLabel == "1 agent done"' >/dev/null <<<"$hud" && break
         sleep 0.05
     done
-    jq -e '.agentsTinted == false and .agentsPulsing == false and .agentsLabel == "1 done"' >/dev/null <<<"$hud" \
+    jq -e '.activityTone == "done" and .activityPulsing == false and .activityLabel == "1 agent done"' >/dev/null <<<"$hud" \
         || qs_fail "LockStatusHud did not settle to calm done state: $hud"
     qs_env "$QS_TMP/.local/bin/hal" agents clear all --json >/dev/null
     for _ in $(seq 1 30); do
         hud="$(qs_call test lockHudStatus)"
-        jq -e '.hasAgents == false and .visible == false' >/dev/null <<<"$hud" && break
+        jq -e '.hasActivity == false and .visible == false' >/dev/null <<<"$hud" && break
         sleep 0.05
     done
-    jq -e '.hasAgents == false and .agentsLabel == "" and .visible == false' >/dev/null <<<"$hud" \
+    jq -e '.hasActivity == false and .activityLabel == "" and .visible == false' >/dev/null <<<"$hud" \
         || qs_fail "LockStatusHud did not hide after clearing agents: $hud"
 
     # 2c. Regression check (HAL-285): CommandRunner handles re-entrant run() inside done without premature settled.

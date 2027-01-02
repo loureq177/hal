@@ -34,26 +34,22 @@ Column {
 	readonly property var batteryInfo: LockHudModel.formatBattery(
 		batteryPresent, batteryPercent, batteryPlugged, batteryCharging, batteryCareHeld
 	)
-	readonly property var agentsInfo: LockHudModel.formatAgentsBadge(agentsWorking, agentsNeedsYou, agentsDone)
+	readonly property var activityInfo: LockHudModel.formatActivity(
+		workingLabel, agentsWorking, agentsNeedsYou, agentsDone, hasPendingPower
+	)
 	readonly property string unreadText: LockHudModel.formatUnreadCount(unreadCount)
 	readonly property bool hasPendingPower: pendingPowerLabel !== ""
-	readonly property bool hasAgents: agentsInfo !== null
-	readonly property bool hasWorking: !hasPendingPower && workingLabel !== ""
+	readonly property bool hasActivity: activityInfo !== null
 	readonly property bool hasUnread: unreadText !== ""
 	readonly property bool hasLayout: layoutCode !== ""
 	readonly property bool hasBattery: batteryInfo !== null
-	readonly property bool hasAnyChip: hasAgents || hasWorking || hasUnread || hasLayout || hasBattery
+	readonly property bool hasAnyChip: hasActivity || hasUnread || hasLayout || hasBattery
 	readonly property bool showCaps: capsLock && !inputOpen
 
-	readonly property string agentsTone: agentsInfo ? agentsInfo.tone : "done"
-	readonly property bool agentsTinted: agentsTone === "warning"
-	readonly property bool agentsPulsing: agentsInfo ? agentsInfo.pulsing : false
-	readonly property color agentsColor: agentsTone === "warning" ? Theme.warning
-		: agentsTone === "working" ? Theme.textStrong
-		: Theme.textMain
-	readonly property color agentsIconColor: agentsTone === "warning" ? Theme.warning
-		: agentsTone === "working" ? Theme.accentBlue
-		: Theme.accentGreen
+	readonly property string activityTone: activityInfo ? activityInfo.tone : ""
+	readonly property color activityDotColor: activityTone === "warning" ? Theme.warning
+		: activityTone === "working" ? Theme.accentGreen
+		: Theme.textDim
 
 	readonly property string batteryTone: batteryInfo ? batteryInfo.tone : "normal"
 	readonly property color batteryColor: batteryTone === "critical" ? Theme.critical
@@ -106,6 +102,7 @@ Column {
 		property color toneColor: Theme.accentBlue
 		property bool showDot: false
 		property bool dotPulse: false
+		property color dotColor: Theme.accentGreen
 		property string icon: ""
 		property color iconColor: Theme.textMain
 		property string text: ""
@@ -142,7 +139,7 @@ Column {
 				width: 8
 				height: 8
 				radius: 4
-				color: Theme.accentGreen
+				color: chip.dotColor
 				opacity: 0.9
 
 				SequentialAnimation on opacity {
@@ -193,26 +190,14 @@ Column {
 		visible: root.hasAnyChip
 		spacing: 10
 
-		// Privacy-safe AI-agent status badge (counts only, never task titles or prompts).
+		// Unified live activity pill (privacy-safe AI-agent counts or active sleep blocker).
 		StatusChip {
-			visible: root.hasAgents
-			tinted: root.agentsTinted
-			toneColor: Theme.warning
-			showDot: root.agentsPulsing
-			dotPulse: root.pulseActive
-			icon: "bot"
-			iconColor: root.agentsIconColor
-			text: root.agentsInfo?.label ?? ""
-			textColor: root.agentsColor
-			tabular: true
-		}
-
-		// Active sleep-blocking task chip.
-		StatusChip {
-			visible: root.hasWorking
+			visible: root.hasActivity
 			showDot: true
-			dotPulse: root.pulseActive
-			text: root.workingLabel
+			dotPulse: root.pulseActive && (root.activityInfo?.pulsing ?? false)
+			dotColor: root.activityDotColor
+			text: root.activityInfo?.label ?? ""
+			tabular: true
 		}
 
 		// Privacy-safe unread notification badge (count only, never titles or bodies).
