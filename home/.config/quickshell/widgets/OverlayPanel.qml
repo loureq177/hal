@@ -11,7 +11,6 @@ StandbyWindow {
 	property string panelName: ""
 	property string boostKey: panelName
 	property bool shown: panelName !== "" && Panels.active === panelName
-	property bool dimBackdrop: false
 	property bool autoDismiss: true
 	property bool closeOnLock: true
 	property bool holdPointer: true
@@ -56,18 +55,14 @@ StandbyWindow {
 			if (holdPointer)
 				Pointer.hold(openDuration);
 		}
-		fadeAnim.stop();
-		fadeAnim.to = shown ? 1 : 0;
-		fadeAnim.duration = shown ? openDuration : closeDuration;
-		fadeAnim.easing.type = shown ? Easing.BezierSpline : Easing.InCubic;
-		fadeAnim.start();
+		fadeAnim.run(shown ? 1 : 0, shown ? openDuration : closeDuration, shown ? "easeOutQuint" : "inCubic", shown && progress === 0);
 	}
 
-	NumberAnimation {
+	VsyncAnim {
 		id: fadeAnim
+		host: stageScope
 		target: root
 		property: "progress"
-		easing.bezierCurve: Theme.easeOutQuint
 	}
 
 	Connections {

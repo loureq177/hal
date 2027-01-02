@@ -16,6 +16,9 @@ PanelWindow {
 
 	required property var modelData
 	readonly property string screenName: modelData?.name ?? ""
+	// Only the focused display's bar highlights open panels so a slower peer monitor's
+	// pill ColorAnimation never blocks Qt's shared GUI thread during a panel animation.
+	readonly property bool panelHere: screenName === (Panels.screen?.name ?? "")
 
 	screen: modelData
 	color: "transparent"
@@ -666,7 +669,7 @@ PanelWindow {
 				edgeLeft: true
 				icon: "search"
 				textColor: isActive ? Theme.accentBlue : Theme.textMain
-				isActive: Panels.active === "launcher"
+				isActive: bar.panelHere && Panels.active === "launcher"
 				panel: "launcher"
 				tipEnabled: shown && !isActive
 				tipText: Keybinds.chordFor("Apps & Launcher: Launcher") ? "Launcher · " + Keybinds.prose(Keybinds.chordFor("Apps & Launcher: Launcher")) : "Launcher"
@@ -917,7 +920,7 @@ PanelWindow {
 			shown: strip.nowInCenter && !Panels.osdShown
 			custom: true
 			inset: 10
-			isActive: Panels.active === "actions" && Panels.mode === "focus"
+			isActive: bar.panelHere && Panels.active === "actions" && Panels.mode === "focus"
 			tone: Modes.focus ? Theme.warning : Theme.accentBlue
 			panel: "actions"
 			tipEnabled: shown && !isActive
@@ -1242,7 +1245,7 @@ PanelWindow {
 			// Left-click opens the unified Sound & Media menu; right-click plays/pauses (or mutes).
 			Pill {
 				id: audioPill
-				readonly property bool soundOpen: Panels.active === "actions" && Panels.mode === "sound"
+				readonly property bool soundOpen: bar.panelHere && Panels.active === "actions" && Panels.mode === "sound"
 				readonly property int extraSources: Math.max(0, Audio.playingStreams.length - Audio.playingIcons.length)
 				property real idlePhase: 0
 				property real smoothLevel: Audio.outputLevel
@@ -1360,7 +1363,7 @@ PanelWindow {
 				shown: Weather.current !== null && Prefs.values.weather
 				icon: Weather.current?.icon ?? ""
 				value: Weather.current ? Weather.current.tempNum + "°" : ""
-				isActive: Panels.active === "weather"
+				isActive: bar.panelHere && Panels.active === "weather"
 				panel: "weather"
 				tipEnabled: shown && !isActive
 				tipText: [Weather.location, Weather.current?.feelsLike ? "Feels like " + Weather.current.feelsLike : ""].filter(t => t !== "").join(" · ") || "Weather"
@@ -1372,7 +1375,7 @@ PanelWindow {
 				shown: Modes.agentsCount > 0
 				icon: "bot"
 				value: Modes.agentsLabel
-				isActive: Panels.active === "agents" || Modes.agentsNeedsYou > 0
+				isActive: (bar.panelHere && Panels.active === "agents") || Modes.agentsNeedsYou > 0
 				tone: Modes.agentsNeedsYou > 0 ? Theme.warning : Theme.accentBlue
 				textColor: Modes.agentsNeedsYou > 0 ? Theme.warning : Modes.agentsWorking > 0 ? Theme.accentBlue : Theme.accentGreen
 				panel: "agents"
@@ -1395,7 +1398,7 @@ PanelWindow {
 				id: focusPill
 				shown: Modes.focus && !strip.focusInCenter
 				icon: "bell-off"
-				isActive: Panels.active === "actions" && Panels.mode === "focus"
+				isActive: bar.panelHere && Panels.active === "actions" && Panels.mode === "focus"
 				tone: Theme.warning
 				textColor: Theme.warning
 				panel: "actions"
@@ -1420,7 +1423,7 @@ PanelWindow {
 				shown: Modes.debug
 				icon: "bug"
 				value: Modes.debugCount > 0 ? String(Modes.debugCount) : ""
-				isActive: Panels.active === "actions" && Panels.mode === "debug"
+				isActive: bar.panelHere && Panels.active === "actions" && Panels.mode === "debug"
 				tone: Modes.debugErrors > 0 ? Theme.critical : Theme.warning
 				textColor: Modes.debugErrors > 0 ? Theme.critical : Modes.debugWarnings > 0 ? Theme.warning : Theme.textDim
 				panel: "actions"
@@ -1434,7 +1437,7 @@ PanelWindow {
 				id: btPill
 				shown: Prefs.values.barBluetooth && System.btConnected.length > 0
 				icon: System.btIcon
-				isActive: Panels.active === "actions" && Panels.mode === "bluetooth"
+				isActive: bar.panelHere && Panels.active === "actions" && Panels.mode === "bluetooth"
 				panel: "actions"
 				tipEnabled: shown && Panels.active !== "actions"
 				tipText: System.btConnected.map(d => {
@@ -1446,14 +1449,13 @@ PanelWindow {
 
 			Pill {
 				id: system
-				readonly property bool actionsOpenHere: Panels.active === "actions"
+				readonly property bool actionsOpenHere: bar.panelHere && Panels.active === "actions"
 					&& (Panels.mode === "" || Panels.mode === "main")
-					&& bar.screenName === (Panels.screen?.name ?? "")
 				readonly property bool showBatteryIcon: Battery.present && Prefs.values.batteryIcon
 				readonly property bool showBatteryPercent: Battery.present && (Prefs.values.batteryPercent || actionsOpenHere)
 				readonly property bool showBattery: showBatteryIcon || showBatteryPercent
 				custom: true
-				isActive: Panels.active === "actions" && Panels.mode !== "bluetooth"
+				isActive: bar.panelHere && Panels.active === "actions" && Panels.mode !== "bluetooth"
 					&& !(Modes.recording && Panels.mode === "record")
 					&& !(audioPill.shown && Panels.mode === "sound")
 					&& !(focusPill.shown && Panels.mode === "focus")
@@ -1520,7 +1522,7 @@ PanelWindow {
 			Pill {
 				id: clock
 				readonly property int count: Notifications.history.count
-				readonly property bool notifOpenHere: Panels.active === "notifications" && bar.screenName === (Panels.screen?.name ?? "")
+				readonly property bool notifOpenHere: bar.panelHere && Panels.active === "notifications"
 				readonly property bool showDate: Prefs.values.clockDate !== "off" || notifOpenHere
 				readonly property bool showWeekday: Prefs.values.clockDate === "full" || notifOpenHere
 				property int seen: 0
@@ -1529,7 +1531,7 @@ PanelWindow {
 				edgeRight: true
 				// Room for the dot on the right, the same on the left: the text stays centred.
 				inset: 14
-				isActive: Panels.active === "notifications"
+				isActive: notifOpenHere
 				panel: "notifications"
 				onActivated: Panels.toggle("notifications")
 				onCountChanged: {

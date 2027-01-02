@@ -354,11 +354,19 @@ LauncherPane {
 		Qt.callLater(applyRows);
 	}
 
+	// Cache the empty-query alphabetical grid so closing/reopening Launcher never tears down
+	// and rebuilds every app tile Repeater on Frame 1 of the opening animation.
+	readonly property var defaultRows: {
+		var all = pane.apps.map(it => Object.assign({}, it, { subtitle: "" })).sort((a, b) => a.label.localeCompare(b.label));
+		return Array.from({ length: Math.ceil(all.length / list.tilesPerRow) },
+			(_, i) => ({ label: "", heading: "", tiles: all.slice(i * list.tilesPerRow, (i + 1) * list.tilesPerRow) }));
+	}
+
 	function applyRows(): void {
 		if (!rowsStale)
 			return;
 		rowsStale = false;
-		if (rows === null)
+		if (rows === null || list.items === rows)
 			return;
 		var index = list.currentIndex;
 		list.items = rows;
@@ -390,7 +398,7 @@ LauncherPane {
 
 	readonly property var rows: {
 		if (!pane.visible)
-			return null;
+			return pane.q === "" ? defaultRows : null;
 		var timerSecs = Search.timerSeconds(pane.q);
 		var timer = timerSecs > 0 ? [{
 			label: "Timer " + Search.spokenDuration(timerSecs),
@@ -451,11 +459,8 @@ LauncherPane {
 		var calc = Search.calculate(pane.q);
 		var byName = (a, b) => a.label.localeCompare(b.label);
 		// With nothing typed, all apps in a fixed alphabetical grid.
-		if (pane.q === "") {
-			var all = pane.apps.map(it => Object.assign({}, it, { subtitle: "" })).sort(byName);
-			return Array.from({ length: Math.ceil(all.length / list.tilesPerRow) },
-				(_, i) => ({ label: "", heading: "", tiles: all.slice(i * list.tilesPerRow, (i + 1) * list.tilesPerRow) }));
-		}
+		if (pane.q === "")
+			return defaultRows;
 		// Apps, commands and settings each under its heading; commands always stay above
 		// settings, and apps lead when they match at least as well. Files last.
 		// A setting page matched only by a keyword yields when one of its own settings matched directly.

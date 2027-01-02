@@ -17,7 +17,6 @@ OverlayPanel {
 
 	panelName: "launcher"
 	boostKey: "modal"
-	dimBackdrop: true
 
 	readonly property int shadowPad: 36
 	readonly property int cardWidth: Math.min(Theme.windowWidth, root.fullWidth - Theme.panelMargin * 2)

@@ -111,12 +111,7 @@ Scope {
 					drawn = false;
 			}
 			// In as the drawers come in, out as the bar's pills go.
-			onOpenChanged: {
-				reveal.stop();
-				reveal.to = open ? 1 : 0;
-				reveal.easing.type = open ? Easing.BezierSpline : Easing.OutCubic;
-				reveal.start();
-			}
+			onOpenChanged: reveal.run(open ? 1 : 0, Theme.animNormal, open ? "easeOutQuint" : "outCubic", false)
 			color: "transparent"
 			exclusionMode: ExclusionMode.Ignore
 			exclusiveZone: 0
@@ -139,12 +134,11 @@ Scope {
 			onAnimatingChanged: System.boostGpu("osd " + win.screenName, animating)
 			Component.onDestruction: System.boostGpu("osd " + win.screenName, false)
 
-			NumberAnimation {
+			VsyncAnim {
 				id: reveal
+				host: face
 				target: win
 				property: "revealed"
-				duration: Theme.animNormal
-				easing.bezierCurve: Theme.easeOutQuint
 			}
 
 			Connections {

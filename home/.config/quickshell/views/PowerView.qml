@@ -37,7 +37,6 @@ OverlayPanel {
 		}))
 
 	panelName: "power"
-	dimBackdrop: true
 
 	anchors { top: false; bottom: false; left: false; right: false }
 	surfaceWidth: Math.min(root.fullWidth, Math.max(tileRow.implicitWidth, statusCol.implicitWidth) + 120)

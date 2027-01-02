@@ -189,6 +189,16 @@ ShellRoot {
 		ErrorBanner { message: "Sample error" }
 		ListHighlight { selected: true }
 		Level { value: 0.5 }
+		Item {
+			id: sampleVsyncTarget
+			property real progress: 0
+			VsyncAnim {
+				id: sampleVsyncAnim
+				host: sampleVsyncTarget
+				target: sampleVsyncTarget
+				property: "progress"
+			}
+		}
 		CornerClock {}
 		LockStatusHud {}
 		Confirm { armed: "test" }
@@ -358,10 +368,28 @@ ShellRoot {
 				&& sampleBtSubView.shouldClearError([{ key: "AA", connected: false }], "AA", "disconnect") === true
 				&& sampleBtSubView.shouldClearError([{ key: "AA", connected: true }], "AA", "disconnect") === false;
 			var launcherShellEntries = Keybinds.shellEntries.filter(e => e.category === "Apps & Launcher").length;
+			// Regression check (HAL-411): VsyncAnim easing, zero-duration snap, stop, and AppsPane defaultRows stability.
+			sampleVsyncTarget.progress = 0;
+			sampleVsyncAnim.run(1, 0, "easeOutQuint", false);
+			var easeMid = sampleVsyncAnim._ease(0.5);
+			var snapOk = sampleVsyncTarget.progress === 1 && !sampleVsyncAnim.running;
+			sampleVsyncAnim.run(0, 200, "inCubic", false);
+			var easeInMid = sampleVsyncAnim._ease(0.5);
+			var startedOk = sampleVsyncAnim.running;
+			sampleVsyncAnim.stop();
+			sampleAppsPane.visible = true;
+			var rowsBefore = sampleAppsPane.rows;
+			sampleAppsPane.visible = false;
+			sampleAppsPane.visible = true;
+			var appsRowsCached = rowsBefore === sampleAppsPane.defaultRows && sampleAppsPane.rows === rowsBefore;
+			sampleAppsPane.visible = false;
+			var vsyncAnimOk = Math.abs(easeMid - 0.96875) < 1e-6 && Math.abs(easeInMid - 0.125) < 1e-6
+				&& snapOk && startedOk && !sampleVsyncAnim.running && appsRowsCached;
 			return JSON.stringify({
 				ok: true,
 				singletonCount: singletons.length,
 				widgetCount: widgetStage.children.length,
+				vsyncAnimOk: vsyncAnimOk,
 				specialFsOn: specialFsOn,
 				specialFsHidden: specialFsHidden,
 				specialOverRegularFs: specialOverRegularFs,

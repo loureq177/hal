@@ -3,16 +3,15 @@ import Quickshell
 import Quickshell.Wayland
 import QtQuick
 
-// Panel-sized Wayland layer window (unmapped while closed so compositor dim_around clears
-// immediately and blurred surfaces stay small enough for full refresh rate on multi-GPU displays).
-// Fullscreen mode is reserved for non-blurred overlays (RecordOverlay).
+// Panel-sized Wayland layer window kept mapped at 1x1 while closed so opening only resizes
+// the surface (avoiding QRhi/Wayland teardown stalls) while keeping blurred surfaces small.
+// Compositor dim_around lives on shell.qml's separate scrimWindow.
 PanelWindow {
 	id: root
 
 	// What it holds is on screen, or on its way in or out.
 	property bool open: false
 	property bool fullscreenSurface: false
-	property bool unmapWhenClosed: !fullscreenSurface
 	// Full monitor logical dimensions for card sizing and clamping.
 	readonly property int fullWidth: screen?.width ?? 0
 	readonly property int fullHeight: screen?.height ?? 0
@@ -28,7 +27,7 @@ PanelWindow {
 		else
 			comeBack.restart();
 	}
-	visible: unmapWhenClosed ? open : (open || !away)
+	visible: open || !away
 	// Overlay with order=1 (look.lua): stays below Bar/OSD/Toasts (order=0) and above scrim (Top / order=2).
 	WlrLayershell.layer: WlrLayer.Overlay
 	color: "transparent"
