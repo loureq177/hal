@@ -187,3 +187,57 @@ function chartPoints(hours, columnWidth, top, height) {
 	var range = Math.max(3, maxT - Math.min(...temps));
 	return hours.map((h, i) => ({ x: i * columnWidth + columnWidth / 2, y: top + (maxT - h.temp) / range * height }));
 }
+
+/**
+ * @param {{ feelsLike: string, wind: string, humidity: string } | null | undefined} current
+ * @returns {Array<{ label: string, value: string }>}
+ */
+function currentStats(current) {
+	if (!current) return [];
+	return [
+		{ label: "FEELS LIKE", value: current.feelsLike },
+		{ label: "WIND", value: current.wind },
+		{ label: "HUMIDITY", value: current.humidity }
+	];
+}
+
+// Paints the hourly temperature Bezier area fill, curve, and marker rings onto a 2D canvas context.
+/**
+ * @param {any} ctx
+ * @param {ReadonlyArray<{ x: number, y: number }>} pts
+ * @param {number} top
+ * @param {number} bottom
+ * @param {{ stroke: unknown, fillTop: unknown, fillBottom: unknown, dot: unknown }} colors
+ */
+function paintChart(ctx, pts, top, bottom, colors) {
+	if (!ctx) return;
+	ctx.reset();
+	if (!pts || pts.length < 2) return;
+	var trace = () => {
+		for (var i = 0; i < pts.length - 1; i++) {
+			var cx = (pts[i].x + pts[i + 1].x) / 2;
+			ctx.bezierCurveTo(cx, pts[i].y, cx, pts[i + 1].y, pts[i + 1].x, pts[i + 1].y);
+		}
+	};
+	ctx.beginPath();
+	ctx.moveTo(pts[0].x, bottom);
+	ctx.lineTo(pts[0].x, pts[0].y);
+	trace();
+	ctx.lineTo(pts[pts.length - 1].x, bottom);
+	ctx.closePath();
+	var grad = ctx.createLinearGradient(0, top, 0, bottom);
+	grad.addColorStop(0, colors.fillTop);
+	grad.addColorStop(1, colors.fillBottom);
+	ctx.fillStyle = grad;
+	ctx.fill();
+	ctx.beginPath();
+	ctx.moveTo(pts[0].x, pts[0].y);
+	trace();
+	ctx.strokeStyle = colors.stroke;
+	ctx.lineWidth = 2.5;
+	ctx.stroke();
+	for (var p of pts) {
+		ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, 2 * Math.PI); ctx.fillStyle = colors.stroke; ctx.fill();
+		ctx.beginPath(); ctx.arc(p.x, p.y, 2, 0, 2 * Math.PI); ctx.fillStyle = colors.dot; ctx.fill();
+	}
+}
