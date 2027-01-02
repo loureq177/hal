@@ -2,6 +2,7 @@ import Quickshell
 import Quickshell.Io
 import QtQuick
 import QtTest
+import "AudioModel.js" as AudioModel
 import "widgets"
 import "views/actionmenu"
 import "views/launcher"
@@ -177,7 +178,7 @@ ShellRoot {
 		height: 360
 
 		StyledText { text: "Runtime smoke" }
-		LineIcon { name: "terminal" }
+		LineIcon { id: sampleLineIcon; name: "terminal" }
 		AppIcon { lineIcon: "terminal" }
 		HotkeyHint { key: "K" }
 		TextButton { text: "Apply"; icon: "check"; key: "A" }
@@ -204,6 +205,12 @@ ShellRoot {
 		Confirm { armed: "test" }
 		BluetoothSubView {
 			id: sampleBtSubView
+			visible: false
+			width: 360
+			height: 480
+		}
+		SoundSubView {
+			id: sampleSoundSubView
 			visible: false
 			width: 360
 			height: 480
@@ -367,6 +374,31 @@ ShellRoot {
 				&& sampleBtSubView.shouldClearError([{ key: "AA", connected: false }], "AA", "connect") === false
 				&& sampleBtSubView.shouldClearError([{ key: "AA", connected: false }], "AA", "disconnect") === true
 				&& sampleBtSubView.shouldClearError([{ key: "AA", connected: true }], "AA", "disconnect") === false;
+			// Regression check (HAL-409): Sound pane app/player order stays fixed across play/pause & recency.
+			var origPlayerLast = Audio.playerLastActive;
+			var origPlayerSeq = Audio.playerSeq;
+			sampleSoundSubView.visible = true;
+			sampleSoundSubView.selectPlayer("org.mpris.MediaPlayer2.spotify");
+			var soundSelectOk = sampleSoundSubView.selectedDbusName === "org.mpris.MediaPlayer2.spotify"
+				&& (Audio.playerLastActive["org.mpris.MediaPlayer2.spotify"] ?? 0) > origPlayerSeq
+				&& Audio.primaryMprisPlayer === null;
+			sampleSoundSubView.visible = false;
+			sampleSoundSubView.selectedDbusName = "";
+			Audio.playerLastActive = origPlayerLast;
+			Audio.playerSeq = origPlayerSeq;
+			var stA = AudioModel.sortStreams([
+				{ id: 42, name: "sp", properties: { "application.name": "Spotify" } },
+				{ id: 90, name: "br", properties: { "application.name": "Ardia" } },
+				{ id: 12, name: "br", properties: { "application.name": "Ardia" } },
+			]).map(n => n.id);
+			var pSp = { dbusName: "org.mpris.MediaPlayer2.spotify", identity: "Spotify", isPlaying: true };
+			var pBr = { dbusName: "org.mpris.MediaPlayer2.chromium.instance1", identity: "Ardia", isPlaying: false };
+			var plOrder = AudioModel.sortPlayers([pSp, pBr]).map(p => p.dbusName);
+			var plPrimary = AudioModel.primaryMprisPlayer([pBr, pSp], { "org.mpris.MediaPlayer2.chromium.instance1": 9 });
+			var soundOrderStable = soundSelectOk
+				&& stA.join(",") === "12,90,42"
+				&& plOrder.join(",") === pBr.dbusName + "," + pSp.dbusName
+				&& plPrimary?.dbusName === pSp.dbusName;
 			var launcherShellEntries = Keybinds.shellEntries.filter(e => e.category === "Apps & Launcher").length;
 			// Regression check (HAL-411): VsyncAnim easing, zero-duration snap, stop, and AppsPane defaultRows stability.
 			sampleVsyncTarget.progress = 0;
@@ -412,6 +444,7 @@ ShellRoot {
 				autoPauseDefaultOff: autoPauseDefaultOff,
 				actionsToggleSwitchOk: soundOpened && switchedToMain && closedFromMain,
 				btErrOk: btErrOk,
+				soundOrderStable: soundOrderStable,
 				launcherShellEntries: launcherShellEntries,
 				notifActionsModel: sampleNotifCard.actionList.length,
 				notifActionsArray: sampleArrayNotifCard.actionList.length,
@@ -515,6 +548,30 @@ ShellRoot {
 			var devLongTruncated = !!(longText && longText.truncated);
 			var devShortNotTruncated = !!(shortText && !shortText.truncated && shortText.width > 0);
 
+			// 7. Regression check (HAL-412): tinting LineIcon across hover colors updates ShaderEffect
+			// uniform without changing Image.source or dropping Image.status out of Ready.
+			var lineImg = null, lineEff = null;
+			for (var li = 0; li < sampleLineIcon.children.length; li++) {
+				var ch = sampleLineIcon.children[li];
+				if (ch.hasOwnProperty("source") && ch.hasOwnProperty("status") && ch.hasOwnProperty("retainWhileLoading"))
+					lineImg = ch;
+				else if (ch.hasOwnProperty("tint") && ch.hasOwnProperty("fragmentShader"))
+					lineEff = ch;
+			}
+			var lineIconTintStable = false;
+			if (lineImg && lineEff) {
+				for (var tw = 0; tw < 20 && lineImg.status !== Image.Ready; tw++)
+					uiEvents.wait(10);
+				var origSrc = String(lineImg.source);
+				var steps = [Theme.textDim, Theme.textMain, Theme.textStrong, Qt.rgba(0.6, 0.7, 0.9, 0.5)];
+				lineIconTintStable = origSrc.startsWith("data:image/svg+xml") && lineImg.status === Image.Ready;
+				for (var si = 0; si < steps.length && lineIconTintStable; si++) {
+					sampleLineIcon.color = steps[si];
+					if (String(lineImg.source) !== origSrc || lineImg.status !== Image.Ready || !Qt.colorEqual(lineEff.tint, steps[si]))
+						lineIconTintStable = false;
+				}
+			}
+
 			return JSON.stringify({
 				sliderHits: sliderHits,
 				sliderStoleScroll: sliderStoleScroll,
@@ -527,6 +584,7 @@ ShellRoot {
 				devRowFits: devRowFits,
 				devLongTruncated: devLongTruncated,
 				devShortNotTruncated: devShortNotTruncated,
+				lineIconTintStable: lineIconTintStable,
 			});
 		}
 

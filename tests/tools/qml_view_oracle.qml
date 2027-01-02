@@ -200,6 +200,37 @@ ShellRoot {
 				if (OracleProbe.spawns !== beforeSpawns)
 					errs.push(label + ": keystroke spawned " + (OracleProbe.spawns - beforeSpawns) + " subprocess(es)");
 			}
+			// Regression (HAL-412): stepping Bar pill hover ink (`lit`) must never reload child SVG Image.source.
+			if (spec.path === "views/Bar.qml") {
+				var pills = [], svgImgs = [];
+				(function collect(n) {
+					if (!n)
+						return;
+					if (typeof n.ink === "function" && n.hasOwnProperty("lit"))
+						pills.push(n);
+					if (String(n).indexOf("QQuickImage") >= 0 && String(n.source ?? "").startsWith("data:image/svg+xml"))
+						svgImgs.push({ img: n, src: String(n.source) });
+					var kids = n.children ?? [];
+					for (var ci = 0; ci < kids.length; ci++)
+						collect(kids[ci]);
+				})(rootItem);
+				if (pills.length === 0 || svgImgs.length === 0) {
+					errs.push(label + ": HAL-412 found no bar pills/SVG icons (" + pills.length + "/" + svgImgs.length + ")");
+				} else {
+					var levels = [0.25, 0.65, 1.0, 0.4, 0.0];
+					for (var li = 0; li < levels.length; li++) {
+						for (var pi = 0; pi < pills.length; pi++)
+							pills[pi].lit = levels[li];
+						for (var ii = 0; ii < svgImgs.length; ii++) {
+							if (String(svgImgs[ii].img.source) !== svgImgs[ii].src) {
+								errs.push(label + ": HAL-412 bar SVG Image.source changed on hover lit=" + levels[li]);
+								li = levels.length;
+								break;
+							}
+						}
+					}
+				}
+			}
 			// Regression (HAL-380): ActionsDrawer WhichKey hints stay stable while stepping j/k across rows.
 			if (spec.path === "views/ActionsDrawer.qml" && obj.hasOwnProperty("navRow") && obj.hasOwnProperty("hints")) {
 				obj.navRow = 0;

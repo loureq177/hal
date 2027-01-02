@@ -17,27 +17,28 @@ SubViewPage {
 	showToggle: false
 	spacing: 6
 
-	// Track selected player by D-Bus identity rather than list index so pausing does not snap
-	// back to an earlier paused player when the list re-sorts.
+	// Track selected player by D-Bus identity so live playback updates never hijack selection.
 	property string selectedDbusName: ""
-	property bool lastSelectedPlaying: false
 	property real livePosition: 0
 	property int navRow: 0
 	// 0 = previous, 1 = play/pause, 2 = next on the transport row.
 	property int transportCol: 1
 
 	readonly property var players: visible ? Audio.mprisPlayers : []
-	readonly property var selectedPlayer: players.find(p => p.dbusName === selectedDbusName) ?? players[0] ?? null
+	readonly property var selectedPlayer: {
+		if (players.length === 0)
+			return null;
+		return players.find(p => p.dbusName === selectedDbusName)
+			?? players.find(p => p.dbusName === (Audio.primaryMprisPlayer?.dbusName ?? ""))
+			?? players[0];
+	}
 	readonly property int playerIndex: {
 		if (!selectedPlayer)
 			return 0;
 		var i = players.findIndex(p => p.dbusName === selectedPlayer.dbusName);
 		return i >= 0 ? i : 0;
 	}
-	readonly property var streams: visible ? Audio.streams.slice().sort((a, b) =>
-		(Audio.isStreamPlaying(b) ? 1 : 0) - (Audio.isStreamPlaying(a) ? 1 : 0)
-		|| Audio.streamTitle(a).localeCompare(Audio.streamTitle(b))
-		|| a.id - b.id) : []
+	readonly property var streams: visible ? Audio.streams : []
 	readonly property var outputs: visible ? Audio.devices(true) : []
 	readonly property var inputs: visible ? Audio.devices(false) : []
 
@@ -75,8 +76,6 @@ SubViewPage {
 			return;
 		selectedDbusName = dbusName;
 		Audio.touchPlayer(dbusName);
-		var p = players.find(x => x.dbusName === dbusName);
-		lastSelectedPlaying = p?.isPlaying ?? false;
 	}
 
 	function stepPlayer(delta: int): void {
@@ -142,18 +141,12 @@ SubViewPage {
 			navRow = Math.max(0, rowCount - 1);
 	}
 	onPlayersChanged: {
-		if (players.length === 0) {
+		if (players.length === 0)
 			selectedDbusName = "";
-			lastSelectedPlaying = false;
-		} else if (!players.some(p => p.dbusName === selectedDbusName)) {
-			selectedDbusName = players[0].dbusName;
-			lastSelectedPlaying = players[0].isPlaying;
-		}
+		else if (!players.some(p => p.dbusName === selectedDbusName))
+			selectedDbusName = Audio.primaryMprisPlayer?.dbusName ?? players[0].dbusName;
 	}
-	onSelectedPlayerChanged: {
-		lastSelectedPlaying = selectedPlayer?.isPlaying ?? false;
-		syncPosition();
-	}
+	onSelectedPlayerChanged: syncPosition()
 
 	function pick(i: int, spaceKey: bool): void {
 		var t = rowTarget(i);
@@ -182,8 +175,7 @@ SubViewPage {
 	onVisibleChanged: {
 		if (visible) {
 			Audio.refreshDevices();
-			selectedDbusName = players[0]?.dbusName ?? "";
-			lastSelectedPlaying = selectedPlayer?.isPlaying ?? false;
+			selectedDbusName = Audio.primaryMprisPlayer?.dbusName ?? players[0]?.dbusName ?? "";
 			transportCol = 1;
 			root.scrollToTop();
 			syncPosition();
@@ -198,20 +190,6 @@ SubViewPage {
 		ignoreUnknownSignals: true
 		function onPositionChanged() { root.syncPosition(); }
 		function onTrackTitleChanged() { root.syncPosition(); }
-		function onIsPlayingChanged() {
-			var p = root.selectedPlayer;
-			var nowPlaying = p?.isPlaying ?? false;
-			if (root.lastSelectedPlaying && !nowPlaying) {
-				// Follow another actively playing source if one exists; otherwise stay on the
-				// player the user just paused instead of snapping back to an older paused one.
-				var otherPlaying = root.players.find(x => x.isPlaying && x.dbusName !== p?.dbusName);
-				if (otherPlaying) {
-					root.selectPlayer(otherPlaying.dbusName);
-					return;
-				}
-			}
-			root.lastSelectedPlaying = nowPlaying;
-		}
 	}
 
 	Timer {

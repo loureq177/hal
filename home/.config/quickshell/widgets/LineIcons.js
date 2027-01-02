@@ -123,11 +123,12 @@ var icons = {
 	"zap": '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>'
 };
 
-// Qt cannot tint an SVG, so the colour is baked into a data URI.
+// Rasterized in white by default so LineIcon tints via GPU uniform without reloading data: URIs.
 function uri(name, color) {
 	var body = icons[name];
 	if (!body)
 		return "";
+	var stroke = color || "white";
 	return "data:image/svg+xml;utf8," + encodeURIComponent(
-		'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="' + color + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + body + '</svg>');
+		'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="' + stroke + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + body + '</svg>');
 }

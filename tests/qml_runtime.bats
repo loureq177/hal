@@ -139,6 +139,7 @@ assert d["focusedNativeSuppressed"] is True and d["focusedBrowserAllowed"] is Tr
 assert d["whichKeyDefault"] is True and d["keysOpenedOverPanel"] is True and d["whichKeyReset"] is True, d
 assert d["autoPauseDefaultOff"] is True and d["actionsToggleSwitchOk"] is True and d["btErrOk"] is True, d
 assert d["vsyncAnimOk"] is True, d
+assert d["soundOrderStable"] is True, d
 assert d["launcherShellEntries"] == 0, d
 assert d["notifActionsModel"] == 1 and d["notifActionsArray"] == 1, d
 assert d["themeBgMain"].startswith("#") and len(d["themeBgMain"]) >= 7, d
@@ -241,6 +242,7 @@ assert d["rowInnerHits"] == 1 and d["rowHitWheelScroll"] is True, d
 assert d["pickedKey"] == "b", d
 assert d["idxDown"] == 1 and d["idxK"] == 0 and d["activatedIndex"] == 1, d
 assert d["devRowFits"] is True and d["devLongTruncated"] is True and d["devShortNotTruncated"] is True, d
+assert d["lineIconTintStable"] is True, d
 EOF
     local scrolled=""
     for _ in $(seq 1 20); do
