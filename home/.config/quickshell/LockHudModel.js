@@ -1,9 +1,9 @@
 .pragma library
 
 // Pure formatting and parsing helpers for the lock-screen contextual status HUD.
-// Keeps battery tone/icon selection, unread badge capping, logind sleep-block
-// inhibitor filtering, and multi-layout keyboard short-code derivation deterministic
-// and unit-testable outside QML.
+// Keeps battery tone/icon selection, unread badge capping, AI-agent status counts,
+// logind sleep-block inhibitor filtering, and multi-layout keyboard short-code
+// derivation deterministic and unit-testable outside QML.
 
 var MAX_UNREAD_BADGE = 99;
 var MAX_BLOCKER_NAME_CHARS = 20;
@@ -103,14 +103,53 @@ function formatBattery(present, percent, plugged, charging, careHeld) {
 
 /**
  * @param {number | null | undefined} count
+ * @returns {number}
+ */
+function clampCount(count) {
+	var raw = Number(count);
+	return isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+}
+
+/**
+ * @param {number | null | undefined} count
  * @returns {string}
  */
 function formatUnreadCount(count) {
-	var raw = Number(count);
-	var n = isFinite(raw) ? Math.floor(raw) : 0;
+	var n = clampCount(count);
 	if (n <= 0)
 		return "";
 	return n > MAX_UNREAD_BADGE ? (MAX_UNREAD_BADGE + "+") : String(n);
+}
+
+// Formats privacy-safe AI-agent counts for the lock-screen HUD (never names, titles,
+// or summaries). Returns null when no agents are active or waiting.
+/**
+ * @param {number | null | undefined} working
+ * @param {number | null | undefined} needsYou
+ * @param {number | null | undefined} [done]
+ * @returns {{ label: string, tone: string, pulsing: boolean } | null}
+ */
+function formatAgentsBadge(working, needsYou, done) {
+	var w = clampCount(working);
+	var ny = clampCount(needsYou);
+	var d = clampCount(done);
+	if (w === 0 && ny === 0 && d === 0)
+		return null;
+
+	/** @type {string[]} */
+	var parts = [];
+	if (ny > 0)
+		parts.push(ny + (ny === 1 ? " needs you" : " need you"));
+	if (w > 0)
+		parts.push(w + " working");
+	if (parts.length === 0 && d > 0)
+		parts.push(d + " done");
+
+	return {
+		label: parts.join(" · "),
+		tone: ny > 0 ? "warning" : w > 0 ? "working" : "done",
+		pulsing: w > 0
+	};
 }
 
 /**
