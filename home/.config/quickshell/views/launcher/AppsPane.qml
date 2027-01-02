@@ -399,41 +399,27 @@ LauncherPane {
 	readonly property var rows: {
 		if (!pane.visible)
 			return pane.q === "" ? defaultRows : null;
-		var timerSecs = Search.timerSeconds(pane.q);
-		var timer = timerSecs > 0 ? [{
-			label: "Timer " + Search.spokenDuration(timerSecs),
+		var timerSpec = Search.parseTimer(pane.q);
+		var timer = timerSpec ? [{
+			label: "Timer " + Search.spokenDuration(timerSpec.secs) + (timerSpec.name !== "" ? " · " + timerSpec.name : ""),
 			subtitle: Modes.timerLeft > 0 ? "Replaces the " + Modes.timerText(Modes.timerLeft) + " left" : "",
 			lineIcon: "timer",
 			accent: true,
-			run: () => Commands.hal(["timer", timerSecs + "s"])
+			run: () => Commands.hal(timerSpec.name !== "" ? ["timer", timerSpec.secs + "s", "--name", timerSpec.name] : ["timer", timerSpec.secs + "s"])
 		}] : [];
-		var focusSecs = Search.focusSeconds(pane.q);
-		var focus = focusSecs > 0 ? [{
-			label: "Focus for " + Search.spokenDuration(focusSecs),
-			subtitle: Modes.focusLeft > 0 ? "Replaces the " + Modes.timerText(Modes.focusLeft) + " left" : "",
+		var focusSpec = Search.parseFocus(pane.q);
+		var focus = focusSpec ? [{
+			label: focusSpec.secs > 0
+				? "Focus " + Search.spokenDuration(focusSpec.secs) + (focusSpec.goal !== "" ? " · " + focusSpec.goal : "")
+				: "Focus · " + focusSpec.goal,
+			subtitle: Modes.focusLeft > 0
+				? "Replaces the " + Modes.timerText(Modes.focusLeft) + " left"
+				: Modes.focusGoal !== "" ? "Replaces " + Modes.focusGoal : "",
 			lineIcon: "bell-off",
 			accent: true,
-			run: () => Modes.focusFor(focusSecs / 60, 0)
+			run: () => Modes.focusFor(focusSpec.secs / 60, 0, focusSpec.goal)
 		}] : [];
-		var nowMatch = /^\/?now\s+(.+)$/i.exec(pane.q);
-		var nowArg = nowMatch ? nowMatch[1].trim() : "";
-		var nowHead = nowArg.split(/\s+/)[0] || "";
-		var nowRow = nowArg !== "" && !Search.isNowSubcommand(nowHead) ? [{
-			label: "Now: " + nowArg,
-			subtitle: Modes.nowText !== "" ? "Replaces " + Modes.nowText : "Pin in the top bar",
-			lineIcon: "target",
-			accent: true,
-			run: () => Modes.setNow(nowArg)
-		}] : [];
-		var nextMatch = /^\/?next\s+(.+)$/i.exec(pane.q);
-		var nextRow = nextMatch && nextMatch[1].trim() !== "" ? [{
-			label: "Queue next: " + nextMatch[1].trim(),
-			subtitle: "Adds to Next queue",
-			lineIcon: "plus",
-			accent: true,
-			run: () => Modes.addNext(nextMatch[1].trim())
-		}] : [];
-		var synthetic = timer.concat(focus, nowRow, nextRow);
+		var synthetic = timer.concat(focus);
 		if (pane.q === "/")
 			return pane.commands.map(c => Object.assign({ heading: c.group }, c));
 		if (pane.commandsOnly) {

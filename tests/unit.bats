@@ -365,6 +365,19 @@ EOF
     run_env FAKE_ACTION="" "$REPO/home/.local/libexec/hal/timer" --ring 90
     assert_status 0
     [[ ! -f "$log" ]] || fail "Close should not invoke systemd-run:" "$(cat "$log")"
+
+    # 4. Named timer writes its name on line 2 of state, shows it in alarm notification, and preserves it on Repeat.
+    rm -f "$log" "$notify_args"
+    run_env "$REPO/home/.local/libexec/hal/timer" 2m30 Steep tea
+    assert_status 0
+    [[ "$(sed -n '2p' "$rundir/timer")" == "Steep tea" ]] || fail "expected timer name on line 2:" "$(cat "$rundir/timer")"
+    grep -q -- "--ring 150 Steep tea" "$log" || fail "expected named --ring in systemd-run:" "$(cat "$log")"
+
+    rm -f "$log" "$notify_args"
+    run_env FAKE_ACTION=repeat "$REPO/home/.local/libexec/hal/timer" --ring 150 "Steep tea"
+    assert_status 0
+    grep -q -- "Steep tea" "$notify_args" || fail "expected timer name in notify-send:" "$(cat "$notify_args")"
+    grep -q -- "--no-block -- .*timer 150s --name Steep tea" "$log" || fail "expected Repeat to preserve timer name:" "$(cat "$log")"
 }
 
 @test "record-screen ask_overlay uses IPC, ignores stale answers, and fails fast when Quickshell is unreachable" {

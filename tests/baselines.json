@@ -1,7 +1,7 @@
 {
   "max_pr_prod_loc": 250,
-  "max_prod_loc": 48750,
-  "max_cli_top_level_commands": 53,
+  "max_prod_loc": 48700,
+  "max_cli_top_level_commands": 52,
   "max_files_over_400_loc": 36,
   "dp2_anim_p95_max_ms": 18,
   "edp_anim_p95_max_ms": 10

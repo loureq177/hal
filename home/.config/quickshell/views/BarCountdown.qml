@@ -11,12 +11,14 @@ Rectangle {
 	property int secondsLeft: 0
 	property int total: 0
 	property string icon: ""
+	property string label: ""
 	property color tone: Theme.accentBlue
 	property string overrideText: ""
 	property bool armed: false
 	property bool barBottom: false
 	readonly property bool hovered: area.containsMouse
-	readonly property bool last: secondsLeft <= 60
+	readonly property bool timed: secondsLeft > 0
+	readonly property bool last: timed && secondsLeft <= 60
 	// Moves once a minute, as the text does.
 	readonly property int shown: last ? secondsLeft : Math.ceil(secondsLeft / 60) * 60
 
@@ -59,12 +61,23 @@ Rectangle {
 		LineIcon {
 			anchors.verticalCenter: parent.verticalCenter
 			name: root.icon
-			color: root.armed ? Theme.warning : root.last ? root.tone : Theme.textDim
+			color: root.armed ? Theme.warning : (root.last || (!root.timed && root.label !== "")) ? root.tone : Theme.textDim
+		}
+
+		StyledText {
+			visible: root.overrideText === "" && root.label !== ""
+			anchors.verticalCenter: parent.verticalCenter
+			width: Math.min(implicitWidth, root.timed ? 200 : 320)
+			text: root.label
+			elide: Text.ElideRight
+			font.bold: true
+			font.pixelSize: Theme.fontSizeBar
+			color: Theme.textMain
 		}
 
 		Level {
 			anchors.verticalCenter: parent.verticalCenter
-			visible: root.overrideText === ""
+			visible: root.overrideText === "" && root.timed && root.total > 0
 			height: 6
 			radius: 3
 			value: root.total > 0 ? root.shown / root.total : 0
@@ -74,6 +87,7 @@ Rectangle {
 		// As wide as its longest text: the row stays put as it changes.
 		StyledText {
 			id: time
+			visible: root.overrideText !== "" || root.timed
 			anchors.verticalCenter: parent.verticalCenter
 			width: Math.min(
 				root.parent ? Math.max(40, root.parent.width - (root.overrideText !== "" ? 48 : 88)) : Infinity,

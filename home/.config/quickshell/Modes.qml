@@ -19,25 +19,28 @@ Singleton {
 	property double focusFrom: 0
 	property double focusUntil: 0
 	property int focusLeft: 0
+	property string focusGoal: ""
 	readonly property bool focusWallpaper: focus && Prefs.values.focusWallpaper
 	// Focus or screen share holds toasts back so people watching don't read them.
 	readonly property bool quiet: focus || sharing
 	signal focusBlocked(string label)
 
 	function _saveFocus(): void {
-		focusStore.schedule(() => ({ dnd: root.focus, from: root.focusFrom, until: root.focusUntil }));
+		focusStore.schedule(() => ({ dnd: root.focus, from: root.focusFrom, until: root.focusUntil, goal: root.focusGoal }));
 	}
 
 	onFocusChanged: {
-		_saveFocus();
 		if (!focus) {
 			focusUntil = 0;
 			focusLeft = 0;
+			focusGoal = "";
 		}
+		_saveFocus();
 		_dimOthers(focus && Prefs.values.focusDim);
 		syncFocusBlocks();
 	}
 	onFocusUntilChanged: _saveFocus()
+	onFocusGoalChanged: _saveFocus()
 
 	function _dimOthers(on: bool): void {
 		Hypr.dispatch("function() require(\"hyprland.util\").focus_dim(" + (on ? "true" : "false") + ") end");
@@ -68,11 +71,20 @@ Singleton {
 	}
 
 	// On for `minutes` (fractional allowed), or until turned off with 0; `until` a time of its own instead.
-	function focusFor(minutes: real, until: double): void {
+	function focusFor(minutes: real, until: double, goal): void {
 		focusFrom = Date.now();
 		focusUntil = until > 0 ? until : minutes > 0 ? focusFrom + Math.max(1000, Math.round(minutes * 60000)) : 0;
+		if (goal !== undefined)
+			focusGoal = String(goal ?? "").trim();
 		focus = true;
 		tickFocus();
+	}
+
+	function setFocusGoal(goal: string): void {
+		var clean = String(goal ?? "").trim();
+		focusGoal = clean;
+		if (clean !== "" && !focus)
+			focusFor(0, 0, clean);
 	}
 
 	function tickFocus(): void {
@@ -96,56 +108,6 @@ Singleton {
 	JsonStore {
 		id: focusStore
 		path: Prefs.runDir + "/focus.json"
-	}
-
-	// Local-first "Now" goal anchor & Next queue (~/.local/state/hal/now.json, written by `hal now`).
-	readonly property var nowState: nowMarker.parseJson({ now: "", next: [], doneToday: 0, doneDate: "", hooks: [] })
-	readonly property string nowText: String(nowState.now ?? "").trim()
-	readonly property var nowNext: Array.isArray(nowState.next) ? nowState.next : []
-	readonly property int nowDoneToday: String(nowState.doneDate ?? "") === Qt.formatDate(Panels.now, "yyyy-MM-dd")
-		? Math.max(0, Number(nowState.doneToday) || 0) : 0
-	readonly property bool nowHasPullHook: Array.isArray(nowState.hooks) && nowState.hooks.includes("pull")
-
-	function reloadNow(): void {
-		nowMarker.reload();
-	}
-
-	function _runNow(args: var): void {
-		nowControl.run([Commands.localBin + "hal", "now"].concat(args), {
-			done: () => root.reloadNow()
-		});
-	}
-
-	function setNow(text: string): void {
-		var clean = String(text ?? "").trim();
-		if (clean !== "")
-			_runNow(["set", clean]);
-	}
-
-	function doneNow(promoteNext): void {
-		_runNow(promoteNext ? ["done", "--next"] : ["done"]);
-	}
-
-	function clearNow(): void {
-		_runNow(["clear"]);
-	}
-
-	function addNext(text: string): void {
-		var clean = String(text ?? "").trim();
-		if (clean !== "")
-			_runNow(["add", clean]);
-	}
-
-	function pickNext(index: int): void {
-		_runNow(["next", String(index + 1)]);
-	}
-
-	function dropNext(index: int): void {
-		_runNow(["drop", String(index + 1)]);
-	}
-
-	function pullNow(): void {
-		_runNow(["pull"]);
 	}
 	Connections {
 		target: Prefs.values
@@ -354,6 +316,7 @@ Singleton {
 	// The countdown of ~/.local/libexec/hal/timer: seconds left, 0 while off.
 	readonly property real timerStart: timerMarker.loaded ? timerMarker.start : 0
 	readonly property real timerEnd: timerMarker.loaded ? timerMarker.end : 0
+	readonly property string timerName: timerMarker.loaded ? timerMarker.name : ""
 	property int timerLeft: 0
 	readonly property bool timerActive: timerLeft > 0
 	readonly property real timerFraction: timerEnd > timerStart ? timerLeft / (timerEnd - timerStart) : 0
@@ -727,13 +690,6 @@ Singleton {
 		mode: "queue"
 	}
 
-	CommandRunner {
-		id: nowControl
-		mode: "queue"
-	}
-
-	Marker { id: nowMarker; path: Prefs.stateDir + "/hal/now.json" }
-
 	Marker { id: awakeMarker; path: Prefs.runDir + "/awake_inhibit.pid" }
 	Marker { id: recordingMarker; path: Prefs.runDir + "/recording_status" }
 	Marker { id: recordingStateMarker; path: Prefs.runDir + "/recording_state" }
@@ -855,11 +811,19 @@ Singleton {
 		id: timerMarker
 		property real start: 0
 		property real end: 0
+		property string name: ""
 		path: Prefs.runDir + "/timer"
 		onLoaded: {
-			var t = text().trim().split(" ");
+			var lines = text().split("\n");
+			var t = (lines[0] || "").trim().split(/\s+/);
 			start = Number(t[0]) || 0;
 			end = Number(t[1]) || 0;
+			name = (lines[1] || "").trim();
+		}
+		onLoadFailed: {
+			start = 0;
+			end = 0;
+			name = "";
 		}
 	}
 
@@ -869,6 +833,7 @@ Singleton {
 		if (saved && saved.dnd && (saved.until === 0 || saved.until > Date.now())) {
 			focusFrom = Number(saved.from) || 0;
 			focusUntil = Number(saved.until) || 0;
+			focusGoal = String(saved.goal || "").trim();
 			focus = true;
 			tickFocus();
 		} else {

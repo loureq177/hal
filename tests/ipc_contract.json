@@ -15,7 +15,6 @@
     "weather": { "params": ["action"], "actions": ["status", "refresh"] },
     "keybinds": { "params": ["filter"] },
     "commands": { "params": ["action", "target"], "actions": ["list", "run"] },
-    "now": { "params": ["action", "target", "extra"], "actions": ["status", "reload"] },
     "apps": { "params": ["action", "query"], "actions": ["list", "launch"] }
   },
   "cli_commands": {
@@ -23,7 +22,6 @@
     "health": { "aliases": ["h"] },
     "panel": { "aliases": ["p"], "actions": ["status", "open", "close", "toggle", "back"] },
     "mode": { "aliases": [], "domains": ["status", "focus", "dnd", "nightlight", "awake", "battery-care", "timer", "record", "dictation", "debug"] },
-    "now": { "aliases": [], "actions": ["status", "set", "done", "clear", "add", "next", "drop", "pull"] },
     "audio": { "aliases": ["a"] },
     "media": { "aliases": [] },
     "brightness": { "aliases": ["bri", "b"] },

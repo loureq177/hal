@@ -38,8 +38,8 @@ Scope {
 	readonly property bool fixedNumeric: kind === "volume" || kind === "brightness"
 	readonly property string labelText: fixedNumeric ? (muted ? "Muted" : value + "%")
 		: kind === "media" ? (mediaLabel !== "" ? mediaLabel : mediaAction === "pause" ? "Paused" : mediaAction === "next" ? "Next" : mediaAction === "previous" ? "Previous" : "Playing")
-		: kind === "timer" ? Modes.timerText(Modes.timerLeft)
-		: kind === "focus" ? (!Modes.focus ? "Focus off" : Modes.focusUntil > 0 ? "Focus until " + Modes.clockText(Modes.focusUntil) : "Focus")
+		: kind === "timer" ? (Modes.timerName !== "" ? Modes.timerName + " · " : "") + Modes.timerText(Modes.timerLeft)
+		: kind === "focus" ? (!Modes.focus ? "Focus off" : (Modes.focusGoal !== "" ? "Focus · " + Modes.focusGoal : "Focus") + (Modes.focusUntil > 0 ? " until " + Modes.clockText(Modes.focusUntil) : ""))
 		: kind === "focus-blocked" ? "Blocked in Focus · " + blockedLabel
 		: kind === "kill" ? (Keybinds.prose(Keybinds.chordFor("Windows: Kill window")) || "Press") + " again to kill " + killName + ", all its windows"
 		: kind === "mic" ? (muted ? "Muted" : "On")
@@ -221,7 +221,7 @@ Scope {
 						// Fixed width for numeric levels so 9% -> 10% -> "Muted" never shifts the bar.
 						StyledText {
 							anchors.verticalCenter: parent.verticalCenter
-							readonly property int cap: root.kind === "kill" ? 640 : root.kind === "focus-blocked" ? 360 : root.kind === "media" ? 320 : root.kind === "wallpaper" ? 300 : 0
+							readonly property int cap: root.kind === "kill" ? 640 : root.kind === "focus-blocked" || root.kind === "focus" || root.kind === "timer" ? 360 : root.kind === "media" ? 320 : root.kind === "wallpaper" ? 300 : 0
 							width: root.fixedNumeric ? Math.round(50 * Theme.fontSizeBar / 15) : cap > 0 ? Math.min(implicitWidth, cap) : implicitWidth
 							horizontalAlignment: root.fixedNumeric ? Text.AlignRight : Text.AlignLeft
 							elide: root.kind === "media" ? Text.ElideRight : cap > 0 ? Text.ElideMiddle : Text.ElideNone

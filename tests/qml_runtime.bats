@@ -168,7 +168,6 @@ EOF
         "weather|status"
         "keybinds|"
         "commands|list|"
-        "now|status||"
         "apps|list|"
     )
     local out call
@@ -197,9 +196,20 @@ EOF
     out="$(qs_call hal mode nightlight kelvin 6500)"
     jq -e '.ok == false' >/dev/null <<<"$out" || qs_fail "expected ok=false for out-of-range kelvin 6500: $out"
 
+    # Regression check (HAL-374): Focus optional goal via HalIpc (on with duration+goal, goal clear, off clears goal).
+    out="$(qs_call hal mode focus on $'25\tShip HAL-374')"
+    jq -e '.ok == true and .data.focus == true and .data.focusGoal == "Ship HAL-374" and .data.focusLeft > 0' >/dev/null <<<"$out" \
+        || qs_fail "focus on with duration+goal failed: $out"
+    out="$(qs_call hal mode focus goal "")"
+    jq -e '.ok == true and .data.focus == true and .data.focusGoal == ""' >/dev/null <<<"$out" \
+        || qs_fail "focus goal clear failed: $out"
+    out="$(qs_call hal mode focus off "")"
+    jq -e '.ok == true and .data.focus == false and .data.focusGoal == ""' >/dev/null <<<"$out" \
+        || qs_fail "focus off failed: $out"
+
     # 2b. Exercise real `hal` Python CLI end-to-end against live HalIpc.qml (no mocks).
     local cli_cmd
-    for cli_cmd in "state" "panel status" "mode" "now status" "notifications list" "power status" "look status" "prefs list"; do
+    for cli_cmd in "state" "panel status" "mode" "focus status" "timer status" "notifications list" "power status" "look status" "prefs list"; do
         IFS=' ' read -r -a cli_argv <<<"$cli_cmd"
         out="$(qs_env "$QS_TMP/.local/bin/hal" "${cli_argv[@]}" --json 2>&1)" \
             || qs_fail "hal ${cli_argv[*]} --json failed against live offscreen HalIpc: $out"
