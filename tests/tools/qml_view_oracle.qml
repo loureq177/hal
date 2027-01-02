@@ -247,6 +247,26 @@ ShellRoot {
 				if (obj.groupAccent("Windows") !== Theme.accentPurple || obj.groupAccent("Quick Apps") !== Theme.accentGreen || obj.groupAccent("Panels") !== Theme.warning)
 					errs.push(label + ": HAL-366 WhichKey lost category accent colors");
 			}
+			// Regression (HAL-416): PowerView supports J/K/H navigation, single-key confirm arm, and Esc disarm-before-close.
+			if (spec.path === "views/PowerView.qml" && rootItem.window && typeof obj.focusStage === "function") {
+				Panels.locked = false;
+				Panels.open("power");
+				obj.focusStage();
+				kbd.keyClick(Qt.Key_J);
+				var pvJ = obj.currentIndex === 1;
+				kbd.keyClick(Qt.Key_K);
+				var pvK = obj.currentIndex === 0;
+				kbd.keyClick(Qt.Key_H);
+				var pvH = obj.currentIndex === obj.actions.length - 1;
+				kbd.keyClick(Qt.Key_R);
+				var pvArmed = Panels.active === "power" && obj.hints.some(h => h[1] === "Confirm") && obj.hints.some(h => h[1] === "Cancel");
+				kbd.keyClick(Qt.Key_Escape);
+				var pvDisarmed = Panels.active === "power" && obj.hints.some(h => h[1] === "Run") && obj.hints.some(h => h[1] === "Close");
+				kbd.keyClick(Qt.Key_Escape);
+				var pvClosed = Panels.active === "";
+				if (!pvJ || !pvK || !pvH || !pvArmed || !pvDisarmed || !pvClosed)
+					errs.push(label + ": HAL-416 PowerView keyboard nav/confirm failed (J=" + pvJ + " K=" + pvK + " H=" + pvH + " armed=" + pvArmed + " disarmed=" + pvDisarmed + " closed=" + pvClosed + ")");
+			}
 		}
 		if (spec.panel)
 			Panels.close();
