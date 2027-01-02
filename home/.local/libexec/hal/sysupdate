@@ -21,15 +21,12 @@ esac
 SELF="$(readlink -f "$0")"
 source "${SELF%/*}/../../lib/dotfiles/common.sh"
 source "${SELF%/*}/../../lib/dotfiles/hal-update.sh"
-if [[ -f "${SELF%/*}/../../lib/dotfiles/pkgbuilds.sh" ]]; then
-    source "${SELF%/*}/../../lib/dotfiles/pkgbuilds.sh"
-fi
+[[ -f "${SELF%/*}/../../lib/dotfiles/pkgbuilds.sh" ]] && source "${SELF%/*}/../../lib/dotfiles/pkgbuilds.sh"
 
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/sysupdate"
 mkdir -p "$STATE"
 TASKS_LOG="$STATE/last.log"
 : >"$TASKS_LOG"
-
 source "${SELF%/*}/../../lib/dotfiles/tasks.sh"
 
 PACMAN_LOG=${PACMAN_LOG:-/var/log/pacman.log}
@@ -37,19 +34,14 @@ PACMAN_DB_LOCK=${PACMAN_DB_LOCK:-/var/lib/pacman/db.lck}
 ATTENTION=()
 
 queue() { command -v "$2" >/dev/null 2>&1 && task "$1" "$3" || return 0; }
-
-notify() {
-    command -v notify-send >/dev/null 2>&1 || return 0
-    notify-send --app-name="Update" --icon="$1" --urgency="$2" "$3" "$4" || true
-}
+notify() { command -v notify-send >/dev/null 2>&1 && notify-send --app-name="Update" --icon="$1" --urgency="$2" "$3" "$4" || true; }
 
 detail_rows() {
     local -a names=() rest=()
     local name what width=0 i
     while IFS=$'\t' read -r name what; do
         [[ -n "$name" ]] || continue
-        names+=("$name")
-        rest+=("$what")
+        names+=("$name"); rest+=("$what")
         ((${#name} > width)) && width=${#name}
     done
     for i in "${!names[@]}"; do
@@ -60,36 +52,22 @@ detail_rows() {
 finish_step() {
     local rows=$1 fallback=${2:-Up to date} count=0
     [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
-    if ((count > 0)); then
-        detail_rows <<<"$rows"
-        echo "$count updated"
-    else
-        echo "$fallback"
-    fi
+    if ((count > 0)); then detail_rows <<<"$rows"; echo "$count updated"; else echo "$fallback"; fi
 }
 
 _report_counts() {
     local updated=$1 failed=$2
-    if ((failed > 0 && updated > 0)); then
-        echo "⚠ $updated updated, $failed failed"
-    elif ((failed > 0)); then
-        echo "⚠ $failed failed"
-    elif ((updated > 0)); then
-        echo "$updated updated"
-    else
-        echo "Up to date"
-    fi
+    if ((failed > 0 && updated > 0)); then echo "⚠ $updated updated, $failed failed"
+    elif ((failed > 0)); then echo "⚠ $failed failed"
+    elif ((updated > 0)); then echo "$updated updated"
+    else echo "Up to date"; fi
 }
 
 step_pacman() {
     if [[ -e "$PACMAN_DB_LOCK" ]]; then
-        if pgrep -x pacman >/dev/null 2>&1; then
-            echo "pacman database locked by another running pacman process"
-        else
-            echo "stale pacman lock ($PACMAN_DB_LOCK) — remove with: sudo rm $PACMAN_DB_LOCK"
-        fi
-        printf '1\n' >"$TASKS_DIR/pacman.rc"
-        return 1
+        if pgrep -x pacman >/dev/null 2>&1; then echo "pacman database locked by another running pacman process"
+        else echo "stale pacman lock ($PACMAN_DB_LOCK) — remove with: sudo rm $PACMAN_DB_LOCK"; fi
+        printf '1\n' >"$TASKS_DIR/pacman.rc"; return 1
     fi
     task_status "Syncing databases"
     local line rc=0
@@ -143,10 +121,7 @@ step_flatpak() {
 step_firmware() {
     task_status "Refreshing metadata"
     fwupdmgr refresh >/dev/null 2>&1 || true
-    if ! fwupdmgr get-updates --no-unreported-check >/dev/null 2>&1; then
-        echo "Up to date"
-        return 0
-    fi
+    fwupdmgr get-updates --no-unreported-check >/dev/null 2>&1 || { echo "Up to date"; return 0; }
     task_status "Installing firmware"
     local out rows="" rc=0
     out=$(fwupdmgr update -y 2>&1) || rc=$?
@@ -284,9 +259,7 @@ check_pacnew() {
     mapfile -t files < <(pacdiff -o 2>/dev/null || true)
     ((${#files[@]})) || return 0
     local f
-    for f in "${files[@]}"; do
-        ATTENTION+=("$f to merge: DIFFPROG=\"nvim -d\" pacdiff -s")
-    done
+    for f in "${files[@]}"; do ATTENTION+=("$f to merge: DIFFPROG=\"nvim -d\" pacdiff -s"); done
     notify dialog-warning normal "Config files to merge" "New versions (.pacnew) of:\n$(printf '%s\n' "${files[@]}")"
 }
 
@@ -335,17 +308,12 @@ main() {
         task "hal" hal_self_update
         run_tasks "" "$width"
         hal_failed=$TASKS_FAILED
-        if [[ -f "$TASKS_DIR/hal.attention" ]]; then
-            while IFS= read -r line; do
-                [[ -n "$line" ]] && ATTENTION+=("$line")
-            done <"$TASKS_DIR/hal.attention"
-        fi
+        [[ -f "$TASKS_DIR/hal.attention" ]] && while IFS= read -r line; do [[ -n "$line" ]] && ATTENTION+=("$line"); done <"$TASKS_DIR/hal.attention"
     fi
 
     local pacman_log_start=0 pacman_rc=0
     if ((HAL_ONLY == 0)); then
         [[ -f "$PACMAN_LOG" ]] && pacman_log_start=$(wc -l <"$PACMAN_LOG" 2>/dev/null || echo 0)
-
         task "System packages" step_pacman
         run_tasks "" "$width"
 
@@ -353,10 +321,7 @@ main() {
         # like Neovim Lazy! sync can rewrite tracked lockfiles (lazy-lock.json).
         shopt -s nullglob
         for hook in "${XDG_CONFIG_HOME:-$HOME/.config}/sysupdate.d"/*.sh; do
-            if [[ ! -x "$hook" ]]; then
-                ATTENTION+=("Ignored non-executable hook: ${hook/#$HOME/\~} (run chmod +x)")
-                continue
-            fi
+            [[ -x "$hook" ]] || { ATTENTION+=("Ignored non-executable hook: ${hook/#$HOME/\~} (run chmod +x)"); continue; }
             hook_name=${hook##*/}
             task "${hook_name%.sh}" "$hook"
         done
@@ -392,7 +357,6 @@ main() {
                 reboot_reasons+=("$(_join ", " "${critical[@]}") updated")
             fi
         fi
-
         if ((${#reboot_reasons[@]})); then
             ATTENTION+=("Restart: $(_join "; " "${reboot_reasons[@]}")")
             notify system-reboot critical "Reboot recommended" "$(printf '%s\n' "${reboot_reasons[@]}")"
@@ -403,9 +367,7 @@ main() {
 
     if ((${#ATTENTION[@]})); then
         _log_info "Needs you"
-        for item in "${ATTENTION[@]}"; do
-            _log_warn "$item"
-        done
+        for item in "${ATTENTION[@]}"; do _log_warn "$item"; done
     fi
 
     local elapsed summary_label="System updated"
@@ -418,10 +380,7 @@ main() {
     fi
     printf '  %sLog: %s%s\n' "$_C_DIM" "$(_file_link "$TASKS_LOG" "${TASKS_LOG/#$HOME/\~}")" "$_C_NC"
 
-    if ((HAL_ONLY)); then
-        ((TASKS_FAILED == 0)) || exit 1
-        exit 0
-    fi
+    if ((HAL_ONLY)); then ((TASKS_FAILED == 0)) || exit 1; exit 0; fi
     ((pacman_rc == 0 && hal_failed > 0)) && exit 1
     exit "$pacman_rc"
 }
