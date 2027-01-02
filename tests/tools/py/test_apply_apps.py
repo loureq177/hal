@@ -532,5 +532,77 @@ class TestApplyApps(unittest.TestCase):
         self.assertEqual(send({"url": "file:///etc/passwd"}), {"ok": False})
         self.assertEqual(log_file.read_text(encoding="utf-8").splitlines(), ["https://example.com/a?b=1"])
 
+    def test_webapp_link_handoff_keeps_auth_in_app_and_closes_normal_tabs(self):
+        ext_dir = REPO / "home/.local/lib/dotfiles/webapp-link-handoff"
+        script = f"""
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+
+const rulesSrc = fs.readFileSync({str(ext_dir / "rules.js")!r}, "utf8");
+const bgSrc = fs.readFileSync({str(ext_dir / "bg.js")!r}, "utf8");
+
+const listeners = {{ onCreated: null, onUpdated: null, onRemoved: null, onMessage: null }};
+const nativeCalls = [];
+const updatedTabs = [];
+const removedTabs = [];
+const tabsById = {{ 10: {{ id: 10, url: "https://workspace.google.com/products/calendar/" }} }};
+const winsById = {{ 1: {{ id: 1, type: "normal" }}, 2: {{ id: 2, type: "popup" }} }};
+
+const ctx = vm.createContext({{
+  URL,
+  Set,
+  importScripts: () => vm.runInContext(rulesSrc, ctx),
+  chrome: {{
+    runtime: {{
+      lastError: null,
+      sendNativeMessage: (_name, msg, cb) => {{ nativeCalls.push(msg.url); cb?.(); }},
+      onMessage: {{ addListener: (fn) => {{ listeners.onMessage = fn; }} }},
+    }},
+    tabs: {{
+      onCreated: {{ addListener: (fn) => {{ listeners.onCreated = fn; }} }},
+      onUpdated: {{ addListener: (fn) => {{ listeners.onUpdated = fn; }} }},
+      onRemoved: {{ addListener: (fn) => {{ listeners.onRemoved = fn; }} }},
+      get: async (id) => tabsById[id],
+      update: async (id, patch) => {{ updatedTabs.push([id, patch.url]); }},
+      remove: async (id) => {{ removedTabs.push(id); }},
+    }},
+    windows: {{
+      get: async (id) => winsById[id],
+      remove: async () => {{}},
+    }},
+  }},
+}});
+vm.runInContext(bgSrc, ctx);
+
+// Sign-in / auth / Google Workspace landing links stay in-app.
+assert.equal(ctx.halShouldStayInApp("https://accounts.google.com/AccountChooser/signinchooser?service=cl", "https://workspace.google.com/products/calendar/"), true);
+assert.equal(ctx.halShouldStayInApp("https://calendar.google.com/calendar/u/0/r", "https://workspace.google.com/products/calendar/"), true);
+assert.equal(ctx.halShouldStayInApp("https://github.com/login/oauth/authorize?client_id=1", "https://legion.tail18c5d6.ts.net/"), true);
+assert.equal(ctx.halShouldStayInApp("https://example.com/article", "https://web.whatsapp.com/"), false);
+assert.equal(ctx.halShouldStayInApp("https://docs.google.com/document/d/1", "https://mail.google.com/mail/u/0/"), false);
+
+// Background fallback redirects opener tab in place for sign-in and closes the spawned normal tab.
+await listeners.onCreated({{ id: 21, windowId: 1, openerTabId: 10, pendingUrl: "https://accounts.google.com/ServiceLogin?service=cl" }});
+await new Promise((r) => setTimeout(r, 10));
+assert.deepEqual(updatedTabs, [[10, "https://accounts.google.com/ServiceLogin?service=cl"]]);
+assert.deepEqual(removedTabs, [21]);
+assert.deepEqual(nativeCalls, []);
+
+// External URL in a spawned normal tab hands off to main browser and closes the spawned normal tab.
+await listeners.onUpdated(22, {{ url: "https://example.com/docs" }}, {{ id: 22, windowId: 1, openerTabId: 10 }});
+await new Promise((r) => setTimeout(r, 10));
+assert.deepEqual(nativeCalls, ["https://example.com/docs"]);
+assert.deepEqual(removedTabs, [21, 22]);
+
+// Popup windows (type === "popup") are left untouched.
+await listeners.onCreated({{ id: 23, windowId: 2, pendingUrl: "https://example.com/oauth-popup" }});
+await new Promise((r) => setTimeout(r, 10));
+assert.deepEqual(removedTabs, [21, 22]);
+"""
+        res = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+
 
 
