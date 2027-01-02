@@ -84,30 +84,31 @@ git clone https://github.com/loureq177/hal.git ~/.local/share/hal && ~/.local/sh
 ```
 
 It first shows what it will do; Enter starts it, Ctrl+C stops it. Then the sudo
-password, once. The browser and special-workspace apps start from the standard
-set in `~/.config/apps/apps.toml` (customize it anytime and run `hal apps apply`).
+password, once. By default it installs only `hal` — personal dotfiles and any
+existing display manager or `getty@tty1` autologin stay untouched unless opted
+in. The browser and special-workspace apps start from the standard set in
+`~/.config/apps/apps.toml` (customize it anytime and run `hal apps apply`).
 Useful flags:
 
 - `--defaults` — reset `apps.toml` to the standard set and skip the confirmation prompt
-- `--no-dotfiles` — leave out [`.files`](https://github.com/loureq177/.files) (zsh, Ghostty, nvim and terminal tools); the desktop still starts
-- `--no-autologin` — leave `getty@tty1` alone (also skipped automatically if a display manager is already enabled)
+- `--dotfiles` — also install [`.files`](https://github.com/loureq177/.files) (zsh, Ghostty, nvim and terminal tools)
+- `--autologin` — configure `getty@tty1` autologin (skipped automatically if a display manager is already enabled)
 - `--no-upgrade` — skip `pacman -Syu` before installing packages
 - `--system` / `--user` / `--only <step>` — run only the root system step, user step, or one user step (`dictation`, `links`, `units`, `pkgbuilds`, `dotfiles`)
 
-The installer changes the system: packages (official, and a few built from their
-makers' own releases in `home/.local/share/pkgbuilds`, never from the AUR),
-`/etc` (the session on tty1, zram, sysctl hardening, the lock screen's PAM), and
-autologin on tty1 when no display manager is enabled. It also clones and installs
-[`.files`](https://github.com/loureq177/.files) unless `--no-dotfiles` is passed.
+The installer installs official packages (plus a few built from upstream
+releases in `home/.local/share/pkgbuilds`, never from the AUR), `/etc` configs
+(tty1 session hook, zram, sysctl hardening, lock screen PAM), and links `home/`
+into `~`. To try `hal` in a disposable Arch VM first, run `./tests/vm`.
 
 ### Uninstall
 
 ```sh
 ~/.local/share/hal/uninstall.sh            # remove links, units, runtimes, and /etc configs
-~/.local/share/hal/uninstall.sh --dry-run  # preview changes without deleting anything
+~/.local/share/hal/uninstall.sh --dry-run  # preview user and /etc changes without sudo or edits
 ```
 
-Pass `--user-only` to leave `/etc` untouched, or `--purge` to also remove user-owned configs (`apps.toml`, `ui.toml`, `local.lua`, `prefs.json`). Installed pacman and Flatpak packages are kept.
+Pass `--user-only` to leave `/etc` untouched, or `--purge` to also remove user-owned configs (`apps.toml`, `ui.toml`, `local.lua`, `hyprsunset.conf`, `prefs.json`). Installed pacman packages are kept.
 
 ### Per-machine overrides (`local.lua`)
 

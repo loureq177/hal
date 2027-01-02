@@ -1063,7 +1063,8 @@ EOF
     [[ "$output" == *"v0.3.0 → v0.3.1 (1 commit)"* ]] || fail "missing version summary:" "$output"
     [[ -L "$fakehome/.config/hypr/extra.conf" ]] || fail "new file not restowed"
     [[ ! -e "$fakehome/README.md" ]] || fail ".stowrc ignored"
-    grep -q "install.sh --system --account .* --no-upgrade --no-autologin" "$calls" || fail "install.sh --system skipped"
+    grep -q "install.sh --system --account .* --no-upgrade$" "$calls" || fail "install.sh --system skipped"
+    ! grep -q -- "--autologin\|--no-autologin" "$calls" || fail "unexpected autologin flag in hal update:" "$(cat "$calls")"
     grep -q "hyprctl reload" "$calls" || fail "hyprctl reload skipped"
     grep -q "restart quickshell" "$calls" || fail "quickshell restart skipped"
 
@@ -1402,48 +1403,167 @@ mod.swap(choices, {"files": "nautilus-old", "notes": "notes-same", "mail": "gmai
     [[ "$output" == "ok" ]] || fail "unexpected output: $output"
 }
 
+@test "install.sh defaults to opt-in --dotfiles and --autologin and rejects legacy opt-out flags" {
+    # 1. --help documents opt-in flags and drops legacy opt-out flags.
+    run "$REPO/install.sh" --help
+    assert_status 0
+    [[ "$output" == *"--dotfiles"* && "$output" == *"--autologin"* ]] || fail "missing opt-in flags in --help:" "$output"
+    [[ "$output" != *"--no-dotfiles"* && "$output" != *"--no-autologin"* ]] || fail "legacy opt-out flags remain in --help:" "$output"
+
+    # 2. Legacy opt-out flags fail with status 2 (no backward-compat shims).
+    run "$REPO/install.sh" --no-dotfiles
+    assert_status 2
+    run "$REPO/install.sh" --no-autologin
+    assert_status 2
+
+    # 3. Defaults keep DOTFILES=0 and AUTOLOGIN=0; --dotfiles and --only dotfiles opt into .files.
+    local fakehome="$BATS_TEST_TMPDIR/home" fakebin="$BATS_TEST_TMPDIR/bin"
+    local sysroot="$BATS_TEST_TMPDIR/sysroot" calls="$BATS_TEST_TMPDIR/calls"
+    mkdir -p "$fakehome/.files" "$fakebin" "$sysroot"
+    printf '#!/usr/bin/env bash\nprintf "ran\\n" >"%s"\n' "$fakehome/dotfiles-ran" >"$fakehome/.files/install.sh"
+    chmod +x "$fakehome/.files/install.sh"
+    make_stub "$fakebin" git 'echo "unexpected git call: $*" >&2; exit 99'
+
+    run env HOME="$fakehome" PATH="$fakebin:/usr/bin:/bin" bash -c '
+        set -euo pipefail
+        source "$1/install.sh"
+        [[ "$DOTFILES" -eq 0 && "$AUTOLOGIN" -eq 0 ]]
+        plan=$(show_plan <<< "")
+        [[ "$plan" == *"pass --dotfiles"* && "$plan" == *"pass --autologin"* ]]
+        setup_dotfiles
+        [[ ! -e "$HOME/dotfiles-ran" ]]
+        parse_args --dotfiles
+        [[ "$DOTFILES" -eq 1 && "$AUTOLOGIN" -eq 0 ]]
+        setup_dotfiles
+        [[ -f "$HOME/dotfiles-ran" ]]
+        rm -f "$HOME/dotfiles-ran"
+        DOTFILES=0
+        parse_args --only dotfiles
+        run_only
+        [[ -f "$HOME/dotfiles-ran" ]]
+        echo ok
+    ' _ "$REPO"
+    assert_status 0
+    [[ "$output" == *"ok" ]] || fail "unexpected dotfiles output:" "$output"
+
+    # 4. setup_system leaves getty@tty1 untouched by default, enables it with --autologin,
+    #    and still skips when display-manager.service is already enabled.
+    make_stub "$fakebin" pacman 'exit 0'
+    make_stub "$fakebin" usermod 'exit 0'
+    make_stub "$fakebin" install '
+        args=()
+        while (($#)); do
+            case "$1" in -o|-g) shift 2 ;; *) args+=("$1"); shift ;; esac
+        done
+        exec /usr/bin/install "${args[@]}"
+    '
+    make_stub "$fakebin" systemctl '
+        printf "systemctl %s\n" "$*" >>"'"$calls"'"
+        if [[ "$1" == "is-enabled" && "$*" == *"display-manager.service"* ]]; then
+            [[ "${FAKE_DM_ENABLED:-0}" -eq 1 ]] && exit 0 || exit 1
+        fi
+        exit 0
+    '
+    run_sys() {
+        local dm="$1" root="$2"
+        shift 2
+        : >"$calls"
+        env HOME="$fakehome" PATH="$fakebin:/usr/bin:/bin" HAL_SYSTEM_ROOT="$root" \
+            PCI_DEVICES_DIR="$BATS_TEST_TMPDIR/empty-pci" FAKE_DM_ENABLED="$dm" bash -c '
+                set -euo pipefail
+                id() { [[ "${1:-}" == "-u" ]] && { echo 0; return; }; [[ "${1:-}" == "-gn" ]] && { echo users; return; }; return 0; }
+                source "$1/install.sh"
+                booted() { return 1; }
+                shift
+                parse_args --system --account alice --no-upgrade "$@"
+                setup_system
+            ' _ "$REPO" "$@"
+    }
+
+    mkdir -p "$BATS_TEST_TMPDIR/empty-pci"
+    run run_sys 0 "$sysroot/default"
+    assert_status 0
+    [[ ! -e "$sysroot/default/etc/systemd/system/getty@tty1.service.d/autologin.conf" ]] || fail "default setup_system wrote autologin.conf"
+    ! grep -q "getty@tty1.service" "$calls" || fail "default setup_system touched getty@tty1:" "$(cat "$calls")"
+
+    run run_sys 0 "$sysroot/optin" --autologin
+    assert_status 0
+    grep -q "ExecStart=-/usr/bin/login -f alice" "$sysroot/optin/etc/systemd/system/getty@tty1.service.d/autologin.conf" || fail "autologin.conf missing or wrong"
+    grep -q "systemctl enable getty@tty1.service" "$calls" || fail "--autologin did not enable getty@tty1"
+
+    run run_sys 1 "$sysroot/with-dm" --autologin
+    assert_status 0
+    [[ ! -e "$sysroot/with-dm/etc/systemd/system/getty@tty1.service.d/autologin.conf" ]] || fail "autologin.conf written despite enabled display manager"
+    ! grep -q "systemctl enable getty@tty1.service" "$calls" || fail "getty@tty1 enabled despite display manager"
+}
+
 @test "uninstall.sh unlinks stowed files, cleans runtimes, and keeps user configs unless --purge" {
     need stow
     local fakehome="$BATS_TEST_TMPDIR/home" fakebin="$BATS_TEST_TMPDIR/bin"
-    mkdir -p "$fakehome/.config/ui" "$fakehome/.config/apps" "$fakehome/.config/hypr" \
+    local sysroot="$BATS_TEST_TMPDIR/sysroot" scalls="$BATS_TEST_TMPDIR/systemctl.calls"
+    mkdir -p "$fakehome/.config/ui" "$fakehome/.config/apps" "$fakehome/.config/hypr" "$fakehome/.config/ghostty" \
         "$fakehome/.gemini/config" "$fakehome/.config/opencode" \
-        "$fakehome/.local/bin" "$fakehome/.local/share/hal/dictation" "$fakehome/.local/share/hal/mcp-venv" "$fakebin"
-    make_stub "$fakebin" systemctl 'exit 0'
+        "$fakehome/.local/bin" "$fakehome/.local/share/hal/dictation" "$fakehome/.local/share/hal/mcp-venv" \
+        "$fakehome/.local/state/hal" "$sysroot/etc/pam.d" "$sysroot/etc/systemd/system/getty@tty1.service.d" "$fakebin"
+    make_stub "$fakebin" systemctl "printf '%s\n' \"\$*\" >>\"$scalls\"; exit 0"
+    make_stub "$fakebin" sudo 'echo "unexpected sudo in dry-run" >&2; exit 99'
     run env HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" bash -c 'source "$1/home/.local/lib/dotfiles/hal-update.sh" && hal_restow_home "$1"' _ "$REPO"
     assert_status 0
     [[ -L "$fakehome/.agents/skills/hal/SKILL.md" ]] || fail "SKILL.md was not stowed"
     [[ "$(readlink "$fakehome/.gemini/config/skills/hal")" == "$fakehome/.agents/skills/hal" ]] || fail "Antigravity skill link missing"
     [[ "$(readlink "$fakehome/.config/opencode/skills/hal")" == "$fakehome/.agents/skills/hal" ]] || fail "OpenCode skill link missing"
-    # Simulate machine-local (non-symlink) user configs as created by install.sh / hal_restow_home.
+    # Simulate machine-local (non-symlink) user configs and installer artifacts.
     rm -f "$fakehome/.config/ui/ui.toml" "$fakehome/.config/apps/apps.toml" "$fakehome/.config/hypr/ui.lua"
     printf '[theme]\nname = "github"\n' >"$fakehome/.config/ui/ui.toml"
     printf 'browser = "ardia"\n' >"$fakehome/.config/apps/apps.toml"
     printf '# generated\n' >"$fakehome/.config/hypr/ui.lua"
+    printf 'config-file = arch.conf\n' >"$fakehome/.config/ghostty/config"
+    printf 'abc123\n' >"$fakehome/.local/state/hal/synced-rev"
     touch "$fakehome/.local/share/hal/dictation/model.gguf"
+    printf '# pam\n' >"$sysroot/etc/pam.d/quickshell"
+    printf 'ExecStart=-/usr/bin/login -f %s\n' "$USER" >"$sysroot/etc/systemd/system/getty@tty1.service.d/autologin.conf"
 
-    # --dry-run leaves everything untouched.
+    # Full --dry-run (without --user-only) previews user and /etc without sudo or mutations.
     run env HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" XDG_DATA_HOME="$fakehome/.local/share" \
-        PATH="$fakebin:$PATH" "$REPO/uninstall.sh" --user-only --dry-run
+        XDG_STATE_HOME="$fakehome/.local/state" HAL_SYSTEM_ROOT="$sysroot" \
+        PATH="$fakebin:$PATH" "$REPO/uninstall.sh" --dry-run
     assert_status 0
+    [[ "$output" == *"[dry-run] rm -rf $sysroot/etc/pam.d/quickshell"* ]] || fail "--dry-run missed /etc preview:" "$output"
+    [[ "$output" != *"[OK] Removed"* ]] || fail "--dry-run falsely logged removal:" "$output"
+    [[ -f "$sysroot/etc/pam.d/quickshell" ]] || fail "--dry-run removed /etc file"
     [[ -L "$fakehome/.local/bin/hal" ]] || fail "--dry-run removed hal symlink"
     [[ -f "$fakehome/.local/share/hal/dictation/model.gguf" ]] || fail "--dry-run removed dictation model"
 
-    # --user-only --yes removes links, runtimes, and generated files, preserving user-owned configs.
+    # --user-only --dry-run leaves everything untouched and skips /etc.
     run env HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" XDG_DATA_HOME="$fakehome/.local/share" \
-        PATH="$fakebin:$PATH" "$REPO/uninstall.sh" --user-only --yes
+        XDG_STATE_HOME="$fakehome/.local/state" HAL_SYSTEM_ROOT="$sysroot" \
+        PATH="$fakebin:$PATH" "$REPO/uninstall.sh" --user-only --dry-run
+    assert_status 0
+    [[ "$output" != *"$sysroot/etc/pam.d/quickshell"* ]] || fail "--user-only --dry-run inspected /etc:" "$output"
+
+    # --user-only --yes removes links, ~/.agents/skills/hal, runtimes, generated files, and ghostty stub.
+    : >"$scalls"
+    run env HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" XDG_DATA_HOME="$fakehome/.local/share" \
+        XDG_STATE_HOME="$fakehome/.local/state" PATH="$fakebin:$PATH" "$REPO/uninstall.sh" --user-only --yes
     assert_status 0
     [[ ! -e "$fakehome/.local/bin/hal" ]] || fail "hal symlink was not unstowed"
+    [[ ! -e "$fakehome/.agents/skills/hal" ]] || fail "~/.agents/skills/hal was not cleaned up"
     [[ ! -L "$fakehome/.gemini/config/skills/hal" ]] || fail "Antigravity skill link was not removed"
     [[ ! -L "$fakehome/.config/opencode/skills/hal" ]] || fail "OpenCode skill link was not removed"
     [[ ! -e "$fakehome/.local/share/hal/dictation" ]] || fail "dictation dir was not removed"
+    [[ ! -e "$fakehome/.local/state/hal/synced-rev" ]] || fail "synced-rev was not removed"
+    [[ ! -e "$fakehome/.config/ghostty/config" ]] || fail "installer ghostty/config stub was not removed"
     [[ ! -e "$fakehome/.config/hypr/ui.lua" ]] || fail "generated ui.lua was not removed"
+    grep -q "disable app-com.mitchellh.ghostty.service" "$scalls" || fail "ghostty service was not disabled"
     [[ -f "$fakehome/.config/ui/ui.toml" ]] || fail "user ui.toml was deleted without --purge"
     [[ -f "$fakehome/.config/apps/apps.toml" ]] || fail "user apps.toml was deleted without --purge"
 
-    # --purge deletes user-owned configs too.
+    # User-edited ghostty/config is preserved; --purge deletes user-owned configs too.
+    printf 'font-size = 13\n' >"$fakehome/.config/ghostty/config"
     run env HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" XDG_DATA_HOME="$fakehome/.local/share" \
-        PATH="$fakebin:$PATH" "$REPO/uninstall.sh" --user-only --purge --yes
+        XDG_STATE_HOME="$fakehome/.local/state" PATH="$fakebin:$PATH" "$REPO/uninstall.sh" --user-only --purge --yes
     assert_status 0
+    [[ -f "$fakehome/.config/ghostty/config" ]] || fail "user-edited ghostty/config was deleted"
     [[ ! -e "$fakehome/.config/ui/ui.toml" ]] || fail "--purge did not remove ui.toml"
     [[ ! -e "$fakehome/.config/apps/apps.toml" ]] || fail "--purge did not remove apps.toml"
 }

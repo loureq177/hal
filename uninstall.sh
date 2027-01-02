@@ -75,7 +75,7 @@ uninstall_user_units() {
         [[ "$base" == *@.* ]] && continue
         run_cmd systemctl --user disable --now "$base" 2>/dev/null || true
     done < <(grep -l '^\[Install\]' home/.config/systemd/user/*.{timer,service,socket,path} 2>/dev/null | sort)
-    for base in hypridle.service hyprpolkitagent.service hyprsunset.service; do
+    for base in hypridle.service hyprpolkitagent.service app-com.mitchellh.ghostty.service hyprsunset.service; do
         run_cmd systemctl --user disable "$base" 2>/dev/null || true
     done
     run_cmd systemctl --user daemon-reload 2>/dev/null || true
@@ -93,17 +93,29 @@ uninstall_links() {
 uninstall_user_files() {
     local cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
     local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
-    local rel
+    local state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
+    local rel skill_link
 
     _log_info "Removing hal runtimes and generated configs..."
     remove_path "$data_home/hal/mcp-venv"
     remove_path "$data_home/hal/dictation-venv"
     remove_path "$data_home/hal/dictation"
     remove_path "$data_home/parakeet"
-    local skill_link
+    remove_path "$state_home/hal/synced-rev"
+    remove_path "$state_home/hal/pending"
     for skill_link in "$HOME/.gemini/config/skills/hal" "$cfg_dir/opencode/skills/hal"; do
-        [[ -L "$skill_link" && "$(readlink "$skill_link")" == "$HOME/.agents/skills/hal" ]] && remove_path "$skill_link"
+        if [[ -L "$skill_link" && "$(readlink "$skill_link")" == "$HOME/.agents/skills/hal" ]]; then
+            remove_path "$skill_link"
+        fi
     done
+    if [[ -L "$HOME/.agents/skills/hal" && "$(readlink "$HOME/.agents/skills/hal")" == *home/.agents/skills/hal ]]; then
+        remove_path "$HOME/.agents/skills/hal"
+    elif [[ -d "$HOME/.agents/skills/hal" ]]; then
+        run_cmd rmdir "$HOME/.agents/skills/hal" 2>/dev/null || true
+    fi
+    if [[ -f "$cfg_dir/ghostty/config" && ! -L "$cfg_dir/ghostty/config" && "$(<"$cfg_dir/ghostty/config")" == "config-file = arch.conf" ]]; then
+        remove_path "$cfg_dir/ghostty/config"
+    fi
 
     for rel in \
         ui/ui.sh hypr/ui.lua hypr/hyprtoolkit.conf \
@@ -128,33 +140,34 @@ restore_or_remove_etc() {
     latest_bak=$(compgen -G "${dest}.dotfiles-bak-*" 2>/dev/null | sort | tail -n 1 || true)
     if [[ -n "$latest_bak" ]]; then
         run_cmd mv -f "$latest_bak" "$dest"
-        _log_ok "Restored $dest from $latest_bak"
+        ((DRY_RUN)) || _log_ok "Restored $dest from $latest_bak"
     else
         remove_path "$dest"
-        _log_ok "Removed $dest"
+        ((DRY_RUN)) || _log_ok "Removed $dest"
     fi
 }
 
 uninstall_system() {
-    local user="${ACCOUNT:-${SUDO_USER:-}}" src dest
-    if [ "$(id -u)" -ne 0 ]; then
+    local user="${ACCOUNT:-${SUDO_USER:-}}" root="${HAL_SYSTEM_ROOT:-}" src dest
+    root=${root%/}
+    if ((DRY_RUN == 0)) && [ "$(id -u)" -ne 0 ]; then
         _log_error "uninstall.sh --system runs as root."
         exit 1
     fi
 
     _log_info "Removing hal /etc configs..."
     while IFS= read -r -d '' src; do
-        restore_or_remove_etc "/$src"
+        restore_or_remove_etc "$root/$src"
     done < <(find etc -type f -print0 | sort -z)
 
-    dest="/etc/systemd/system/getty@tty1.service.d/autologin.conf"
+    dest="$root/etc/systemd/system/getty@tty1.service.d/autologin.conf"
     if [[ -f "$dest" && -n "$user" ]] && grep -q "login -f $user" "$dest" 2>/dev/null; then
         restore_or_remove_etc "$dest"
     fi
-    if [[ -L /etc/pacman.d/hooks/dbus-reload.hook && "$(readlink /etc/pacman.d/hooks/dbus-reload.hook)" == "/dev/null" ]]; then
-        remove_path /etc/pacman.d/hooks/dbus-reload.hook
+    if [[ -L "$root/etc/pacman.d/hooks/dbus-reload.hook" && "$(readlink "$root/etc/pacman.d/hooks/dbus-reload.hook")" == "/dev/null" ]]; then
+        remove_path "$root/etc/pacman.d/hooks/dbus-reload.hook"
     fi
-    if [ -d /run/systemd/system ] && ! systemd-detect-virt --quiet --chroot; then
+    if [ -d /run/systemd/system ] && ! systemd-detect-virt --quiet --chroot 2>/dev/null; then
         run_cmd systemctl disable suspend-settle.service 2>/dev/null || true
         run_cmd systemctl daemon-reload 2>/dev/null || true
         run_cmd udevadm control --reload-rules 2>/dev/null || true
@@ -176,7 +189,7 @@ main() {
         _log_info "This removes hal symlinks, user units, runtimes, and generated configs"
         ((USER_ONLY == 0)) && printf '  · /etc configs installed by hal will be removed (or restored from backup)\n'
         ((PURGE == 1)) && printf '  · --purge: apps.toml, ui.toml, local.lua, and prefs.json will also be deleted\n'
-        printf '  · installed pacman/Flatpak packages and this repo checkout are kept\n'
+        printf '  · installed pacman packages and this repo checkout are kept\n'
         printf '\n  Enter continues, Ctrl+C cancels.'
         read -r _
     fi
@@ -186,9 +199,12 @@ main() {
     uninstall_user_files
 
     if ((USER_ONLY == 0)); then
-        local -a sys_args=(--system --account "$USER")
-        ((DRY_RUN)) && sys_args+=(--dry-run)
-        sudo env XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}" ./uninstall.sh "${sys_args[@]}"
+        if ((DRY_RUN)); then
+            ACCOUNT="${ACCOUNT:-$USER}"
+            uninstall_system
+        else
+            sudo env XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}" ./uninstall.sh --system --account "$USER"
+        fi
     fi
 
     if ((DRY_RUN)); then
