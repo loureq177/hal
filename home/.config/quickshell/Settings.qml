@@ -156,8 +156,6 @@ Singleton {
 		_refreshMonitors();
 		refreshUi(!root.uiChoicesLoaded);
 		Theme.refreshWallpapers();
-		if (!bedtimeGet.busy)
-			bedtimeGet.run();
 		_refreshDefaultApps();
 		refreshQuickApps();
 	}
@@ -430,57 +428,44 @@ Singleton {
 	}
 
 	readonly property var prefEntries: {
-		var entry = (key, sub, label, desc, icon, extra) => _prefEntry(key, "desktop", sub, label, desc, icon, extra);
-		var adv = (key, sub, label, desc, icon, extra) => _prefEntry(key, "advanced", sub, label, desc, icon, extra);
-		return [
-			entry("barPosition", "Bar", "Bar position", "Place the bar at the top or bottom edge of each screen", "panel-top", {
+		var row = (section, r) => _prefEntry(r[0], section, r[1], r[2], r[3], r[4], r[5]);
+		var top = [
+			["barPosition", "Bar", "Bar position", "Place the bar at the top or bottom edge of each screen", "panel-top", {
 				kind: "enum", keywords: "top bottom edge dock bar position",
 				choices: [{ label: "Top", value: "top" }, { label: "Bottom", value: "bottom" }]
-			}),
-			adv("barLauncher", "Bar", "Launcher button", "Show the search button at the start of the bar", "search",
-				{ keywords: "bar search finder launcher icon" }),
-			adv("barWorkspaces", "Bar", "Workspaces", "Show workspace dots on the bar", "layout-grid",
-				{ keywords: "bar workspaces dots pager" }),
-			adv("barSpecials", "Bar", "Quick app icons", "Show open quick app indicators on the bar", "sparkles",
-				{ keywords: "bar specials quick apps indicators" }),
-			adv("barTray", "Bar", "System tray", "Show active tray icons on the bar", "package",
-				{ keywords: "bar system tray icons" }),
-			adv("barAudio", "Bar", "Audio indicator", "Show playing media and audio controls on the bar", "audio-lines",
-				{ keywords: "bar audio sound media playing music player" }),
-			adv("barBluetooth", "Bar", "Bluetooth indicator", "Show a Bluetooth icon on the bar while devices are connected", "bluetooth",
-				{ keywords: "bar bluetooth connected icon" })
-		].concat(Battery.present ? [
-			entry("batteryIcon", "Bar", "Battery icon", "On the bar; turning off switches to percentage (with a bolt while charging)", "battery-medium"),
-			entry("batteryPercent", "Bar", "Battery percentage", "Show the percentage on the bar, not only when Actions opens", "battery-medium")
-		] : [], [
-			entry("weather", "Bar", "Weather", "The temperature and the sky, a click for the forecast", "cloud-sun"),
-			entry("clockSeconds", "Clock & weather", "Clock seconds", "Show seconds in the time on the bar", "clock"),
-			entry("clockDate", "Clock & weather", "Clock date", "Before the time on the bar", "calendar", {
+			}]
+		].map(r => row("desktop", r)).concat([
+			["barLauncher", "Bar", "Launcher button", "Show the search button at the start of the bar", "search", { keywords: "bar search finder launcher icon" }],
+			["barWorkspaces", "Bar", "Workspaces", "Show workspace dots on the bar", "layout-grid", { keywords: "bar workspaces dots pager" }],
+			["barSpecials", "Bar", "Quick app icons", "Show open quick app indicators on the bar", "sparkles", { keywords: "bar specials quick apps indicators" }],
+			["barTray", "Bar", "System tray", "Show active tray icons on the bar", "package", { keywords: "bar system tray icons" }],
+			["barAudio", "Bar", "Audio indicator", "Show playing media and audio controls on the bar", "audio-lines", { keywords: "bar audio sound media playing music player" }],
+			["barBluetooth", "Bar", "Bluetooth indicator", "Show a Bluetooth icon on the bar while devices are connected", "bluetooth", { keywords: "bar bluetooth connected icon" }]
+		].map(r => row("advanced", r)));
+		var bat = Battery.present ? [
+			["batteryIcon", "Bar", "Battery icon", "On the bar; turning off switches to percentage (with a bolt while charging)", "battery-medium"],
+			["batteryPercent", "Bar", "Battery percentage", "Show the percentage on the bar, not only when Actions opens", "battery-medium"]
+		].map(r => row("desktop", r)) : [];
+		var rest = [
+			["weather", "Bar", "Weather", "The temperature and the sky, a click for the forecast", "cloud-sun"],
+			["clockSeconds", "Clock & weather", "Clock seconds", "Show seconds in the time on the bar", "clock"],
+			["clockDate", "Clock & weather", "Clock date", "Before the time on the bar", "calendar", {
 				kind: "enum", keywords: "weekday day calendar",
 				choices: [{ label: "Off", value: "off" }, { label: "4 Nov", value: "short" }, { label: "Wed 4 Nov", value: "full" }]
-			}),
-			entry("weatherCity", "Clock & weather", "Weather location", "A town or a city; empty finds it from the network", "map-pin",
-				{ kind: "text", emptyLabel: "Automatic", keywords: "city place forecast weather" }),
-			entry("autoPauseMedia", "Sound", "Auto-pause other media", "Pause playing media automatically when another app starts playback", "pause",
-				{ keywords: "sound audio media singleton pause music background" }),
-			entry("focusWallpaper", "Focus", "Plain wallpaper", "Switch to a solid dark backdrop while Focus mode is on", "bell-off",
-				{ keywords: "focus dnd background wallpaper" }),
-			entry("focusDim", "Focus", "Dim inactive windows", "Darken unfocused windows further while Focus mode is on", "contrast",
-				{ keywords: "focus dnd dim inactive" }),
-			entry("focusBlockedApps", "Focus", "Blocked apps", "Quick Apps or window names blocked during Focus (e.g. messages,discord,steam)", "shield",
-				{ kind: "text", emptyLabel: "None", keywords: "focus block distraction quick apps" }),
-			entry("focusBlockedSites", "Focus", "Blocked websites", "Domains blocked system-wide during Focus (e.g. youtube.com,reddit.com,x.com)", "shield",
-				{ kind: "text", emptyLabel: "None", keywords: "focus block websites domains hosts distraction" }),
-			entry("recordAudio", "Recording", "System audio", "Capture desktop sound by default when recording", "volume-2",
-				{ keywords: "record screen audio sound" }),
-			entry("recordMic", "Recording", "Microphone", "Capture microphone input by default when recording", "mic",
-				{ keywords: "record screen microphone mic voice" }),
-			entry("recordCam", "Recording", "Webcam overlay", "Show the floating camera overlay by default when recording", "camera",
-				{ keywords: "record screen camera webcam" }),
-			_prefEntry("shortcutHints", "keyboard", "", "Shortcut hints",
-				"Show contextual shortcuts in the bottom-left corner while a panel is open (hold Super anytime to peek)", "keyboard",
-				{ keywords: "which-key hints cheatsheet overlay corner shortcuts keybinds help" })
+			}],
+			["weatherCity", "Clock & weather", "Weather location", "A town or a city; empty finds it from the network", "map-pin", { kind: "text", emptyLabel: "Automatic", keywords: "city place forecast weather" }],
+			["autoPauseMedia", "Sound", "Auto-pause other media", "Pause playing media automatically when another app starts playback", "pause", { keywords: "sound audio media singleton pause music background" }],
+			["focusWallpaper", "Focus", "Plain wallpaper", "Switch to a solid dark backdrop while Focus mode is on", "bell-off", { keywords: "focus dnd background wallpaper" }],
+			["focusDim", "Focus", "Dim inactive windows", "Darken unfocused windows further while Focus mode is on", "contrast", { keywords: "focus dnd dim inactive" }],
+			["focusBlockedApps", "Focus", "Blocked apps", "Quick Apps or window names blocked during Focus (e.g. messages,discord,steam)", "shield", { kind: "text", emptyLabel: "None", keywords: "focus block distraction quick apps" }],
+			["focusBlockedSites", "Focus", "Blocked websites", "Domains blocked system-wide during Focus (e.g. youtube.com,reddit.com,x.com)", "shield", { kind: "text", emptyLabel: "None", keywords: "focus block websites domains hosts distraction" }],
+			["recordAudio", "Recording", "System audio", "Capture desktop sound by default when recording", "volume-2", { keywords: "record screen audio sound" }],
+			["recordMic", "Recording", "Microphone", "Capture microphone input by default when recording", "mic", { keywords: "record screen microphone mic voice" }],
+			["recordCam", "Recording", "Webcam overlay", "Show the floating camera overlay by default when recording", "camera", { keywords: "record screen camera webcam" }]
+		].map(r => row("desktop", r)).concat([
+			row("keyboard", ["shortcutHints", "", "Shortcut hints", "Show contextual shortcuts in the bottom-left corner while a panel is open (hold Super anytime to peek)", "keyboard", { keywords: "which-key hints cheatsheet overlay corner shortcuts keybinds help" }])
 		]);
+		return top.concat(bat, rest);
 	}
 
 	function halfHours(from: int, to: int): var {
@@ -521,37 +506,24 @@ Singleton {
 				v => Modes.setSchedule(v, Modes.dayStart), () => Modes.setSchedule(Modes.defaultNightStart, Modes.dayStart), { key: "on" }),
 			_timeChoiceEntry("nightlight:off", "nightlight", "Warm light", "Turns off at", "sunrise", halfHours(4, 10),
 				Modes.dayStart, Modes.defaultDayStart, nightDesc, nightKw,
-				v => Modes.setSchedule(Modes.nightStart, v), () => Modes.setSchedule(Modes.nightStart, Modes.defaultDayStart), { key: "off" })
-		].concat(bedtimeEntries, [{
-			id: "debug:mode", source: "debug", section: "advanced", sub: "Diagnostics",
-			label: "Error watcher", icon: "bug", kind: "bool", value: Modes.debug, keywords: "debug error watcher errors warnings log diagnostics watch",
-			desc: "Watch Quickshell, Hyprland, and session logs for runtime errors, notify, and write ~/.local/state/shell-debug/errors.jsonl",
-			apply: v => Modes.setDebug(v),
-			isChanged: () => Modes.debug,
-			reset: () => Modes.setDebug(false)
-		}, {
-			id: "apps:hidden", source: "apps", section: "apps", sub: "Launcher",
-			label: "Hidden apps", icon: "eye-off", kind: "enum", stepless: true, value: "", keywords: "launcher hide show apps",
-			valueText: Prefs.hiddenApps.length === 0 ? "None" : Prefs.hiddenApps.length + " hidden",
-			desc: "Delete twice on an app in the launcher hides it; pick one here to show it again",
-			choices: Prefs.hiddenApps.map(a => ({ label: a.name, value: a.id })),
-			apply: v => Prefs.unhideApp(v)
-		}]);
-	}
-
-	// Machine-local `bedtime` helper, when installed: { at: "21:30", def: "21:30" }.
-	property var bedtime: null
-	readonly property string bedtimeBin: Commands.localBin + "bedtime"
-
-	readonly property var bedtimeEntries: bedtime ? [_timeChoiceEntry(
-		"bedtime", "bedtime", "Bedtime", "Bedtime at", "moon", halfHours(20, 23),
-		bedtime.at, bedtime.def, "Each night, with a warning 15 minutes before",
-		"bedtime curfew night sleep", v => setBedtime(v), () => setBedtime(bedtime.def)
-	)] : []
-
-	function setBedtime(at: string): void {
-		root.bedtime = Object.assign({}, root.bedtime, { at: at });
-		bedtimeSet.run([root.bedtimeBin, "set", at]);
+				v => Modes.setSchedule(Modes.nightStart, v), () => Modes.setSchedule(Modes.nightStart, Modes.defaultDayStart), { key: "off" }),
+			{
+				id: "debug:mode", source: "debug", section: "advanced", sub: "Diagnostics",
+				label: "Error watcher", icon: "bug", kind: "bool", value: Modes.debug, keywords: "debug error watcher errors warnings log diagnostics watch",
+				desc: "Watch Quickshell, Hyprland, and session logs for runtime errors, notify, and write ~/.local/state/shell-debug/errors.jsonl",
+				apply: v => Modes.setDebug(v),
+				isChanged: () => Modes.debug,
+				reset: () => Modes.setDebug(false)
+			},
+			{
+				id: "apps:hidden", source: "apps", section: "apps", sub: "Launcher",
+				label: "Hidden apps", icon: "eye-off", kind: "enum", stepless: true, value: "", keywords: "launcher hide show apps",
+				valueText: Prefs.hiddenApps.length === 0 ? "None" : Prefs.hiddenApps.length + " hidden",
+				desc: "Delete twice on an app in the launcher hides it; pick one here to show it again",
+				choices: Prefs.hiddenApps.map(a => ({ label: a.name, value: a.id })),
+				apply: v => Prefs.unhideApp(v)
+			}
+		];
 	}
 
 	readonly property var wallpaperEntries: Theme.wallpapers.length === 0 ? [] : [{
@@ -907,8 +879,6 @@ Singleton {
 			Modes.resetNightLightKelvin();
 		if (Modes.nightStart !== Modes.defaultNightStart || Modes.dayStart !== Modes.defaultDayStart)
 			Modes.setSchedule(Modes.defaultNightStart, Modes.defaultDayStart);
-		if (root.bedtime && root.bedtime.at !== root.bedtime.def)
-			setBedtime(root.bedtime.def);
 	}
 
 	component ApplyRunner: CommandRunner {
@@ -930,7 +900,6 @@ Singleton {
 			root.refreshUi(!root.uiChoicesLoaded);
 		}
 	}
-	ApplyRunner { id: bedtimeSet; onSettled: { if (!bedtimeGet.busy) bedtimeGet.run(); } }
 
 	function _refreshDefaultApps(): void {
 		defaultAppsGet.runJson([Commands.libexec + "default-apps", "dump"], {
@@ -1121,15 +1090,6 @@ Singleton {
 		savedFile.setText(M.formatTable(
 			"-- Written by the shell's settings: Hyprland's options changed\n"
 			+ "-- there (hyprland.lua). A line taken out goes back to the config's.\n", root.saved, true));
-	}
-
-	CommandRunner {
-		id: bedtimeGet
-		command: ["sh", "-c", "[ -x \"$0\" ] && exec \"$0\" get", root.bedtimeBin]
-		onFinished: (code, out) => {
-			var [at, def] = out.trim().split("\n");
-			root.bedtime = at && def ? { at: Modes.padClock(at), def: Modes.padClock(def) } : null;
-		}
 	}
 
 	function _parseJsonCached(runner: var, code: int, out: string, label: string, onOk): void {

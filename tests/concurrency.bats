@@ -527,7 +527,7 @@ m = re.search(r"function refresh\(\): void \{(.*?)\n\t\}", src, re.S)
 assert m, "Settings.refresh() not found"
 body = m.group(1)
 assert "if (!hyprDescribe.busy" in body, "hyprDescribe.run() must guard on .busy"
-assert "if (!bedtimeGet.busy)" in body, "bedtimeGet.run() must guard on .busy"
+assert "bedtime" not in src, "dead bedtime subprocess probe must stay removed"
 assert re.search(r"component ApplyRunner:\s*CommandRunner", src), "ApplyRunner must extend CommandRunner"
 assert re.search(r"ApplyRunner\s*\{[^}]*id:\s*uiApply", src, re.S), "uiApply must use ApplyRunner/CommandRunner"
 assert re.search(r"CommandRunner\s*\{[^}]*id:\s*uiDump", src, re.S), "uiDump must use CommandRunner"
