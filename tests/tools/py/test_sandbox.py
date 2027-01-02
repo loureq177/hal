@@ -276,6 +276,51 @@ class TestAgentSandbox(unittest.TestCase):
             self.sb._stop_recording(4321)
         self.assertEqual(sent, [(4321, self.sb._REC_COMMS, signal.SIGINT)])
 
+    def test_smoke_uses_only_valid_hal_commands(self):
+        import ast
+
+        from hal.help import COMMANDS
+
+        valid = {spec.name for spec in COMMANDS}
+        tree = ast.parse((REPO / "home/.local/lib/hal/sandbox.py").read_text(encoding="utf-8"))
+        invoked: list[str] = []
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "_smoke_hal_json"
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and isinstance(node.args[1].value, str)
+            ):
+                invoked.append(node.args[1].value)
+        self.assertTrue(invoked)
+        unknown = sorted({cmd for cmd in invoked if cmd not in valid})
+        self.assertEqual(unknown, [], f"sandbox smoke calls unknown hal command(s): {unknown}")
+
+        calls: list[tuple[str, ...]] = []
+        state = {"barPosition": "top", "theme": self.sb.DEFAULT_THEME}
+
+        def fake_hal(_env, *argv):
+            calls.append(argv)
+            if argv[:2] == ("settings", "set"):
+                state[argv[2]] = argv[3]
+            elif argv[:2] == ("settings", "reset"):
+                state[argv[2]] = "top"
+            elif argv[:2] == ("settings", "get"):
+                return {"value": state[argv[2]]}
+            elif argv == ("theme",):
+                return {"theme": state["theme"]}
+            elif argv[0] == "theme" and len(argv) == 2 and argv[1] not in {"set", "reset", "status"}:
+                state["theme"] = argv[1]
+            return {"ok": True}
+
+        with mock.patch.object(self.sb, "_smoke_hal_json", side_effect=fake_hal):
+            res = self.sb._smoke_settings_and_theme({})
+        self.assertEqual(res, {"prefsReset": True, "themeSwitched": True})
+        self.assertEqual(state, {"barPosition": "top", "theme": self.sb.DEFAULT_THEME})
+        self.assertTrue(all(c[0] in valid for c in calls))
+
     def test_audio_spectrum_separates_bass_and_treble_sine_waves(self):
 
         spec = load_module("audio_spectrum", LIB_DIR / "audio-spectrum.py")

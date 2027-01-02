@@ -950,14 +950,14 @@ def _smoke_launcher_keys(env: dict[str, str]) -> bool:
 
 def _smoke_settings_and_theme(env: dict[str, str]) -> dict[str, bool]:
     for act, val, expect in (("set", "bottom", "bottom"), ("reset", "", "top")):
-        _smoke_hal_json(env, "prefs", act, "barPosition", *([val] if val else ()))
-        if _smoke_hal_json(env, "prefs", "get", "barPosition").get("value") != expect:
-            raise HalError(f"sandbox smoke: prefs {act} barPosition failed")
-    _smoke_hal_json(env, "look", "set", "rounding.window=16")
-    _smoke_hal_json(env, "look", "reset", "rounding.window")
+        _smoke_hal_json(env, "settings", act, "barPosition", *([val] if val else ()))
+        if _smoke_hal_json(env, "settings", "get", "barPosition").get("value") != expect:
+            raise HalError(f"sandbox smoke: settings {act} barPosition failed")
+    _smoke_hal_json(env, "theme", "set", "rounding.window=16")
+    _smoke_hal_json(env, "theme", "reset", "rounding.window")
     for theme in ("dracula", DEFAULT_THEME):
-        _smoke_hal_json(env, "look", "theme", theme)
-        _wait_or_fail(4.0, lambda t=theme: _smoke_hal_json(env, "look", "status").get("theme") == t, f"theme switch '{theme}' failed")
+        _smoke_hal_json(env, "theme", theme)
+        _wait_or_fail(4.0, lambda t=theme: _smoke_hal_json(env, "theme").get("theme") == t, f"theme switch '{theme}' failed")
     return {"prefsReset": True, "themeSwitched": True}
 
 
