@@ -1153,6 +1153,55 @@ test("AudioModel.cleanDeviceLabel strips PCI/bus boilerplate and ALSA profile su
 	same(AudioModel.visibleDevices([hdmi], [], {}, true, 10).map((d) => d.label), ["GA106 (HDMI)"]);
 });
 
+test("AudioModel keeps stream and MPRIS player ordering strictly stable across playback and recency changes", () => {
+	// Streams stay sorted by stable app identity (case-insensitive title, then PipeWire ID)
+	// regardless of input order, playing state, or duplicate browser tabs.
+	const spotify = mkStream(42, "spotify", { "application.name": "Spotify" });
+	const ardiaTab2 = mkStream(105, "chromium", { "application.name": "Ardia" });
+	const ardiaTab1 = mkStream(50, "chromium", { "application.name": "Ardia" });
+	const mpv = mkStream(70, "mpv", { "application.name": "mpv" });
+	const fallback = mkStream(12, "GameAudio", {});
+	const raw = [spotify, ardiaTab2, mpv, null, ardiaTab1, fallback];
+	const wantStreamIds = [50, 105, 12, 70, 42];
+	same(AudioModel.sortStreams(raw).map((n) => n.id), wantStreamIds);
+	same(AudioModel.sortStreams([mpv, fallback, spotify, ardiaTab1, ardiaTab2]).map((n) => n.id), wantStreamIds);
+	// Input array is not mutated.
+	assert.equal(raw[0], spotify);
+	same(AudioModel.sortStreams(null), []);
+
+	// MPRIS players stay sorted by stable identity + D-Bus name regardless of playing state or MRU recency.
+	const pSpotifyPlaying = mkPlayers.spotify(true);
+	const pArdia2 = mkPlayers.browser(false, 200);
+	const pArdia1 = mkPlayers.browser(false, 100);
+	const pVlc = mkPlayers.vlc(false);
+	const wantPlayerDbus = [pArdia1.dbusName, pArdia2.dbusName, pSpotifyPlaying.dbusName, pVlc.dbusName];
+	same(AudioModel.sortPlayers([pSpotifyPlaying, pVlc, pArdia2, pArdia1]).map((p) => p.dbusName), wantPlayerDbus);
+
+	// Flipping playback state from Spotify -> Ardia2 does not change display order.
+	const pSpotifyPaused = mkPlayers.spotify(false);
+	const pArdia2Playing = mkPlayers.browser(true, 200);
+	same(AudioModel.sortPlayers([pArdia2Playing, pSpotifyPaused, pVlc, pArdia1]).map((p) => p.dbusName), wantPlayerDbus);
+
+	// primaryMprisPlayer still picks actively playing first, then MRU when paused, then alphabetical fallback.
+	assert.equal(AudioModel.primaryMprisPlayer([], {}), null);
+	assert.equal(
+		AudioModel.primaryMprisPlayer([pArdia1, pSpotifyPlaying], { [pArdia1.dbusName]: 99, [pSpotifyPlaying.dbusName]: 1 })?.dbusName,
+		pSpotifyPlaying.dbusName
+	);
+	assert.equal(
+		AudioModel.primaryMprisPlayer([pArdia1, pSpotifyPaused, pVlc], { [pArdia1.dbusName]: 1, [pSpotifyPaused.dbusName]: 7 })?.dbusName,
+		pSpotifyPaused.dbusName
+	);
+	assert.equal(
+		AudioModel.primaryMprisPlayer([pArdia2Playing, pSpotifyPlaying], { [pArdia2Playing.dbusName]: 10, [pSpotifyPlaying.dbusName]: 3 })?.dbusName,
+		pArdia2Playing.dbusName
+	);
+	assert.equal(
+		AudioModel.primaryMprisPlayer([pVlc, pSpotifyPaused, pArdia1], {})?.dbusName,
+		pArdia1.dbusName
+	);
+});
+
 test("SettingsModel gates performance profile on battery/degradation and cycles cleanly", () => {
 	// Laptop on battery: skips performance (matches hardware Fn+Q).
 	const onBat = SettingsModel.powerProfileOrder(true, true, false, false);
