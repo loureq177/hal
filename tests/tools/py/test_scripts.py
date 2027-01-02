@@ -292,24 +292,64 @@ class TestClipboard(unittest.TestCase):
     def setUpClass(cls):
         cls.ch = load_module("clipboard_tool", LIBEXEC_DIR / "clipboard")
 
+    @staticmethod
+    def _minimal_png() -> bytes:
+        import struct
+        import zlib
+
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+
+        ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+        idat = zlib.compress(b"\x00\xff\x00\x00")
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+
     def test_snippets_handles_text_and_images(self):
+        valid_png = self._minimal_png()
         with tempfile.TemporaryDirectory(prefix="test-clip-") as td:
             tmp = Path(td)
+            (tmp / "4").write_bytes(b"stale")
+            payloads = {
+                "1": (0, b"hello\nworld\n"),
+                "2": (0, valid_png),
+                "4": (0, b""),
+                "5": (0, b"not an image"),
+                "6": (0, b"\x89PNG\r\n\x1a\ntruncated"),
+            }
 
             def fake_run(cmd, **_kwargs):
-                entry = cmd[2]
-                if entry == "1":
-                    return subprocess.CompletedProcess(cmd, 0, stdout=b"hello\nworld\n", stderr=b"")
-                if entry == "2":
-                    return subprocess.CompletedProcess(cmd, 0, stdout=b"\x89PNGdata", stderr=b"")
-                return subprocess.CompletedProcess(cmd, 1, stdout=b"", stderr=b"")
+                rc, data = payloads.get(cmd[2], (1, b""))
+                return subprocess.CompletedProcess(cmd, rc, stdout=data, stderr=b"")
 
             with mock.patch.object(self.ch.subprocess, "run", side_effect=fake_run):
-                out = self.ch.snippets(tmp, ["1", "i2", "3"])
+                out = self.ch.snippets(tmp, ["1", "i2", "3", "i4", "i5", "i6", "i7"])
             self.assertEqual(out["1"], {"text": "hello\nworld\n", "lines": 2, "chars": 12})
             self.assertEqual(out["2"], {"image": True})
-            self.assertEqual((tmp / "2").read_bytes(), b"\x89PNGdata")
+            self.assertEqual((tmp / "2").read_bytes(), valid_png)
             self.assertEqual(out["3"], {"text": "", "lines": 0, "chars": 0})
+            for bad_id in ("4", "5", "6", "7"):
+                self.assertEqual(out[bad_id], {"image": False})
+                self.assertFalse((tmp / bad_id).exists())
+
+    def test_decode_to_image_rejects_invalid_and_removes_stale_preview(self):
+        valid_png = self._minimal_png()
+        with tempfile.TemporaryDirectory(prefix="test-clip-decode-") as td:
+            dest = Path(td) / "preview"
+            dest.write_bytes(b"stale")
+            with mock.patch.object(
+                self.ch.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 0, stdout=b"plain text", stderr=b""),
+            ):
+                self.assertEqual(self.ch.decode_to("8033", dest, image=True), 1)
+                self.assertFalse(dest.exists())
+            with mock.patch.object(
+                self.ch.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 0, stdout=valid_png, stderr=b""),
+            ):
+                self.assertEqual(self.ch.decode_to("8034", dest, image=True), 0)
+                self.assertEqual(dest.read_bytes(), valid_png)
 
     def test_decode_to_and_replace_id_and_stdin_insert(self):
         with tempfile.TemporaryDirectory() as td:

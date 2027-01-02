@@ -671,9 +671,15 @@ ShellRoot {
 
 			sampleClipboardPane.visible = true;
 			sampleClipboardPane.loaded = true;
-			sampleClipboardPane.entries = [{ id: "1", preview: "hello world" }];
+			sampleClipboardPane.entries = [
+				{ id: "1", preview: "hello world" },
+				{ id: "8033", preview: "[[ binary data 12 KiB png 100x100 ]]" }
+			];
+			sampleClipboardPane.snippets = { "1": { text: "hello world", lines: 1, chars: 11 }, "8033": { image: false } };
 			sampleClipboardPane.searchMode = false;
 			sampleClipboardPane.expanded = false;
+			var clipImgGuardOk = sampleClipboardPane.imageInfo("[[ binary data 12 KiB png 100x100 ]]") !== null
+				&& sampleClipboardPane.imageInfo("copied: binary data 12 KiB png 100x100") === null;
 			var clipBrowseInit = !sampleClipboardPane.editable && sampleClipboardPane.searchable && sampleClipboardPane.grid;
 			sampleClipboardPane.stepColumn(1, false);
 			var clipExpandToggle = sampleClipboardPane.expanded && !sampleClipboardPane.searchable;
@@ -681,6 +687,9 @@ ShellRoot {
 			var clipCollapseOk = !sampleClipboardPane.expanded && sampleClipboardPane.searchable;
 			sampleClipboardPane.enterSearch();
 			var clipSearchToggle = sampleClipboardPane.editable && !sampleClipboardPane.grid && sampleClipboardPane.back() && !sampleClipboardPane.editable;
+			var thumbDirBefore = sampleClipboardPane.thumbDir;
+			sampleClipboardPane.closed();
+			var clipEpochBumped = sampleClipboardPane.thumbDir !== thumbDirBefore && !sampleClipboardPane.decodedImageOk;
 			sampleClipboardPane.entries = [];
 			sampleClipboardPane.visible = false;
 
@@ -704,7 +713,7 @@ ShellRoot {
 				singleTabsHidden: singleTabsHidden,
 				browseNavOk: settingsBrowseInit && settingsSearchOn && settingsEscExitsSearch && settingsSecondEscCloses
 					&& sliderStepCaptured && keysBrowseInit && keysSearchToggle
-					&& clipBrowseInit && clipExpandToggle && clipCollapseOk && clipSearchToggle && appsTypeToSearch,
+					&& clipImgGuardOk && clipEpochBumped && clipBrowseInit && clipExpandToggle && clipCollapseOk && clipSearchToggle && appsTypeToSearch,
 				fontPickersOk: fontPickersOk,
 			});
 		}
