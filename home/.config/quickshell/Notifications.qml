@@ -31,22 +31,16 @@ Singleton {
 		return img;
 	}
 
-	function _snapshotRow(r, extra): var {
-		return Object.assign({
-			nid: r.nid, appName: r.appName, rawApp: r.rawApp, desktopEntry: r.desktopEntry,
-			summary: r.summary, body: r.body, urgency: r.urgency, appIcon: r.appIcon, time: r.time, image: r.image
-		}, extra ?? ({}));
-	}
-
 	function _scheduleHistorySave(): void {
 		historyStore.schedule(() => {
 			var rows = [];
 			for (var i = 0; i < root.history.count; i++) {
 				var r = root.history.get(i);
-				rows.push(root._snapshotRow(r, {
-					appIcon: root.persistableImage(r.appIcon),
-					image: root.persistableImage(r.image)
-				}));
+				rows.push({
+					nid: r.nid, appName: r.appName, rawApp: r.rawApp, desktopEntry: r.desktopEntry,
+					summary: r.summary, body: r.body, urgency: r.urgency, time: r.time,
+					appIcon: root.persistableImage(r.appIcon), image: root.persistableImage(r.image)
+				});
 			}
 			return rows;
 		});
@@ -74,7 +68,7 @@ Singleton {
 		id: historyStore
 		path: Prefs.stateDir + "/quickshell/notifications.json"
 	}
-	Component.onCompleted: root.restoreHistory()
+	Component.onCompleted: { root.restoreHistory(); if (Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")) Hyprland.refreshToplevels(); }
 
 	// Observe Modes.quiet / Modes.sharing: flush held notifications when quiet ends, clear toasts on share.
 	Connections {
@@ -149,22 +143,10 @@ Singleton {
 			body = nl < 0 ? "" : trimmed.slice(nl + 1).trim();
 		}
 		return root.withoutAppTitle({
-			nid: n.id,
-			appName: root.displayAppName(n, web),
-			rawApp: n.appName || n.desktopEntry || "",
-			desktopEntry: n.desktopEntry || "",
-			summary: n.summary || "",
-			body: body,
-			urgency: n.urgency,
-			image: n.image || "",
-			appIcon: n.appIcon || "",
-			actions: root.buttonActions(n.actions),
-			time: when || now,
-			// For a toast: when its timeout started (see the expiry timer).
-			shownAt: now,
-			timeout: root.toastTimeoutFor(n),
-			// For a toast: under the pointer, which keeps it (see holdToast()).
-			held: false
+			nid: n.id, appName: root.displayAppName(n, web), rawApp: n.appName || n.desktopEntry || "",
+			desktopEntry: n.desktopEntry || "", summary: n.summary || "", body: body, urgency: n.urgency,
+			image: n.image || "", appIcon: n.appIcon || "", actions: root.buttonActions(n.actions),
+			time: when || now, shownAt: now, timeout: root.toastTimeoutFor(n), held: false
 		});
 	}
 
@@ -252,6 +234,56 @@ Singleton {
 		Quickshell.execDetached(["pw-play", "/usr/share/sounds/freedesktop/stereo/message.oga"]);
 	}
 
+	property var pendingActivation: null
+	function _winClass(win): string { return String(win?.wayland?.appId || win?.lastIpcObject?.class || win?.class || "").trim().toLowerCase(); }
+	function _normAddr(raw): string { var s = String(raw || "").trim().toLowerCase().replace(/^0x/, ""); return /^[0-9a-f]+$/.test(s) ? "0x" + s : ""; }
+	function _winMatchesApp(win, desktopEntry, rawApp, displayName, allowPwa): bool {
+		var cls = root._winClass(win);
+		if (cls === "") return false;
+		var clean = s => String(s || "").trim().toLowerCase().replace(/\.desktop$/, ""), tail = s => s.slice(s.lastIndexOf(".") + 1);
+		var winEntry = DesktopEntries.byId(cls) ?? DesktopEntries.heuristicLookup(cls);
+		var winName = String(winEntry?.name || "").trim().toLowerCase(), winId = clean(winEntry?.id), clsTail = tail(cls);
+		var desk = clean(desktopEntry), raw = clean(rawApp), disp = String(displayName || "").trim().toLowerCase();
+		var hit = (t, byTail) => t !== "" && (cls === t || winId === t || winName === t || (byTail && clsTail !== "" && clsTail === tail(t)));
+		return hit(desk, true) || hit(disp, false) || hit(raw, true)
+			|| (!!allowPwa && /^(chrome|chromium|ffpwa)-/.test(cls) && /chrom|brave|vivaldi|edge|opera|ardia|firefox|zen/.test(desk + " " + raw + " " + disp));
+	}
+	function _focusKey(entry): string {
+		var clean = s => String(s || "").trim().replace(/\.desktop$/i, "");
+		var desk = clean(entry?.desktopEntry), raw = clean(entry?.rawApp || entry?.appName);
+		return desk || (raw !== "" ? (clean((DesktopEntries.byId(raw) ?? DesktopEntries.heuristicLookup(raw))?.id) || raw) : "");
+	}
+	// Follow Hyprland urgent/title events after ActionInvoked (Quickshell omits xdg-activation
+	// tokens, so Hyprland downgrades the app's raise to urgent-only) to focus the exact window.
+	function _armActivation(entry, allowFallback: bool, prevAddr): void {
+		var key = root._focusKey(entry);
+		root.pendingActivation = {
+			key: key, desktopEntry: entry?.desktopEntry || "", rawApp: entry?.rawApp || "", appName: entry?.appName || "",
+			titleHint: entry?.summary || "", titleAddr: "", fallbackRan: false, allowFallback: allowFallback && key !== "",
+			prevAddr: root._normAddr(prevAddr ?? (Hyprland.activeToplevel?.address || Panels.focusedWindow))
+		};
+		activationTimer.interval = root.pendingActivation.allowFallback ? 250 : 800; activationTimer.restart();
+	}
+	function _resolveActivationEvent(name: string, data: string, winOverride, activeOverride): var {
+		var p = root.pendingActivation;
+		var addr = p ? root._normAddr(name === "windowtitlev2" ? String(data || "").split(",", 1)[0] : data) : "";
+		if (!p || addr === "") return null;
+		var win = winOverride !== undefined ? winOverride : ((Hyprland.toplevels?.values ?? []).find(t => root._normAddr(t?.address) === addr) ?? null);
+		var match = !win || root._winClass(win) === "" || (p.key === "" && p.rawApp === "" && p.appName === "")
+			|| root._winMatchesApp(win, p.desktopEntry, p.rawApp, p.appName, true);
+		if (name === "urgent" && match) { root.pendingActivation = null; activationTimer.stop(); return { kind: "focus", addr: addr }; }
+		if (name === "windowtitlev2" && match) {
+			if (addr === root._normAddr(activeOverride ?? (Hyprland.activeToplevel?.address || Panels.focusedWindow))) { p.allowFallback = false; return { kind: "inPlace", addr: addr }; }
+			p.titleAddr = addr; return { kind: "title", addr: addr };
+		}
+		if (name === "activewindowv2" && addr !== p.prevAddr && !p.fallbackRan) {
+			p.allowFallback = false;
+			if (match) { root.pendingActivation = null; activationTimer.stop(); }
+			return { kind: "active", addr: addr };
+		}
+		return null;
+	}
+
 	// True when the user is actively looking at the app/special that sent `n`.
 	function isSenderFocused(n, activeWin, visibleSpecial): bool {
 		if (Panels.locked || Panels.active !== "")
@@ -259,7 +291,7 @@ Singleton {
 		var win = activeWin !== undefined ? activeWin : Hyprland.activeToplevel;
 		var visibleSp = visibleSpecial !== undefined ? String(visibleSpecial || "") : Hypr.visibleSpecialOn(Hyprland.focusedMonitor);
 		var web = root.specialForBody(n.body);
-		var cls = String(win?.wayland?.appId || win?.lastIpcObject?.class || win?.class || "").trim().toLowerCase();
+		var cls = root._winClass(win);
 		if (web !== null) {
 			if (visibleSp !== "" && visibleSp === web.name)
 				return true;
@@ -273,18 +305,9 @@ Singleton {
 			if (sp && String(sp.app || "").trim().toLowerCase() === notifDisplay && notifDisplay !== "")
 				return true;
 		}
-		if (cls === "" || root.multiTabBrowsers.includes(cls))
+		if (cls === "" || root.multiTabBrowsers.includes(cls) || root.multiTabBrowsers.includes(cls.slice(cls.lastIndexOf(".") + 1)))
 			return false;
-		var winEntry = DesktopEntries.byId(cls) ?? DesktopEntries.heuristicLookup(cls);
-		var winName = String(winEntry?.name || "").trim().toLowerCase();
-		var winId = String(winEntry?.id || "").trim().toLowerCase().replace(/\.desktop$/, "");
-		var notifDesktop = String(n.desktopEntry || "").trim().toLowerCase().replace(/\.desktop$/, "");
-		var notifRaw = String(n.appName || "").trim().toLowerCase();
-		if (notifDesktop !== "" && (cls === notifDesktop || winId === notifDesktop))
-			return true;
-		if (notifDisplay !== "" && (cls === notifDisplay || winName === notifDisplay))
-			return true;
-		return notifRaw !== "" && (cls === notifRaw || winName === notifRaw);
+		return root._winMatchesApp(win, n.desktopEntry, n.appName, notifDisplay, false);
 	}
 
 	// The toasts from `from` on sink away under the newer ones.
@@ -327,20 +350,10 @@ Singleton {
 		var now = Date.now();
 		root.removeFrom(root.toasts, root.summaryToastNid);
 		root.toasts.insert(0, {
-			nid: root.summaryToastNid,
-			appName: "Focus",
-			rawApp: "Focus",
-			desktopEntry: "",
+			nid: root.summaryToastNid, appName: "Focus", rawApp: "Focus", desktopEntry: "",
 			summary: count === 1 ? "Focus ended · 1 notification waiting" : "Focus ended · " + count + " notifications waiting",
-			body: body,
-			urgency: NotificationUrgency.Normal,
-			image: "",
-			appIcon: "",
-			actions: [],
-			time: now,
-			shownAt: now,
-			timeout: root.toastTimeoutMs,
-			held: false
+			body: body, urgency: NotificationUrgency.Normal, image: "", appIcon: "", actions: [],
+			time: now, shownAt: now, timeout: root.toastTimeoutMs, held: false
 		});
 		root.overflowToasts(root.maxToasts);
 		if (play)
@@ -466,63 +479,53 @@ Singleton {
 				root.clearHistoryActions(nid);
 			return;
 		}
-		if (n.resident) {
-			action.invoke();
-			root.removeFrom(root.toasts, nid);
-			return;
-		}
+		var rowFor = () => { var i = root.indexIn(root.history, nid); return i >= 0 ? root.history.get(i) : null; };
+		if (n.resident) { root._armActivation(rowFor(), false); action.invoke(); root.removeFrom(root.toasts, nid); return; }
 		var run = () => {
-			var liveNotif = root.live(nid);
-			var liveAction = liveNotif?.actions.find(a => a.identifier === identifier);
-			if (liveAction)
-				liveAction.invoke();
+			var liveAction = root.live(nid)?.actions.find(a => a.identifier === identifier);
+			if (liveAction) { root._armActivation(rowFor(), false); liveAction.invoke(); }
 			root.dismiss(nid);
 		};
-		if (Panels.active === "notifications")
-			Commands.afterClose(run);
-		else
-			run();
+		if (Panels.active === "notifications") Commands.afterClose(run); else run();
 	}
 
 	// A click on the card: its default action, or else its app's window.
 	function activate(nid): void {
-		if (nid === root.summaryToastNid) {
-			root.removeFrom(root.toasts, nid);
-			Panels.open("notifications");
-			return;
-		}
-		var i = root.indexIn(root.history, nid);
-		var entry = i >= 0 ? root.history.get(i) : null;
-		var isDefault = a => a.identifier === "default";
-		var sp = entry ? Prefs.specials.find(s => s.app === entry.appName) : null;
-		var key = entry ? (entry.desktopEntry || entry.rawApp || entry.appName) : "";
-		var titleHint = entry ? entry.summary : "";
-		// For a special web-app that closes its prior notification on each message (WhatsApp),
-		// its newest open one leads to the same window. Never borrow another tab's action for a
-		// multi-tab browser, which would focus the wrong tab.
-		var n = root.live(nid) ?? (sp && entry ? server.trackedNotifications.values.filter(t =>
-			root.displayAppName(t) === entry.appName && t.actions.some(isDefault)).pop() : null);
-		var action = n?.actions.find(isDefault);
-		var critical = root.live(nid)?.urgency === NotificationUrgency.Critical;
-		var hadPanel = Panels.active !== "";
+		if (nid === root.summaryToastNid) { root.removeFrom(root.toasts, nid); Panels.open("notifications"); return; }
+		var i = root.indexIn(root.history, nid), e = i >= 0 ? root.history.get(i) : null;
+		var snap = e ? { desktopEntry: e.desktopEntry, rawApp: e.rawApp, appName: e.appName, summary: e.summary } : null;
+		var sp = snap ? Prefs.specials.find(s => s.app === snap.appName) : null;
+		var isDefault = a => a.identifier === "default", critical = root.live(nid)?.urgency === NotificationUrgency.Critical, hadPanel = Panels.active !== "";
 		var run = () => {
-			if (action)
-				action.invoke();
-			// After the browser's own activation: arriving together, they left the special closed.
-			if (sp) {
-				specialAfterAction.name = sp.name;
-				specialAfterAction.restart();
-			} else if (!action && key !== "")
-				Hypr.focusApp(key, titleHint);
-			// A critical one (the timer's alarm) is seen once clicked: it closes.
-			if (critical)
-				root.dismiss(nid);
+			root.pendingActivation = null; activationTimer.stop();
+			// For a special web-app that replaces its prior alert (WhatsApp), its newest open one
+			// leads to the same window; never borrow another tab's action for a multi-tab browser.
+			var n = root.live(nid) ?? (sp && snap ? server.trackedNotifications.values.filter(t =>
+				root.displayAppName(t) === snap.appName && t.actions.some(isDefault)).pop() : null);
+			var action = n?.actions.find(isDefault) ?? null;
+			if (sp) { if (action) action.invoke(); specialAfterAction.name = sp.name; specialAfterAction.restart(); }
+			else if (action) { root._armActivation(snap, true); action.invoke(); }
+			else { var key = root._focusKey(snap); if (key !== "") Hypr.focusApp(key, snap?.summary || ""); }
+			if (critical) root.dismiss(nid);
 		};
 		root.removeFrom(root.toasts, nid);
-		if (hadPanel)
-			Commands.afterClose(run);
-		else
-			run();
+		if (hadPanel) Commands.afterClose(run); else run();
+	}
+
+	Timer {
+		id: activationTimer
+		onTriggered: {
+			var p = root.pendingActivation;
+			if (!p || !p.allowFallback || p.fallbackRan) { root.pendingActivation = null; return; }
+			p.fallbackRan = true; p.allowFallback = false;
+			if (p.titleAddr !== "") Hypr.focusWhenFree(p.titleAddr);
+			else if (p.key !== "") Hypr.focusApp(p.key, p.titleHint);
+			interval = 550; restart();
+		}
+	}
+	Connections {
+		target: Hyprland
+		function onRawEvent(ev) { var res = root._resolveActivationEvent(ev.name, String(ev.data ?? "")); if (res?.kind === "focus") Hypr.focusWhenFree(res.addr); }
 	}
 
 	Timer {
@@ -646,13 +649,8 @@ Singleton {
 			if (!n.lastGeneration)
 				root.showToast(n);
 			var changed = () => root.queueUpdate(id);
-			n.summaryChanged.connect(changed);
-			n.bodyChanged.connect(changed);
-			n.appNameChanged.connect(changed);
-			n.appIconChanged.connect(changed);
-			n.imageChanged.connect(changed);
-			n.urgencyChanged.connect(changed);
-			n.actionsChanged.connect(changed);
+			for (var sig of [n.summaryChanged, n.bodyChanged, n.appNameChanged, n.appIconChanged, n.imageChanged, n.urgencyChanged, n.actionsChanged])
+				sig.connect(changed);
 			n.closed.connect(() => {
 				root.unhold(id);
 				root.removeFrom(root.toasts, id);

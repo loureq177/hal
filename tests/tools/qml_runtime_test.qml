@@ -349,7 +349,35 @@ ShellRoot {
 				{ appName: "Chromium", desktopEntry: "chromium", body: "" },
 				{ class: "chromium", title: "GitHub" },
 				""
+			) && !Notifications.isSenderFocused(
+				{ appName: "Firefox", desktopEntry: "firefox", body: "" },
+				{ class: "org.mozilla.firefox", title: "Docs" },
+				""
 			);
+			// Regression check (HAL-414): clicking a browser tab notification follows Hyprland
+			// urgent/title events to the exact window across browsers and ignores unrelated apps.
+			Notifications._armActivation({ desktopEntry: "ardia", rawApp: "Ardia", appName: "Ardia", summary: "Gemini" }, true, "0xaaaa");
+			var notifIgnoreOther = Notifications._resolveActivationEvent("urgent", "9999", { class: "discord" }, "0xaaaa") === null
+				&& Notifications.pendingActivation !== null;
+			var notifUrgentHit = Notifications._resolveActivationEvent("urgent", "bbbb", { class: "ardia" }, "0xaaaa");
+			Notifications._armActivation({ desktopEntry: "ardia", rawApp: "Ardia", appName: "Ardia", summary: "Gemini" }, true, "0xaaaa");
+			var notifPwaHit = Notifications._resolveActivationEvent("urgent", "c1c1", { class: "chrome-gemini.google.com__-Default" }, "0xaaaa");
+			Notifications._armActivation({ desktopEntry: "firefox.desktop", rawApp: "Firefox", appName: "Firefox", summary: "Tab" }, true, "0xaaaa");
+			var notifFfKey = Notifications.pendingActivation?.key === "firefox";
+			var notifFfHit = Notifications._resolveActivationEvent("urgent", "cccc", { class: "org.mozilla.firefox" }, "0xaaaa");
+			Notifications._armActivation({ desktopEntry: "ardia", rawApp: "Ardia", appName: "Ardia", summary: "Gemini" }, true, "0xbbbb");
+			var notifInPlace = Notifications._resolveActivationEvent("windowtitlev2", "bbbb,Gemini Tab", { class: "ardia" }, "0xbbbb");
+			var notifInPlaceStopped = notifInPlace?.kind === "inPlace" && Notifications.pendingActivation?.allowFallback === false;
+			Notifications._armActivation({ desktopEntry: "ardia", rawApp: "Ardia", appName: "Ardia", summary: "Gemini" }, true, "0xaaaa");
+			var notifBgTitle = Notifications._resolveActivationEvent("windowtitlev2", "dddd,Gemini Tab", { class: "ardia" }, "0xaaaa");
+			var notifBgTitleSaved = notifBgTitle?.kind === "title" && Notifications.pendingActivation?.titleAddr === "0xdddd";
+			var notifNativeDone = Notifications._resolveActivationEvent("activewindowv2", "dddd", { class: "ardia" }, "0xdddd")?.kind === "active"
+				&& Notifications.pendingActivation === null;
+			var notifActivationOk = notifIgnoreOther
+				&& notifUrgentHit?.kind === "focus" && notifUrgentHit?.addr === "0xbbbb"
+				&& notifPwaHit?.kind === "focus" && notifPwaHit?.addr === "0xc1c1"
+				&& notifFfKey && notifFfHit?.kind === "focus" && notifFfHit?.addr === "0xcccc"
+				&& notifInPlaceStopped && notifBgTitleSaved && notifNativeDone;
 			// Regression check (HAL-322 / HAL-323 / HAL-350): WhichKey defaults on, Super+/ always toggles KeysPane, hold resets on close.
 			var whichKeyDefault = Prefs.values.shortcutHints === true;
 			Panels.open("actions");
@@ -438,6 +466,7 @@ ShellRoot {
 				screensaverDisabledOk: screensaverDisabledOk,
 				focusedNativeSuppressed: focusedNativeSuppressed,
 				focusedBrowserAllowed: focusedBrowserAllowed,
+				notifActivationOk: notifActivationOk,
 				whichKeyDefault: whichKeyDefault,
 				keysOpenedOverPanel: keysOpenedOverPanel,
 				whichKeyReset: whichKeyReset,

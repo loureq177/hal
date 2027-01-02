@@ -191,8 +191,12 @@ function M.focus_app(app_class, title_hint)
 	if cls == "" then
 		return
 	end
+	local tail = cls:match("([^.]+)$") or cls
 	local best = best_window(function(w)
 		return type(w.class) == "string" and w.class:lower() == cls
+	end, title_hint) or best_window(function(w)
+		local wc = type(w.class) == "string" and w.class:lower() or ""
+		return wc ~= "" and (wc:match("([^.]+)$") or wc) == tail
 	end, title_hint)
 	if best ~= nil then
 		hl.dispatch(hl.dsp.focus({ window = best }))

@@ -1237,6 +1237,20 @@ do
 	expect(focused == w_target, "util.focus_app did not prefer non-special window matching title hint")
 end
 
+-- 8c. util.focus_app falls back to reverse-DNS class tail (e.g. firefox -> org.mozilla.firefox).
+do
+	local focused = nil
+	local ws_norm = mk_ws(4, nil)
+	local w_ff = mk_win("0x5", ws_norm, { class = "org.mozilla.firefox", title = "Docs - Firefox", focus_history_id = 1 })
+	with_hl({
+		get_windows = function() return { w_ff } end,
+		dispatch = function(cmd)
+			if type(cmd) == "table" and cmd.kind == "focus" and type(cmd.args[1]) == "table" then focused = cmd.args[1].window end
+		end,
+	}, function() util.focus_app("firefox", "Docs") end)
+	expect(focused == w_ff, "util.focus_app did not match reverse-DNS browser class tail")
+end
+
 -- 8b. util.focus_pid picks the non-special window matching PID and title hint.
 do
 	local focused = nil

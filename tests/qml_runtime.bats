@@ -136,6 +136,7 @@ assert d["criticalKept"] is True, d
 assert d["dismissNoToastKeptHistory"] is True and d["dismissPanelOpenKeptToast"] is True and d["dismissVisibleToastRemoved"] is True, d
 assert d["screensaverDisabledOk"] is True, d
 assert d["focusedNativeSuppressed"] is True and d["focusedBrowserAllowed"] is True, d
+assert d["notifActivationOk"] is True, d
 assert d["whichKeyDefault"] is True and d["keysOpenedOverPanel"] is True and d["whichKeyReset"] is True, d
 assert d["autoPauseDefaultOff"] is True and d["actionsToggleSwitchOk"] is True and d["btErrOk"] is True, d
 assert d["vsyncAnimOk"] is True, d
