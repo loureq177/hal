@@ -338,6 +338,63 @@ function streamRawTitle(node) {
 }
 
 /**
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
+function compareText(a, b) {
+	return a.toLowerCase().localeCompare(b.toLowerCase()) || a.localeCompare(b);
+}
+
+// Sorts playback streams strictly by stable app identity (title, then immutable PipeWire node ID)
+// so live playback, mute, or recency changes never shift rows in the Sound pane.
+/**
+ * @param {(PipeWireNode | null | undefined)[] | null | undefined} streams
+ * @returns {PipeWireNode[]}
+ */
+function sortStreams(streams) {
+	return (streams || []).filter(/** @returns {n is PipeWireNode} */ n => !!n).sort((a, b) =>
+		compareText(streamRawTitle(a) || "App", streamRawTitle(b) || "App")
+		|| ((a.id || 0) - (b.id || 0))
+	);
+}
+
+// Sorts MPRIS players strictly by stable identity (name, then D-Bus name) so player tabs never
+// reorder on click, play, pause, or recency changes.
+/**
+ * @param {(MprisPlayer | null | undefined)[] | null | undefined} players
+ * @returns {MprisPlayer[]}
+ */
+function sortPlayers(players) {
+	return (players || []).filter(/** @returns {p is MprisPlayer} */ p => !!p).sort((a, b) =>
+		compareText(String(a.identity || a.dbusName || "").trim(), String(b.identity || b.dbusName || "").trim())
+		|| compareText(String(a.dbusName || ""), String(b.dbusName || ""))
+	);
+}
+
+// Picks the primary player target (playing first, then MRU) for media keys and initial Sound
+// selection without mutating display order.
+/**
+ * @param {(MprisPlayer | null | undefined)[] | null | undefined} players
+ * @param {Record<string, number> | null | undefined} lastActive
+ * @returns {MprisPlayer | null}
+ */
+function primaryMprisPlayer(players, lastActive) {
+	var list = sortPlayers(players);
+	if (list.length === 0)
+		return null;
+	var recency = lastActive || {};
+	var best = list[0];
+	for (var i = 1; i < list.length; i++) {
+		var cand = list[i];
+		var playingDiff = (cand.isPlaying ? 1 : 0) - (best.isPlaying ? 1 : 0);
+		if (playingDiff > 0 || (playingDiff === 0 && (recency[cand.dbusName] || 0) > (recency[best.dbusName] || 0)))
+			best = cand;
+	}
+	return best;
+}
+
+/**
  * @param {PipeWireNode | null | undefined} node
  * @param {MprisPlayer | null | undefined} player
  * @returns {boolean}

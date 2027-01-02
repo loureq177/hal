@@ -221,9 +221,9 @@ Singleton {
 
 	// Qualified playback client streams: explicit media/game/call roles, active MPRIS players,
 	// voice-call apps capturing the mic, or unlabeled streams that proved sustained audible output.
-	readonly property var streams: (root.rawStreams ?? []).filter(n =>
+	readonly property var streams: AudioModel.sortStreams((root.rawStreams ?? []).filter(n =>
 		AudioModel.isQualifiedStream(n, root.hasActiveMpris(n), root.micAppKeys, root.qualifiedStreamIds)
-	).sort((a, b) => streamTitle(a).localeCompare(streamTitle(b)) || a.id - b.id)
+	))
 
 	// Unlabeled non-MPRIS streams currently linked Active to a real sink; monitored briefly so
 	// real media/games qualify after sustained audio while short notification chimes are dropped.
@@ -249,8 +249,8 @@ Singleton {
 		return (root.streams ?? []).filter(n => activeIds[n.id] && !(n.audio?.muted ?? false));
 	}
 
-	// Recency counter per MPRIS dbusName so pausing a player preserves MRU order instead of
-	// snapping back to alphabetical order.
+	// Recency counter per MPRIS dbusName for selecting the target of media keys and initial
+	// Sound view focus without changing the visible player order.
 	property var playerLastActive: ({})
 	property int playerSeq: 0
 
@@ -263,13 +263,11 @@ Singleton {
 
 	// All active/usable MPRIS players (excluding playerctld, ignored system utilities, and idle
 	// empty browser shells with PlaybackStatus=Stopped, CanPlay=false, and no track title),
-	// playing first, then MRU.
-	readonly property var mprisPlayers: (Mpris.players.values ?? [])
+	// sorted strictly by stable identity so Sound tabs never jump on play/pause or click.
+	readonly property var mprisPlayers: AudioModel.sortPlayers((Mpris.players.values ?? [])
 		.filter(p => p && !AudioModel.isIgnoredMprisPlayer(p)
-			&& (p.isPlaying || p.canPlay || String(p.trackTitle || "").trim() !== ""))
-		.sort((a, b) => (b.isPlaying ? 1 : 0) - (a.isPlaying ? 1 : 0)
-			|| (root.playerLastActive[b.dbusName] ?? 0) - (root.playerLastActive[a.dbusName] ?? 0)
-			|| String(a.identity || "").localeCompare(String(b.identity || "")))
+			&& (p.isPlaying || p.canPlay || String(p.trackTitle || "").trim() !== "")))
+	readonly property var primaryMprisPlayer: AudioModel.primaryMprisPlayer(mprisPlayers, playerLastActive)
 
 	// Non-MPRIS qualified streams with an Active PipeWire link and not per-app muted.
 	readonly property var externalActiveStreams: (root.linkActiveStreams ?? []).filter(n => !root.mprisFor(n))
@@ -442,10 +440,8 @@ Singleton {
 	function togglePrimaryPlayback(): void {
 		if (Panels.locked)
 			return;
-		var p = mprisPlayers.find(x => x.isPlaying)
-			?? playingStreams.map(s => mprisFor(s)).find(Boolean)
-			?? mprisPlayers[0]
-			?? null;
+		var p = primaryMprisPlayer?.isPlaying ? primaryMprisPlayer
+			: (playingStreams.map(s => mprisFor(s)).find(Boolean) ?? primaryMprisPlayer ?? null);
 		if (p && p.canTogglePlaying)
 			p.togglePlaying();
 		else
@@ -501,8 +497,7 @@ Singleton {
 	}
 
 	function streamTitle(node: var): string {
-		var props = node?.properties ?? ({});
-		return String(props["application.name"] || node?.nickname || node?.description || node?.name || "App");
+		return AudioModel.streamRawTitle(node) || "App";
 	}
 
 	function mprisFor(node: var): var {
@@ -825,8 +820,9 @@ Singleton {
 			mediaStartOsdTimer.stop();
 			return { error: "media playback is blocked while shell is locked" };
 		}
-		var players = mprisPlayers;
-		var p = norm === "pause" ? (players.find(x => x.isPlaying) ?? null) : (players[0] ?? null);
+		var p = norm === "pause"
+			? (primaryMprisPlayer?.isPlaying ? primaryMprisPlayer : null)
+			: primaryMprisPlayer;
 		if (norm === "seek") {
 			if (!p)
 				return { error: "no active media player" };
@@ -870,7 +866,7 @@ Singleton {
 		onTriggered: {
 			if (Panels.locked)
 				return;
-			var p = root.mprisPlayers.find(x => x.dbusName === dbusName) ?? root.mprisPlayers[0] ?? null;
+			var p = root.mprisPlayers.find(x => x.dbusName === dbusName) ?? root.primaryMprisPlayer ?? null;
 			root.mediaTriggered(action, root.mediaLabelFor(p));
 		}
 	}
