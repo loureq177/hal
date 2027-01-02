@@ -6,11 +6,12 @@ reserved = ["A", "B", "H", "J", "K", "L", "Q"]
 
 # Default browsers rendered into apps.lua and hyprland-mimeapps.list.
 # `webapp_exec` overrides `exec` for `--app=` webapps (e.g. isolating Ardia's Chromium
-# engine from its GPUI main window and session restore); `{data_home}` expands to XDG_DATA_HOME.
+# engine from its GPUI main window and session restore); `{data_home}` expands to XDG_DATA_HOME
+# and `{webapp_ext}` expands to the unpacked external-link handoff extension path.
 browsers = [
 	{ id = "firefox", name = "Firefox", exec = "firefox", desktop = "firefox.desktop", pacman = ["firefox"] },
 	{ id = "chromium", name = "Chromium", exec = "chromium", desktop = "chromium.desktop", pacman = ["chromium"], webapp = true },
-	{ id = "ardia", name = "Ardia", exec = "ardia --enable-prefer-compositing-to-lcd-text", webapp_exec = "ardia --enable-prefer-compositing-to-lcd-text --ardia-shell=webui --user-data-dir={data_home}/hal/ardia-webapps", desktop = "ardia.desktop", webapp = true },
+	{ id = "ardia", name = "Ardia", exec = "ardia --enable-prefer-compositing-to-lcd-text", webapp_exec = "ardia --enable-prefer-compositing-to-lcd-text --ardia-shell=webui --user-data-dir={data_home}/hal/ardia-webapps --disable-features=DisableLoadExtensionCommandLineSwitch --load-extension={webapp_ext}", desktop = "ardia.desktop", webapp = true },
 	{ id = "zen", name = "Zen", exec = "zen-browser", desktop = "zen.desktop" },
 ]
 
