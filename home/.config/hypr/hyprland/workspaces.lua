@@ -1145,6 +1145,25 @@ function M.create(env)
 		}
 	end
 
+	-- Outermost tiled window on `ws` along `side` ("left", "right", "top", "bottom").
+	local function window_at_side(ws, side)
+		local best, best_key, best_tie
+		for _, w in ipairs(api.get_windows({ workspace = ws, mapped = true, floating = false })) do
+			local at, sz = w.at, w.size
+			if not w.hidden and type(at) == "table" and type(sz) == "table" then
+				local horiz = side == "left" or side == "right"
+				local key = (side == "right" and -(at.x + sz.x))
+					or (side == "bottom" and -(at.y + sz.y))
+					or (horiz and at.x or at.y)
+				local tie = horiz and at.y or at.x
+				if best == nil or key < best_key or (key == best_key and tie < best_tie) then
+					best, best_key, best_tie = w, key, tie
+				end
+			end
+		end
+		return best
+	end
+
 	-- Focus in 2D: within workspace first; horizontally walks the monitor's own workspaces before
 	-- crossing to the adjacent monitor in `dir`; vertically crosses directly to the monitor above/below;
 	-- on an outer left/right edge creates a new workspace on the same monitor if non-empty.
@@ -1164,31 +1183,20 @@ function M.create(env)
 			return
 		end
 		if r.target ~= nil then
-			focus_workspace(r.target.id)
+			local entry = not r.target.has_fullscreen and window_at_side(r.target, entry_side[dir]) or nil
+			if entry ~= nil then
+				if not r.target.visible then
+					focus_workspace(r.target.id)
+				end
+				api.dispatch(api.dsp.focus({ window = entry }))
+			else
+				focus_workspace(r.target.id)
+			end
 		elseif r.neighbor ~= nil then
 			api.dispatch(api.dsp.focus({ monitor = r.neighbor.name }))
 		elseif r.horiz and (r.current.windows or 0) > 0 then
 			focus_workspace(new_on_monitor(r.workspaces, r.own, r.mon, dir))
 		end
-	end
-
-	-- Outermost tiled window on `ws` along `side` ("left", "right", "top", "bottom").
-	local function window_at_side(ws, side)
-		local best, best_key, best_tie
-		for _, w in ipairs(api.get_windows({ workspace = ws, mapped = true, floating = false })) do
-			local at, sz = w.at, w.size
-			if not w.hidden and type(at) == "table" and type(sz) == "table" then
-				local horiz = side == "left" or side == "right"
-				local key = (side == "right" and -(at.x + sz.x))
-					or (side == "bottom" and -(at.y + sz.y))
-					or (horiz and at.x or at.y)
-				local tie = horiz and at.y or at.x
-				if best == nil or key < best_key or (key == best_key and tie < best_tie) then
-					best, best_key, best_tie = w, key, tie
-				end
-			end
-		end
-		return best
 	end
 
 	-- Move window in 2D: swaps within workspace first; horizontally walks the monitor's own workspaces
