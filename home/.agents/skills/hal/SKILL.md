@@ -15,17 +15,18 @@ Single natural-English CLI for the running Hyprland + Quickshell desktop. Prefer
 - **Capture & input:** `hal screenshot [screen|window [SEL]|region|fullscreen] [--monitor M|--geom G|--window W|--output P|--clipboard]`, `hal record [start|stop|audio|mic|cam]`, `hal ocr [screen|window|region] [--geom G|--monitor M|--window W|--lang L|--clipboard]`, `hal dictation [status|toggle|stop|cancel]`
 - **Focus & session:** `hal focus [on|off|toggle|<DUR> [GOAL]|goal <TEXT|clear>]`, `hal timer [<DUR> [NAME]|stop]`, `hal nightlight [on|off|toggle|kelvin|schedule]`, `hal awake [on|off|toggle]`, `hal battery [status|care [on|off|toggle]]`, `hal lock`, `hal power [status|cancel|lock|suspend|logout|reboot|poweroff]`
 - **Desktop & layout:** `hal panel [open|close|toggle|back] [NAME] [MODE]`, `hal network [wifi|bluetooth|dns|tailscale|vpn]`, `hal notifications [list|dismiss|dismiss-app|activate|invoke|clear]`, `hal clipboard [list|get|copy|wipe]`, `hal window [...]`, `hal workspace [...]`, `hal monitor [...]`, `hal settings [list|get|set|reset]`, `hal apps [list|launch|defaults|default|apply]`, `hal agents [status|set|remove|clear]`, `hal keys [FILTER]`, `hal weather [status|refresh]`
-- **Developer:** `hal sandbox <start|stop|status|exec|capture|peek|smoke>`, `hal bench`, `hal debug [status|on|off|log|scan|clear]`, `hal run [--who NAME] [--why REASON] -- <CMD...>`
+- **Developer:** `hal sandbox <start|stop|status|list|exec|capture|peek|smoke> [--id NAME]`, `hal bench`, `hal debug [status|on|off|log|scan|clear]`, `hal run [--who NAME] [--why REASON] -- <CMD...>`
 
 ## Isolated GUI Testing (`hal sandbox`)
 
-Never spawn test windows, nested compositors, or Quickshell instances on the user's live `WAYLAND_DISPLAY`. Use `hal sandbox` to test GUI or desktop changes off-screen:
+Never spawn test windows, nested compositors, or Quickshell instances on the user's live `WAYLAND_DISPLAY`. Use `hal sandbox` to test GUI or desktop changes off-screen (pass `--id <name>` or `--id auto` for parallel sessions):
 
 ```sh
-hal sandbox start --no-peek   # isolated headless Hyprland + Quickshell
-hal sandbox exec <cmd...>     # run any app or hal command inside the sandbox
-hal sandbox capture /tmp/shot.png
-hal sandbox stop              # tears down and prints any runtime log alerts
+hal sandbox start --id myproj --no-peek   # isolated headless Hyprland + Quickshell
+hal sandbox exec --id myproj <cmd...>     # run any app or hal command inside the sandbox
+hal sandbox capture --id myproj /tmp/shot.png
+hal sandbox peek --id myproj              # native full-FPS interactive Wayland peek on special:sandbox
+hal sandbox stop --id myproj              # tears down and prints any runtime log alerts
 ```
 
 ## Safety

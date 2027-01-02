@@ -224,7 +224,7 @@ end
 function M.close_special(name)
 	if name == "sandbox" then
 		local home = os.getenv("HOME") or ""
-		hl.exec_cmd(string.format("%q sandbox stop", home .. "/.local/bin/hal"))
+		hl.exec_cmd(string.format("%q sandbox stop --all", home .. "/.local/bin/hal"))
 		return
 	end
 	for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name })) do

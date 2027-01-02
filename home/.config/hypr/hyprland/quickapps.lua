@@ -21,20 +21,20 @@ for name, app in pairs(specials) do
 	end
 end
 
--- Agent sandbox: live peek viewer lives on special:sandbox; transient nested Hyprland
--- starts silently there so starting a headless sandbox never flashes on the active workspace.
+-- Agent sandbox: native Wayland peek outputs live on special:sandbox; transient startup
+-- output (WAYLAND-1) starts silently off-screen so headless boot never flashes.
 hl.workspace_rule({ workspace = "special:sandbox", gaps_out = 48 })
 hl.window_rule({
-	name = "sandbox-peek",
-	match = { class = "^(hal\\.sandbox\\.peek)$" },
-	workspace = "special:sandbox silent",
+	name = "sandbox-nested-hyprland",
+	match = { class = "^(aquamarine|Hyprland)$", title = "^(aquamarine - WAYLAND-|$)" },
+	workspace = "special:sandbox-init silent",
+	no_anim = true,
 	no_initial_focus = true,
 })
 hl.window_rule({
-	name = "sandbox-nested-hyprland",
-	match = { class = "^(aquamarine|Hyprland)$" },
-	workspace = "special:sandbox-init silent",
-	no_anim = true,
+	name = "sandbox-peek",
+	match = { class = "^(aquamarine)$", title = "^aquamarine - PEEK-" },
+	workspace = "special:sandbox silent",
 	no_initial_focus = true,
 })
 

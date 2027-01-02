@@ -780,7 +780,7 @@ class TestHal(unittest.TestCase):
             self.assertEqual(rt["recent"][0]["location"], "shell.qml:77")
 
             fake_state = sandbox.SandboxState(
-                hyprland_pid=999999, quickshell_pid=None, dbus_pid=None, peek_pid=None,
+                hyprland_pid=999999, quickshell_pid=None, dbus_pid=None,
                 wayland_display="", hyprland_signature="", runtime_dir="", root=str(root),
                 repo="", monitors=[], started_at=0.0, env={},
             )

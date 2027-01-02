@@ -63,7 +63,7 @@ COMMANDS: tuple[CmdSpec, ...] = (
     CmdSpec("keys", "hal keys [FILTER]", "Search Hyprland & shell keybinds"),
     CmdSpec("weather", "hal weather [status|refresh]", "Local weather forecast"),
     # Developer
-    CmdSpec("sandbox", "hal sandbox <start|stop|status|exec|capture|peek|smoke> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
+    CmdSpec("sandbox", "hal sandbox <start|stop|status|list|exec|capture|peek|smoke> [ARGS...]", "Isolated headless Hyprland + Quickshell agent sandbox"),
     CmdSpec("bench", "hal bench [ARGS...]", "Measure Quickshell panel animation frame pacing per monitor"),
     CmdSpec("debug", "hal debug [status|on|off|toggle|log|scan|clear]", "Track or scan shell/system runtime errors"),
     CmdSpec("run", "hal run [--who NAME] [--why REASON] -- <CMD...>", "Run a command while holding a sleep inhibitor"),

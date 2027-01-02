@@ -325,9 +325,9 @@ classes:
     commits:
       - "bbf91380 (#206, HAL-347)"
       - "68dfcc52 (#142)"
-    summary: Sandbox peek close stops sandbox, comm-checked PID reuse guard, and pw-cat -P/--raw audio spectrum failure handling
+    summary: Native sandbox peek lifecycle, comm-checked PID reuse guard, and pw-cat -P/--raw audio spectrum failure handling
     test_ids:
-      - "tests/tools/py/test_sandbox.py::TestAgentSandbox.test_peek_close_request_stops_live_sandbox_and_pid_check_guards_comm"
+      - "tests/tools/py/test_sandbox.py::TestAgentSandbox.test_native_peek_lifecycle_and_pid_check_guards_comm"
       - "tests/tools/py/test_sandbox.py::TestAgentSandbox.test_status_cleans_stale_marker_and_verifies_comm"
       - "tests/tools/py/test_sandbox.py::TestAgentSandbox.test_audio_spectrum_separates_bass_and_treble_sine_waves"
       - "tests/unit.bats::hyprland Lua navigation, workspace, and special-workspace unit tests pass"
