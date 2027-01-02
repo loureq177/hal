@@ -45,8 +45,8 @@ EOF
 @test "every referenced ~/.local/bin and ~/.local/libexec/hal script exists and is executable" {
     local bad=0 file name
     while IFS=: read -r file name; do
-        # ghostty-effects is linked from .files; bedtime and mesa-egl are FreshArchLinux's.
-        if [[ ! -x "$REPO/home/.local/bin/$name" && "$name" != ghostty-effects && "$name" != bedtime && "$name" != mesa-egl ]]; then
+        # ghostty-effects is linked from .files; mesa-egl is FreshArchLinux's.
+        if [[ ! -x "$REPO/home/.local/bin/$name" && "$name" != ghostty-effects && "$name" != mesa-egl ]]; then
             echo "$file refers to .local/bin/$name, which does not exist" >&2
             bad=1
         fi
