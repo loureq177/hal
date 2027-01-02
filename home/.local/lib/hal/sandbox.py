@@ -8,6 +8,8 @@ import dataclasses
 import fcntl
 import json
 import os
+import re
+import secrets
 import shutil
 import signal
 import struct
@@ -22,19 +24,23 @@ from typing import Any
 
 from hal import HalError, health, ipc, system
 
-DEFAULT_MONITORS = "1920x1080"
+DEFAULT_MONITORS = "auto"
+FALLBACK_MONITORS = "1920x1080"
 DEFAULT_SMOKE_MONITORS = "1920x1080@60@1.25,2560x1440@60@1.0"
 DEFAULT_THEME = "catppuccin"
 DEFAULT_WALLPAPER = ""
 FALLBACK_WALLPAPER = "catppuccin.webp"
+DEFAULT_SESSION_ID = "default"
+SANDBOX_GAPS_OUT = 48
 READY_TIMEOUT_SEC = 15.0
 PEEK_MAP_TIMEOUT_SEC = 4.0
 MARKER_NAME = "hal_sandbox"
-LOCK_NAME = "hal-sandbox.lock"
-PEEK_APP_CLASS = "hal.sandbox.peek"
+SESSIONS_DIR_NAME = "hal-sandboxes"
+PEEK_PREFIX = "PEEK-"
 SPECIAL_NAME = "sandbox"
 RECORDING_RETENTION_DAYS = 30
 RECORDING_FPS = 20
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
 
 _SHIM_SCRIPTS: dict[str, str] = {
     "nmcli": "#!/usr/bin/env sh\nexit 0\n",
@@ -79,10 +85,10 @@ def _opt_pid(raw: Any) -> int | None:
 
 
 _STATE_FIELDS: tuple[tuple[str, str, Callable[[Any], Any]], ...] = (
+    ("session_id", "sessionId", lambda v: str(v or DEFAULT_SESSION_ID)),
     ("hyprland_pid", "hyprlandPid", lambda v: int(v or 0)),
     ("quickshell_pid", "quickshellPid", _opt_pid),
     ("dbus_pid", "dbusPid", _opt_pid),
-    ("peek_pid", "peekPid", _opt_pid),
     ("recording_pid", "recordingPid", _opt_pid),
     ("recording_path", "recordingPath", lambda v: str(v) if v else None),
     ("wayland_display", "waylandDisplay", lambda v: str(v or "")),
@@ -91,6 +97,7 @@ _STATE_FIELDS: tuple[tuple[str, str, Callable[[Any], Any]], ...] = (
     ("root", "root", lambda v: str(v or "")),
     ("repo", "repo", lambda v: str(v or "")),
     ("monitors", "monitors", lambda v: [str(m) for m in (v or [])]),
+    ("auto_monitors", "autoMonitors", bool),
     ("started_at", "startedAt", lambda v: float(v or 0.0)),
     ("env", "env", lambda v: {str(k): str(val) for k, val in (v or {}).items()}),
 )
@@ -122,7 +129,6 @@ class SandboxState:
     hyprland_pid: int
     quickshell_pid: int | None
     dbus_pid: int | None
-    peek_pid: int | None
     wayland_display: str
     hyprland_signature: str
     runtime_dir: str
@@ -131,6 +137,8 @@ class SandboxState:
     monitors: list[str]
     started_at: float
     env: dict[str, str]
+    session_id: str = DEFAULT_SESSION_ID
+    auto_monitors: bool = False
     recording_pid: int | None = None
     recording_path: str | None = None
 
@@ -193,7 +201,6 @@ def is_pid_alive(pid: int | None, expected_comm: str | tuple[str, ...] | None = 
 
 
 _QS_COMMS = ("qs", "quickshell")
-_PEEK_COMMS = ("python3", "python")
 _REC_COMMS = ("wf-recorder",)
 
 
@@ -244,47 +251,114 @@ def _stop_recording(pid: int | None) -> None:
         _stop_pids([(pid, _REC_COMMS)])
 
 
+def _validate_session_id(raw: str | None, *, allow_auto: bool = False) -> str:
+    if not raw:
+        return DEFAULT_SESSION_ID
+    if allow_auto and raw.lower() == "auto":
+        return f"s-{os.getpid()}-{secrets.token_hex(2)}"
+    if not _SESSION_ID_RE.match(raw):
+        raise HalError(f"invalid sandbox id '{raw}' (use 1-32 letters, digits, '.', '_', or '-')", code=2)
+    return raw
+
+
 def _marker_path(host_runtime: Path | None = None) -> Path:
-    return (host_runtime if host_runtime is not None else ipc.runtime_dir()) / MARKER_NAME
+    return (host_runtime or ipc.runtime_dir()) / MARKER_NAME
 
 
-def _write_state(state: SandboxState, host_runtime: Path | None = None) -> None:
-    target = _marker_path(host_runtime)
+def _sessions_dir(host_runtime: Path | None = None) -> Path:
+    return (host_runtime or ipc.runtime_dir()) / SESSIONS_DIR_NAME
+
+
+def _session_path(session_id: str, host_runtime: Path | None = None) -> Path:
+    return _sessions_dir(host_runtime) / f"{session_id}.json"
+
+
+def _read_state_file(path: Path) -> SandboxState | None:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return SandboxState.from_json(raw) if isinstance(raw, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _atomic_write_json(target: Path, payload: dict[str, Any]) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{MARKER_NAME}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(state.to_json(), indent=2) + "\n", encoding="utf-8")
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     tmp.replace(target)
 
 
-def read_state(host_runtime: Path | None = None) -> SandboxState | None:
-    path = _marker_path(host_runtime)
-    if not path.is_file():
-        return None
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return SandboxState.from_json(raw) if isinstance(raw, dict) else None
-
-
-def _is_state_live(state: SandboxState) -> bool:
-    return (
-        is_pid_alive(state.hyprland_pid, "Hyprland")
-        and bool(state.runtime_dir and state.wayland_display)
-        and (Path(state.runtime_dir) / state.wayland_display).is_socket()
-    )
-
-
 @contextlib.contextmanager
-def _sandbox_lock(host_runtime: Path | None = None) -> Generator[None, None, None]:
-    base = host_runtime if host_runtime is not None else ipc.runtime_dir()
-    base.mkdir(parents=True, exist_ok=True)
-    with (base / LOCK_NAME).open("a+", encoding="utf-8") as lock_file:
+def _sandbox_lock(host_runtime: Path | None = None, session_id: str = DEFAULT_SESSION_ID) -> Generator[None, None, None]:
+    sdir = _sessions_dir(host_runtime)
+    sdir.mkdir(parents=True, exist_ok=True)
+    with (sdir / f"{session_id}.lock").open("a+", encoding="utf-8") as lock_file:
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
         try:
             yield
         finally:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
+def _sync_summary_marker(host_runtime: Path) -> list[SandboxState]:
+    with _sandbox_lock(host_runtime, ".summary"):
+        sdir = _sessions_dir(host_runtime)
+        live = [st for p in sorted(sdir.glob("*.json")) if (st := _read_state_file(p)) is not None and _is_state_live(st)]
+        if live:
+            primary = next((s for s in live if s.session_id == DEFAULT_SESSION_ID), live[0])
+            _atomic_write_json(_marker_path(host_runtime), {**primary.to_json(), "count": len(live), "sessions": [s.session_id for s in live]})
+        else:
+            _marker_path(host_runtime).unlink(missing_ok=True)
+        return live
+
+
+def _write_state(state: SandboxState, host_runtime: Path | None = None) -> None:
+    rt = host_runtime or ipc.runtime_dir()
+    _atomic_write_json(_session_path(state.session_id, rt), state.to_json())
+    _sync_summary_marker(rt)
+
+
+def read_state(host_runtime: Path | None = None, session_id: str | None = None) -> SandboxState | None:
+    rt = host_runtime or ipc.runtime_dir()
+    if session_id is not None:
+        return _read_state_file(_session_path(session_id, rt)) or (_read_state_file(_marker_path(rt)) if session_id == DEFAULT_SESSION_ID else None)
+    if (st := _read_state_file(_session_path(DEFAULT_SESSION_ID, rt))) is not None:
+        return st
+    sdir = _sessions_dir(rt)
+    found = [st for p in sorted(sdir.glob("*.json")) if (st := _read_state_file(p)) is not None] if sdir.is_dir() else []
+    return found[0] if len(found) == 1 else _read_state_file(_marker_path(rt))
+
+
+def _is_state_live(state: SandboxState) -> bool:
+    return is_pid_alive(state.hyprland_pid, "Hyprland") and bool(state.runtime_dir and state.wayland_display) and (Path(state.runtime_dir) / state.wayland_display).is_socket()
+
+
+def _list_live_sessions(host_runtime: Path) -> list[SandboxState]:
+    sdir, live = _sessions_dir(host_runtime), []
+    for path in (sorted(sdir.glob("*.json")) if sdir.is_dir() else ()):
+        if (st := _read_state_file(path)) is not None and _is_state_live(st):
+            live.append(st)
+            continue
+        with _sandbox_lock(host_runtime, path.stem):
+            if (fresh := _read_state_file(path)) is not None and _is_state_live(fresh):
+                live.append(fresh)
+            else:
+                _cleanup_state(fresh, host_runtime, session_id=path.stem)
+    if not live and (legacy := _read_state_file(_marker_path(host_runtime))) is not None and not _is_state_live(legacy):
+        with _sandbox_lock(host_runtime, DEFAULT_SESSION_ID):
+            _cleanup_state(legacy, host_runtime, session_id=DEFAULT_SESSION_ID)
+    return live
+
+
+def _resolve_target_session(requested_id: str | None, host_runtime: Path) -> str:
+    if requested_id:
+        return _validate_session_id(requested_id)
+    live = _list_live_sessions(host_runtime)
+    if not live or any(s.session_id == DEFAULT_SESSION_ID for s in live):
+        return DEFAULT_SESSION_ID
+    if len(live) == 1:
+        return live[0].session_id
+    raise HalError("multiple sandboxes running", code=2, tip=f"pass --id <name> (active: {', '.join(s.session_id for s in live)})")
 
 
 def _detect_repo(explicit: str | None) -> Path:
@@ -529,22 +603,60 @@ def _stop_pids(targets: list[tuple[int | None, str | tuple[str, ...] | None]]) -
             _signal_pid(pid, comm, signal.SIGKILL)
 
 
-def _cleanup_state(state: SandboxState | None, host_runtime: Path) -> None:
+def _detect_host_sandbox_monitor(host_runtime: Path) -> MonitorSpec:
+    fallback = parse_monitors(FALLBACK_MONITORS)[0]
+    try:
+        host_env = _resolve_host_hypr_env(host_runtime)
+        mons = ipc.hypr_json("monitors", timeout=3.0, env=host_env)
+        mon = next((m for m in mons if isinstance(m, dict) and m.get("focused")), mons[0]) if isinstance(mons, list) and mons else None
+        if not isinstance(mon, dict):
+            return fallback
+        w, h = int(mon.get("width") or 1920), int(mon.get("height") or 1080)
+        if int(mon.get("transform") or 0) % 2 == 1:
+            w, h = h, w
+        scale = float(mon.get("scale") or 1.0) or 1.0
+        res = [int(x) for x in (mon.get("reserved") or [0, 0, 0, 0])[:4]] + [0, 0, 0, 0]
+        border = 2
+        with contextlib.suppress(HalError, ValueError, TypeError):
+            opt = ipc.run_json([ipc.find_bin("hyprctl"), "getoption", "general:border_size", "-j"], timeout=2.0, env=host_env)
+            if isinstance(opt, dict) and opt.get("int") is not None:
+                border = max(0, int(opt["int"]))
+        pad = 2 * (SANDBOX_GAPS_OUT + border)
+        return MonitorSpec(max(640, round(w / scale) - res[0] - res[2] - pad), max(400, round(h / scale) - res[1] - res[3] - pad), max(30, round(float(mon.get("refreshRate") or 60))), 1.0)
+    except (HalError, ValueError, TypeError):
+        return fallback
+
+
+def _resolve_monitor_specs(raw: str, host_runtime: Path) -> tuple[list[MonitorSpec], bool]:
+    return ([_detect_host_sandbox_monitor(host_runtime)], True) if raw.strip().lower() == "auto" else (parse_monitors(raw), False)
+
+
+def _cleanup_state(state: SandboxState | None, host_runtime: Path, *, session_id: str | None = None) -> None:
+    sid = session_id or (state.session_id if state is not None else DEFAULT_SESSION_ID)
     if state is not None:
         _stop_recording(state.recording_pid)
-        _stop_pids([(state.peek_pid, _PEEK_COMMS), (state.quickshell_pid, _QS_COMMS), (state.dbus_pid, "dbus-daemon")])
+        _stop_pids([(state.quickshell_pid, _QS_COMMS), (state.dbus_pid, "dbus-daemon")])
         # Hyprland 0.57.x segfaults inside Lua teardown (~CHLWorkspace) on SIGTERM/exit and triggers
         # systemd-coredump; once all sandbox clients and D-Bus have exited, SIGKILL avoids spurious cores.
         _signal_pid(state.hyprland_pid, "Hyprland", signal.SIGKILL)
         ipc.wait_until(2.0, 0.05, lambda: not is_pid_alive(state.hyprland_pid, "Hyprland"))
         if state.root and Path(state.root).name.startswith("hs-"):
             shutil.rmtree(state.root, ignore_errors=True)
-    _marker_path(host_runtime).unlink(missing_ok=True)
+    _session_path(sid, host_runtime).unlink(missing_ok=True)
+    _sync_summary_marker(host_runtime)
 
 
-def _launch_sandbox(args: argparse.Namespace, specs: list[MonitorSpec], repo: Path, host_runtime: Path) -> SandboxState:
+def _launch_sandbox(
+    args: argparse.Namespace,
+    specs: list[MonitorSpec],
+    repo: Path,
+    host_runtime: Path,
+    *,
+    session_id: str = DEFAULT_SESSION_ID,
+    auto_monitors: bool = False,
+) -> SandboxState:
     host_wayland = _resolve_host_wayland(host_runtime)
-    root = Path(tempfile.mkdtemp(prefix="hs-", dir="/tmp"))
+    root = Path(tempfile.mkdtemp(prefix=f"hs-{session_id}-", dir="/tmp"))
     paths = _make_paths(root)
     dbus_proc = hypr_proc = qs_proc = None
     try:
@@ -575,10 +687,10 @@ def _launch_sandbox(args: argparse.Namespace, specs: list[MonitorSpec], repo: Pa
             rec_pid, rec_path = _start_recording(inner_env, paths.logs, monitors[0].split(":", 1)[0])
 
         return SandboxState(
+            session_id=session_id,
             hyprland_pid=hypr_proc.pid,
             quickshell_pid=qs_proc.pid if qs_proc is not None else None,
             dbus_pid=dbus_proc.pid,
-            peek_pid=None,
             recording_pid=rec_pid,
             recording_path=rec_path,
             wayland_display=sock,
@@ -587,6 +699,7 @@ def _launch_sandbox(args: argparse.Namespace, specs: list[MonitorSpec], repo: Pa
             root=str(paths.root),
             repo=str(repo),
             monitors=monitors,
+            auto_monitors=auto_monitors,
             started_at=time.time(),
             env=inner_env,
         )
@@ -600,25 +713,29 @@ def _launch_sandbox(args: argparse.Namespace, specs: list[MonitorSpec], repo: Pa
 def _start_sandbox(args: argparse.Namespace) -> dict[str, Any]:
     if os.environ.get("HAL_SANDBOX") == "1":
         raise HalError("already running inside a HAL sandbox")
-    specs, repo, host_runtime = parse_monitors(args.monitors), _detect_repo(args.repo), ipc.runtime_dir()
-    with _sandbox_lock(host_runtime):
-        if (existing := read_state(host_runtime)) is not None:
+    sid = _validate_session_id(getattr(args, "id", None), allow_auto=True)
+    repo, host_runtime = _detect_repo(args.repo), ipc.runtime_dir()
+    specs, auto_monitors = _resolve_monitor_specs(args.monitors, host_runtime)
+    with _sandbox_lock(host_runtime, sid):
+        if (existing := read_state(host_runtime, sid)) is not None:
             if _is_state_live(existing):
                 if args.reuse:
                     return _status_payload(existing, host_runtime)
-                raise HalError(f"sandbox already running (pid {existing.hyprland_pid})", tip="run 'hal sandbox stop' or pass '--reuse'")
-            _cleanup_state(existing, host_runtime)
-        state = _launch_sandbox(args, specs, repo, host_runtime)
+                raise HalError(
+                    f"sandbox '{sid}' already running (pid {existing.hyprland_pid})",
+                    tip=f"run 'hal sandbox stop --id {sid}', pass '--reuse', or choose '--id <name>'",
+                )
+            _cleanup_state(existing, host_runtime, session_id=sid)
+        state = _launch_sandbox(args, specs, repo, host_runtime, session_id=sid, auto_monitors=auto_monitors)
         _write_state(state, host_runtime)
         if not getattr(args, "no_peek", False):
             state = _prewarm_peek(state, host_runtime)
         return _status_payload(state, host_runtime)
 
 
-def _stop_sandbox() -> dict[str, Any]:
-    host_runtime = ipc.runtime_dir()
-    with _sandbox_lock(host_runtime):
-        state = read_state(host_runtime)
+def _stop_one(sid: str, host_runtime: Path) -> dict[str, Any]:
+    with _sandbox_lock(host_runtime, sid):
+        state = read_state(host_runtime, sid)
         was_running = state is not None and _is_state_live(state)
         alerts: list[dict[str, Any]] = []
         if state is not None and state.root:
@@ -626,11 +743,27 @@ def _stop_sandbox() -> dict[str, Any]:
             if log_dir.is_dir():
                 rt = health._scan_runtime_errors(False, log_dir=str(log_dir))
                 alerts = list(rt.get("recent") or [])
-        _cleanup_state(state, host_runtime)
-        payload: dict[str, Any] = {"stopped": True, "wasRunning": was_running}
+        _cleanup_state(state, host_runtime, session_id=sid)
+        payload: dict[str, Any] = {"id": sid, "stopped": True, "wasRunning": was_running}
         if alerts:
             payload["alerts"] = alerts
         return payload
+
+
+def _stop_sandbox(args: argparse.Namespace | None = None) -> dict[str, Any]:
+    host_runtime = ipc.runtime_dir()
+    stop_all = bool(getattr(args, "all", False)) if args is not None else False
+    req_id = getattr(args, "id", None) if args is not None else None
+    if stop_all:
+        live = _list_live_sessions(host_runtime)
+        results = [_stop_one(s.session_id, host_runtime) for s in live]
+        alerts = [a for r in results for a in (r.get("alerts") or [])]
+        payload: dict[str, Any] = {"stopped": True, "wasRunning": bool(results), "stoppedIds": [r["id"] for r in results]}
+        if alerts:
+            payload["alerts"] = alerts
+        return payload
+    sid = _resolve_target_session(req_id, host_runtime)
+    return _stop_one(sid, host_runtime)
 
 
 def _status_payload(state: SandboxState | None, host_runtime: Path) -> dict[str, Any]:
@@ -638,47 +771,85 @@ def _status_payload(state: SandboxState | None, host_runtime: Path) -> dict[str,
         return {"running": False}
     return {
         "running": True,
+        "id": state.session_id,
         "hyprlandPid": state.hyprland_pid,
         "quickshellPid": state.quickshell_pid if is_pid_alive(state.quickshell_pid, _QS_COMMS) else None,
         "waylandDisplay": state.wayland_display,
         "hyprlandSignature": state.hyprland_signature,
         "runtimeDir": state.runtime_dir,
         "monitors": state.monitors,
-        "peeking": is_pid_alive(state.peek_pid, _PEEK_COMMS),
+        "peeking": _is_peeking(state, host_runtime),
         "recording": state.recording_path,
         "repo": state.repo,
         "logDir": str(Path(state.root) / "logs"),
-        "marker": str(_marker_path(host_runtime)),
+        "marker": str(_session_path(state.session_id, host_runtime)),
     }
 
 
-def _status_sandbox() -> dict[str, Any]:
+def _status_sandbox(args: argparse.Namespace | None = None) -> dict[str, Any]:
     host_runtime = ipc.runtime_dir()
-    with _sandbox_lock(host_runtime):
-        state = read_state(host_runtime)
-        if state is not None and not _is_state_live(state):
-            _cleanup_state(state, host_runtime)
-            state = None
-        return _status_payload(state, host_runtime)
+    req_id = getattr(args, "id", None) if args is not None else None
+    if req_id:
+        sid = _validate_session_id(req_id)
+        with _sandbox_lock(host_runtime, sid):
+            state = read_state(host_runtime, sid)
+            if state is not None and not _is_state_live(state):
+                _cleanup_state(state, host_runtime, session_id=sid)
+                state = None
+            return _status_payload(state, host_runtime)
+    live = _list_live_sessions(host_runtime)
+    if not live:
+        return {"running": False}
+    primary = next((s for s in live if s.session_id == DEFAULT_SESSION_ID), live[0])
+    payload = _status_payload(primary, host_runtime)
+    if len(live) > 1:
+        payload["count"] = len(live)
+        payload["sessions"] = [_status_payload(s, host_runtime) for s in live]
+    return payload
 
 
-def _require_live_state(host_runtime: Path, *, locked: bool = False) -> SandboxState:
-    if (state := read_state(host_runtime)) is not None and _is_state_live(state):
+def _list_sandbox() -> dict[str, Any]:
+    host_runtime = ipc.runtime_dir()
+    live = _list_live_sessions(host_runtime)
+    return {"count": len(live), "sessions": [_status_payload(s, host_runtime) for s in live]}
+
+
+def _require_live_state(host_runtime: Path, *, session_id: str | None = None, locked: bool = False) -> SandboxState:
+    sid = session_id if (locked and session_id) else _resolve_target_session(session_id, host_runtime)
+    if (state := read_state(host_runtime, sid)) is not None and _is_state_live(state):
         return state
     if state is not None:
-        with contextlib.nullcontext() if locked else _sandbox_lock(host_runtime):
-            if (fresh := read_state(host_runtime)) is not None and _is_state_live(fresh):
+        with contextlib.nullcontext() if locked else _sandbox_lock(host_runtime, sid):
+            if (fresh := read_state(host_runtime, sid)) is not None and _is_state_live(fresh):
                 return fresh
             if fresh is not None:
-                _cleanup_state(fresh, host_runtime)
-    raise HalError("no running agent sandbox", tip="start one with 'hal sandbox start'")
+                _cleanup_state(fresh, host_runtime, session_id=sid)
+    raise HalError(f"no running agent sandbox ({sid})", tip="start one with 'hal sandbox start'")
+
+
+def _split_exec_args(rest: list[str]) -> tuple[str | None, list[str]]:
+    sid: str | None = None
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if tok == "--":
+            return sid, rest[i + 1 :]
+        if tok == "--id":
+            if i + 1 >= len(rest):
+                raise HalError("--id requires a session name", code=2)
+            sid, i = rest[i + 1], i + 2
+        elif tok.startswith("--id="):
+            sid, i = tok.split("=", 1)[1], i + 1
+        else:
+            break
+    return sid, rest[i:]
 
 
 def _exec_sandbox(cmd: list[str]) -> int:
-    clean = cmd[1:] if cmd and cmd[0] == "--" else cmd
+    sid, clean = _split_exec_args(cmd)
     if not clean:
         raise HalError("sandbox exec requires a command", code=2, tip="example: hal sandbox exec hal panel open actions")
-    state = _require_live_state(ipc.runtime_dir())
+    state = _require_live_state(ipc.runtime_dir(), session_id=sid)
     try:
         return subprocess.run(clean, env=state.env, check=False).returncode
     except FileNotFoundError as exc:
@@ -686,19 +857,12 @@ def _exec_sandbox(cmd: list[str]) -> int:
 
 
 def _capture_sandbox(args: argparse.Namespace) -> dict[str, Any]:
-    state = _require_live_state(ipc.runtime_dir())
-    output = Path(args.output or f"/tmp/hal-sandbox-{int(time.time())}.png").expanduser()
+    state = _require_live_state(ipc.runtime_dir(), session_id=getattr(args, "id", None))
+    output = Path(args.output or f"/tmp/hal-sandbox-{state.session_id}-{int(time.time())}.png").expanduser()
     output.parent.mkdir(parents=True, exist_ok=True)
     cmd = system._grim_args([ipc.find_bin("grim")], args.geom, args.monitor, str(output))
     ipc.run(cmd, env=state.env, timeout=10.0, check=True)
-    return {"path": str(output), "bytes": output.stat().st_size, "monitor": args.monitor or "all"}
-
-
-def _peek_script_path() -> Path:
-    for candidate in (Path(__file__).resolve().parents[1] / "dotfiles/sandbox-peek.py", Path.home() / ".local/lib/dotfiles/sandbox-peek.py"):
-        if candidate.is_file():
-            return candidate
-    raise HalError("sandbox peek viewer not found: .local/lib/dotfiles/sandbox-peek.py")
+    return {"id": state.session_id, "path": str(output), "bytes": output.stat().st_size, "monitor": args.monitor or "all"}
 
 
 def _host_special_call(fn: str, host_env: dict[str, str]) -> None:
@@ -706,77 +870,94 @@ def _host_special_call(fn: str, host_env: dict[str, str]) -> None:
         ipc.hypr_dispatch(f'function() require("hyprland.quickapps").{fn}("{SPECIAL_NAME}") end', env=host_env)
 
 
-def _has_mapped_peek(host_env: dict[str, str]) -> bool:
+def _find_host_peek_client(session_id: str, host_env: dict[str, str]) -> dict[str, Any] | None:
     try:
         clients = ipc.hypr_json("clients", timeout=3.0, env=host_env)
     except (HalError, ValueError):
-        return False
-    return isinstance(clients, list) and any(c.get("class") == PEEK_APP_CLASS and c.get("mapped") for c in clients)
+        return None
+    wanted = f"aquamarine - {PEEK_PREFIX}{session_id}"
+    return next((c for c in clients if isinstance(c, dict) and c.get("class") == "aquamarine" and c.get("title") == wanted and c.get("mapped")), None) if isinstance(clients, list) else None
 
 
-def _wait_peek_window(host_env: dict[str, str], proc: subprocess.Popen[bytes]) -> bool:
-    def check() -> bool | str:
-        if proc.poll() is not None:
-            return "exited"
-        return _has_mapped_peek(host_env)
-
-    return ipc.wait_until(PEEK_MAP_TIMEOUT_SEC, 0.08, check) is True
+def _is_peeking(state: SandboxState, host_runtime: Path) -> bool:
+    with contextlib.suppress(HalError):
+        return _find_host_peek_client(state.session_id, _resolve_host_hypr_env(host_runtime)) is not None
+    return False
 
 
-def _prewarm_peek(state: SandboxState, host_runtime: Path) -> SandboxState:
-    """Spawn the read-only peek viewer silently on special:sandbox so SUPER+SHIFT+A opens instantly."""
+def _sync_headless_to_peek(state: SandboxState, host_client: dict[str, Any], host_runtime: Path) -> SandboxState:
+    size = host_client.get("size")
+    if not (state.auto_monitors and len(state.monitors) == 1 and isinstance(size, list) and len(size) == 2):
+        return state
+    w, h = int(size[0] or 0), int(size[1] or 0)
+    head_name, _, raw_spec = state.monitors[0].partition(":")
     try:
-        host_env = _resolve_host_hypr_env(host_runtime)
-        peek_script = _peek_script_path()
+        cur = parse_monitors(raw_spec)[0]
     except HalError:
         return state
-    peek_log_path = Path(state.root) / "logs/peek.log"
-    proc = _spawn_logged(
-        [sys.executable, str(peek_script), "--state", str(_marker_path(host_runtime))],
-        host_env,
-        peek_log_path,
-    )
-    updated = dataclasses.replace(state, peek_pid=proc.pid)
+    if w < 320 or h < 240 or (w, h) == (cur.width, cur.height):
+        return state
+    ipc.hypr_eval(f'hl.monitor({{ output = "{head_name}", mode = "{w}x{h}@{cur.refresh_hz}", position = "0x0", scale = 1 }})', env=state.env)
+    updated = dataclasses.replace(state, monitors=[f"{head_name}:{w}x{h}@{cur.refresh_hz}@1"])
     _write_state(updated, host_runtime)
     return updated
 
 
-def _peek_sandbox(close_only: bool) -> dict[str, Any]:
-    host_runtime = ipc.runtime_dir()
-    with _sandbox_lock(host_runtime):
-        state = _require_live_state(host_runtime, locked=True)
-        host_env = _resolve_host_hypr_env(host_runtime)
-        if close_only:
-            _stop_pids([(state.peek_pid, _PEEK_COMMS)])
-            _write_state(dataclasses.replace(state, peek_pid=None), host_runtime)
-            return {"peeking": False, "closed": True}
+def _open_peek_output(state: SandboxState, host_env: dict[str, str], host_runtime: Path) -> SandboxState:
+    peek_out, primary = f"{PEEK_PREFIX}{state.session_id}", (state.monitors[0].split(":", 1)[0] if state.monitors else "HEADLESS-1")
+    client = _find_host_peek_client(state.session_id, host_env)
+    if client is None:
+        ipc.run([ipc.find_bin("hyprctl"), "output", "create", "wayland", peek_out], env=state.env, check=True)
+        client = ipc.wait_until(PEEK_MAP_TIMEOUT_SEC, 0.06, lambda: _find_host_peek_client(state.session_id, host_env))
+        if not isinstance(client, dict):
+            with contextlib.suppress(HalError):
+                ipc.run([ipc.find_bin("hyprctl"), "output", "remove", peek_out], env=state.env)
+            raise HalError(f"sandbox peek output '{peek_out}' failed to map on host")
+    state = _sync_headless_to_peek(state, client, host_runtime)
+    ipc.hypr_eval(f'hl.monitor({{ output = "{peek_out}", mode = "preferred", position = "auto", scale = 1, mirror = "{primary}" }})', env=state.env)
+    return state
 
-        if is_pid_alive(state.peek_pid, _PEEK_COMMS):
-            if _has_mapped_peek(host_env):
-                _host_special_call("toggle", host_env)
-                return {"peeking": True, "toggled": True, "pid": state.peek_pid}
-            if ipc.wait_until(
-                PEEK_MAP_TIMEOUT_SEC,
-                0.05,
-                lambda: _has_mapped_peek(host_env) or (False if is_pid_alive(state.peek_pid, _PEEK_COMMS) else "exited"),
-            ) is True:
-                _host_special_call("show", host_env)
-                return {"peeking": True, "started": True, "pid": state.peek_pid}
 
-        _stop_pids([(state.peek_pid, _PEEK_COMMS)])
-        peek_log_path = Path(state.root) / "logs/peek.log"
-        proc = _spawn_logged(
-            [sys.executable, str(_peek_script_path()), "--state", str(_marker_path(host_runtime))],
-            host_env,
-            peek_log_path,
-        )
-        _write_state(dataclasses.replace(state, peek_pid=proc.pid), host_runtime)
-        if not _wait_peek_window(host_env, proc):
-            _stop_pids([(proc.pid, _PEEK_COMMS)])
-            _write_state(dataclasses.replace(state, peek_pid=None), host_runtime)
-            raise HalError("sandbox peek viewer failed to open", tip=f"inspect {peek_log_path}")
-        _host_special_call("show", host_env)
-        return {"peeking": True, "started": True, "pid": proc.pid}
+def _close_peek_output(state: SandboxState) -> bool:
+    peek_out = f"{PEEK_PREFIX}{state.session_id}"
+    with contextlib.suppress(HalError, ValueError):
+        mons = ipc.run_json([ipc.find_bin("hyprctl"), "monitors", "all", "-j"], timeout=3.0, env=state.env)
+        if not (isinstance(mons, list) and any(isinstance(m, dict) and m.get("name") == peek_out for m in mons)):
+            return False
+    with contextlib.suppress(HalError):
+        ipc.hypr_eval(f'hl.monitor({{ output = "{peek_out}", mode = "preferred", position = "auto", scale = 1, mirror = "" }})', env=state.env)
+    return ipc.run([ipc.find_bin("hyprctl"), "output", "remove", peek_out], env=state.env).returncode == 0
+
+
+def _prewarm_peek(state: SandboxState, host_runtime: Path) -> SandboxState:
+    """Create the native interactive Wayland peek output silently on special:sandbox."""
+    with contextlib.suppress(HalError):
+        return _open_peek_output(state, _resolve_host_hypr_env(host_runtime), host_runtime)
+    return state
+
+
+def _peek_sandbox(args: argparse.Namespace) -> dict[str, Any]:
+    host_runtime, req_id, close_only = ipc.runtime_dir(), getattr(args, "id", None), bool(getattr(args, "close", False))
+    host_env = _resolve_host_hypr_env(host_runtime)
+    live = _list_live_sessions(host_runtime) if not req_id else []
+    target_ids = [s.session_id for s in live] if len(live) > 1 else [_resolve_target_session(req_id, host_runtime)]
+    if close_only:
+        for sid in target_ids:
+            with _sandbox_lock(host_runtime, sid):
+                _close_peek_output(_require_live_state(host_runtime, session_id=sid, locked=True))
+        return {"peeking": False, "closed": True, **({"ids": target_ids} if len(target_ids) > 1 else {"id": target_ids[0], "output": f"{PEEK_PREFIX}{target_ids[0]}"})}
+    already = all(_find_host_peek_client(sid, host_env) is not None for sid in target_ids)
+    for sid in target_ids:
+        with _sandbox_lock(host_runtime, sid):
+            _open_peek_output(_require_live_state(host_runtime, session_id=sid, locked=True), host_env, host_runtime)
+    if len(target_ids) > 1:
+        for sid in target_ids:
+            with _sandbox_lock(host_runtime, sid):
+                if (cl := _find_host_peek_client(sid, host_env)) is not None:
+                    _sync_headless_to_peek(_require_live_state(host_runtime, session_id=sid, locked=True), cl, host_runtime)
+    _host_special_call("toggle" if already else "show", host_env)
+    extra = {"ids": target_ids} if len(target_ids) > 1 else {"id": target_ids[0], "output": f"{PEEK_PREFIX}{target_ids[0]}"}
+    return {"peeking": True, "toggled" if already else "started": True, **extra}
 
 
 def _parse_subargs(prog: str, specs: tuple[tuple[str, dict[str, Any]], ...], rest: list[str]) -> argparse.Namespace:
@@ -791,22 +972,35 @@ def _parse_subargs(prog: str, specs: tuple[tuple[str, dict[str, Any]], ...], res
         raise HalError(f"invalid arguments for '{prog}'", code=2) from exc
 
 
+_ID_ARG: tuple[str, dict[str, Any]] = ("--id", {"default": None, "help": "Sandbox session ID (default: 'default', or 'auto' on start)"})
 _START_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
-    ("--monitors", {"default": DEFAULT_MONITORS, "help": "Comma-separated WxH[@Hz][@scale] virtual monitors"}),
+    _ID_ARG,
+    ("--monitors", {"default": DEFAULT_MONITORS, "help": "Comma-separated WxH[@Hz][@scale] virtual monitors or 'auto' (host tile size & Hz)"}),
     ("--repo", {"default": None, "help": "Path to hal checkout (defaults to current install)"}),
     ("--wallpaper", {"default": DEFAULT_WALLPAPER, "help": "Bundled wallpaper filename/stem, 'none', or empty for theme default"}),
     ("--theme", {"default": DEFAULT_THEME, "help": f"Theme name to apply inside the sandbox (default: {DEFAULT_THEME})"}),
     ("--no-shell", {"action": "store_true", "help": "Start isolated Hyprland without Quickshell"}),
-    ("--no-peek", {"action": "store_true", "help": "Skip pre-warming the hidden host peek viewer"}),
+    ("--no-peek", {"action": "store_true", "help": "Skip pre-warming the hidden host peek output"}),
     ("--no-record", {"action": "store_true", "help": "Disable default MP4 session recording"}),
     ("--reuse", {"action": "store_true", "help": "Return existing running sandbox instead of failing"}),
 )
+_STOP_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
+    _ID_ARG,
+    ("--all", {"action": "store_true", "help": "Stop all running sandbox sessions"}),
+)
+_STATUS_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (_ID_ARG,)
+_PEEK_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
+    _ID_ARG,
+    ("--close", {"action": "store_true", "help": "Close the native peek output without stopping the sandbox"}),
+)
 _CAPTURE_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
+    _ID_ARG,
     ("output", {"nargs": "?", "default": None, "help": "Output PNG path"}),
     ("--monitor", {"default": None, "help": "Virtual monitor name (e.g. HEADLESS-1)"}),
     ("--geom", {"default": None, "help": "Region geometry 'X,Y WxH'"}),
 )
 _SMOKE_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
+    _ID_ARG,
     ("--monitors", {"default": DEFAULT_SMOKE_MONITORS, "help": "Virtual monitors for smoke (default: 2-monitor fractional scale)"}),
     ("--repo", {"default": None, "help": "Path to hal checkout (defaults to current install)"}),
     ("--keep", {"action": "store_true", "help": "Keep sandbox running after smoke tour finishes"}),
@@ -1100,12 +1294,13 @@ def _smoke_visual_diff(env: dict[str, str], visual_dir: str, update: bool, ssim_
 
 def _smoke_sandbox(args: argparse.Namespace) -> dict[str, Any]:
     t0, host_runtime, mon_str = time.monotonic(), ipc.runtime_dir(), getattr(args, "monitors", DEFAULT_SMOKE_MONITORS)
+    sid = _validate_session_id(getattr(args, "id", None), allow_auto=True)
     specs = parse_monitors(mon_str)
-    was_running = (prev := read_state(host_runtime)) is not None and _is_state_live(prev)
+    was_running = (prev := read_state(host_runtime, sid)) is not None and _is_state_live(prev)
     if not (was_running and args.reuse):
-        _start_sandbox(argparse.Namespace(monitors=mon_str, repo=args.repo, wallpaper=DEFAULT_WALLPAPER, theme=DEFAULT_THEME, no_shell=False, no_peek=not args.keep, no_record=True, reuse=args.reuse))
+        _start_sandbox(argparse.Namespace(id=sid, monitors=mon_str, repo=args.repo, wallpaper=DEFAULT_WALLPAPER, theme=DEFAULT_THEME, no_shell=False, no_peek=not args.keep, no_record=True, reuse=args.reuse))
     try:
-        state = _require_live_state(host_runtime)
+        state = _require_live_state(host_runtime, session_id=sid)
         mon_names = [m.split(":", 1)[0] for m in state.monitors]
         layout = _smoke_hal_json(state.env, "monitor", "layout")
         if len(layout.get("monitors") or []) != len(specs) or not (layout.get("layout") or {}).get("valid"):
@@ -1122,7 +1317,7 @@ def _smoke_sandbox(args: argparse.Namespace) -> dict[str, Any]:
         if not health_out.get("healthy") or rt_errs > 0 or rt_warns > 0:
             raise HalError(f"sandbox smoke failed health check (issues={health_out.get('issues')}, runtimeErrors={rt_errs}, warnings={rt_warns})")
         out: dict[str, Any] = {
-            "ok": True, "elapsedSec": round(time.monotonic() - t0, 2), "monitors": state.monitors,
+            "ok": True, "id": state.session_id, "elapsedSec": round(time.monotonic() - t0, 2), "monitors": state.monitors,
             "panelsChecked": len(panels), "launcherKeysChecked": launcher_keys, "settingsTheme": settings_theme,
             "quickappOsd": quickapp_osd, "notificationsChecked": notif_ok, "hotplugChecked": hotplug_ok,
             "health": {"healthy": True, "runtimeErrors": rt_errs, "warnings": rt_warns},
@@ -1130,7 +1325,7 @@ def _smoke_sandbox(args: argparse.Namespace) -> dict[str, Any]:
         return {**out, "visual": visual} if visual is not None else out
     finally:
         if not args.keep and not (was_running and args.reuse):
-            _stop_sandbox()
+            _stop_sandbox(argparse.Namespace(id=sid, all=False))
 
 
 def op_sandbox(argv: list[str]) -> tuple[Any, int | None]:
@@ -1141,11 +1336,12 @@ def op_sandbox(argv: list[str]) -> tuple[Any, int | None]:
     if action == "exec":
         return None, _exec_sandbox(rest)
     handlers: dict[str, Callable[[], Any]] = {
-        "status": _status_sandbox,
+        "status": lambda: _status_sandbox(_parse_subargs("hal sandbox status", _STATUS_ARGS, rest)),
+        "list": _list_sandbox,
         "start": lambda: _start_sandbox(_parse_subargs("hal sandbox start", _START_ARGS, rest)),
-        "stop": _stop_sandbox,
+        "stop": lambda: _stop_sandbox(_parse_subargs("hal sandbox stop", _STOP_ARGS, rest)),
         "capture": lambda: _capture_sandbox(_parse_subargs("hal sandbox capture", _CAPTURE_ARGS, rest)),
-        "peek": lambda: _peek_sandbox(close_only="--close" in rest),
+        "peek": lambda: _peek_sandbox(_parse_subargs("hal sandbox peek", _PEEK_ARGS, rest)),
         "smoke": lambda: _smoke_sandbox(_parse_subargs("hal sandbox smoke", _SMOKE_ARGS, rest)),
     }
     if (handler := handlers.get(action)) is not None:
@@ -1153,5 +1349,5 @@ def op_sandbox(argv: list[str]) -> tuple[Any, int | None]:
     raise HalError(
         f"unknown sandbox action: {action}",
         code=2,
-        tip="expected one of: start, stop, status, exec, capture, peek, smoke",
+        tip="expected one of: start, stop, status, list, exec, capture, peek, smoke",
     )
