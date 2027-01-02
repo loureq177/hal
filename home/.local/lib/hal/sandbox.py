@@ -656,7 +656,8 @@ def _launch_sandbox(
     auto_monitors: bool = False,
 ) -> SandboxState:
     host_wayland = _resolve_host_wayland(host_runtime)
-    root = Path(tempfile.mkdtemp(prefix=f"hs-{session_id}-", dir="/tmp"))
+    # Keep root path short (never embed session_id) so Hyprland's .socket2.sock stays under AF_UNIX 108-byte sun_path.
+    root = Path(tempfile.mkdtemp(prefix="hs-", dir="/tmp"))
     paths = _make_paths(root)
     dbus_proc = hypr_proc = qs_proc = None
     try:

@@ -26,14 +26,14 @@ end
 hl.workspace_rule({ workspace = "special:sandbox", gaps_out = 48 })
 hl.window_rule({
 	name = "sandbox-nested-hyprland",
-	match = { class = "^(aquamarine|Hyprland)$", title = "^(aquamarine - WAYLAND-|$)" },
+	match = { class = "^(aquamarine|Hyprland)$", title = "^(aquamarine - WAYLAND-.*|)$" },
 	workspace = "special:sandbox-init silent",
 	no_anim = true,
 	no_initial_focus = true,
 })
 hl.window_rule({
 	name = "sandbox-peek",
-	match = { class = "^(aquamarine)$", title = "^aquamarine - PEEK-" },
+	match = { class = "^(aquamarine)$", title = "^(aquamarine - PEEK-.*)$" },
 	workspace = "special:sandbox silent",
 	no_initial_focus = true,
 })
