@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "HAL Webapp Link Handoff",
+  "version": "1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmmRGi6SkoGSI6/+1+tMTEEC6dK3pGudh7UlGql8bGbKYz/sV3WolXPnkXYgMAkzjbfCVXoGUi2XKBuv/a6BcrHkflMz8IyLfijpZebBtBg9N7sdAcriI3xy8WpXUNzX6IyjpNH3LF8QFacOCst8P+MTfYDcH6TR0+bHB8/4pcD0cIesWE9C7KcQ30y88ZUVKxp4o4xioz5JY9zR5axQbnNBLAi1Tu2k6RBpxHzr76NdQWjY3A/I9slNJUHT1QH8g7IQIH0k5eU6WG4fLaPsrdav5f0qt/QvsDky46WPaXzWv/WSf15SJTgc8Dy9oiIuKRTh2qCjPZ8Alt47kw/M7bwIDAQAB",
+  "permissions": ["tabs", "nativeMessaging"],
+  "background": { "service_worker": "bg.js" },
+  "content_scripts": [
+    { "matches": ["http://*/*", "https://*/*"], "js": ["main.js"], "run_at": "document_start", "all_frames": true, "world": "MAIN" },
+    { "matches": ["http://*/*", "https://*/*"], "js": ["content.js"], "run_at": "document_start", "all_frames": true }
+  ]
+}

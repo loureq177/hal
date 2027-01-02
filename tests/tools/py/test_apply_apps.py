@@ -464,9 +464,17 @@ class TestApplyApps(unittest.TestCase):
             self.assertEqual(tokens[0], "ardia")
             self.assertIn("--ardia-shell=webui", tokens)
             self.assertIn(expected_dir, tokens)
+            self.assertIn("--disable-features=DisableLoadExtensionCommandLineSwitch", tokens)
+            self.assertTrue(any(t.startswith("--load-extension=") and t.endswith("webapp-link-handoff") for t in tokens))
             self.assertIn(expected_url, tokens)
             self.assertEqual(tokens.count("--enable-prefer-compositing-to-lcd-text"), 1)
             self.assertNotIn(f"--user-data-dir={prof_dir}", tokens)
+
+        nmh_path = data_dir / "hal/ardia-webapps/NativeMessagingHosts/hal.link_handoff.json"
+        self.assertTrue(nmh_path.is_file())
+        nmh = json.loads(nmh_path.read_text(encoding="utf-8"))
+        self.assertEqual(nmh["allowed_origins"], [f"chrome-extension://{self.apps._WEBAPP_EXT_ID}/"])
+        self.assertTrue(Path(nmh["path"]).name == "webapp-link-handoff")
 
         # Non-webapp Ardia command, non-Ardia webapp, and main browser.exec stay untouched.
         self.assertNotIn("--ardia-shell=webui", json_by_name["docs"]["exe"])
@@ -500,6 +508,29 @@ class TestApplyApps(unittest.TestCase):
         self.apps.save({"browser": "chromium", "webapp_browser": "chromium", "special": []})
         dedup = self._apply_ok("--packages").stdout.splitlines()
         self.assertEqual(dedup.count("pacman chromium"), 1)
+
+    def test_webapp_link_handoff_opens_http_and_rejects_unsafe_schemes(self):
+        import struct
+
+        host = REPO / "home/.local/libexec/hal/webapp-link-handoff"
+        fake_bin = self.tmp / "fake-bin"
+        fake_bin.mkdir()
+        log_file = self.tmp / "opened.txt"
+        xdg = fake_bin / "xdg-open"
+        xdg.write_text(f'#!/bin/sh\nprintf "%s\\n" "$1" >> "{log_file}"\n', encoding="utf-8")
+        xdg.chmod(0o755)
+        env = {**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+
+        def send(payload):
+            raw = json.dumps(payload).encode("utf-8")
+            res = subprocess.run([str(host)], input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, check=True)
+            n = struct.unpack("<I", res.stdout[:4])[0]
+            return json.loads(res.stdout[4 : 4 + n].decode("utf-8"))
+
+        self.assertEqual(send({"url": "https://example.com/a?b=1"}), {"ok": True})
+        self.assertEqual(send({"url": "javascript:alert(1)"}), {"ok": False})
+        self.assertEqual(send({"url": "file:///etc/passwd"}), {"ok": False})
+        self.assertEqual(log_file.read_text(encoding="utf-8").splitlines(), ["https://example.com/a?b=1"])
 
 
 
